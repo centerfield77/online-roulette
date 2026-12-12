@@ -778,6 +778,10 @@ const CINEMA_FRAGMENT = /* glsl */ `
     vec2 v = centered * vec2(uAspect, 1.0) / uAspect;
     color *= mix(1.0, 1.0 - smoothstep(0.25, 0.75, length(v) * 1.1), 0.55 * uAmount);
     gl_FragColor = vec4(max(color, 0.0), 1.0);
+    // Three applies these only when drawing to the display. If labels
+    // follow, keep HDR linear until OutputPass has composited them.
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
   }
 `;
 

@@ -183,7 +183,7 @@ export function fitSkin(body: THREE.Group, neck: THREE.Group, legs: { shoulder: 
       for (let i = 0; i < caps.length; i++) caps[i].rotation.z = legs[i].lower.rotation.z * 0.5;
     },
     setProjectedHeight(pixelHeight: number) {
-      if (detailed && distant) skin.geometry = pixelHeight < (skin.geometry === distant ? 154 : 124) ? distant : detailed;
+      if (detailed && distant) skin.geometry = pixelHeight < (skin.geometry === distant ? 225 : 188) ? distant : detailed;
     },
     dispose() {
       skin.skeleton.dispose();

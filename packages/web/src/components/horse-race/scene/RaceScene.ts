@@ -215,6 +215,8 @@ export class RaceScene {
     type: THREE.HalfFloatType, samples: 4, depthTexture: new THREE.DepthTexture(1, 1),
   });
   private readonly bloom: UnrealBloomPass;
+  private readonly labels: LayerOverlayPass;
+  private readonly output: OutputPass;
   private readonly fog: DepthFogPass;
   private readonly blur: CinematicBlurPass;
   /** 馬群の位置（モーションブラーで、馬群が 1 フレームに進んだ分を求める） */
@@ -481,8 +483,11 @@ export class RaceScene {
     this.cinema = new CinemaGradePass();
     this.composer.addPass(this.cinema);
     // 馬名のラベル（レイヤー 1）は霧・ぶれ・ぼけ・ブルームの後から重ねて、くっきり読めるようにする
-    this.composer.addPass(new LayerOverlayPass(this.scene, this.camera, LABEL_LAYER));
-    this.composer.addPass(new OutputPass());
+    this.labels = new LayerOverlayPass(this.scene, this.camera, LABEL_LAYER);
+    this.output = new OutputPass();
+    this.composer.addPass(this.labels);
+    this.composer.addPass(this.output);
+    this.updateHorseLabels();
 
     loadGateModel()
       .then((model) => {
@@ -818,6 +823,8 @@ export class RaceScene {
   private updateHorseLabels() {
     // パドックには独自のテロップがある。勝ち馬アップでは勝者だけに馬名を添える。
     const labels = this.showNames && this.shot !== "board" && !this.isPaddockShot(this.shot);
+    // 馬名を重ねないときはシーンの再走査を省き、色調補正と同時に画面に出す。
+    this.labels.enabled = this.output.enabled = labels;
     this.horses.forEach((horse, i) => {
       horse.label.visible = labels && (this.shot !== "winner" || i === this.race?.winner);
     });
@@ -1085,6 +1092,7 @@ export class RaceScene {
     this.blur.dispose();
     this.flare.dispose();
     this.cinema.dispose();
+    this.output.dispose();
     this.courseProps?.dispose();
     this.courseExtras?.dispose();
     this.pigeons?.dispose();
@@ -1278,6 +1286,9 @@ export class RaceScene {
     this.raceImage.samples = samples;
     // All passes, including depth and lens blur, use physical pixels.
     this.composer.setSize(canvas.width, canvas.height);
+    // 光のにじみだけは一定の画角で処理する。元の画や影、レンズの解像度は維持する。
+    const glow = Math.min(1, 1152 / canvas.width, 648 / canvas.height);
+    this.bloom.setSize(Math.round(canvas.width * glow), Math.round(canvas.height * glow));
     const shadow = this.sun.shadow;
     shadow.mapSize.setScalar(shadowSize);
     shadow.map?.setSize(shadowSize, shadowSize);
