@@ -5,8 +5,8 @@ import { BIT_RING, Reins } from "../horseTack";
 
 jest.mock("three/examples/jsm/utils/BufferGeometryUtils.js", () => ({}));
 
-it("keeps the jaw full below the eye and the short bridge narrower than the muzzle", () => {
-  const head = headShape(), face = headSurface(head);
+it.each([0, 47, 3303216448, 0xffffffff])("keeps the jaw full below the eye and the short bridge narrower than the muzzle, seed %i", seed => {
+  const head = headShape(seed), face = headSurface(head);
   const depth = (x: number) => face.rim(x, 0).y - face.rim(x, Math.PI).y;
   const tip = head.getAttribute("position").getX(head.getAttribute("position").count - 1);
   expect(tip - EYE.x).toBeLessThan(0.54);
@@ -16,6 +16,29 @@ it("keeps the jaw full below the eye and the short bridge narrower than the muzz
   expect(face.flank(EYE.x, 0)).toBeGreaterThan(face.flank(0.61, 0));
   expect(face.flank(0.61, 0)).toBeGreaterThan(face.flank(0.46, 0));
   head.dispose();
+});
+
+it("varies the cheek, brow and bridge independently without moving the upper lip", () => {
+  const profile = (seed: number) => {
+    const geometry = headShape(seed), face = headSurface(geometry);
+    const dimensions = [
+      face.flank(0.149, 0),
+      face.rim(EYE.x, 0).y,
+      face.flank(0.408, 0),
+      face.rim(0.707, 0).y,
+    ];
+    geometry.dispose();
+    return dimensions;
+  };
+  const base = profile(0);
+  [4, 13, 21].forEach((shift, index) => {
+    profile(255 << shift).forEach((measurement, i) => {
+      if (i === index) expect(measurement - base[i]).toBeGreaterThan(0.008);
+      else if (i === 3) expect(measurement).toBeCloseTo(base[i], 6);
+      // At the transition between brow and cheek the contour is blended.
+      else expect(Math.abs(measurement - base[i])).toBeLessThan(0.002);
+    });
+  });
 });
 
 it("keeps the same leading nose contour through a gallop at the finish", () => {

@@ -93,7 +93,7 @@ const COAT_VERTEX = /* glsl */ `
     vec2 alar = nostrilAt(position);
     float flare = (uFlare - 0.45) * (1.0 - smoothstep(0.86, 1.88, length(alar)))
       * smoothstep(0.028, 0.076, abs(position.z));
-    transformed += flare * vec3(0.014 * alar.x, 0.015 * alar.y, sign(position.z) * 0.012);
+    transformed += flare * vec3(0.011 * alar.x, 0.011 * alar.y, sign(position.z) * 0.007);
     // Lower lip flexes against the bit, independently of the nostril.
     float lip = smoothstep(0.51, 0.67, position.x) * (1.0 - smoothstep(-0.096, -0.067, position.y));
     transformed.y -= (0.001 + 0.005 * uFlare) * lip;
@@ -366,8 +366,10 @@ const COAT_COLOR = /* glsl */ `
         - 0.37 * cheekRun * (1.0 - smoothstep(0.008, 0.038, cheekBand));
       // Velvety muzzle, a damp alar rim and a deep, unlit nasal cavity.
       vec2 opening = nostrilAt(vCoatPart);
-      opening.y *= mix(1.34, 0.83, uFlare);
-      opening.x += 0.16 * min(opening.y, 0.0) * smoothstep(-0.87, 0.41, opening.x);
+      opening.y *= mix(1.32, 0.94, uFlare);
+      opening.x += 0.23 * min(opening.y, 0.0) * smoothstep(-0.87, 0.41, opening.x);
+      // The mobile wing closes down over the back corner of the nostril.
+      opening.y *= 1.0 + 0.27 * smoothstep(0.0, 0.92, -opening.x);
       float nostril = length(opening) + 0.096 * opening.x - 0.043 * clamp(opening.y * opening.y, 0.0, 1.5);
       // Stippled bare skin and a soft fold at the corner of the upper lip.
       float pores = smoothstep(0.42, 0.73, coatGrain.b) * smoothstep(0.49, 0.59, vCoatPart.x);

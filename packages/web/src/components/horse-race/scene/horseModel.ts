@@ -194,7 +194,7 @@ export class HorseModel {
     this.head.position.set(NECK_LENGTH, 0, 0);
     this.head.rotation.z = -1.6;
     this.neck.add(this.head);
-    const face = fitHeadPortrait(headShape(), HEAD_SIDES);
+    const face = fitHeadPortrait(headShape(seed), HEAD_SIDES);
     const surface = headSurface(face);
     this.head.add(mesh(face, faceMat), mesh(faceFringe(face, surface), leatherMat), this.mane.forelock);
     const ironMat = this.track(new THREE.MeshStandardMaterial({ color: "#ccbea4", metalness: 0.63, roughness: 0.27 }));
