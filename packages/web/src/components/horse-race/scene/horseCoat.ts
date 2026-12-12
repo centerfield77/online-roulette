@@ -2,6 +2,25 @@ import * as THREE from "three";
 import { EYE, EYE_FRAME, MOUTH_GLSL, NOSTRIL } from "./horseAnatomy";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 
+// An individual can have a coppery or smoky coat within the same colour
+// family. Mix in linear light, then use the same tint on the ears and mane.
+const coats = [
+  { dark: "#51332a", light: "#794632", mane: "#151313" }, // 鹿毛
+  { dark: "#77432a", light: "#a26740", mane: "#402a25" }, // 栗毛
+  { dark: "#392621", light: "#5e4032", mane: "#141415" }, // 黒鹿毛
+  { dark: "#27242a", light: "#473c37", mane: "#151417" }, // 青毛
+  { dark: "#797774", light: "#c4c2bb", mane: "#575757" }, // 芦毛
+  { dark: "#55312b", light: "#784735", mane: "#8d7665" }, // 栃栗毛
+];
+
+export function racingCoat(seed: number) {
+  const index = (seed >>> 0) % coats.length;
+  const { dark, light, mane } = coats[index];
+  const tint = ((seed >>> 14) % 127) / 126;
+  const body = new THREE.Color(dark).lerp(new THREE.Color(light), tint);
+  return { body: "#" + body.getHexString(), mane, dapple: index === 4, darkPoints: index === 0 || index === 2 };
+}
+
 // 馬の毛並みのシェーダー。共有の 3D テクスチャ（noise3）を「馬の体の座標」で引くソリッドテクスチャなので、
 // 胴・胸・尻・首のように別々の部品でも芦毛のまだらが継ぎ目なくつながる。
 // 体の座標は、各部品のワールド座標に馬全体（root）の逆行列を掛けて求める（毎フレーム syncCoatSpace で更新）。
@@ -226,12 +245,21 @@ const COAT_COLOR = /* glsl */ `
     #ifdef COAT_DAPPLE
       // 芦毛のまだら: セル（Worley）の中心は明るく、縁は暗い輪になる
       vec4 cells = noise3(vCoatPos * vec3(1.28, 1.57, 1.40) + 0.06 * coatCloud.rgb + uGroom);
-      float dapple = 1.0 - smoothstep(0.17, 0.56, cells.b + 0.30 * (coatGrain.r - 0.5));
-      diffuseColor.rgb *= vec3(0.93, 0.97, 1.02) * (0.90 + dapple * 0.23 + 0.08 * cells.a);
+      float radius = cells.b + 0.30 * (coatGrain.r - 0.5);
+      float dapple = 1.0 - smoothstep(0.17, 0.56, radius);
+      float ring = 1.0 - smoothstep(0.0, 0.19, abs(radius - 0.53));
+      // Broken dark borders on the rump give way to smaller, paler
+      // flecks near the withers. The face has much finer, shorter hair.
+      float fleck = 0.25 * (hair - 0.5) + 0.24 * (coatGrain.g - 0.5);
+      float pattern = (0.38 * dapple - 0.19 * ring) * smoothstep(0.22, 0.67, coatCloud.g);
       #ifdef COAT_SKIN
-        float grey = smoothstep(0.61, 1.53, vCoatPart.y + 0.09 * cells.r);
-        diffuseColor.rgb *= mix(0.30, 1.11, grey);
+        float grey = smoothstep(0.61, 1.43, vCoatPart.y + 0.09 * cells.r);
+        pattern *= 1.32 - 0.83 * smoothstep(-0.68, 0.72, vCoatPart.x);
+        diffuseColor.rgb *= mix(0.23, 1.06, grey);
+      #else
+        pattern *= 0.19;
       #endif
+      diffuseColor.rgb *= vec3(0.96, 0.99, 1.01) * (0.95 + pattern + fleck);
     #endif
     #ifdef COAT_SKIN
       // The loins and gaskin have warm short hair, while the shoulder seam and
@@ -275,7 +303,7 @@ const COAT_COLOR = /* glsl */ `
       }
       // Dark creases occlude skylight. Avoid baking the light streaks
       // on the source shoulder and rump into every runner's pigment.
-      diffuseColor.rgb *= 1.0 + 0.86 * min(coatRelief, 0.0) + 0.32 * max(coatRelief, 0.0);
+      diffuseColor.rgb *= 1.0 + 0.76 * min(coatRelief, 0.0) + 0.63 * max(coatRelief, 0.0);
       // The saddle and mane occlude the short hair beneath them.
       float withers = smoothstep(1.68, 1.83, vCoatPart.y) * (1.0 - smoothstep(0.29, 0.51, abs(vCoatPart.x + 0.10)));
       float crest = smoothstep(0.79, 1.24, vCoatPart.x) * (1.0 - smoothstep(0.02, 0.20, abs(vCoatPart.z)));
@@ -326,9 +354,8 @@ const COAT_COLOR = /* glsl */ `
       float neck = ridge(vCoatPart.xy - vec2(1.12, 1.90), vec2(0.159, 0.26), 0.88);
       float patchiness = 0.45 * coatCloud.r + 0.26 * coatCloud.g + 0.29 * hair;
       float sweatZone = clamp(fold + 0.81 * neck + 0.34 * copper + 0.40 * channel + 0.48 * pocket, 0.0, 1.0);
-      float gather = smoothstep(0.33, 0.88, sweatZone * 0.42 + patchiness);
+      float gather = smoothstep(0.47, 0.92, sweatZone * 0.46 + patchiness + 0.12 * uSweat);
       sweatFilm = uSweat * gather * smoothstep(0.70, 1.29, vCoatPart.y) * (1.0 - girth);
-      diffuseColor.rgb *= 1.0 - 0.35 * sweatFilm;
       // A broken narrow line of pale lather where the strap rubs the hair.
       float lather = 1.0 - smoothstep(0.002, 0.014, abs(band - 0.042 + 0.010 * (coatCloud.g - 0.5)));
       lather *= nearSkin * sweatFilm * smoothstep(0.51, 0.76, coatGrain.g + 0.19 * fibres.r);
@@ -451,15 +478,16 @@ const COAT_COLOR = /* glsl */ `
         + (coatGrain.r - 0.5) * 0.029 + (hair - 0.5) * 0.012);
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.84, 0.79, 0.70), star);
     #endif
-    // 汗をかくと毛が濡れて少し暗くなる
-    diffuseColor.rgb *= 1.0 - 0.14 * shine * uSweat;
+    // Damp locks absorb diffuse light locally. Dry hair between them
+    // keeps its colour, even at the end of a long race.
+    diffuseColor.rgb *= 1.0 - 0.29 * sweatFilm;
   }
 `;
 
 const COAT_ROUGHNESS = /* glsl */ `
   roughnessFactor += (0.052 * (uGroom.y - 0.5) - 0.032 * coatRelief) * shine;
   roughnessFactor += (coatCloud.r - 0.5) * 0.11 + (hair - 0.5) * 0.14;
-  roughnessFactor = clamp(roughnessFactor - shine * (0.058 + 0.027 * max(vCoatUp, 0.0) + 0.028 * uSweat + 0.098 * sweatFilm), 0.44, 0.84);
+  roughnessFactor = clamp(roughnessFactor - shine * (0.047 + 0.027 * max(vCoatUp, 0.0) + 0.177 * sweatFilm), 0.39, 0.84);
 `;
 
 // Directional reflection on the short fibre tips. Normals and tangent share
@@ -469,31 +497,42 @@ const COAT_LIGHT = /* glsl */ `
     vec3 projected = vHairFlow - normal * dot(vHairFlow, normal);
     vec3 flow = projected / max(length(projected), 0.001);
     vec3 sunDir = directionalLights[0].direction;
-    vec3 halfDir = normalize(sunDir + normalize(vViewPosition));
+    vec3 viewDir = normalize(vViewPosition);
+    vec3 halfDir = normalize(sunDir + viewDir);
     float lay = 0.052 + 0.072 * uGroom.x + 0.12 * (coatCloud.r - 0.5);
     float pitch = dot(flow, halfDir) - lay;
     float gloss = 20.0 + 17.0 * uGroom.z + 14.0 * sweatFilm;
     float strand = pow(clamp(1.0 - pitch * pitch, 0.0, 1.0), gloss);
-    float grazing = pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 2.5);
+    float grazing = pow(1.0 - clamp(dot(normal, viewDir), 0.0, 1.0), 2.5);
     // The broad reflected sky breaks over the muscles while the narrower
     // lobe follows the lie of the hair as the neck and shoulder rotate.
-    vec3 skyRay = inverseTransformDirection(reflect(-normalize(vViewPosition), normal), viewMatrix);
-    float skyBand = smoothstep(-0.14, 0.52, skyRay.y) * (1.0 - 0.46 * smoothstep(0.53, 1.0, skyRay.y));
+    vec3 skyRay = inverseTransformDirection(reflect(-viewDir, normal), viewMatrix);
+    float skyBand = smoothstep(-0.12, 0.38, skyRay.y) * (1.0 - 0.59 * smoothstep(0.51, 1.0, skyRay.y));
     // Only the lit tips catch a narrow reflection. Attenuating it across
     // the grain avoids a stripe down the entire length of the neck.
     float facing = max(0.0, dot(halfDir, normal));
-    float sunSheen = (0.016 + 0.038 * grazing) * strand * smoothstep(0.28, 0.97, facing)
+    float sunSheen = (0.021 + 0.038 * grazing) * strand * smoothstep(0.28, 0.97, facing)
       * smoothstep(0.01, 0.72, dot(sunDir, normal));
-    float skySheen = (0.009 + 0.037 * grazing) * skyBand + 0.005 * max(0.0, vCoatUp);
+    // The open sky spans the whole upper hemisphere. At a low camera
+    // angle the highlights turn along the grain instead of forming a
+    // bright ring around every muscle. Shadowed dark coats show this most.
+    float tilt = dot(flow, viewDir) - lay;
+    float reflection = skyRay.y + 0.58 * tilt * dot(flow, viewMatrix[1].xyz);
+    float broad = smoothstep(-0.43, 0.26, reflection);
+    float ribbons = smoothstep(-0.06, 0.24, reflection) * (1.0 - smoothstep(0.37, 0.82, reflection));
+    float skySheen = (0.009 + 0.035 * grazing) * skyBand + 0.003 * max(0.0, vCoatUp);
 
     // Recover sun visibility from the already shadowed Lambert term. The
     // saddle and rider should block direct highlights as well as diffuse light.
     float key = dot(reflectedLight.directDiffuse, vec3(1.0)) / max(0.001, dot(diffuseColor.rgb, vec3(1.0)));
     float lit = smoothstep(0.01, 0.17, key);
-    vec3 lustre = directionalLights[0].color * sunSheen * lit + vec3(0.78, 0.88, 1.0) * skySheen;
+    float dark = 1.0 - smoothstep(0.034, 0.24, dot(diffuseColor.rgb, vec3(0.3, 0.6, 0.1)));
+    float fill = (0.006 + 0.009 * dark) * (0.42 + 0.58 * broad + 0.85 * ribbons) * (1.0 - 0.65 * lit);
+    vec3 lustre = directionalLights[0].color * sunSheen * lit + vec3(0.78, 0.88, 1.0) * skySheen
+      + mix(vec3(0.90, 0.75, 0.61), vec3(0.88, 0.95, 1.0), broad) * fill;
     float wetStreak = smoothstep(0.32, 0.84, 0.50 * coatGrain.r + 0.50 * hair);
-    outgoingLight += lustre * shine * (1.0 + coatRelief * 0.26) * (0.33 + 0.34 * coatCloud.r + hair * 0.96 + 0.46 * fibres.r)
-      * (0.71 + 0.21 * uSweat + (0.21 + 0.74 * wetStreak) * sweatFilm);
+    outgoingLight += lustre * shine * (1.0 + coatRelief * 0.67) * (0.33 + 0.34 * coatCloud.r + hair * 0.96 + 0.46 * fibres.r)
+      * (0.83 + (0.34 + 0.80 * wetStreak) * sweatFilm);
   #endif
   #ifdef COAT_MUZZLE
     outgoingLight = mix(outgoingLight, vec3(0.0022, 0.0015, 0.0016) + 0.046 * outgoingLight

@@ -6,7 +6,7 @@ import { acquirePortraits, createRiderFace, fitHeadPortrait, polishedGlass } fro
 import { dressJockey, wovenFabric, type JockeyRig } from "./horseRider";
 import type { JockeyPoseInput } from "./jockeyPose";
 import { fitSkin, LIMBS, NECK_ANGLE, HIP_HEIGHT, UPPER_LENGTH, CANNON_LENGTH } from "./thoroughbredSkin";
-import { coatDampness, createCoatMaterial, createCoatUniforms, horseBlink, setCoatAccent, type CoatMarking } from "./horseCoat";
+import { coatDampness, createCoatMaterial, createCoatUniforms, horseBlink, racingCoat, setCoatAccent, type CoatMarking } from "./horseCoat";
 import { acquireHorseFur } from "./horseFur";
 import { HorseTail } from "./horseTail";
 import type { UpperBodyPose } from "./limbMotion";
@@ -26,18 +26,7 @@ import {
 
 // 競走馬と騎手。馬体は +X 方向を向く。
 
-const COATS = [
-  { body: "#654336", mane: "#151313" }, // 鹿毛
-  { body: "#845132", mane: "#402a25" }, // 栗毛
-  { body: "#503b33", mane: "#141415" }, // 黒鹿毛
-  { body: "#383439", mane: "#151417" }, // 青毛
-  { body: "#918e89", mane: "#575757" }, // 芦毛
-  { body: "#664034", mane: "#8d7665" }, // 栃栗毛
-];
-
 const SILK_ACCENTS = ["#ffffff", "#111111", "#ffd23f", "#e53935", "#1e88e5", "#43a047"];
-/** 芦毛（まだら模様をつける毛色） */
-const GREY_COAT = 4;
 const MARKINGS: CoatMarking[] = ["none", "star", "blaze"];
 
 export interface HorseSpec {
@@ -137,19 +126,18 @@ export class HorseModel {
   constructor(readonly spec: HorseSpec) {
     const seed = spec.seed >>> 0;
     this.coatUniforms = createCoatUniforms(this.track(acquireHorseFur()).texture, seed);
-    const coatIndex = seed % COATS.length;
-    const coat = COATS[coatIndex];
+    const coat = racingCoat(seed);
     this.phase = (seed % 628) / 100;
     this.walking = new HorseWalk(seed);
     this.carriage = new GallopCarriage(seed);
 
     const portraits = this.track(acquirePortraits());
-    const coatOptions = { color: coat.body, roughness: 0.64, metalness: 0, dapple: coatIndex === GREY_COAT };
+    const coatOptions = { color: coat.body, roughness: 0.64, metalness: 0, dapple: coat.dapple };
     // 皮膚全体の毛並みは、関節を曲げる前の立ち姿に固定する。
     const bodyMat = this.track(createCoatMaterial(this.coatUniforms, {
       ...coatOptions, space: "part",
       skin: {
-        socks: (seed >>> 4) % 4, darkPoints: coatIndex === 0 || coatIndex === 2,
+        socks: (seed >>> 4) % 4, darkPoints: coat.darkPoints,
         webbing: seed % 4, trim: spec.color, coat: portraits.coat, neck: portraits.neck,
       },
     }));

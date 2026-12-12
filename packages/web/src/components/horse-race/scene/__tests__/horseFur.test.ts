@@ -1,5 +1,14 @@
 import { acquireHorseFur } from "../horseFur";
-import { coatDampness, createCoatUniforms } from "../horseCoat";
+import { coatDampness, createCoatUniforms, racingCoat } from "../horseCoat";
+
+it("同じ毛色でも濃淡を分け、パドックとレースで個体の色を保つ", () => {
+  const lighter = racingCoat(3741071818), darker = racingCoat(3303216448);
+  expect(lighter.dapple && darker.dapple).toBe(true);
+  expect(lighter.body).not.toEqual(darker.body);
+  expect(lighter.mane).toEqual(darker.mane);
+  expect(racingCoat(3741071818 | 0)).toEqual(lighter);
+  expect(racingCoat(4115619848)).toMatchObject({ darkPoints: true, dapple: false });
+});
 
 it("パドックの待ち時間に左右されず、リプレイでも同じ地点で同じ汗の量になる", () => {
   const seeds = [2475652791, 4115619848, 3303216448];
