@@ -30,9 +30,11 @@ export function groomedMane(color: string, body: string, map: THREE.Texture, con
   });
   material.onBeforeCompile = shader => {
     shader.uniforms.uGloves = { value: contact.gloves };
-    shader.vertexShader = "uniform vec3 uGloves[2]; attribute float freeHair;\n" +
+    const ribbon = "varying vec3 vRibbon;\n";
+    shader.vertexShader = ribbon + "uniform vec3 uGloves[2]; attribute float freeHair; attribute vec3 hairRibbon;\n" +
       shader.vertexShader.replace("#include <morphtarget_vertex>", `
         #include <morphtarget_vertex>
+        vRibbon = hairRibbon;
         // Compress the hair against the neck underneath the hand after
         // the wind and stride have been applied. Leave the roots anchored.
         if (freeHair > 0.0) {
@@ -44,23 +46,59 @@ export function groomedMane(color: string, body: string, map: THREE.Texture, con
           transformed.y -= 0.019 * contact;
         }
       `);
-    shader.fragmentShader = shader.fragmentShader.replace("#include <map_fragment>", `
+    shader.fragmentShader = ribbon + shader.fragmentShader.replace("#include <map_fragment>", `
       #include <map_fragment>
-      // Break up broad, parallel highlights with fine strands in the
-      // existing hair map. Keep a solid core where the hair parts.
+      // Separate a lock into smaller tufts along its bend. The separation
+      // stays in strand space when a gust or the rider's hand deforms it.
+      float across = vRibbon.x;
+      float fineHair = max(0.0, vRibbon.z);
+      float undercoat = max(0.0, -vRibbon.z);
+      float footprint = fwidth(across);
+      float part = 13.0 * across + 51.0 * vRibbon.y + 1.9 * sin(6.0 * vMapUv.y + 14.0 * vRibbon.y);
+      float detail = 1.0 - smoothstep(1.1, 4.5, fwidth(part));
+      float tuft = sin(part) * detail;
       float roots = smoothstep(0.62, 0.94, vMapUv.y);
-      diffuseColor.a = mix(diffuseColor.a, 1.0, roots);
-      diffuseColor.rgb *= 0.79 + sampledDiffuseColor.g * 0.49 - 0.25 * roots;
-    `).replace("#include <opaque_fragment>", `
       #if NUM_DIR_LIGHTS > 0
-        vec3 axis = dFdx(vViewPosition) * dFdy(vMapUv.x) - dFdy(vViewPosition) * dFdx(vMapUv.x);
+        // Derivatives must be evaluated before discarding sparse pixels.
+        vec3 axis = dFdx(vViewPosition) * dFdy(across) - dFdy(vViewPosition) * dFdx(across);
+      #endif
+      float split = (1.0 - roots) * (1.0 - undercoat);
+      float edge = abs(across + 0.075 * split * tuft);
+      float rim = smoothstep(0.36 + 0.25 * undercoat, 1.07, edge);
+      float tips = 1.0 - smoothstep(0.0, 0.51, vMapUv.y);
+      float density = mix(sampledDiffuseColor.a, 1.0, roots);
+      density *= 1.0 - rim * (0.45 + 0.54 * split);
+      density *= 1.0 - split * (0.15 + 0.53 * tips) * (1.0 - tuft);
+      // Gradually lose the sparse flyaways below a pixel. Keep the solid
+      // underlayer in wider shots. Alpha-to-coverage resolves the edges.
+      float fine = (1.0 - smoothstep(0.70, 2.46, footprint)) * (0.72 - 0.18 * tips);
+      diffuseColor.a = density * mix(1.0, fine, fineHair);
+      diffuseColor.rgb *= 0.79 + sampledDiffuseColor.g * 0.49 - 0.25 * roots + 0.20 * tuft;
+    `).replace("#include <alphatest_fragment>", `
+      diffuseColor.a = smoothstep(alphaTest - 0.08, alphaTest + 0.57, diffuseColor.a);
+      // Large targets may run without multisampling. Don't write depth
+      // for stray fragments too faint to cover a single MSAA sample.
+      if (diffuseColor.a < 0.12) discard;
+    `).replace("#include <opaque_fragment>", `
+      #ifdef RE_IndirectDiffuse
+        // At the parting the overlapping locks trap a little skylight.
+        // Retain strand separation in shadow on very dark coats, too.
+        float bounce = (0.32 + 0.68 * roots) * (0.44 + sampledDiffuseColor.g + 0.18 * tuft);
+        outgoingLight += irradiance * vec3(0.027, 0.022, 0.020) * bounce;
+      #endif
+      #if NUM_DIR_LIGHTS > 0
         axis *= inversesqrt(max(dot(axis, axis), 1e-19));
         vec3 halfVector = normalize(directionalLights[0].direction + normalize(vViewPosition));
         float along = dot(axis, halfVector);
         float shine = pow(clamp(1.0 - along * along, 0.0, 1.0), 15.0);
         float value = dot(reflectedLight.directDiffuse, vec3(1.0)) / max(dot(diffuseColor.rgb, vec3(1.0)), 0.001);
-        outgoingLight += directionalLights[0].color * (0.003 + 0.024 * smoothstep(0.015, 0.2, value))
+        // Warm light transmitted through the ends of the outer locks.
+        float back = max(0.0, -dot(directionalLights[0].direction, normalize(vViewPosition)));
+        float through = back * back * split * (0.25 + 0.75 * rim + 0.42 * tips);
+        float lobe = (0.003 + 0.024 * smoothstep(0.015, 0.2, value))
           * shine * sampledDiffuseColor.r * (0.32 + 0.68 * vColor.r) * (1.0 - 0.74 * roots);
+        outgoingLight += directionalLights[0].color * (lobe * (1.0 + 0.49 * tuft)
+          + vec3(0.016, 0.011, 0.008) * through);
       #endif
       #include <opaque_fragment>
     `);
@@ -87,6 +125,7 @@ function crestSection(x: number) {
 // same lock around the neck rather than pulling its tip through the skin.
 function locks(seed: number, forelock: boolean) {
   const positions: number[] = [], colors: number[] = [], uvs: number[] = [], indices: number[] = [];
+  const ribbons: number[] = [];
   const draft: number[] = [], waveA: number[] = [], waveB: number[] = [], wind: number[] = [];
   const shoulderSin: number[] = [], shoulderCos: number[] = [];
   const random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
@@ -101,17 +140,17 @@ function locks(seed: number, forelock: boolean) {
       const base = positions.length / 3;
       const poll = forelock ? 0 : THREE.MathUtils.smoothstep(u, 0.84, 1);
       const clearHands = forelock ? 0 : 1 - THREE.MathUtils.smoothstep(u, 0.08, 0.36);
-      const width = (forelock ? 0.12 : 0.82) * (wisps ? 0.115 : under ? 3.24 : 1.95) / count * (0.74 + random() * 0.53) * (1 - 0.28 * poll);
-      const twist = (random() - 0.5) * (wisps ? 1.82 : 1.03);
+      const width = (forelock ? 0.12 : 0.82) * (wisps ? 0.34 : under ? 3.24 : 1.95) / count * (0.74 + random() * 0.53) * (1 - 0.28 * poll);
+      const twist = (random() - 0.5) * (wisps ? 1.26 : 0.88);
       const uvStart = 0.91 * random();
       // Neighbours share the broad bend but have distinct flyaway tips.
       const group = Math.sin(33.8 * u + parting + side) + 0.52 * Math.sin(71 * u + parting);
       const length = (under ? 0.78 : 1) * (0.85 + 0.30 * random() + 0.09 * group);
-      const curl = (random() - 0.5) * (wisps ? 0.062 : 0.028) + 0.009 * group;
+      const curl = (random() - 0.5) * (wisps ? 0.045 : 0.028) + 0.009 * group;
       const phase = -13.7 * u + (wisps ? 1.9 : 0.88) * random() + 0.83 * side + parting;
       const tint = (0.63 + 0.75 * random()) * (wisps ? 1.48 : 1);
       const envelope = (0.48 + 0.46 * Math.sqrt(span) + 0.19 * u * u) * (1 - 0.17 * poll);
-      const loose = (wisps ? 0.24 + 0.76 * random() : 0.2 * random()) * (0.62 + 0.68 * u);
+      const loose = (wisps ? 0.18 + 0.55 * random() : 0.2 * random()) * (0.62 + 0.68 * u);
       const lay = side === comb ? 1 : 0.76;
       const reach = (0.65 + 0.31 * random() + 0.12 * group + 0.34 * loose) * (under ? 0.63 : 1)
         * (1 - 0.41 * clearHands);
@@ -121,11 +160,12 @@ function locks(seed: number, forelock: boolean) {
       for (let j = 0; j <= steps; j++) {
         const t = j / steps, arch = Math.sin(Math.PI * t);
         const free = t * t * envelope * length * (behindEars ? 0.38 : 1 - 0.49 * clearHands);
-        const flutter = free * (wisps ? 1.38 : 0.76);
+        const flutter = free * (wisps ? 1.12 : 0.76);
         for (let k = 0; k <= columns; k++) {
           const edge = k / columns - 0.5;
-          const across = edge * width * (1 - (under ? 0.71 : 0.97) * t * t);
-          const ridge = (1 - (2 * edge) ** 2) * arch * 0.006 + across * twist * t;
+          // Keep enough surface near the tip to filter the separate tufts.
+          const across = edge * width * (1 - (under ? 0.71 : wisps ? 0.49 : 0.78) * t * t);
+          const ridge = (1 - (2 * edge) ** 2) * arch * Math.min(0.004, width * 0.19) + across * twist * t;
           const ripple = curl * Math.sin(7.8 * t + phase) * t;
           if (behindEars) {
             // These shorter hairs ride with the skull in the gap between
@@ -176,6 +216,9 @@ function locks(seed: number, forelock: boolean) {
           wind.push(0, 0.008 * side * free, (forelock ? 0.022 : 0.037) * free);
           const light = (under ? 0.68 : 1) * tint * (0.47 + 0.87 * t + 0.36 * arch) * (1 - 0.61 * edge * edge);
           colors.push(light, light * 0.98, light * 0.95);
+          // Three signed bytes: across the ribbon (-1..1), stable phase
+          // and layer (-1 dense, 0 groomed, 1 flyaway).
+          ribbons.push(254 * edge, Math.round(127 * uvStart), wisps ? 127 : under ? -127 : 0);
           uvs.push(uvStart + k / columns * (wisps ? 0.006 : 0.026) + 0.0025 * Math.sin(4.2 * t + phase), 1 - t);
           if (j < steps && k < columns) {
             const p = base + j * (columns + 1) + k, q = p + columns + 1;
@@ -203,6 +246,7 @@ function locks(seed: number, forelock: boolean) {
     }
   }
   g.setAttribute("freeHair", free);
+  g.setAttribute("hairRibbon", new THREE.Int8BufferAttribute(ribbons, 3, true));
   g.setIndex(indices);
   g.computeVertexNormals();
   g.morphTargetsRelative = true;
