@@ -1738,15 +1738,15 @@ export class RaceScene {
       return;
     }
     const close = this.shot === "winner" || this.shot === "gate" || this.shot === "idle"
-      || this.shot === "backstretchClose" || this.shot === "headOn" || this.shot === "finish";
+      || this.shot === "backstretchClose" || this.shot === "headOn" || this.shot === "home" || this.shot === "finish";
     const telephoto = 1 - THREE.MathUtils.smoothstep(this.camera.fov, 5, 26);
     // 入線後の寄りはシャッターを速くし、後ろの観客の動きも読み取れる程度に絞る。
     const portrait = this.shot === "winner";
     this.blur.setSettings({
-      shutter: !moving ? 0.06 : portrait ? 0.24 : 0.42,
+      shutter: !moving ? 0.06 : portrait ? 0.31 : 0.56,
       focusDistance,
       focusRange: Math.max(close ? 3 : 5, focusDistance * (close ? 0.065 : 0.14)),
-      maxCoc: this.shot === "board" ? 0.0045 : portrait ? 0.0035 : close ? 0.0075 : 0.001 + 0.0043 * telephoto,
+      maxCoc: this.shot === "board" ? 0.0045 : portrait ? 0.0035 : close ? 0.0092 : 0.001 + 0.0043 * telephoto,
     });
   }
 

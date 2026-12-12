@@ -617,7 +617,7 @@ export class CinematicBlurPass extends Pass {
         uDelta: { value: this.travel },
         uLimbs: { value: this.limbs.texture },
         uShutter: { value: 0.5 },
-        uMaxMotion: { value: 0.024 },
+        uMaxMotion: { value: samples >= 16 ? 0.033 : 0.024 },
         uFocusDistance: { value: 20 },
         uFocusRange: { value: 8 },
         uMaxCoc: { value: 0 },
