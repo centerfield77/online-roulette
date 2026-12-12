@@ -70,19 +70,21 @@ export const TURF_COVER_GLSL = MOWING_GLSL + /* glsl */ `
     // within the same pass. The blue channel measures the distance to
     // each growth centre, preserving its outline through mip levels.
     float crown = smoothstep(0.28, 0.72, dot(stubble, vec3(0.36, 0.25, 0.39)));
-    float dry = smoothstep(0.37, 0.80, 0.50 * growth.r + 0.23 * patchiness.r
-      + 0.15 * (1.0 - cover) + 0.12 * (1.0 - crown));
+    // Sparse roots expose the straw between tufts. Keep the larger,
+    // greener stands legible through the mip chain during a fast pan.
+    float dry = 1.0 - smoothstep(0.21, 0.62, 0.35 * growth.r + 0.19 * patchiness.r
+      + 0.30 * cover + 0.16 * crown);
     float height = grain * 0.014 + 0.006 * stubble.g;
     // Dense, closely cut grass has a shared root colour. Preserve the
     // photographed fibres without amplifying every island of noise.
-    vec3 base = blades * vec3(0.57, 0.82, 0.86) + grain * vec3(0.058, 0.077, 0.10);
+    vec3 base = blades * vec3(0.58, 0.76, 0.67) + grain * vec3(0.040, 0.046, 0.048);
     // Once several blades share a pixel the mip chain has already
     // averaged their colour. Keep the larger cool/dry patches distinct.
     float broad = smoothstep(0.008, 0.12, length(fwidth(xz)));
-    vec3 roots = mix(vec3(0.066, 0.162, 0.047), vec3(0.156, 0.192, 0.046), dry);
-    base = mix(base, roots, 0.12 + 0.10 * broad);
-    base *= 1.0 + 0.48 * (density - 0.5) + 0.23 * (cover - 0.5) + 0.19 * (crown - 0.5);
-    base *= mix(vec3(0.73, 0.86, 1.06), vec3(1.19, 1.035, 0.73), dry);
+    vec3 roots = mix(vec3(0.055, 0.123, 0.026), vec3(0.161, 0.139, 0.038), dry);
+    base = mix(base, roots, 0.09 + 0.18 * broad);
+    base *= 1.0 + 0.49 * (density - 0.5) + 0.29 * (cover - 0.5) + 0.26 * (crown - 0.5);
+    base *= mix(vec3(0.75, 0.84, 1.00), vec3(1.15, 1.02, 0.78), dry);
     base *= (0.89 + 0.20 * growth.g) * mowingLight(xz);
     // Short cut fibres catch the sun when viewed against the nap. Scatter
     // light along the local lay of the grass on both sides of the rail.
@@ -91,7 +93,7 @@ export const TURF_COVER_GLSL = MOWING_GLSL + /* glsl */ `
     float sheen = max(0.0, dot(eye - uSunDir.xz, lay));
     float rim = max(0.0, -dot(eye, uSunDir.xz));
     base *= 1.0 + 0.14 * (stubble.g - 0.5) + 0.09 * dot(lay, uSunDir.xz);
-    base += vec3(0.047, 0.058, 0.035) * (0.37 + dry) * (sheen + 0.59 * rim) * (1.0 - uCloudCover);
+    base += vec3(0.036, 0.042, 0.018) * (0.37 + dry) * (sheen + 0.59 * rim) * (1.0 - uCloudCover);
     return TurfCover(base, growth, patchiness, dry, height, cover, crown, lay);
   }
 

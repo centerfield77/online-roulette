@@ -6,7 +6,7 @@ import {
 } from "../../../utils/trackPath";
 import { createDirtMaterial } from "./dirt";
 import { createTurfMaterial, GrassField } from "./grass";
-import { createTrackRibbon, TURF_STRIPE_PERIOD } from "./trackRibbon";
+import { createTrackRibbon, TURF_STRIPE_PERIOD, vergeDrop } from "./trackRibbon";
 import type { GroundContact } from "./groundContact";
 import { loadGroundDetail } from "./groundTextures";
 import { createFarGroundMaterial } from "./landscape";
@@ -141,7 +141,7 @@ export function sceneryGroundY(x: number, z: number) {
   const ground = terrainHeightAt(x, z);
   const near = nearestCoursePoint(x, z);
   if (near.clearance > 3) return ground;
-  return Math.max(ground, THREE.MathUtils.lerp(near.y - 0.045, ground - 0.015, Math.max(0, near.clearance) / 3));
+  return Math.max(ground, THREE.MathUtils.lerp(near.y - vergeDrop(near.section), ground - 0.015, Math.max(0, near.clearance) / 3));
 }
 
 export function placeTrackside(object: THREE.Object3D, path: CoursePath, s: number, preferred: number, turn: number, radius: number) {
@@ -383,7 +383,7 @@ export const createEnvironment = (sunDirection: THREE.Vector3, options: Environm
   loadModel("rails.glb")
     .then((gltf) => {
       if (disposed) return;
-      const modelRails = createModelRails(gltf, courseUniforms, railLayout, sceneryGroundY);
+      const modelRails = createModelRails(gltf, courseUniforms, railLayout, sceneryGroundY, grass.atlas);
       courseOnly.remove(proceduralRails);
       courseOnly.add(modelRails.group);
       disposables.push(modelRails);

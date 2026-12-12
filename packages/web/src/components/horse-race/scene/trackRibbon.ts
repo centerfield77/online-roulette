@@ -4,6 +4,9 @@ import { DIRT_CHUTE, DIRT_HALF_WIDTH, NAKAYAMA_INNER, type CourseSection } from 
 /** One pair of light and dark mowing passes, in metres. */
 export const TURF_STRIPE_PERIOD = 16;
 
+/** The grass runs flush to the verge. Only the built-up sand has a raised edge. */
+export const vergeDrop = (section: CourseSection) => section.surface === "turf" ? 0 : 0.045;
+
 // The turf loops are up to 45 cm higher than the tangent start. The sand
 // bend also overlaps it by up to 1 cm just before the merge. Lower those
 // layers locally and meet the regular sand oval at the end of the chute.
@@ -30,9 +33,19 @@ export function createTrackRibbon(
   const canCross = path !== DIRT_CHUTE;
   // Keep the crossing tessellation fine enough that no triangle spans an
   // entire lane and pokes through the other track between its vertices.
-  const rows = canCross ? 8 : (verge ? 2 : 1);
+  const turfVerge = verge && section.surface === "turf";
+  const rows = turfVerge ? 1 : canCross ? 8 : (verge ? 2 : 1);
+  const drop = verge ? vergeDrop(section) : 0;
   const segments = Math.ceil(length / 2);
   const geometry = new THREE.PlaneGeometry(length, width * 2, segments, rows + (verge ? 2 : 0));
+  if (turfVerge) {
+    // Only draw the two shoulder strips. The centre is already covered
+    // by the running surface, now meeting the verge at the same height.
+    const indices = geometry.getIndex()!.array;
+    const rowSize = 6 * segments;
+    indices.copyWithin(rowSize, 2 * rowSize);
+    geometry.setIndex(new THREE.BufferAttribute(indices.subarray(0, 2 * rowSize), 1));
+  }
   geometry.rotateX(-Math.PI / 2);
   geometry.translate(start + length / 2, 0, 0);
   const positions = geometry.attributes.position;
@@ -45,7 +58,7 @@ export function createTrackRibbon(
     const edge = row < 0 || row > rows;
     const lateral = edge ? (row < 0 ? -width : width) : (2 * row / rows - 1) * halfWidth;
     const p = path.pointAt(s, lateral, scratch);
-    const y = edge ? terrainHeightAt(p.x, p.z) - 0.015 : p.y - (verge ? 0.045 : 0);
+    const y = edge ? terrainHeightAt(p.x, p.z) - 0.015 : p.y - drop;
     positions.setXYZ(i, p.x, y, p.z);
     if (verge) {
       // Match the spacing of courseRails. Values beyond [0,1] in V are

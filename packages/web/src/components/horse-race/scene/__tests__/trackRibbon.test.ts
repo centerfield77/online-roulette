@@ -54,3 +54,30 @@ it("aligns the verge with the posts without changing the racing surface UVs", ()
     track.dispose();
   }
 });
+
+it("joins both turf edges without covering the racing line, even at the dirt crossing", () => {
+  for (const section of COURSE_SECTIONS.filter(s => s.surface === "turf")) {
+    const verge = createTrackRibbon(section, true, () => -0.5);
+    const track = createTrackRibbon(section, false, () => -0.5);
+    const positions = verge.geometry.getAttribute("position");
+    const racing = track.geometry.getAttribute("position");
+    const n = verge.geometry.parameters.widthSegments + 1;
+    const index = verge.geometry.getIndex()!;
+    for (let i = 0; i < index.count; i += 3) {
+      const side = index.getX(i) < 2 * n;
+      if ((index.getX(i + 1) < 2 * n) !== side || (index.getX(i + 2) < 2 * n) !== side) {
+        throw new Error("Shoulder triangle spans the track");
+      }
+    }
+    for (const active of [false, true]) {
+      track.setDirtStart(active);
+      verge.setDirtStart(active);
+      for (const i of [0, Math.floor(n / 2), n - 1]) {
+        expect(positions.getY(n + i)).toBe(racing.getY(i));
+        expect(positions.getY(2 * n + i)).toBe(racing.getY(racing.count - n + i));
+      }
+    }
+    track.geometry.dispose();
+    verge.geometry.dispose();
+  }
+});

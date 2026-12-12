@@ -89,37 +89,43 @@ export function createRailStay(inner: boolean) {
     }
   }
 
-  // Small uncut tufts at the sockets share the brace's instanced draw.
-  // Root each fan below the surface. Its tips partly obscure the metal
-  // rim without extending towards the racing line.
+  // Five crossed clumps replace ten solid triangular fans per socket.
+  // The same twenty triangles now carry the track's individual leaf tips.
   const hardware = position.length / 3;
-  const stem = new THREE.Color("#464d28"), tip = new THREE.Color("#728748");
-  const fans = 10;
+  const uv = new Array<number>(hardware * 2).fill(0);
+  const stem = new THREE.Color("#354122"), tip = new THREE.Color("#899554");
   for (const centre of [toe, heel]) {
-    for (let i = 0; i < fans; i++) {
-      const a = i * 2.4 + centre;
+    for (let i = 0; i < 5; i++) {
+      const a = i * Math.PI * 0.4 + centre * 2.4;
       const dx = Math.cos(a), dz = Math.sin(a);
-      const radius = 0.055 + 0.077 * ((i * 7) % fans) / fans;
-      const x = radius * dx, z = centre + radius * dz;
-      const rise = 0.091 - 0.36 * radius + 0.018 * Math.cos(3 * a);
+      const radius = 0.068 + 0.011 * Math.cos(4 * a);
+      const width = 0.068 + 0.009 * Math.sin(3 * a);
+      const rise = 0.084 + 0.013 * Math.sin(2 * a);
       const p = position.length / 3;
-      position.push(x - dz*0.051, -0.063, z + dx*0.051,
-        x + dz*0.052, -0.063, z - dx*0.052, x + dx*0.018, rise, z + dz*0.018);
-      color.push(stem.r, stem.g, stem.b, stem.r, stem.g, stem.b, tip.r, tip.g, tip.b);
-      indices.push(p, p+1, p+2, p, p+2, p+1);
+      for (const t of [0, 1]) {
+        const r = radius + t * 0.018;
+        const tint = t ? tip : stem;
+        for (const side of [-1, 1]) {
+          position.push(r * dx - side * width * dz, t ? rise : -0.041, centre + r * dz + side * width * dx);
+          color.push(tint.r, tint.g, tint.b);
+          uv.push((side + 1) / 2, t);
+        }
+      }
+      indices.push(p, p+1, p+2, p+2, p+1, p+3, p, p+2, p+1, p+2, p+3, p+1);
     }
   }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.Float32BufferAttribute(position, 3));
   geometry.setAttribute("color", new THREE.Float32BufferAttribute(color, 3));
+  geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
-  // Two-sided fans receive the same light as the adjacent turf.
+  // Keep all four corners on the same atlas tile, including the reverse side.
   const normal = geometry.getAttribute("normal");
   const grass = new Float32Array(normal.count);
   for (let i = hardware; i < normal.count; i++) {
     normal.setXYZ(i, 0, 1, 0);
-    grass[i] = 1;
+    grass[i] = 1 + Math.floor((i - hardware) / 4);
   }
   geometry.setAttribute("verge", new THREE.BufferAttribute(grass, 1));
   return geometry;

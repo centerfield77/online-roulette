@@ -27,33 +27,53 @@ function railHardware(options: THREE.MeshStandardMaterialParameters) {
   return material;
 }
 
-function createStayMaterial(uniforms: CourseUniforms) {
-  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.64, metalness: 0.06 });
-  material.onBeforeCompile = shader => {
+function createStayMaterials(uniforms: CourseUniforms, atlas: THREE.Texture) {
+  const paint = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.64, metalness: 0.06, alphaToCoverage: true });
+  const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+  // Cut out the same leaves in the shadow map to keep each clump from casting a solid rectangle.
+  for (const material of [paint, depth]) material.onBeforeCompile = shader => {
+    shader.uniforms.uBladeAtlas = { value: atlas };
     shader.uniforms.uWetness = uniforms.uWetness;
-    shader.vertexShader = "attribute float verge; varying float vVerge; uniform float uWetness;\n" +
+    shader.vertexShader = "attribute float verge; centroid varying vec3 vVerge; uniform float uWetness;\n" +
       shader.vertexShader.replace("#include <begin_vertex>", `
         #include <begin_vertex>
-        vVerge = verge;
+        vVerge = vec3(0.0);
         float age = fract(sin(dot(instanceMatrix[3].xz, vec2(13.13, 53.7))) * 361.77);
         if (verge > 0.5) {
-          // Keep the cut height independent of the brace's vertical scale.
-          float growth = 0.69 + 0.44 * age + 0.18 * sin(dot(position.xz, vec2(31.0, 43.0)) + age * 11.0);
+          // Different tufts on both sides of the brace and on successive posts.
+          float tuft = floor(8.0 * fract(age + 0.61803 * verge));
+          vec2 cell = vec2(mod(tuft, 2.0), floor(tuft * 0.5));
+          vVerge = vec3((cell + uv) * vec2(0.5, 0.25), 1.0);
+          float growth = 0.54 + 0.34 * age + 0.38 * fract(age * 5.34 + verge * 0.271);
           transformed.y *= growth / max(0.25, instanceMatrix[1].y);
+        }
+        #ifdef USE_COLOR
+        if (verge > 0.5) {
           vColor.rgb *= (0.73 + 0.24 * age) * (1.0 - 0.32 * uWetness);
         } else {
           float dryPaint = 1.0 - smoothstep(0.04, 0.22, position.y);
           vColor.rgb = mix(vColor.rgb, vec3(0.094, 0.102, 0.049), dryPaint * (0.31 + 0.42 * age));
           vColor.rgb *= (0.78 + 0.5 * age) * (1.0 - 0.15 * uWetness);
         }
+        #endif
       `);
-    shader.fragmentShader = "varying float vVerge;\n" + shader.fragmentShader
+    shader.fragmentShader = "centroid varying vec3 vVerge; uniform sampler2D uBladeAtlas;\n" + shader.fragmentShader
+      .replace("#include <map_fragment>", `
+        #include <map_fragment>
+        if (vVerge.z > 0.5) {
+          vec4 leaf = texture2D(uBladeAtlas, vVerge.xy);
+          if (leaf.a < 0.24) discard;
+          diffuseColor.a = smoothstep(0.20, 0.78, leaf.a);
+          vec2 fibre = leaf.rg / leaf.a;
+          diffuseColor.rgb *= (0.51 + 0.85 * fibre.r) * mix(vec3(1.0), vec3(1.43, 1.04, 0.75), fibre.g);
+        }`)
       .replace("#include <opaque_fragment>", `
         // The shaded side of the green brace picks up light off the verge.
-        outgoingLight += mix(vec3(0.012, 0.023, 0.009), vec3(0.021, 0.035, 0.008), vVerge);
-        ${RAIL_OUTPUT}`);
+        outgoingLight += vec3(0.012, 0.023, 0.009) * (1.0 - vVerge.z);
+        #include <opaque_fragment>
+        if (vVerge.z < 0.5) gl_FragColor.a = 2.0;`);
   };
-  return material;
+  return { paint, depth };
 }
 
 const RAIL_VERTEX = /* glsl */ `
@@ -212,12 +232,13 @@ export interface RailLayout {
  * glb の柵を並べる。ノードが欠けていたら例外にして、呼び出し側で手続き生成の柵のままにする。
  * glb の区間は「走路が +Z 側」で作ってあるので、走路が -Z 側にある内ラチは Y 軸まわりに半回転させて置く
  */
-export const createModelRails = (gltf: GLTF, uniforms: CourseUniforms, layout: RailLayout, groundLevel: (x: number, z: number) => number) => {
+export const createModelRails = (gltf: GLTF, uniforms: CourseUniforms, layout: RailLayout,
+  groundLevel: (x: number, z: number) => number, bladeAtlas: THREE.Texture) => {
   const group = new THREE.Group();
   const detail = createRailDetail();
   const disposables: Array<{ dispose: () => void }> = [detail];
-  const stayPaint = createStayMaterial(uniforms);
-  disposables.push(stayPaint);
+  const stay = createStayMaterials(uniforms, bladeAtlas);
+  disposables.push(stay.paint, stay.depth);
   const sides = [
     { node: "InnerRailSegment", matrices: layout.inner },
     { node: "OuterRailSegment", matrices: layout.outer },
@@ -241,7 +262,8 @@ export const createModelRails = (gltf: GLTF, uniforms: CourseUniforms, layout: R
     for (const matrices of sectors.values()) {
       const supports = railStayTransforms(inner, matrices, groundLevel);
       if (!supports.length) continue;
-      const mesh = new THREE.InstancedMesh(stayGeometry, stayPaint, supports.length);
+      const mesh = new THREE.InstancedMesh(stayGeometry, stay.paint, supports.length);
+      mesh.customDepthMaterial = stay.depth;
       supports.forEach((m, i) => mesh.setMatrixAt(i, m));
       mesh.receiveShadow = mesh.castShadow = true;
       mesh.computeBoundingSphere();

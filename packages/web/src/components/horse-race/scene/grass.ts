@@ -39,7 +39,9 @@ const TURF_COLOR = /* glsl */ `
   // exposed roots stay visible after individual grooves drop below a pixel.
   float abrasion = 0.37 * (1.0 - thatch.b) + 0.29 * thatch.g + 0.19 * runs.r
     + 0.15 * (1.0 - cover.crown) + 0.14 * grit;
-  float rubbed = smoothstep(0.43, 0.75, abrasion) * wear;
+  // Concentrate exposed soil in the thin patches and elongated hoof runs.
+  // A smooth transition avoids painting the whole inside lane brown.
+  float rubbed = smoothstep(0.46, 0.72, abrasion + 0.09 * (cover.dry - 0.30)) * wear;
   float torn = trampled * smoothstep(0.18, 0.58, grit);
   float stubble = smoothstep(0.38, 0.72, 0.44 * (1.0 - cover.rootDensity)
     + 0.29 * (1.0 - cover.crown) + 0.27 * runs.g);
@@ -62,7 +64,7 @@ const TURF_COLOR = /* glsl */ `
   base *= 1.0 + trampled * (nap * 0.20 - 0.18) * (1.0 - uWetness * 0.5);
   // Pale cut stems surround the exposed root mat. Avoid an abrupt jump
   // from green to bare soil as the lens resolves the individual tracks.
-  base = mix(base, vec3(0.174, 0.176, 0.067), stubble * (0.09 + 0.32 * wear));
+  base = mix(base, vec3(0.173, 0.148, 0.042), stubble * (0.11 + 0.36 * wear));
   vec3 exposed = mix(vec3(0.102, 0.067, 0.029), vec3(0.204, 0.141, 0.059), cover.dry);
   base = mix(base, exposed, rubbed * 0.93);
   base = mix(base, vec3(0.072, 0.048, 0.021), torn * (0.27 + 0.43 * closeDetail));
@@ -177,7 +179,7 @@ const BLADE_VERTEX = /* glsl */ `
   // is only needed here to bend the stems underneath a planted hoof.
   vBladeShade = mix(1.0, light, coverage) * mix(1.0, 0.74, uWetness) * mowingLight(anchor.xz)
     * (0.89 + 0.26 * clump - 0.22 * worn) * (1.0 - 0.44 * pressed);
-  vBladeStraw = 0.33 * (1.0 - clump) + 0.25 * worn;
+  vBladeStraw = 0.45 * (1.0 - clump) + 0.27 * worn;
   vBladeFold = dot(axis, eye.xz + uSunDir.xz) * t;
   // ゴール線は芝の上から白く塗ってある
   // 周回コースなので、ゴール線との距離は 1 周の長さで折り返して測る
@@ -209,7 +211,8 @@ export class GrassField {
   readonly mesh: THREE.Mesh;
   private readonly geometry = new THREE.InstancedBufferGeometry();
   private readonly material: THREE.MeshStandardMaterial;
-  private readonly atlas = createBladeAtlas();
+  /** Also sampled by the uncut clumps beneath the rail. Owned by this field. */
+  readonly atlas = createBladeAtlas();
   private readonly shadow = new TurfContact();
   private readonly field = { x: 0, y: 0, z: 0, dirX: 1, dirZ: 0 };
   private readonly contact: GroundContact;
@@ -309,11 +312,11 @@ export class GrassField {
               // Filter the last few pixels before a whole tuft would collapse
               // to one texel. Coverage is used by MSAA, with a cutout fallback.
               float footprint = length(fwidth(vBladeUv));
-              float visible = 1.0 - smoothstep(0.044, 0.19, footprint);
-              if (leaf.a * visible < 0.27) discard;
-              diffuseColor.a = smoothstep(0.22, 0.86, leaf.a * visible);
+              float visible = 1.0 - smoothstep(0.052, 0.20, footprint);
+              if (leaf.a * visible < 0.22) discard;
+              diffuseColor.a = smoothstep(0.19, 0.77, leaf.a * visible);
               vec3 fiber = leaf.rgb / leaf.a;
-              vec3 pigment = mix(vec3(0.65, 1.04, 1.14), vec3(1.45, 1.23, 0.79), max(fiber.g, vBladeStraw));
+              vec3 pigment = mix(vec3(0.63, 0.94, 0.94), vec3(1.44, 1.13, 0.68), max(fiber.g, vBladeStraw));
               // The two faces of a folded leaf catch the light differently.
               // Turn that contrast down as it shrinks below a pixel.
               float curl = 0.67 * vBladeFold * (fiber.b - 0.5);

@@ -50,3 +50,30 @@ it("leaves slivers and intersections free of diagonal braces", () => {
   const sliver = new THREE.Matrix4().makeScale(0.12, 1, 1).setPosition(810, 2, 810);
   expect(railStayTransforms(true, [crossing, sliver], () => 0)).toHaveLength(0);
 });
+
+it.each([true, false])("uses full two-sided tuft UVs within the existing brace triangle budget (inner=%s)", inner => {
+  const mesh = createRailStay(inner);
+  const verge = mesh.getAttribute("verge");
+  const uv = mesh.getAttribute("uv");
+  const index = mesh.getIndex()!;
+  const tiles = new Map<number, Set<string>>();
+  let triangles = 0;
+  for (let i = 0; i < index.count; i += 3) {
+    const tile = verge.getX(index.getX(i));
+    if (!tile) continue;
+    const corners = tiles.get(tile) ?? new Set<string>();
+    for (let j = 0; j < 3; j++) {
+      const v = index.getX(i + j);
+      expect(verge.getX(v)).toBe(tile);
+      corners.add(`${uv.getX(v)},${uv.getY(v)}`);
+    }
+    tiles.set(tile, corners);
+    triangles++;
+  }
+  expect(tiles.size).toBe(10);
+  expect(triangles).toBe(40);
+  for (const corners of tiles.values()) {
+    expect(corners).toEqual(new Set(["0,0", "1,0", "0,1", "1,1"]));
+  }
+  mesh.dispose();
+});
