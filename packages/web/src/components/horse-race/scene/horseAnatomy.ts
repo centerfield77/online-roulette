@@ -391,8 +391,15 @@ export function drapedCloth(side: number) {
     const radius = 0.333 + 0.035 * profile + 0.025 * Math.abs(u) + 0.046 * haunch;
     const arc = v * 1.29 - 0.04 + top * (Math.PI / 2 - 1.25);
     const bias = 0.0029 * Math.sin(27 * x + 5 * v + side) * (1 - v);
-    const y = mid + height * Math.sin(arc) + bias;
-    const width = radius * Math.cos(arc) + (1 - top) * (0.01 + 0.006 * Math.sin(8 * u + 2 * v) + bias);
+    // Tension runs from each saddle flap back to the free corner. Give the
+    // diagonal folds actual relief so they catch daylight as the skirt lifts.
+    const free = (1 - THREE.MathUtils.smoothstep(v, 0.55, 0.95)) * THREE.MathUtils.smoothstep(-x, -0.13, 0.32);
+    const pleat = (v + x * 0.84 + side * 0.04 + 0.06 * Math.sin(x * 8 + v * 3)) * 19.5;
+    const tuck = free * (0.0024 + 0.0022 * Math.sin(pleat)) * (1 + 0.48 * Math.cos(11 * x + v));
+    const corner = THREE.MathUtils.smoothstep(Math.abs(u), 0.44, 0.50) * (1 - THREE.MathUtils.smoothstep(v, 0, 0.13));
+    const y = mid + height * Math.sin(arc) + bias + 0.012 * corner + 0.52 * tuck;
+    const width = radius * Math.cos(arc) + (1 - top) * (0.01 + 0.006 * Math.sin(8 * u + 2 * v) + bias)
+      + tuck + 0.004 * corner;
     p.setXYZ(i, x, y, side * width);
   }
   g.computeVertexNormals();

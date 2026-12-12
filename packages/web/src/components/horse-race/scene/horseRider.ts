@@ -636,6 +636,19 @@ export function wovenFabric(material: THREE.MeshStandardMaterial, cut: keyof typ
         float cantle = smoothstep(1.64, 1.80, cp.y) * smoothstep(-0.54, -0.32, cp.x);
         float flap = smoothstep(0.00, 0.13, cp.x) * smoothstep(1.51, 1.68, cp.y);
         diffuseColor.rgb *= 1.0 - 0.44 * max(cantle, flap);
+        // Fold the cut edges under the two rows of topstitching. Both
+        // sides have their own UV orientation; measure from the nearer edge.
+        float edge = min(0.712 * min(vPanel.x, 1.0 - vPanel.x), 0.55 * vPanel.y);
+        float pixel = max(0.0007, 0.57 * length(fwidth(cp)));
+        float welt = 1.0 - smoothstep(0.002, 0.006 + pixel, abs(edge - 0.006));
+        float inset = 1.0 - smoothstep(0.0, 0.004 + pixel, abs(edge - 0.022));
+        float binding = (1.0 - smoothstep(0.004, 0.018, pixel)) * (1.0 - smoothstep(0.91, 1.0, vPanel.y));
+        float roll = (welt - inset) * binding;
+        diffuseColor.rgb *= 1.0 + 0.21 * roll;
+        ridge -= 0.83 * roll;
+        // The number print shares the deformation and remains matte.
+        float ink = smoothstep(0.36, 0.82, dot(diffuseColor.rgb, vec3(0.25,0.62,0.13)));
+        finish = 0.09 * ink - 0.10 * welt * binding;
       #elif defined(WEAVE_CAP)
         // Rigid batching places the dome in helmet-local coordinates.
         float shell = smoothstep(-0.151, -0.117, cp.y);

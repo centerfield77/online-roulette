@@ -398,12 +398,19 @@ const COAT_COLOR = /* glsl */ `
       // Filter both edges over the pixel footprint as the lens zooms out.
       float binding = 1.0 - smoothstep(0.006 - aa, 0.006 + aa, abs(band - 0.025));
       vec3 braid = mix(vec3(0.69, 0.62, 0.48), vec3(0.18, 0.13, 0.094), step(1.5, uWebbing));
-      strap += braid * binding * (0.79 + 0.21 * stitch);
+      // Elastic yarn runs across the girth. Average out its ribs before
+      // they flicker in a pan and leave the two folded edges visible.
+      float weft = (vCoatPart.y + 0.46 * abs(vCoatPart.z)) * 945.0;
+      float rib = cos(weft) * (1.0 - smoothstep(1.3, 3.8, fwidth(weft)));
+      strap += braid * binding * (0.71 + 0.25 * stitch + 0.13 * rib);
+      strap *= (0.83 + 0.29 * coatGrain.g) * (1.0 - 0.49 * smoothstep(1.514, 1.646, vCoatPart.y));
       diffuseColor.rgb *= 0.63 + 0.37 * smoothstep(0.032, 0.062, band);
       diffuseColor.rgb = mix(diffuseColor.rgb, strap, girth);
       // Keep narrow creases out of distant shots to avoid sparkling in a pan.
       float nearSkin = 1.0 - smoothstep(0.018, 0.054, length(fwidth(vCoatPart)));
-      raisedEdge += (0.0048 + 0.0016 * seamLine) * girth + nearSkin * muscleRelief(vCoatPart);
+      raisedEdge += (0.0048 + 0.0012 * seamLine + 0.0012 * binding + 0.00015 * rib) * girth
+        + nearSkin * muscleRelief(vCoatPart);
+      fabric = girth;
       // Dark damp hair gathers in the crook of the neck and behind the girth.
       float fold = 0.62 * seam + 0.81 * exp(-pow(abs(vCoatPart.x - 0.172) * 12.0, 2.0));
       // Sweat collects in the jugular groove and under the girth first.
@@ -458,22 +465,33 @@ const COAT_COLOR = /* glsl */ `
         float filterSize = max(width, fwidth(alongBuckle) * 0.53);
         float buckle = (1.0 - smoothstep(0.002, 0.0034 + filterSize, abs(ring)))
           * smoothstep(0.12, 0.19, abs(vCoatPart.z)) * min(1.0, 0.004 / filterSize);
+        // Fold the loose end back through the slide. Cast a contact shadow
+        // across the lower webbing and turn the rim into the light.
+        float strapEnd = (1.0 - smoothstep(0.039, 0.043 + filterSize, alongBuckle))
+          * smoothstep(0.006, 0.010 + filterSize, alongBuckle) * collar;
+        float contact = (1.0 - smoothstep(0.0, 0.009 + filterSize, abs(ring)))
+          * smoothstep(0.12, 0.19, abs(vCoatPart.z));
         fitting = buckle;
         vec3 trim = mix(vec3(0.054, 0.018, 0.013), uTrim, 0.26 + 0.32 * step(0.5, uWebbing));
         vec3 keeper = mix(trim, vec3(0.39, 0.315, 0.213), edging);
         float needle = 0.5 + 0.5 * sin(548.0 * (alongChest + 0.43 * abs(vCoatPart.z)));
         float seam = (1.0 - smoothstep(0.0, 0.0014 + width, abs(offset - 0.017)))
           * (1.0 - smoothstep(0.001, 0.006, filterSize));
-        keeper *= 0.93 + 0.14 * hair + seam * (0.6 * needle - 0.37);
+        keeper *= 0.74 + 0.23 * hair + seam * (0.6 * needle - 0.37) - 0.35 * contact + 0.12 * strapEnd;
         float occlusion = visible * (1.0 - smoothstep(0.019, 0.049 + width, abs(line + 0.007)));
         diffuseColor.rgb = mix(diffuseColor.rgb * (1.0 - 0.39 * occlusion), keeper, collar);
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.64, 0.53, 0.36), buckle);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.54, 0.45, 0.32), buckle);
+        raisedEdge += 0.0014 * strapEnd * nearSkin;
         // Differentiate the rolled edge analytically. Taking a finite
         // difference of a hard step lights alternate pixel pairs as the
         // horse moves. Widen the roll as it falls below the pixel footprint.
         float rollWidth = max(0.006, 1.5 * width);
         float t = clamp(0.5 + (offset - 0.021) / (2.0 * rollWidth), 0.0, 1.0);
         leatherSlope = -0.012 * visible * sign(line) * acrossBand * (t * (1.0 - t) / rollWidth);
+        // The slide is only a few pixels wide. Use the signed distance to
+        // its centreline for the bevel, not a derivative of its coverage.
+        vec2 acrossRim = vec2(dFdx(ring), dFdy(ring));
+        leatherSlope -= acrossRim * (0.58 * buckle * ring / (0.0034 + filterSize));
         shine *= 1.0 - max(collar, buckle);
       }
     #endif

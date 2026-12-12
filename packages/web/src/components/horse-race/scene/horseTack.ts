@@ -18,12 +18,13 @@ export function workedLeather(color: string, roughness: number) {
     Object.assign(shader.uniforms, noise3DUniform());
     // Ordinary hide uses the mesh surface. On straps U measures length in
     // metres (offset 2 for reins, 4 for headbands, 6 for cheekpieces) and
-    // V is the signed distance across the webbing in half widths.
+    // V is the signed distance across the webbing in half widths. Offset 8
+    // reserves the saddle flap's own flat cutting pattern in metres.
     const varyings = "centroid varying vec3 vHide; centroid varying vec2 vStrap;\n";
     shader.vertexShader = varyings + shader.vertexShader.replace("#include <begin_vertex>", `
       #include <begin_vertex>
       vStrap = uv;
-      vHide = uv.x > 1.9 ? vec3(uv.x, uv.y * 0.011, 0.0) : position;
+      vHide = uv.x > 7.9 ? vec3(uv, 0.0) : uv.x > 1.9 ? vec3(uv.x, uv.y * 0.011, 0.0) : position;
     `);
     shader.fragmentShader = NOISE3D_GLSL + varyings + shader.fragmentShader
       .replace("#include <color_fragment>", `
@@ -34,7 +35,25 @@ export function workedLeather(color: string, roughness: number) {
         float detail = 1.0 - smoothstep(0.001, 0.013, footprint);
         diffuseColor.rgb *= 0.61 + 0.78 * wax + 0.53 * pores.g;
         float relief = 0.0, polish = 0.0, fastener = 0.0;
-        if (vStrap.x > 1.9) {
+        if (vStrap.x > 7.9) {
+          vec2 cut = vStrap - vec2(8.0, 0.0);
+          // A recessed seam and burnished binding around the skirt.
+          float dist = min(cut.y, min(cut.x, 0.31 - cut.x));
+          float edge = 1.0 - smoothstep(0.002, 0.012, dist);
+          float channel = 1.0 - smoothstep(0.0, 0.0036, abs(dist - 0.012));
+          float run = cut.x + cut.y;
+          float dashed = 1.0 - smoothstep(0.21, 0.49, abs(fract(144.0 * run) - 0.5));
+          float thread = mix(0.49, dashed, 1.0 - smoothstep(0.001, 0.0046, footprint));
+          float scuff = 1.0 - smoothstep(0.055, 0.118, length((cut - vec2(0.18, 0.12)) * vec2(0.8, 1.25)));
+          float stud = length(cut - vec2(0.041, 0.158));
+          float seat = smoothstep(0.10, 0.22, cut.y);
+          fastener = (1.0 - smoothstep(0.005, 0.007, stud)) * detail;
+          diffuseColor.rgb *= (1.0 + 0.5 * scuff + 0.35 * edge - 0.67 * channel * detail) * (1.0 - 0.44 * seat);
+          diffuseColor.rgb += vec3(0.116, 0.072, 0.042) * channel * thread * thread * detail;
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.46, 0.36, 0.23), fastener);
+          polish = 0.09 * scuff + 0.05 * edge + 0.14 * fastener - 0.06 * channel;
+          relief = 0.0017 * edge - 0.0008 * channel + 0.0024 * fastener;
+        } else if (vStrap.x > 1.9) {
           float s = vStrap.x, v = abs(vStrap.y);
           float edge = smoothstep(0.77, 0.98, v);
           float groove = abs(v - 0.70);
@@ -254,6 +273,7 @@ function cutSaddle() {
     const mantle = Math.max(width(x, y), width(x - 0.022, y) - 0.004,
       width(x, y - 0.016) - 0.012);
     const z = Math.max(mantle + 0.009, (0.150 + 0.019 * Math.sin(Math.PI * u)) * t ** 2);
+    flap.attributes.uv.setXY(i, 8 + 0.31 * u, t * 0.23);
     p.setXYZ(i, x, y, z);
   }
   flap.computeVertexNormals();
