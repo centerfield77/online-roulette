@@ -47,6 +47,23 @@ it("switches the lamp only at confirmation and shows the actual surface, distanc
   expect(lines).not.toContain("大差");
 });
 
+it("keeps both parts of a fractional margin between the corresponding runners", () => {
+  const marks: { text: string; y: number }[] = [];
+  const ctx = {
+    fillText: (text: string, _x: number, y: number) => marks.push({ text, y }),
+    fillRect() {}, translate() {}, save() {}, restore() {}, beginPath() {}, arc() {}, fill() {},
+  } as unknown as CanvasRenderingContext2D;
+  drawVisionBoard(ctx, info, result);
+  const y = (label: string) => marks.find(mark => mark.text === label)!.y;
+  const slash = marks.findIndex(mark => mark.text === "⁄");
+  const gap = marks.slice(slash - 2, slash + 2);
+  expect(gap.map(mark => mark.text)).toEqual(["1", "1", "⁄", "4"]);
+  expect(gap[1].y).toBeGreaterThan(y("Ⅲ"));
+  expect(gap[1].y).toBeLessThan(gap[0].y);
+  expect(gap[3].y).toBeGreaterThan(gap[0].y);
+  expect(gap[3].y).toBeLessThan(y("Ⅳ"));
+});
+
 it("fits all 18 photo tags even in a tight finish without moving the nose positions", () => {
   const marks = Array.from({ length: 18 }, (_, i) => ({ index: i, x: 0.99 - i * 0.0001 }));
   const tags = photoTags(marks);

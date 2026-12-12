@@ -10,7 +10,7 @@ export const BOARD_HEIGHT = PHOTO_HEIGHT;
 export const BOARD_WIDTH = Math.round(BOARD_HEIGHT * VISION_WIDTH / VISION_HEIGHT);
 const CARD = 800;
 const RANKS = ["Ⅰ", "Ⅱ", "Ⅲ", "Ⅳ", "Ⅴ"];
-const WHITE = "#f0f5ff", YELLOW = "#ffdc23", BLACK = "#090b10";
+const WHITE = "#ecf1fa", YELLOW = "#ffda1f", BLACK = "#04060a";
 const FONT = 'Arial, "Hiragino Sans", "Noto Sans JP", "Noto Sans TC", sans-serif';
 
 export function visionRows(info: VisionInfo, state: VisionState) {
@@ -56,18 +56,31 @@ export function drawVisionBoard(ctx: CanvasRenderingContext2D, info: VisionInfo 
     ctx.fillStyle = color;
     ctx.fillRect(x, y, w, h);
   };
-  const text = (value: string, x: number, y: number, size: number, width: number, color = WHITE, align: CanvasTextAlign = "center") => {
+  const text = (value: string, x: number, y: number, size: number, width: number, color = WHITE,
+    align: CanvasTextAlign = "center", spacing = 0) => {
     ctx.fillStyle = color;
     ctx.font = `bold ${size}px ${FONT}`;
+    ctx.letterSpacing = `${spacing}px`;
     ctx.textAlign = align;
     ctx.fillText(value, x, y, width);
+  };
+  // 着差は前後の馬の中間に置く。分数だけを上下にずらし、整数部と区別する。
+  const gap = (value: string, y: number) => {
+    const parts = /^(?:(\d+) )?(\d)\/(\d)$/.exec(value);
+    if (!parts) return text(value, 464, y, 61, 272, YELLOW, "center", 5);
+    const [, whole, above, below] = parts;
+    const middle = whole ? 500 : 464;
+    if (whole) text(whole, 405, y, 71, 87, YELLOW);
+    text(above, middle - 33, y - 11, 52, 49, YELLOW);
+    text("⁄", middle, y, 73, 61, YELLOW);
+    text(below, middle + 33, y + 11, 52, 49, YELLOW);
   };
   ctx.save();
   ctx.textBaseline = "middle";
 
   // 中央の出馬表は最大 18 頭。ゴール後は右の着順と馬名が横一列に並ぶ。
-  rect(6, 4, CARD - 12, 76, "#006545");
-  text(info.title, CARD / 2, 45, 56, CARD - 42);
+  rect(6, 4, CARD - 12, 76, "#005a3d");
+  text(info.title, CARD / 2, 45, 56, CARD - 42, WHITE, "center", 4);
   if (live) {
     const columns = info.entries.length > 9 ? 2 : 1;
     const count = Math.ceil(info.entries.length / columns);
@@ -84,13 +97,15 @@ export function drawVisionBoard(ctx: CanvasRenderingContext2D, info: VisionInfo 
     rows.forEach(({ entry, time }, i) => {
       if (!entry) return;
       const y = 125 + i * 82;
-      // ヘルメットの色と同じ識別色。馬番は右の確定板に大きく出す。
-      rect(12, y - 31, 24, 62, entry.color);
-      text(entry.name, 58, y + 3, 61, 483, WHITE, "left");
-      if (time) text(time, CARD - 22, y + 4, 62, 213, "#caedf9", "right");
+      // 写真判定の番号札と照合できるよう、出馬表の色と馬番を残す。
+      if (i) rect(8, y - 42, CARD - 16, 2, "#243039");
+      rect(14, y - 32, 71, 64, entry.color);
+      text(String(entry.number), 49, y + 4, 62, 65, numberInk(entry.color));
+      text(entry.name, 105, y + 3, 60, 426, WHITE, "left", 5);
+      if (time) text(time, CARD - 21, y + 4, 61, 216, "#dce9f1", "right", 2);
     });
   }
-  rect(6, 498, CARD - 12, 74, "#0d3444");
+  rect(6, 498, CARD - 12, 74, "#0a2d40");
   text(info.surface, 102, 538, 51, 174);
   if (info.distanceMeters) text(`${info.distanceMeters.toLocaleString("en-US")}m`, 322, 538, 59, 246, YELLOW);
   text(labels.going, 539, 538, 42, 141);
@@ -99,26 +114,26 @@ export function drawVisionBoard(ctx: CanvasRenderingContext2D, info: VisionInfo 
   ctx.translate(CARD, 0);
   const width = BOARD_WIDTH - VIDEO_WIDTH - CARD;
   rect(0, 0, 4, BOARD_HEIGHT, "#343c42");
-  text("中山", 81, 44, 51, 130);
+  text("中山", 81, 44, 51, 130, WHITE, "center", 6);
   text(String(info.raceNumber), 224, 45, 82, 116, YELLOW);
   text("R", 311, 45, 60, 58);
   if (state.confirmed || judging || live) {
     const caption = state.confirmed ? labels.official : judging ? labels.photoFinish : labels.live;
-    rect(364, 4, width - 372, 76, state.confirmed ? "#e2121c" : judging ? "#ba4a01" : "#006545");
-    text(caption, 490, 45, 63, width - 393);
+    rect(364, 4, width - 372, 76, state.confirmed ? "#df0510" : judging ? "#ba4a01" : "#006545");
+    text(caption, 490, 45, 63, width - 393, WHITE, "center", 9);
   }
   rows.forEach(({ rank, entry, margin }, i) => {
     const y = 125 + i * 82;
     ctx.beginPath();
     ctx.arc(77, y, 35, 0, 2 * Math.PI);
-    ctx.fillStyle = "#1854cc";
+    ctx.fillStyle = "#0a49c2";
     ctx.fill();
     text(rank, 77, y + 3, 48, 62);
-    if (entry) text(String(entry.number), 236, y + 4, 88, 154, YELLOW);
-    if (margin) text(margin, 464, y + 44, 60, 274, YELLOW);
+    if (entry) text(String(entry.number), 226, y + 4, 89, 154, YELLOW, "center", 5);
+    if (margin) gap(margin, y + 44);
   });
   rect(10, 495, width - 20, 3, "#465262");
   text(labels.time, 133, 539, 50, 228);
-  if (state.finalTime) text(state.finalTime, 431, 539, 85, 352, YELLOW);
+  if (state.finalTime) text(state.finalTime, 431, 539, 85, 352, YELLOW, "center", 5);
   ctx.restore();
 }

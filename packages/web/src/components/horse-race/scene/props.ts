@@ -119,8 +119,8 @@ export const LED_MODULE_GLSL = /* glsl */ `
     float aisle = 1.0 - smoothstep(0.0, 4.5, abs(mod(stand.x - 3.0, 18.0) - 9.0));
     float fascia = 1.0 - smoothstep(0.0, 3.0, abs(stand.y - 8.5));
     float field = 1.0 - smoothstep(-1.5, 3.5, stand.y);
-    float light = 0.69 + 2.2 * (tile.r - 0.5) + 0.24 * aisle + 0.45 * fascia;
-    vec3 matte = vec3(0.009, 0.011, 0.015) * light;
+    float light = 0.75 + 3.2 * (tile.r - 0.5) + 0.32 * aisle + 0.58 * fascia;
+    vec3 matte = vec3(0.015, 0.017, 0.021) * light;
     matte += vec3(0.004, 0.005, 0.003) * field + vec3(0.012, 0.016, 0.022) * sky;
     vec2 edge = min(block, uModuleCount - block);
     float shade = smoothstep(0.0, 0.16, min(edge.x, edge.y));
@@ -135,11 +135,12 @@ export const LED_MODULE_GLSL = /* glsl */ `
     vec2 led = block * ${LEDS_PER_MODULE.toFixed(1)};
     float row = led.y / 8.0;
     float louvre = cos(6.2831853 * row);
-    float seam = 1.0 - module.g * 0.20 * fine;
+    // パネルの継ぎ目では発光部のほか、外光を反射する面も奥まる。
+    float seam = 1.0 - module.g * 0.32 * fine;
     seam *= 1.0 - 0.081 * louvre * (1.0 - smoothstep(0.18, 0.47, fwidth(row)));
-    float shift = (module.b - 0.5) * 0.095;
+    float shift = (module.b - 0.5) * 0.22;
     vec3 emit = color * vec3(1.0 - shift, 1.0, 1.0 + shift);
-    emit *= (0.82 + 0.36 * module.r) * module.a * ledAperture(led);
+    emit *= (0.70 + 0.60 * module.r) * module.a * ledAperture(led);
     // 斜めからは発光部が奥のマスクに隠れ、カバーの反射が相対的に強くなる。
     float facing = smoothstep(0.2, 0.97, inversesqrt(1.0 + dot(vLedView.zw, vLedView.zw)));
     vec3 housing = panelLight(block, module) * (1.6 - 0.6 * facing);
