@@ -6,7 +6,7 @@ import { acquirePortraits, createRiderFace, fitHeadPortrait, polishedGlass } fro
 import { dressJockey, wovenFabric, type JockeyRig } from "./horseRider";
 import type { JockeyPoseInput } from "./jockeyPose";
 import { fitSkin, LIMBS, NECK_ANGLE, HIP_HEIGHT, UPPER_LENGTH, CANNON_LENGTH } from "./thoroughbredSkin";
-import { createCoatMaterial, createCoatUniforms, horseBlink, setCoatAccent, type CoatMarking } from "./horseCoat";
+import { coatDampness, createCoatMaterial, createCoatUniforms, horseBlink, setCoatAccent, type CoatMarking } from "./horseCoat";
 import { acquireHorseFur } from "./horseFur";
 import { HorseTail } from "./horseTail";
 import type { UpperBodyPose } from "./limbMotion";
@@ -132,8 +132,6 @@ export class HorseModel {
   private readonly launchTarget = new THREE.Vector3();
   private idleTime = 0;
   private readonly coatUniforms: ReturnType<typeof createCoatUniforms>;
-  /** 汗のツヤ 0..1。走るほど増え、止まると引いていく */
-  private sweat = 0;
   private disposed = false;
 
   constructor(readonly spec: HorseSpec) {
@@ -340,7 +338,7 @@ export class HorseModel {
     const frame = this.riderFrame;
     frame.effort = newRacePose ? effort : THREE.MathUtils.damp(frame.effort, effort, 8, dt);
     frame.runOut = runOut;
-    this.poseHorse(dt, speed, effort, gallopTime, newRacePose, distance);
+    this.poseHorse(dt, speed, gallopTime, newRacePose, distance);
     this.poseHooves();
     const gallop = THREE.MathUtils.smoothstep(speed, 2, 15);
     this.skinDetail.poseJoints(gallop);
@@ -366,7 +364,7 @@ export class HorseModel {
     this.reins.pose(this.neck, this.head, this.rider.hands, this.riderFrame);
   }
 
-  private poseHorse(dt: number, speed: number, effort: number, raceElapsed: number | undefined, newRacePose: boolean, distance?: number) {
+  private poseHorse(dt: number, speed: number, raceElapsed: number | undefined, newRacePose: boolean, distance?: number) {
     this.hoofStrikes = 0;
     const previousRaceTime = this.lastRaceTime;
     this.lastRaceTime = raceElapsed ?? -1;
@@ -378,9 +376,7 @@ export class HorseModel {
     const launch = 1 - THREE.MathUtils.smootherstep(startTime, 0.60, 0.91);
     const s = Math.min(1, Math.max(0, speed / 16));
     this.idleTime += dt;
-    // 追い込むほど早く汗をかく
-    this.sweat = s < 0.02 ? Math.max(0, this.sweat - dt * 0.05) : Math.min(1, this.sweat + dt * 0.04 * s * (0.4 + effort));
-    this.coatUniforms.uSweat.value = this.sweat;
+    this.coatUniforms.uSweat.value = coatDampness(this.spec.seed, distance);
 
     // パドックを引かれて歩く速さ（並足）。ギャロップとは脚の運びが違う
     const isWalking = speed > 0.05 && speed < WALK_MAX_SPEED;

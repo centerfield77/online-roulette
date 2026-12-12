@@ -24,12 +24,21 @@ export interface CoatUniforms {
   uAccent: { value: number };
 }
 
+// The distance includes the run-out. A replay may start in the last
+// furlong, so evaluating a curve here also avoids accumulating sweat
+// during a long wait in the paddock.
+export function coatDampness(seed: number, metres = 0) {
+  const rate = ((seed >>> 11) % 173) / 172;
+  const warmup = 0.035 + 0.068 * rate;
+  return 0.97 - (0.97 - warmup) * Math.exp(-Math.max(0, metres) * (0.00051 + 0.00053 * rate));
+}
+
 export const createCoatUniforms = (fur: THREE.DataTexture, seed: number): CoatUniforms => ({
   uHorseFur: { value: fur },
   uGroom: { value: new THREE.Vector3((seed >>> 0) % 173 / 173, (seed >>> 7) % 109 / 109, (seed >>> 12) % 157 / 157) },
   uFlare: { value: 0 },
   uLid: { value: 0 },
-  uSweat: { value: 0 },
+  uSweat: { value: coatDampness(seed) },
   uRootInverse: { value: new THREE.Matrix4() },
   uAccentA: { value: new THREE.Color() },
   uAccentB: { value: new THREE.Color() },

@@ -1,5 +1,22 @@
 import { acquireHorseFur } from "../horseFur";
-import { createCoatUniforms } from "../horseCoat";
+import { coatDampness, createCoatUniforms } from "../horseCoat";
+
+it("パドックの待ち時間に左右されず、リプレイでも同じ地点で同じ汗の量になる", () => {
+  const seeds = [2475652791, 4115619848, 3303216448];
+  for (const seed of seeds) {
+    const start = coatDampness(seed);
+    expect(coatDampness(seed, -1)).toBe(start);
+    expect(start).toBeLessThan(0.12);
+    const turn = coatDampness(seed, 820);
+    const sprint = coatDampness(seed, 1200);
+    expect(turn).toBeGreaterThan(start);
+    expect(turn).toBeLessThan(sprint);
+    expect(sprint).toBeLessThan(coatDampness(seed, 3200));
+    expect(coatDampness(seed, 3200)).toBeLessThan(1);
+    expect(coatDampness(seed, 820)).toBe(turn);
+  }
+  expect(new Set(seeds.map(seed => coatDampness(seed, 1200))).size).toBe(seeds.length);
+});
 
 it("keeps individual grain and dapple placement across replays without duplicating the coat tile", () => {
   const fur = acquireHorseFur();
