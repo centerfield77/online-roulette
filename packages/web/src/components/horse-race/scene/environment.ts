@@ -383,7 +383,7 @@ export const createEnvironment = (sunDirection: THREE.Vector3, options: Environm
   loadModel("rails.glb")
     .then((gltf) => {
       if (disposed) return;
-      const modelRails = createModelRails(gltf, courseUniforms, railLayout);
+      const modelRails = createModelRails(gltf, courseUniforms, railLayout, sceneryGroundY);
       courseOnly.remove(proceduralRails);
       courseOnly.add(modelRails.group);
       disposables.push(modelRails);
