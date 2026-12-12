@@ -76,14 +76,24 @@ export const neckShape = () => contour([
   [0.99, 0.10, -0.083, 0.081],
 ], 30, (x, y) => 0.025 * muscle(x, y, 0.3, -0.035, 0.35, 0.05, 0.19));
 
+export const HEAD_SIDES = 44;
 export const headShape = () => contour([
   [-0.14, 0.068, -0.057, 0.071], [-0.075, 0.145, -0.16, 0.125], [0.018, 0.164, -0.205, 0.15],
-  [0.13, 0.158, -0.199, 0.151], [0.24, 0.14, -0.134, 0.121], [0.39, 0.107, -0.089, 0.095],
-  [0.51, 0.084, -0.098, 0.106], [0.612, 0.082, -0.121, 0.128], [0.68, 0.061, -0.13, 0.116],
+  [0.09, 0.162, -0.205, 0.153], [0.13, 0.158, -0.199, 0.151], [0.18, 0.152, -0.175, 0.139],
+  [0.24, 0.14, -0.134, 0.121], [0.39, 0.107, -0.089, 0.095], [0.51, 0.084, -0.098, 0.106],
+  [0.57, 0.084, -0.112, 0.121], [0.605, 0.083, -0.12, 0.128], [0.64, 0.079, -0.128, 0.127],
+  [0.68, 0.061, -0.13, 0.116],
   [0.707, 0.042, -0.115, 0.092], [0.718, 0.010, -0.094, 0.058], [0.722, -0.027, -0.058, 0.017],
-], 36, (x, y) => 0.021 * muscle(x, y, 0.095, -0.107, 0.12, 0.07, 0.42)
-  - 0.030 * muscle(x, y, 0.621, 0.006, 0.04, 0.028, 0.30)
-  + 0.014 * muscle(x, y, 0.17, 0.071, 0.078, 0.033, -0.18) - 0.012 * muscle(x, y, 0.27, 0.02, 0.078, 0.04, -0.3));
+], HEAD_SIDES, (x, y) => {
+  // The raised alar fold wraps around the hollow, above a soft upper lip.
+  const nostril = Math.hypot((x - 0.624) / 0.048, (y - 0.006 - (x - 0.624) * 0.31) / 0.026);
+  return 0.021 * muscle(x, y, 0.095, -0.107, 0.12, 0.07, 0.42)
+    + 0.011 * Math.exp(-(((nostril - 1.19) / 0.40) ** 2)) - 0.032 * Math.exp(-1.5 * nostril ** 2)
+    - 0.011 * muscle(x, y, 0.633, -0.078, 0.115, 0.014, 0.02)
+    + 0.016 * muscle(x, y, 0.142, 0.080, 0.063, 0.033, -0.18)
+    + 0.009 * muscle(x, y, 0.24, -0.019, 0.13, 0.018, -0.24)
+    - 0.012 * muscle(x, y, 0.27, 0.02, 0.078, 0.04, -0.3);
+});
 
 export const maneShape = () => contour([
   [-0.22, 0.24, 0.16, 0.047], [-0.09, 0.348, 0.21, 0.058], [0.14, 0.39, 0.238, 0.061],
@@ -152,7 +162,7 @@ export function drapedCloth(side: number) {
  * dense roots of a trimmed racing mane; individual hair tips come from alpha. */
 export function maneLocks(forelock = false) {
   const positions: number[] = [], uvs: number[] = [], indices: number[] = [];
-  const rows = forelock ? 18 : 64, depth = 10;
+  const rows = forelock ? 24 : 84, depth = 10;
   const neck = [
     [-0.27, 0.221, -0.26, 0.205], [-0.12, 0.285, -0.34, 0.253], [0.12, 0.315, -0.29, 0.229],
     [0.38, 0.285, -0.225, 0.185], [0.66, 0.225, -0.142, 0.14], [0.84, 0.165, -0.11, 0.105], [0.985, 0.103, -0.083, 0.081],
@@ -163,21 +173,22 @@ export function maneLocks(forelock = false) {
       const u = row / rows, t = j / depth;
       if (forelock) {
         const fan = Math.sin(Math.PI * u);
-        positions.push(-0.066 + (0.158 + 0.067 * fan + 0.019 * Math.sin(12 * u)) * t,
-          0.157 + 0.026 * Math.sin(Math.PI * t) - 0.016 * t - 0.040 * (2 * u - 1) ** 2,
-          (u - 0.5) * (0.075 + 0.118 * t) + 0.043 * t);
+        positions.push(-0.066 + (0.166 + 0.071 * fan + 0.019 * Math.sin(12 * u)) * t,
+          0.157 + 0.049 * Math.sin(Math.PI * t) - 0.005 * t - 0.029 * (2 * u - 1) ** 2,
+          (u - 0.5) * (0.075 + 0.076 * t) + 0.038 * t);
       } else {
         const fall = THREE.MathUtils.smoothstep(u, 0, 0.10) * (1 - 0.55 * THREE.MathUtils.smoothstep(u, 0.92, 1));
-        const x = -0.13 + 1.115 * u - (0.072 + 0.062 * Math.sin(Math.PI * u)) * t * fall;
+        const x = -0.13 + 1.115 * u - (0.073 + 0.083 * Math.sin(Math.PI * u)) * t * fall;
         const i = Math.max(1, neck.findIndex(n => n[0] >= x));
         const a = neck[i - 1], b = neck[i], f = THREE.MathUtils.clamp((x - a[0]) / (b[0] - a[0]), 0, 1);
         const top = THREE.MathUtils.lerp(a[1], b[1], f), bottom = THREE.MathUtils.lerp(a[2], b[2], f);
         const width = THREE.MathUtils.lerp(a[3], b[3], f), half = (top - bottom) / 2;
         const feather = 0.27 + 0.73 * Math.sin(Math.PI * u) ** 0.31;
-        const arc = 0.025 + t * (side === 1 ? 0.94 : 0.78) * feather * fall;
-        const root = 0.066 * (1 - 0.79 * t) * (0.46 + 0.54 * feather);
+        const lock = Math.sin(68 * u + side) * 0.6 + Math.sin(107 * u + 5 * t) * 0.4;
+        const arc = 0.025 + t * (side === 1 ? 0.92 : 0.81) * feather * fall * (1 + 0.16 * lock);
+        const root = (0.086 + 0.006 * lock) * (1 - 0.85 * t) * (0.46 + 0.54 * feather);
         positions.push(x, top - half * (1 - Math.cos(arc)) + root,
-          side * ((width + 0.013) * Math.sin(arc) + 0.004 * Math.sin(42 * u + 2 * t) * t));
+          side * ((width + 0.013) * Math.sin(arc) + 0.007 * lock * t));
       }
       uvs.push(u, 1 - t);
       if (row < rows && j < depth) {
@@ -219,16 +230,18 @@ export function maneTexture() {
 /** Both pinnae have a pointed rim, a convex rear and a recessed front. */
 export function earShell(coat: string) {
   const p: number[] = [], colors: number[] = [], uv: number[] = [], index: number[] = [];
-  const base = new THREE.Color(coat), inner = new THREE.Color("#312526"), c = new THREE.Color();
-  const rows = 12, cols = 8;
+  const base = new THREE.Color(coat), inner = new THREE.Color("#211718"), c = new THREE.Color();
+  const rows = 15, cols = 12;
   for (const face of [0, 1]) for (let r = 0; r <= rows; r++) for (let col = 0; col <= cols; col++) {
     const t = r / rows, u = col / cols * 2 - 1;
-    const arc = Math.sin(Math.PI * t) ** 0.77;
-    const width = 0.052 * arc + (1 - t) * 0.021 + 0.001;
+    const arc = Math.sin(Math.PI * t) ** 0.9;
+    const width = 0.034 * arc + (1 - t) * 0.024 + 0.001;
     const rim = 1 - u * u;
-    const x = -0.016 * t + arc * (face ? 0.025 - 0.027 * rim : 0.020 - 0.062 * rim);
-    p.push(x, 0.205 * t - 0.012, width * u); uv.push(col / cols, t);
-    c.copy(base).lerp(inner, face ? 0.84 * rim * arc : 0); colors.push(c.r, c.g, c.b);
+    const x = -0.025 * t * t + arc * (0.024 - (face ? 0.035 * rim * rim : 0.061 * rim));
+    p.push(x, 0.198 * t - 0.012, width * u); uv.push(col / cols, t);
+    c.copy(base).lerp(inner, face ? Math.min(0.98, 1.52 * rim * arc) : 0);
+    c.lerp(inner, 0.88 * THREE.MathUtils.smoothstep(t, 0.54, 1));
+    colors.push(c.r, c.g, c.b);
     if (r < rows && col < cols) {
       const a = (face * (rows + 1) + r) * (cols + 1) + col, b = a + cols + 1;
       if (face) index.push(a, b, a + 1, a + 1, b, b + 1); else index.push(a, a + 1, b, a + 1, b + 1, b);

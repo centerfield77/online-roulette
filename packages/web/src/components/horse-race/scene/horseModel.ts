@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { drapedCloth, earShell, headShape, hoof, maneShape, maneLocks, oval, piping, NECK_ROOT } from "./horseAnatomy";
+import { drapedCloth, earShell, HEAD_SIDES, headShape, hoof, maneShape, maneLocks, oval, piping, NECK_ROOT } from "./horseAnatomy";
 import { batchRigidMeshes, fitBridle, fitSaddle, Reins } from "./horseTack";
 import { acquirePortraits, createRiderFace, fitHeadPortrait } from "./horsePortraits";
 import { dressJockey, wovenFabric, type JockeyRig } from "./horseRider";
@@ -33,6 +33,28 @@ const SILK_ACCENTS = ["#ffffff", "#111111", "#ffd23f", "#e53935", "#1e88e5", "#4
 /** 芦毛（まだら模様をつける毛色） */
 const GREY_COAT = 4;
 const MARKINGS: CoatMarking[] = ["none", "star", "blaze"];
+
+/** Curved, wet surfaces pick up the sky and a narrow glint even without an
+ * environment cubemap. Use the reflected view ray so the lights move in a pan. */
+function polishedGlass(color: string, opacity = 1) {
+  const material = new THREE.MeshPhysicalMaterial({
+    color, roughness: 0.16, specularIntensity: 0.76, clearcoat: 1, clearcoatRoughness: 0.08,
+    transparent: opacity < 1, opacity, depthWrite: opacity === 1,
+  });
+  material.onBeforeCompile = shader => {
+    shader.fragmentShader = shader.fragmentShader.replace("#include <opaque_fragment>", `
+      vec3 ray = inverseTransformDirection(reflect(-normalize(vViewPosition), normal), viewMatrix);
+      float sky = smoothstep(-0.03, 0.14, ray.y) * (1.0 - 0.8 * smoothstep(0.2, 1.0, ray.y));
+      outgoingLight += vec3(0.067, 0.095, 0.138) * sky;
+      #if NUM_DIR_LIGHTS > 0
+        vec3 sun = inverseTransformDirection(directionalLights[0].direction, viewMatrix);
+        outgoingLight += vec3(0.97, 0.99, 1.0) * pow(max(0.0, dot(ray, sun)), 84.0);
+      #endif
+      #include <opaque_fragment>
+    `);
+  };
+  return material;
+}
 
 export interface HorseSpec {
   number: number;
@@ -145,11 +167,8 @@ export class HorseModel {
     }));
     const earMat = this.track(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.78, side: THREE.DoubleSide }));
     const hoofMat = this.track(new THREE.MeshStandardMaterial({ color: "#40372e", roughness: 0.64 }));
-    const leatherMat = this.track(new THREE.MeshStandardMaterial({ color: "#322621", roughness: 0.62 }));
-    const eyeMat = this.track(new THREE.MeshPhysicalMaterial({
-      color: "#332c29", roughness: 0.13, specularIntensity: 0.76, clearcoat: 1, clearcoatRoughness: 0.08,
-      transparent: true, opacity: 0.14, depthWrite: false,
-    }));
+    const leatherMat = this.track(new THREE.MeshStandardMaterial({ color: "#271b16", roughness: 0.44 }));
+    const eyeMat = this.track(polishedGlass("#201612", 0.48));
     const accent = SILK_ACCENTS[(seed >>> 6) % SILK_ACCENTS.length];
     const silkTex = this.track(
       createSilkTexture(spec.color, seed >>> 3, accent)
@@ -183,7 +202,7 @@ export class HorseModel {
     this.head.position.set(0.98, 0, 0);
     this.head.rotation.z = -1.6;
     this.neck.add(this.head);
-    this.head.add(mesh(fitHeadPortrait(headShape(), 36), faceMat), mesh(maneLocks(true), hairCards));
+    this.head.add(mesh(fitHeadPortrait(headShape(), HEAD_SIDES), faceMat), mesh(maneLocks(true), hairCards));
     const ironMat = this.track(new THREE.MeshStandardMaterial({ color: "#afaea6", metalness: 0.76, roughness: 0.32 }));
     for (const side of [-1, 1]) {
       const ear = mesh(earShell(coat.body), earMat);
@@ -191,13 +210,14 @@ export class HorseModel {
       ear.rotation.z = 0.71 + 0.16 * side;
       ear.rotation.x = side * 0.31;
       ear.rotation.y = side * -0.39;
-      const eye = mesh(oval(0.032, 0.019, 0.010), eyeMat);
-      eye.position.set(0.128, 0.057, side * 0.157);
-      const lip = mesh(piping([[0.50, -0.072, side * 0.081], [0.594, -0.081, side * 0.105], [0.686, -0.079, side * 0.102], [0.718, -0.063, side * 0.064]], 0.005), maneMat);
+      const eye = mesh(oval(0.031, 0.016, 0.013), eyeMat);
+      eye.position.set(0.128, 0.057, side * 0.146);
+      eye.rotation.set(-0.12 * side, 0.13 * side, -0.15);
+      const lip = mesh(piping([[0.50, -0.072, side * 0.081], [0.594, -0.081, side * 0.096], [0.686, -0.079, side * 0.096], [0.718, -0.063, side * 0.054]], 0.004), leatherMat);
       eye.castShadow = false;
       this.head.add(ear, eye, lip);
     }
-    fitBridle(this.head, mesh, leatherMat, ironMat);
+    fitBridle(this.head, mesh, leatherMat, ironMat, capMat);
 
     this.tail = this.track(new HorseTail(spec.seed, coat.mane, portraits.hair));
     this.body.add(this.tail.mesh);
@@ -223,10 +243,7 @@ export class HorseModel {
     this.rider = this.track(dressJockey(this.jockey, {
       silk: silkMat, trim: this.track(new THREE.MeshStandardMaterial({ color: accent, roughness: 0.68 })), cap: capMat, breeches: breechesMat, boot: bootMat, skin: skinMat,
       face: this.track(createRiderFace(portraits.rider, (seed >>> 10) % 2)),
-      lens: this.track(new THREE.MeshPhysicalMaterial({
-        color: "#bcab80", roughness: 0.12, clearcoat: 1, clearcoatRoughness: 0.06,
-        transparent: true, opacity: 0.28, depthWrite: false,
-      })),
+      lens: this.track(polishedGlass("#241e18")),
     }, mesh, seed));
     this.reins = new Reins(leatherMat);
     this.body.add(this.reins.mesh);
@@ -434,6 +451,16 @@ export class HorseModel {
     leg.foot.rotation.z = pitch - this.body.rotation.z - angle - bend;
   }
 
+  /** 蹄の底面中心。行列の更新前でも今の姿勢を root のローカル座標で返す。 */
+  getHoofPosition(index: number, target: THREE.Vector3): THREE.Vector3 {
+    const { foot, lower, upper } = this.legs[index];
+    return target.set(0.057, -0.173, 0)
+      .applyQuaternion(foot.quaternion).add(foot.position)
+      .applyQuaternion(lower.quaternion).add(lower.position)
+      .applyQuaternion(upper.quaternion).add(upper.position)
+      .applyQuaternion(this.body.quaternion).add(this.body.position);
+  }
+
   /** 騎手を乗せる / 降ろす（パドックでは騎乗合図まで鞍だけ） */
   setJockeyVisible(visible: boolean) {
     this.jockey.visible = visible;
@@ -441,9 +468,9 @@ export class HorseModel {
     if (visible) this.poseMountedRider();
   }
 
-  /** 引き手綱をつなぐ頭絡の位置（ワールド座標） */
+  /** 引き手が歩く左側（−Z）のハミ環。綱が口を横切らない位置へ結ぶ。 */
   bridlePosition(out: THREE.Vector3) {
-    return this.head.localToWorld(out.set(0.52, -0.072, 0.105));
+    return this.head.localToWorld(out.set(0.512, -0.102, -0.122));
   }
 
   setTailWind(world: THREE.Vector3) {

@@ -65,15 +65,21 @@ const COAT_VERTEX = /* glsl */ `
   #ifdef COAT_SKIN
     flow = mix(1.46, flow, smoothstep(0.68, 1.2, position.y));
   #endif
-  vHairFlow = mat3(modelViewMatrix) * vec3(cos(flow), sin(flow), 0.0);
+  vec3 fibre = vec3(cos(flow), sin(flow), 0.0);
+  #ifdef USE_SKINNING
+    fibre = mat3(skinMatrix) * fibre;
+  #endif
+  vHairFlow = mat3(modelViewMatrix) * fibre;
 `;
 
 const COAT_COLOR = /* glsl */ `
   float along = vCoatPos.x + 0.30 * vCoatPos.y;
   float across = vCoatPos.y - 0.38 * sin(1.8 * vCoatPos.x) + 0.12 * sin(2.7 * vCoatPos.y + vCoatPos.x);
-  vec4 coatGrain = noise3(vec3(along * 0.70, across * 5.5, vCoatPos.z * 4.5));
+  vec4 coatGrain = noise3(vec3(along * 1.92, across * 11.5, vCoatPos.z * 8.8));
   vec4 coatCloud = noise3(vCoatPos * vec3(0.84, 0.97, 1.07) + 0.37);
   float hair = coatGrain.g;
+  float shine = 1.0;
+  float raisedEdge = 0.0;
   {
     // アイコンの色: 地の毛色を 2 色目へ大きく寄せ、なめらかなノイズの山に 1 色目の斑を乗せる。
     // 毛並み・腹側の陰・汗はこの後に掛けるので、斑も同じように陰る
@@ -83,12 +89,16 @@ const COAT_COLOR = /* glsl */ `
       diffuseColor.rgb = mix(diffuseColor.rgb, uAccentA, smoothstep(0.55, 0.65, spots) * 0.85 * uAccent);
     }
     // Grain, broad changes of pigment and the lighter tips never drift over the skin.
-    diffuseColor.rgb *= (0.84 + 0.29 * hair) * mix(vec3(0.72, 0.68, 0.70), vec3(1.35, 1.19, 1.12), coatCloud.r);
-    diffuseColor.rgb *= mix(0.63, 1.04, smoothstep(-0.82, 0.55, vCoatUp));
+    diffuseColor.rgb *= (0.76 + 0.44 * hair) * mix(vec3(0.65, 0.65, 0.71), vec3(1.35, 1.20, 1.12), coatCloud.r);
+    diffuseColor.rgb *= mix(0.55, 1.0, smoothstep(-0.82, 0.55, vCoatUp));
     #ifdef COAT_DAPPLE
       // 芦毛のまだら: セル（Worley）の中心は明るく、縁は暗い輪になる
-      vec4 cells = noise3(vCoatPos * 0.9 + 0.37);
-      diffuseColor.rgb *= mix(1.18, 0.78, smoothstep(0.25, 0.5, cells.b)) * (0.9 + 0.2 * cells.a);
+      vec4 cells = noise3(vCoatPos * vec3(1.28, 1.57, 1.40) + 0.06 * coatCloud.rgb);
+      float dapple = 1.0 - smoothstep(0.17, 0.56, cells.b + 0.30 * (coatGrain.r - 0.5));
+      diffuseColor.rgb *= vec3(0.90, 0.96, 1.02) * (0.82 + dapple * 0.30 + 0.14 * cells.a);
+      #ifdef COAT_SKIN
+        diffuseColor.rgb *= mix(0.44, 1.0, smoothstep(0.45, 1.27, vCoatPart.y));
+      #endif
     #endif
     #ifdef COAT_SKIN
       // The loins and gaskin have warm short hair, while the shoulder seam and
@@ -98,13 +108,27 @@ const COAT_COLOR = /* glsl */ `
       vec2 shoulder = (vCoatPart.xy - vec2(0.53, 1.57)) / vec2(0.13, 0.40);
       shoulder.x += shoulder.y * 0.85;
       float seam = exp(-dot(shoulder, shoulder));
-      diffuseColor.rgb *= (1.0 - 0.16 * seam) * mix(vec3(1.0), vec3(1.30, 1.16, 1.04), copper);
+      diffuseColor.rgb *= (1.0 - 0.25 * seam) * mix(vec3(1.0), vec3(1.22, 1.10, 1.03), copper);
+      // The saddle and mane occlude the short hair beneath them.
+      float withers = smoothstep(1.68, 1.83, vCoatPart.y) * (1.0 - smoothstep(0.29, 0.51, abs(vCoatPart.x + 0.10)));
+      float crest = smoothstep(0.79, 1.24, vCoatPart.x) * (1.0 - smoothstep(0.02, 0.20, abs(vCoatPart.z)));
+      diffuseColor.rgb *= 1.0 - 0.38 * withers - 0.22 * crest;
       float leg = step(0.0, vCoatPart.z) + 2.0 * step(0.0, vCoatPart.x);
       #ifdef COAT_POINTS
         diffuseColor.rgb *= mix(vec3(0.24, 0.29, 0.34), vec3(1.0), smoothstep(0.33, 1.11, vCoatPart.y));
       #endif
       float stocking = 1.0 - smoothstep(0.31, 0.341, vCoatPart.y + 0.055 * sin(leg * 3.72) + (hair - 0.5) * 0.05);
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.76, 0.72, 0.65), stocking * step(leg + 0.5, uSocks));
+      // A tensioned girth follows the animated rib cage at every point. Rest
+      // coordinates keep the stitching anchored even at full front-leg reach.
+      float band = abs(vCoatPart.x - 0.253);
+      float aa = max(0.0008, fwidth(band) * 0.7);
+      float girth = (1.0 - smoothstep(0.036 - aa, 0.036 + aa, band)) * (1.0 - smoothstep(1.69, 1.76, vCoatPart.y));
+      float seamLine = 1.0 - smoothstep(0.0, 0.003 + aa, abs(band - 0.029));
+      vec3 strap = vec3(0.020, 0.012, 0.008) + vec3(0.067, 0.049, 0.029) * seamLine;
+      diffuseColor.rgb = mix(diffuseColor.rgb, strap, girth);
+      raisedEdge = 0.0028 * girth;
+      shine = 1.0 - max(girth, withers);
     #endif
     #ifdef COAT_MUZZLE
       // Short sparse hair around the lips and nostrils reveals the dark skin.
@@ -125,7 +149,8 @@ const COAT_COLOR = /* glsl */ `
       float nostril = length(nostrilXY / vec2(0.048,0.026));
       float alarRim = 1.0 - smoothstep(0.04,0.22,abs(nostril-1.06));
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.102,0.073,0.066), 0.21 * alarRim);
-      diffuseColor.rgb = mix(vec3(0.007,0.0045,0.005), diffuseColor.rgb, smoothstep(0.63,1.0,nostril));
+      diffuseColor.rgb = mix(vec3(0.002,0.001,0.001), diffuseColor.rgb, smoothstep(0.72,1.04,nostril));
+      shine = smoothstep(0.84, 1.10, nostril) * (1.0 - 0.54 * muzzle);
     #endif
     #ifdef COAT_BLAZE
       float brow = 1.0 - smoothstep(0.005, 0.03, abs(vCoatPart.z - 0.007 * sin(12.0 * vCoatPart.x)));
@@ -133,17 +158,18 @@ const COAT_COLOR = /* glsl */ `
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.84, 0.79, 0.70), brow * bridge * smoothstep(0.0, 0.055, vCoatPart.y));
     #endif
     #ifdef COAT_STAR
-      float star = 1.0 - smoothstep(0.028, 0.049, length((vCoatPart - vec3(0.115, 0.137, 0.0)) * vec3(0.78, 1.0, 1.1)));
+      float star = 1.0 - smoothstep(0.035, 0.047, length((vCoatPart - vec3(0.115, 0.137, 0.0)) * vec3(0.65, 1.0, 1.1))
+        + (coatGrain.r - 0.5) * 0.029 + (hair - 0.5) * 0.012);
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.84, 0.79, 0.70), star);
     #endif
     // 汗をかくと毛が濡れて少し暗くなる
-    diffuseColor.rgb *= 1.0 - 0.15 * uSweat;
+    diffuseColor.rgb *= 1.0 - 0.19 * shine * uSweat;
   }
 `;
 
 const COAT_ROUGHNESS = /* glsl */ `
   roughnessFactor += (coatCloud.r - 0.5) * 0.23 + (hair - 0.5) * 0.10;
-  roughnessFactor = clamp(roughnessFactor - 0.05 * max(vCoatUp, 0.0) - 0.12 * uSweat, 0.42, 0.84);
+  roughnessFactor = clamp(roughnessFactor - shine * (0.08 + 0.06 * max(vCoatUp, 0.0) + 0.14 * uSweat), 0.36, 0.84);
 `;
 
 // Directional reflection on the short fibre tips. Normals and tangent share
@@ -155,9 +181,11 @@ const COAT_LIGHT = /* glsl */ `
     vec3 sunDir = directionalLights[0].direction;
     vec3 halfDir = normalize(sunDir + normalize(vViewPosition));
     float strand = pow(clamp(1.0 - (dot(flow, halfDir) - 0.12) * (dot(flow, halfDir) - 0.12), 0.0, 1.0), 24.0);
-    float grazing = pow(1.0 - max(dot(normal, normalize(vViewPosition)), 0.0), 2.5);
-    float sheen = (0.006 + 0.024 * grazing) * strand * smoothstep(-0.08, 0.82, dot(sunDir, normal));
-    outgoingLight += directionalLights[0].color * sheen * (0.4 + coatCloud.r + hair * 0.4) * vec3(0.74, 0.77, 0.82);
+    float grazing = pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 2.5);
+    float sunSheen = (0.009 + 0.029 * grazing) * strand * smoothstep(-0.08, 0.82, dot(sunDir, normal));
+    float skySheen = (0.018 + 0.08 * grazing) * smoothstep(-0.12, 0.65, vCoatUp);
+    vec3 lustre = directionalLights[0].color * sunSheen + vec3(0.75, 0.87, 1.0) * skySheen;
+    outgoingLight += lustre * shine * (0.25 + coatCloud.r + hair * 0.5) * (0.68 + 0.78 * uSweat);
   #endif
 `;
 
@@ -165,13 +193,13 @@ const COAT_NORMAL = /* glsl */ `
   vec3 ex = dFdx(-vViewPosition), ey = dFdy(-vViewPosition);
   vec3 by = cross(normal, ex), bx = cross(ey, normal);
   float det = dot(ex, bx);
-  float hairHeight = (hair + coatGrain.r * 0.4) * 0.00036;
+  float hairHeight = (hair + coatGrain.r * 0.4) * 0.00018 * shine + raisedEdge;
   normal = normalize(max(abs(det), 1e-12) * normal - sign(det) * (dFdx(hairHeight) * bx + dFdy(hairHeight) * by));
 `;
 
 export const createCoatMaterial = (uniforms: CoatUniforms, options: CoatOptions) => {
   const material = new THREE.MeshPhysicalMaterial({
-    specularIntensity: 0.47,
+    specularIntensity: 0.63,
     sheen: 0.44,
     sheenRoughness: 0.65,
     sheenColor: new THREE.Color(options.color).lerp(new THREE.Color("#bba995"), 0.47),
