@@ -473,7 +473,10 @@ const COAT_COLOR = /* glsl */ `
       vec3 pigment = diffuseColor.rgb * mix(vec3(dot(scale, vec3(0.28, 0.54, 0.18))), scale, 0.42);
       pigment = mix(pigment, plate.rgb, 0.63 * muzzle);
       diffuseColor.rgb = mix(diffuseColor.rgb, pigment, sideMask);
-      diffuseColor.rgb *= 1.0 - 0.29 * behindEar;
+      // Retain occlusion in the hollow behind the jaw. At the top of
+      // the poll the head and the crest see the same open sky.
+      float hollow = 1.0 - smoothstep(-0.12, 0.38, vCoatUp);
+      diffuseColor.rgb *= 1.0 - (0.09 + 0.20 * hollow) * behindEar;
       // The brow bone catches light over the thin, dark orbital skin.
       vec2 orbit = ${EYE_FRAME} * (vCoatPart.xy - vec2(${EYE.x}, ${EYE.y}));
       float lid = length(orbit / vec2(0.041, 0.023)) + 0.13 * abs(orbit.x * orbit.y) / 0.0008;
@@ -646,17 +649,26 @@ const COAT_LIGHT = /* glsl */ `
     float fill = (0.005 + 0.007 * dark) * (0.32 + 0.45 * broad + 1.35 * ribbons) * (1.0 - 0.65 * lit);
     vec3 ambient = vec3(0.78, 0.88, 1.0) * skySheen
       + mix(vec3(0.90, 0.75, 0.61), vec3(0.88, 0.95, 1.0), broad) * fill;
-    #ifdef COAT_SKIN
+    #if defined(COAT_SKIN) || defined(COAT_MUZZLE)
       // The coat reflects a wider patch of sky across the grain than
       // along it. Follow the skinned tangent over the crest and quarters,
       // breaking the horizon into narrower runs on damp, combed hair.
       float width = 0.19 + 0.17 * abs(dot(flow, viewMatrix[1].xyz)) - 0.061 * sweatFilm;
       float layHeight = reflection - 0.28 + 0.14 * coatRelief + 0.10 * (coatCloud.g - 0.5);
       float streak = exp2(-layHeight * layHeight / (width * width));
-      float surface = smoothstep(0.86, 1.31, vCoatPart.y) * smoothstep(-0.20, 0.16, vCoatUp);
+      #ifdef COAT_SKIN
+        float surface = smoothstep(0.86, 1.31, vCoatPart.y);
+      #else
+        // Carry the crest highlight over the joint, fading it before
+        // the eye so a nod never lights up the bridge of the nose.
+        float surface = (1.0 - smoothstep(-0.05, 0.085, vCoatPart.x)) * smoothstep(-0.20, -0.04, vCoatPart.y);
+      #endif
+      surface *= smoothstep(-0.20, 0.16, vCoatUp);
       float lustrous = surface * (0.53 + 0.47 * dark) * (0.61 + 0.72 * uGroom.y);
       ambient += vec3(0.81, 0.91, 1.0) * streak * lustrous * (0.045 + 0.024 * grazing);
-      ambient *= vOpenSky;
+      #ifdef COAT_SKIN
+        ambient *= vOpenSky;
+      #endif
     #endif
     vec3 lustre = directionalLights[0].color * sunSheen * lit + ambient;
     float wetStreak = smoothstep(0.32, 0.84, 0.50 * coatGrain.r + 0.50 * hair);

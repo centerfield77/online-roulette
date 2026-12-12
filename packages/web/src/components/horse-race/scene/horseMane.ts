@@ -60,11 +60,12 @@ export function groomedMane(color: string, body: string, map: THREE.Texture, con
       float detail = 1.0 - smoothstep(1.1, 4.5, fwidth(part));
       float tuft = sin(part) * detail;
       float roots = smoothstep(0.62, 0.94, vMapUv.y);
-      #if NUM_DIR_LIGHTS > 0
-        // Derivatives must be evaluated before discarding sparse pixels.
-        vec3 axis = dFdx(vViewPosition) * dFdy(across) - dFdy(vViewPosition) * dFdx(across);
-      #endif
-      float split = (1.0 - roots) * (1.0 - undercoat);
+      // The rest normals can point into the neck when a lock sweeps back.
+      // Reconstruct the fibre axis from the moving surface before discard.
+      vec3 axis = dFdx(vViewPosition) * dFdy(across) - dFdy(vViewPosition) * dFdx(across);
+      axis *= inversesqrt(max(dot(axis, axis), 1e-19));
+      float base = undercoat * smoothstep(0.04, 0.42, vMapUv.y);
+      float split = (1.0 - roots) * (1.0 - base);
       float edge = abs(across + 0.075 * split * tuft);
       float rim = smoothstep(0.36 + 0.25 * undercoat, 1.07, edge);
       float tips = 1.0 - smoothstep(0.0, 0.51, vMapUv.y);
@@ -81,21 +82,38 @@ export function groomedMane(color: string, body: string, map: THREE.Texture, con
       // Large targets may run without multisampling. Don't write depth
       // for stray fragments too faint to cover a single MSAA sample.
       if (diffuseColor.a < 0.12) discard;
+    `).replace("#include <normal_fragment_begin>", `
+      #include <normal_fragment_begin>
+      // Project the rest normal across the bent lock. A bundle of round
+      // fibres has a lit side even when its support ribbon turns edge-on.
+      vec3 eye = normalize(vViewPosition);
+      vec3 radial = eye - axis * dot(axis, eye);
+      vec3 bent = normal - axis * dot(axis, normal);
+      vec3 visible = bent + radial * 0.64;
+      normal = normalize(visible + eye * (0.15 + max(0.0, -dot(eye, visible))));
     `).replace("#include <opaque_fragment>", `
       #ifdef RE_IndirectDiffuse
-        // At the parting the overlapping locks trap a little skylight.
-        // Retain strand separation in shadow on very dark coats, too.
-        float bounce = (0.32 + 0.68 * roots) * (0.44 + sampledDiffuseColor.g + 0.18 * tuft);
-        outgoingLight += irradiance * vec3(0.027, 0.022, 0.020) * bounce;
+        // The reflection on a cylinder runs around the fibre, independently
+        // of which face of a ribbon happens to be visible. Filter the band
+        // as the lock shrinks to a pixel, leaving only diffuse skylight.
+        vec3 acrossSky = eye - 2.0 * dot(axis, eye) * axis;
+        float sky = smoothstep(-0.28, 0.47, dot(acrossSky, viewMatrix[1].xyz));
+        float windowLight = mix(0.48, sky, 1.0 - smoothstep(0.24, 1.7, footprint));
+        float grain = (0.33 + 1.21 * sampledDiffuseColor.g + 0.24 * tuft)
+          * (1.0 - 0.36 * undercoat) * (1.0 - 0.36 * roots);
+        outgoingLight += irradiance * vec3(0.027, 0.025, 0.026) * grain;
+        outgoingLight += vec3(0.017, 0.020, 0.025) * grain * windowLight;
+        // Multiple scattering at the base picks up the colour of the
+        // surrounding coat, particularly on pale and chestnut runners.
+        outgoingLight += (diffuse * (0.09 + 0.30 * grain) + vec3(0.013, 0.012, 0.012) * grain) * roots;
       #endif
       #if NUM_DIR_LIGHTS > 0
-        axis *= inversesqrt(max(dot(axis, axis), 1e-19));
-        vec3 halfVector = normalize(directionalLights[0].direction + normalize(vViewPosition));
+        vec3 halfVector = normalize(directionalLights[0].direction + eye);
         float along = dot(axis, halfVector);
         float shine = pow(clamp(1.0 - along * along, 0.0, 1.0), 15.0);
         float value = dot(reflectedLight.directDiffuse, vec3(1.0)) / max(dot(diffuseColor.rgb, vec3(1.0)), 0.001);
         // Warm light transmitted through the ends of the outer locks.
-        float back = max(0.0, -dot(directionalLights[0].direction, normalize(vViewPosition)));
+        float back = max(0.0, -dot(directionalLights[0].direction, eye));
         float through = back * back * split * (0.25 + 0.75 * rim + 0.42 * tips);
         float lobe = (0.003 + 0.024 * smoothstep(0.015, 0.2, value))
           * shine * sampledDiffuseColor.r * (0.32 + 0.68 * vColor.r) * (1.0 - 0.74 * roots);
@@ -142,8 +160,8 @@ function locks(seed: number, forelock: boolean) {
       const base = positions.length / 3;
       const poll = forelock ? 0 : THREE.MathUtils.smoothstep(u, 0.84, 1);
       const clearHands = forelock ? 0 : 1 - THREE.MathUtils.smoothstep(u, 0.08, 0.36);
-      const width = (forelock ? 0.12 : 0.82) * (wisps ? 0.34 : under ? 3.24 : 1.95) / count * (0.74 + random() * 0.53) * (1 - 0.28 * poll);
-      const twist = (random() - 0.5) * (wisps ? 1.26 : 0.88);
+      const width = (forelock ? 0.12 : 0.82) * (wisps ? 0.34 : under ? 1.92 : 1.95) / count * (0.74 + random() * 0.53) * (1 - 0.28 * poll);
+      const twist = (random() - 0.5) * (wisps ? 1.26 : under ? 0.25 : 0.88);
       const uvStart = 0.91 * random();
       // Neighbours share the broad bend but have distinct flyaway tips.
       const group = Math.sin(33.8 * u + parting + side) + 0.52 * Math.sin(71 * u + parting);
@@ -173,10 +191,13 @@ function locks(seed: number, forelock: boolean) {
             // These shorter hairs ride with the skull in the gap between
             // the ear bases and the first long roots on the neck.
             const rise = i % 2 ? -0.008 : 0.008;
-            const x = -0.037 - 0.082 * Math.sin(1.53 * t) + 0.40 * ripple - (rise + 0.009 * group) * arch;
-            const y = 0.117 - t * (0.133 + 0.052 * span) * length + 0.36 * ripple;
-            const z = (u - 0.5) * (0.076 + 0.060 * t) + across + 0.62 * ripple;
-            positions.push(x + 3.4 * z * z - ridge, y, z);
+            // Follow the curve behind each ear. The outer tufts fan out
+            // along the sides of the poll instead of vanishing into it.
+            const fan = Math.abs(u - 0.5) * 2;
+            const x = -0.037 - 0.114 * Math.sin(1.88 * t) + 0.40 * ripple - (rise + 0.009 * group) * arch;
+            const y = 0.117 - t * (0.222 + 0.045 * span) * length + 0.36 * ripple;
+            const z = (u - 0.5) * (0.076 + 0.178 * t) + across + 0.62 * ripple;
+            positions.push(x + 3.7 * z * z + 0.032 * t * t * fan - ridge, y, z);
             draft.push(-0.017 * free, -0.030 * free, 0);
           } else if (forelock) {
             // The roots start between the ears. The centre parts over the
@@ -191,18 +212,20 @@ function locks(seed: number, forelock: boolean) {
             const x = root - (sweep - 0.055 * u) * envelope * t * length + curl * arch + ripple * 0.36;
             const rest = crestSection(x);
             const shoulder = 1 - THREE.MathUtils.smoothstep(x, 0.18, 0.37);
-            const angle = fall * t * envelope * length;
-            const lift = arch * ((under ? 0.028 : 0.053) + 0.025 * loose) * envelope + ridge + 0.33 * ripple
-              - (0.009 + 0.012 * poll) * (1 - t) ** 3 + 0.015 * loose * free;
+            // Shorter hairs behind the ears lie flatter on the poll. Tuck
+            // the dense base inside the long locks as the skull pitches.
+            const angle = fall * t * envelope * length * (under ? 1 - 0.16 * poll : 1 + 0.23 * poll);
+            const lift = arch * ((under ? 0.020 : 0.048) + 0.025 * loose) * envelope + ridge + 0.33 * ripple
+              - (0.009 + 0.012 * poll + (under ? 0.018 : 0)) * (1 - t) ** 3 + 0.015 * loose * free;
             const y = rest.top - rest.half * (1 - Math.cos(angle)) + lift - 0.063 * shoulder * t;
-            const z = (rest.radius + 0.033) * Math.sin(angle) + t * 0.019 + ridge + 0.38 * ripple;
+            const z = (rest.radius + (under ? 0.008 : 0.033)) * Math.sin(angle) + t * 0.019 + ridge + 0.38 * ripple;
             positions.push(x, y, side * z);
             const dx = -0.214 * reach * envelope * length * t * (0.56 + 0.44 * t);
             const swept = crestSection(x + dx);
             const bend = angle * (1 - 0.53 * reach);
             const raised = Math.min(swept.top, rest.top + 0.057) - swept.half * (1 - Math.cos(bend))
               + lift + (0.011 + 0.042 * loose) * free - 0.093 * shoulder * t;
-            const spread = (swept.radius + 0.026) * Math.sin(bend) + t * 0.024 + ridge + 0.38 * ripple;
+            const spread = (swept.radius + (under ? 0.006 : 0.026)) * Math.sin(bend) + t * 0.024 + ridge + 0.38 * ripple;
             draft.push(dx, raised - y, side * (spread - z));
             // At the withers the skin itself is partly bound to the
             // barrel. Factor the same relative rotation into two shapes.
@@ -232,10 +255,10 @@ function locks(seed: number, forelock: boolean) {
     }
   }
   for (const side of forelock ? [1] : [-1, 1]) {
-    layer(side, forelock ? 13 : 24, "under");
+    layer(side, forelock ? 13 : 36, "under");
     layer(side, forelock ? 28 : 58, "locks");
     layer(side, forelock ? 32 : 72, "wisps");
-    if (forelock) layer(side, 20, "poll");
+    if (forelock) layer(side, 30, "poll");
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));

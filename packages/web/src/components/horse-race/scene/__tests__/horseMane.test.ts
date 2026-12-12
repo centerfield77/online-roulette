@@ -47,6 +47,29 @@ it("limits glove contact to loose hair on the neck", () => {
   }
 });
 
+it("keeps the underlayer narrow and the short poll locks spread over both sides of the neck", () => {
+  for (const seed of [37, 42, 47, 157]) {
+    const mane = new HorseMane(seed, new THREE.MeshPhysicalMaterial());
+    const crest = mane.crest.geometry;
+    const ribbons = crest.getAttribute("hairRibbon"), uv = crest.getAttribute("uv");
+    const pos = crest.getAttribute("position");
+    const widths: number[] = [];
+    for (let i = 0; i < pos.count; i++) {
+      if (ribbons.getZ(i) === -1 && ribbons.getX(i) < 0 && uv.getY(i) === 1) {
+        widths.push(pos.getX(i + 1) - pos.getX(i));
+      }
+    }
+    expect(widths.length).toBeGreaterThan(0);
+    expect(Math.max(...widths)).toBeLessThan(0.06);
+    for (const speed of [1.5, 17]) {
+      mane.update(0, speed, 0.2, 1.4, true);
+      const tips = sample(mane.forelock, 0).filter(p => p.x < 0 && p.y < -0.04);
+      expect(tips.some(p => p.z > 0.09)).toBe(true);
+      expect(tips.some(p => p.z < -0.09)).toBe(true);
+    }
+  }
+});
+
 it.each(["crest", "forelock"] as const)("pins %s roots while the tips lift and move with the stride", part => {
   const mane = new HorseMane(47, new THREE.MeshPhysicalMaterial());
   const mesh = mane[part];
