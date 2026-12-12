@@ -265,6 +265,8 @@ const COAT_COLOR = /* glsl */ `
   #ifdef COAT_MUZZLE
     float cavity = 0.0;
     float innerFold = 0.0;
+    float vestibule = 0.0;
+    float wetSkin = 0.0;
   #endif
   {
     // アイコンの色: 地の毛色を 2 色目へ大きく寄せ、なめらかなノイズの山に 1 色目の斑を乗せる。
@@ -511,7 +513,7 @@ const COAT_COLOR = /* glsl */ `
       // The opening narrows towards the tip, leaving a soft overhang
       // where the mobile wing rolls back at the top of the nostril.
       opening.y *= 1.0 + 0.20 * clamp(opening.x, -1.0, 1.0);
-      opening.y += (1.0 - uFlare * 0.62) * 0.74 * exp(-3.6 * pow(abs(opening.x - 0.23), 2.0))
+      opening.y += (1.0 - uFlare * 0.54) * 0.83 * exp(-3.6 * pow(abs(opening.x - 0.23), 2.0))
         * smoothstep(-0.67, 0.33, opening.y);
       opening.x += 0.16 * opening.y;
       float nostril = length(opening) + 0.096 * opening.x - 0.043 * clamp(opening.y * opening.y, 0.0, 1.5);
@@ -521,14 +523,18 @@ const COAT_COLOR = /* glsl */ `
       float pores = smoothstep(0.49, 0.75, coatGrain.b + 0.42 * fibres.r) * muzzleDetail;
       float alarRim = 1.0 - smoothstep(0.01, 0.27, abs(nostril - 1.05));
       float nose = smoothstep(0.51, 0.65, vCoatPart.x + 0.026 * (hair - 0.5));
-      diffuseColor.rgb *= mix(vec3(1.0), vec3(0.43, 0.47, 0.56), nose);
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.062, 0.041, 0.041), 0.42 * alarRim);
-      cavity = 1.0 - smoothstep(0.71, 0.96, nostril);
+      diffuseColor.rgb *= mix(vec3(1.0), vec3(0.50, 0.54, 0.62), nose);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.068, 0.043, 0.039), 0.44 * alarRim);
+      cavity = 1.0 - smoothstep(0.68, 0.95, nostril);
+      // The outer wall catches reflected light from below. Its soft edge
+      // rolls into the dark airway, with a thin highlight on the upper rim.
+      vestibule = smoothstep(0.20, 0.89, nostril)
+        * (0.35 + 0.65 * smoothstep(-0.46, 0.73, opening.x - 0.57 * opening.y));
       // Curl a thick, softly lit upper wing over the nasal passage. Its
       // trailing end all but disappears as the horse takes a full breath.
       float fold = opening.y - 0.27 - 0.38 * uFlare + 0.38 * opening.x + 0.24 * opening.x * opening.x;
-      innerFold = (1.0 - smoothstep(0.01, 0.49, abs(fold))) * smoothstep(-0.82, 0.03, opening.x)
-        * (1.0 - 0.54 * uFlare) * (0.77 + 0.45 * coatGrain.b) * cavity;
+      innerFold = (1.0 - smoothstep(0.01, 0.41, abs(fold))) * smoothstep(-0.64, 0.13, opening.x)
+        * (1.0 - 0.41 * uFlare) * (0.77 + 0.45 * coatGrain.b) * cavity;
       raisedEdge += 0.005 * innerFold;
       float lip = smoothstep(0.51, 0.54, vCoatPart.x);
       float split = lipDistance(vCoatPart);
@@ -546,16 +552,18 @@ const COAT_COLOR = /* glsl */ `
         smoothstep(0.33, 0.69, coatGrain.g + 0.20 * fibres.r + 0.12 * coatGrain.r);
       // Folds fan outward from the bit. The skin at the corners shines
       // in the light, while the short hair below the chin stays matte.
-      float wrinkle = sin(681.0 * vCoatPart.x + 194.0 * split + 4.3 * coatGrain.r);
+      float wrinkle = sin(681.0 * vCoatPart.x + 194.0 * split + 6.2 * coatGrain.r + 3.1 * hair);
       float folds = muzzleDetail * exp(-pow(abs(split) / 0.018, 2.0))
         * smoothstep(0.08, 0.98, wrinkle) * smoothstep(0.024, 0.073, abs(vCoatPart.z));
       float edge = smoothstep(0.0, 0.60, opening.y) * alarRim;
+      wetSkin = (0.18 * nose + 0.72 * alarRim + 0.63 * roll + 0.77 * saliva)
+        * (0.60 + 0.49 * coatGrain.r) * (1.0 - mouth);
       diffuseColor.rgb *= 1.0 - 0.85 * mouth + 0.21 * roll - 0.22 * philtrum;
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.67, 0.61, 0.49), saliva * (0.08 + 0.89 * uSweat));
-      diffuseColor.rgb *= 1.0 - 0.31 * pores - 0.28 * folds;
+      diffuseColor.rgb *= 1.0 - 0.31 * pores - 0.17 * folds;
       raisedEdge += 0.0024 * alarRim - 0.00073 * mouth + 0.00055 * roll - 0.00034 * pores
-        - 0.0017 * philtrum - 0.00063 * folds + 0.00076 * edge + 0.0016 * saliva;
-      sweatFilm = 0.42 * alarRim + saliva + 0.36 * behindEar * uSweat;
+        - 0.0017 * philtrum - 0.00038 * folds + 0.00076 * edge + 0.0016 * saliva;
+      sweatFilm = min(1.0, 0.57 * wetSkin + 0.84 * saliva + 0.36 * behindEar * uSweat);
       shine = (1.0 - cavity) * (1.0 - 0.52 * muzzle - 0.61 * socket + 0.24 * alarRim + 0.83 * roll + 0.72 * saliva)
         * (1.0 - 0.49 * behindEar);
     #endif
@@ -656,8 +664,12 @@ const COAT_LIGHT = /* glsl */ `
       * (0.83 + (0.34 + 0.80 * wetStreak) * sweatFilm);
   #endif
   #ifdef COAT_MUZZLE
-    outgoingLight = mix(outgoingLight, vec3(0.0022, 0.0015, 0.0016) + 0.046 * outgoingLight
-      + (vec3(0.078, 0.052, 0.048) + 0.69 * outgoingLight) * innerFold, cavity);
+    float rimView = 1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0);
+    outgoingLight += wetSkin * (vec3(0.013, 0.010, 0.009) + vec3(0.062, 0.067, 0.074) * rimView * rimView);
+    vec3 lining = vec3(0.0024, 0.0016, 0.0017) + 0.046 * outgoingLight;
+    lining += (vec3(0.038, 0.020, 0.017) + 0.28 * outgoingLight) * vestibule;
+    lining += (vec3(0.076, 0.046, 0.038) + 0.54 * outgoingLight) * innerFold;
+    outgoingLight = mix(outgoingLight, lining, cavity);
   #endif
 `;
 
