@@ -1,16 +1,13 @@
 import * as THREE from "three";
 import type { GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import {
-  aheadDistance,
-  canMerge,
-  followSpeeds,
   formatWeightChange,
   lapLength,
   paddockGap,
-  sOnUpperStraight,
+  paddockPassages,
   stadiumPoint,
-  stepRing,
-  type RingOptions,
+  stepPaddock,
+  type PaddockMotion,
   type StadiumShape,
 } from "../../../utils/paddock";
 import { createPaddockFlowers } from "./paddockFlowers";
@@ -85,14 +82,10 @@ const GROOM_AHEAD = 0.75;
 const ENTRANCE_LENGTH = 27;
 /** 地下馬道の出口の通路（周回路の −X の端から外へ）の長さ */
 const EXIT_LENGTH = 21;
-/** 出入りのときに向きを変える区間（通路の周回路寄りの端） */
-const TURN_LENGTH = 4;
 /** これより前の馬に近づかない（馬 1 頭の長さに、前を歩く引き手の分と少しのゆとり） */
 const MIN_GAP = 5;
 /** 入ってくる馬は、周回路の手前（手すりの切れ目の外）で、列に空きができるのを待つ */
 const WAIT_LANE = 4.5;
-
-type WalkerState = "entering" | "circling" | "leaving" | "stopped";
 
 interface GroomParts {
   geometry: THREE.BufferGeometry;
@@ -100,17 +93,10 @@ interface GroomParts {
   female: boolean;
 }
 
-interface Walker {
+interface Walker extends PaddockMotion {
   horse: HorseModel;
   groom: Groom;
   rope: THREE.Mesh;
-  /** 周回路の上の位置（1 周ごとに増え続ける） */
-  s: number;
-  state: WalkerState;
-  /** 入口の通路の上の位置（周回路側 0 〜 門 ENTRANCE_LENGTH） */
-  lane: number;
-  speed: number;
-  onLeft: (() => void) | null;
 }
 
 export class Paddock {
@@ -120,6 +106,7 @@ export class Paddock {
   private readonly shoeContacts = new GroundContact();
   private readonly shape: StadiumShape = { straightHalf: 27, radius: 18 };
   private entranceX = 22;
+  private readonly passages: ReturnType<typeof paddockPassages>;
   private readonly materials = new Map<string, THREE.Material>();
   private readonly disposables: Array<{ dispose: () => void }> = [];
   private readonly grooms: GroomParts[] = [];
@@ -141,6 +128,7 @@ export class Paddock {
   ) {
     this.group.position.copy(PADDOCK_CENTER);
     this.readShape(models.set);
+    this.passages = paddockPassages(this.shape, this.entranceX);
     this.board = this.track(new PaddockBoard(this.track(createPaddockBoardBackground())));
     this.buildSet(models.set);
     const planting = createPaddockFlowers(this.shape, mulberry32(1956), foliage !== null);
@@ -173,16 +161,16 @@ export class Paddock {
   ) {
     const current = new Set(horses);
     for (const walker of this.walkers) {
-      if (current.has(walker.horse) || walker.state === "leaving") continue;
+      if (current.has(walker.horse) || walker.onLeft) continue;
       const isReplaced = [...options.replaced.values()].includes(walker.horse);
       if (isReplaced) continue;
-      walker.state = "leaving";
+      if (walker.state === "stopped") walker.state = "circling";
       walker.onLeft = () => options.onLeft(walker.horse);
     }
     const known = new Map(this.walkers.map((walker) => [walker.horse, walker]));
     // まとめて増えたときは、馬番の順に通路に 1 列に並んで入ってくる（重ならないよう間隔をあけて、門の外から）
     let queueEnd = Math.max(
-      ENTRANCE_LENGTH - MIN_GAP,
+      this.passages.entryLength(ENTRANCE_LENGTH) - MIN_GAP,
       ...this.walkers.filter((walker) => walker.state === "entering").map((walker) => walker.lane)
     );
     const ordered = horses.map((horse, i) => ({ horse, i })).sort((a, b) => a.horse.spec.number - b.horse.spec.number);
@@ -208,7 +196,7 @@ export class Paddock {
       known.set(horse, walker);
     });
     // 作り直して使われなくなった古い馬の歩き手を消す（previous.horse を差し替え済み）
-    this.walkers = this.walkers.filter((walker) => walker.state === "leaving" || current.has(walker.horse));
+    this.walkers = this.walkers.filter((walker) => walker.onLeft || current.has(walker.horse));
     if (this.active) this.placeAll(0);
   }
 
@@ -227,11 +215,12 @@ export class Paddock {
     // as a building in the infield of the race broadcast.
     this.group.visible = active;
     if (!active) return;
-    const circling = this.walkers.filter((walker) => walker.state !== "leaving");
+    const circling = this.walkers.filter((walker) => !walker.onLeft);
     const gap = paddockGap(this.shape, circling.length);
     const horses = circling.map((walker) => walker.horse);
     for (const walker of circling) {
       walker.state = "circling";
+      walker.lane = 0;
       walker.s = this.leadS - this.order(walker.horse, horses) * gap;
     }
     this.placeAll(0);
@@ -249,7 +238,7 @@ export class Paddock {
 
   /** 入ってきている途中の馬のうち、いちばん周回路に近い馬（いなければ null） */
   get enteringHorse(): HorseModel | null {
-    const entering = this.walkers.filter((walker) => walker.state === "entering").sort((a, b) => a.lane - b.lane);
+    const entering = this.walkers.filter(w => !w.onLeft && (w.state === "entering" || w.state === "joining")).sort((a, b) => a.lane - b.lane);
     return entering[0]?.horse ?? null;
   }
 
@@ -336,89 +325,26 @@ export class Paddock {
    */
   private placeAll(dt: number) {
     this.shoeContacts.begin();
-    const lap = lapLength(this.shape);
-    const entryS = sOnUpperStraight(this.shape, this.entranceX);
-    const exitS = 3 * this.shape.straightHalf + 1.5 * Math.PI * this.shape.radius;
-    const onRing = this.walkers.filter((walker) => walker.state !== "entering" && walker.lane === 0);
-    const entering = this.walkers
-      .filter((walker) => walker.state === "entering")
-      .sort((a, b) => a.lane - b.lane);
-    const ring: RingOptions = {
-      lap,
-      gap: paddockGap(this.shape, onRing.length + entering.length),
+    const route = this.passages;
+    const count = this.walkers.filter(w => w.state !== "exiting").length;
+    stepPaddock(this.walkers, route, route.entryLength(WAIT_LANE), dt, {
+      lap: lapLength(this.shape),
+      gap: paddockGap(this.shape, count),
       minGap: MIN_GAP,
       walkSpeed: WALK_SPEED,
-    };
-
-    // ----- 周回路 -----
-    const positions = onRing.map((walker) => walker.s);
-    const speeds = followSpeeds(positions, ring).map((speed, i) => (onRing[i].state === "stopped" ? 0 : speed));
-    const next = stepRing(positions, speeds, dt, ring);
-    onRing.forEach((walker, i) => {
-      const before = walker.s;
-      walker.s = next[i];
-      const moved = dt > 0 ? (walker.s - before) / dt : 0;
-      walker.speed += (moved - walker.speed) * (1 - Math.exp(-dt * 6));
-      // 出ていく馬は地下馬道の出口の所で周回路を外れる
-      const isPassingExit = walker.state === "leaving" && aheadDistance(before, exitS, lap) <= walker.s - before;
-      if (isPassingExit) walker.lane = 0.001;
-      const point = stadiumPoint(this.shape, walker.s);
-      this.local.set(point.x, 0, point.z);
-      this.placeWalker(walker, point.heading, dt);
     });
-
-    // ----- 入口の通路（周回路に近い馬から） -----
-    let aheadLane = -Infinity;
-    for (const walker of entering) {
-      // 前の馬（周回路寄り）に MIN_GAP より近づかず、先頭の馬は周回路の手前で待つ
-      const stopLane = Math.max(aheadLane + MIN_GAP, 0);
-      const isFirst = aheadLane === -Infinity;
-      const mayMerge =
-        isFirst &&
-        walker.lane <= WAIT_LANE + 1e-3 &&
-        canMerge(
-          onRing.map((w) => w.s),
-          entryS,
-          lap,
-          MIN_GAP + WAIT_LANE * 1.3,
-          MIN_GAP
-        );
-      const limit = isFirst && !mayMerge ? Math.max(stopLane, WAIT_LANE) : stopLane;
-      const before = walker.lane;
-      walker.lane = Math.max(limit, walker.lane - WALK_SPEED * dt);
-      const moved = dt > 0 ? (before - walker.lane) / dt : 0;
-      walker.speed += (moved - walker.speed) * (1 - Math.exp(-dt * 6));
-      aheadLane = walker.lane;
-      if (walker.lane <= 0) {
-        // 周回路に出た。ここから列の最後尾として歩く
-        walker.state = "circling";
-        walker.lane = 0;
-        walker.s = entryS;
-      }
-      // 列が長いときは門の外（装鞍所の方）から並んで来る
-      const lane = walker.lane;
-      this.local.set(this.entranceX, 0, this.shape.radius + lane);
-      // 周回路に近づいたら、周回の向き（+X）へ曲がる
-      const turn = 1 - THREE.MathUtils.clamp(lane / TURN_LENGTH, 0, 1);
-      this.placeWalker(walker, THREE.MathUtils.lerp(Math.PI / 2, 0, turn), dt);
-    }
-
-    // ----- 地下馬道の出口の通路 -----
     const finished: Walker[] = [];
     for (const walker of this.walkers) {
-      if (walker.state !== "leaving" || walker.lane === 0) continue;
-      walker.lane += WALK_SPEED * dt;
-      walker.speed += (WALK_SPEED - walker.speed) * (1 - Math.exp(-dt * 6));
-      const lane = Math.min(walker.lane, EXIT_LENGTH);
-      this.local.set(-this.shape.straightHalf - this.shape.radius - lane, 0, 0);
-      // 周回路の端では +Z へ進んでいるので、外（−X）へ曲がる
-      const turn = 1 - THREE.MathUtils.clamp(lane / TURN_LENGTH, 0, 1);
-      this.placeWalker(walker, THREE.MathUtils.lerp(Math.PI, Math.PI * 1.5, turn), dt);
-      if (walker.lane >= EXIT_LENGTH) finished.push(walker);
+      const point = walker.state === "entering" || walker.state === "joining"
+        ? route.entrance(walker.lane)
+        : walker.state === "exiting" ? route.exit(walker.lane) : stadiumPoint(this.shape, walker.s);
+      this.local.set(point.x, 0, point.z);
+      this.placeWalker(walker, point.heading, dt);
+      if (walker.state === "exiting" && walker.lane >= route.exitLength(EXIT_LENGTH)) finished.push(walker);
     }
     this.shoeContacts.end();
     for (const walker of finished) {
-      this.walkers = this.walkers.filter((w) => w !== walker);
+      this.walkers = this.walkers.filter(w => w !== walker);
       this.walkersGroup.remove(walker.groom.group, walker.rope);
       walker.groom.dispose();
       walker.rope.geometry.dispose();
