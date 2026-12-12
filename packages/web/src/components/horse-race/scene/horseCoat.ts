@@ -250,7 +250,11 @@ const COAT_COLOR = /* glsl */ `
   vec4 coatCloud = noise3(vCoatPos * vec3(0.84, 0.97, 1.07) + uGroom);
   vec4 coatGrain = noise3(vec3(along * 2.1, across * 6.8, pelt.z * 4.2) + uGroom.zxy);
   vec2 fibreUV = vec2(along, across) * vec2(3.8, 4.7) + 0.065 * coatCloud.rg + uGroom.xy;
-  vec2 fibres = texture2D(uHorseFur, fibreUV).rg - 0.5;
+  // Average two different strand lengths along the same comb lines.
+  // The longer guard hairs shade the finer undercoat without a repeating
+  // crosshatch when the telephoto camera fills the frame with the neck.
+  vec2 guard = texture2D(uHorseFur, fibreUV * vec2(0.68, 1.35) + uGroom.yz).rg - 0.5;
+  vec2 fibres = mix(texture2D(uHorseFur, fibreUV).rg - 0.5, guard, 0.44);
   float hair = clamp(0.53 * coatGrain.g + 0.47 * coatGrain.r + 0.60 * fibres.g, 0.0, 1.0);
   float shine = 1.0;
   float sweatFilm = 0.0;
@@ -318,9 +322,9 @@ const COAT_COLOR = /* glsl */ `
       float textureBand = clamp(contrast, -0.36, 0.42) * (1.0 - smoothstep(9.0, 32.0, scale));
       // Keep the medium-scale modelling of muscles from the plate. The
       // fine band supplies shallow changes of hair direction, not pigment.
-      float volume = clamp((localY - 0.119) * 3.9, -0.31, 0.30);
+      float volume = clamp((localY - 0.119) * 4.6, -0.34, 0.34);
       coatRelief = (0.75 * textureBand + volume) * localMask;
-      raisedEdge += (0.00115 * textureBand + 0.0058 * volume) * localMask;
+      raisedEdge += (0.00047 * textureBand + 0.0058 * volume) * localMask;
       // The photographic relief should give us hair detail without
       // stamping the same dark neck crease into the entire field.
       vec2 nUV = vNeckUV.xy + (uGroom.zx - 0.5) * vec2(0.073, 0.092) * vNeckUV.z;
@@ -332,12 +336,12 @@ const COAT_COLOR = /* glsl */ `
         fine *= 1.0 - smoothstep(0.010, 0.031, length(abs(dxNeck) + abs(dyNeck)));
         float mask = vNeckUV.z * smoothstep(0.012, 0.055, n.r - n.b);
         float muscle = clamp((base - 0.126) * 3.88, -0.33, 0.27);
-        coatRelief += mask * (0.64 * fine + 0.54 * muscle);
-        raisedEdge += (0.00089 * fine + 0.0024 * muscle) * mask;
+        coatRelief += mask * (0.79 * fine + 0.77 * muscle);
+        raisedEdge += (0.00036 * fine + 0.0032 * muscle) * mask;
       }
       // Dark creases occlude skylight. Avoid baking the light streaks
       // on the source shoulder and rump into every runner's pigment.
-      diffuseColor.rgb *= 1.0 + 0.76 * min(coatRelief, 0.0) + 0.63 * max(coatRelief, 0.0);
+      diffuseColor.rgb *= 1.0 + 0.93 * min(coatRelief, 0.0) + 0.55 * max(coatRelief, 0.0);
       // The saddle and mane occlude the short hair beneath them.
       float withers = smoothstep(1.68, 1.83, vCoatPart.y) * (1.0 - smoothstep(0.29, 0.51, abs(vCoatPart.x + 0.10)));
       float crest = smoothstep(0.79, 1.24, vCoatPart.x) * (1.0 - smoothstep(0.02, 0.20, abs(vCoatPart.z)));
@@ -631,10 +635,19 @@ const COAT_LIGHT = /* glsl */ `
     float key = dot(reflectedLight.directDiffuse, vec3(1.0)) / max(0.001, dot(diffuseColor.rgb, vec3(1.0)));
     float lit = smoothstep(0.01, 0.17, key);
     float dark = 1.0 - smoothstep(0.034, 0.24, dot(diffuseColor.rgb, vec3(0.3, 0.6, 0.1)));
-    float fill = (0.006 + 0.009 * dark) * (0.42 + 0.58 * broad + 0.85 * ribbons) * (1.0 - 0.65 * lit);
+    float fill = (0.005 + 0.007 * dark) * (0.32 + 0.45 * broad + 1.35 * ribbons) * (1.0 - 0.65 * lit);
     vec3 ambient = vec3(0.78, 0.88, 1.0) * skySheen
       + mix(vec3(0.90, 0.75, 0.61), vec3(0.88, 0.95, 1.0), broad) * fill;
     #ifdef COAT_SKIN
+      // The coat reflects a wider patch of sky across the grain than
+      // along it. Follow the skinned tangent over the crest and quarters,
+      // breaking the horizon into narrower runs on damp, combed hair.
+      float width = 0.19 + 0.17 * abs(dot(flow, viewMatrix[1].xyz)) - 0.061 * sweatFilm;
+      float layHeight = reflection - 0.28 + 0.14 * coatRelief + 0.10 * (coatCloud.g - 0.5);
+      float streak = exp2(-layHeight * layHeight / (width * width));
+      float surface = smoothstep(0.86, 1.31, vCoatPart.y) * smoothstep(-0.20, 0.16, vCoatUp);
+      float lustrous = surface * (0.53 + 0.47 * dark) * (0.61 + 0.72 * uGroom.y);
+      ambient += vec3(0.81, 0.91, 1.0) * streak * lustrous * (0.045 + 0.024 * grazing);
       ambient *= vOpenSky;
     #endif
     vec3 lustre = directionalLights[0].color * sunSheen * lit + ambient;
@@ -652,14 +665,14 @@ const COAT_NORMAL = /* glsl */ `
   vec3 ex = dFdx(-vViewPosition), ey = dFdy(-vViewPosition);
   vec3 by = cross(normal, ex), bx = cross(ey, normal);
   float det = dot(ex, bx);
-  float hairHeight = ((0.00037 * coatGrain.r + 0.00016 * hair) + 0.00029 * fibres.r) * shine + raisedEdge;
+  float hairHeight = (0.00023 * coatGrain.r + 0.00009 * hair + 0.00017 * fibres.r) * shine + raisedEdge;
   vec2 slope = vec2(dFdx(hairHeight), dFdy(hairHeight)) + leatherSlope;
   normal = normalize(max(abs(det), 1e-12) * normal - sign(det) * (slope.x * bx + slope.y * by));
 `;
 
 export const createCoatMaterial = (uniforms: CoatUniforms, options: CoatOptions) => {
   const material = new THREE.MeshPhysicalMaterial({
-    specularIntensity: 0.47,
+    specularIntensity: 0.39,
     sheen: 0.37,
     sheenRoughness: 0.65,
     sheenColor: new THREE.Color(options.color).lerp(new THREE.Color("#bba995"), 0.47),
@@ -690,7 +703,7 @@ export const createCoatMaterial = (uniforms: CoatUniforms, options: CoatOptions)
       const coatVarying = "varying vec3 vCoatUV; varying vec3 vNeckUV;\n";
       shader.vertexShader = "uniform float uFlare; attribute vec3 coatProjection; attribute vec3 neckProjection;\n"
         + coatVarying + COAT_SHADE_VERTEX + shader.vertexShader.replace(
-          "#include <project_vertex>", "vOpenSky = coatSky(transformed, normalize(objectNormal));\n#include <project_vertex>");
+          "#include <project_vertex>", "vOpenSky = coatSky(transformed, normalize(objectNormal), position);\n#include <project_vertex>");
       shader.fragmentShader = "uniform vec2 uSand; uniform sampler2D uCoatImage; uniform sampler2D uNeckImage; varying float vOpenSky;\n"
         + coatVarying + shader.fragmentShader.replace("#include <aomap_fragment>", COAT_INDIRECT);
       shader.uniforms.uSocks = { value: options.skin.socks };

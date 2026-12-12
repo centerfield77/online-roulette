@@ -1,4 +1,5 @@
-import type { Vector3 } from "three";
+import { Vector3, type Matrix4 } from "three";
+import { SOLE_CENTER, SOLE_DEPTH } from "./hoofSupport";
 import type { JockeySide } from "./jockeyPose";
 
 // The jockey's bones and the posed skin share the horse-body frame.
@@ -7,6 +8,19 @@ import type { JockeySide } from "./jockeyPose";
 export class CoatShade {
   readonly uMounted = { value: false };
   readonly uRider = { value: [] as Vector3[] };
+  // Each row holds the knee/hock, fetlock and hoof. The skin and instanced
+  // shoes both use these body-local matrices before banking on a turn.
+  readonly uLegs = { value: Array.from({ length: 12 }, () => new Vector3()) };
+
+  setCannon(index: number, joint: Matrix4, foot: Matrix4) {
+    const points = this.uLegs.value;
+    points[3 * index].setFromMatrixPosition(joint);
+    points[3 * index + 1].setFromMatrixPosition(foot).applyMatrix4(joint);
+  }
+
+  setHoof(index: number, shoe: Matrix4) {
+    this.uLegs.value[3 * index + 2].set(SOLE_CENTER, -SOLE_DEPTH + 0.048, 0).applyMatrix4(shoe);
+  }
 
   bind(sides: readonly [JockeySide, JockeySide]) {
     this.uRider.value = sides.flatMap(({ hip, knee, ankle, shoulder, elbow, grip }) =>
@@ -21,6 +35,7 @@ export class CoatShade {
 export const COAT_SHADE_VERTEX = /* glsl */ `
   uniform bool uMounted;
   uniform vec3 uRider[12];
+  uniform vec3 uLegs[12];
   varying float vOpenSky;
 
   float blocked(vec3 p, vec3 n, vec3 a, vec3 b, float radius) {
@@ -33,12 +48,28 @@ export const COAT_SHADE_VERTEX = /* glsl */ `
     return projected * r2 * invDist * invDist;
   }
 
-  float coatSky(vec3 p, vec3 n) {
-    if (p.y < 1.1) {
+  float coatSky(vec3 p, vec3 n, vec3 rest) {
+    if (p.y < 1.18) {
       // When a hoof folds towards the belly, skylight falls off on the
       // upper side of the cannon. Warm light reflected from the track remains.
       float belly = blocked(p, n, vec3(-0.61,1.37,0.0), vec3(0.63,1.37,0.0), 0.38);
-      return 1.0 - 0.72 * belly * (1.0 - smoothstep(0.82,1.1,p.y));
+      // When the hind foot passes under a folded foreleg, both inner
+      // surfaces lose sky. Identify the legs in the bind pose so their
+      // occlusion doesn't flip as the feet cross. Fade near the belly,
+      // where the bind-pose sign no longer identifies a single limb.
+      float own = step(0.0, rest.z) + 2.0 * step(0.0, rest.x);
+      float nearby = 0.0;
+      for (int i = 0; i < 4; i++) {
+        if (float(i) == own) continue;
+        vec3 knee = uLegs[3*i];
+        vec3 ankle = uLegs[3*i+1];
+        float bone = blocked(p, n, knee, ankle, 0.073);
+        float hoof = blocked(p, n, ankle, uLegs[3*i+2], 0.082);
+        nearby += max(bone, hoof);
+      }
+      float leg = smoothstep(0.16, 0.35, abs(rest.x)) * smoothstep(0.04, 0.14, abs(rest.z));
+      float occlusion = 0.72 * belly + 0.74 * nearby * leg;
+      return 1.0 - min(0.89, occlusion) * (1.0 - smoothstep(0.84, 1.18, p.y));
     }
     if (!uMounted || p.x < -0.71 || p.y < 1.18) return 1.0;
     vec3 hips = 0.5 * (uRider[0] + uRider[6]);

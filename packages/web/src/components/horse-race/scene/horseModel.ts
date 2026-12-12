@@ -607,7 +607,10 @@ export class HorseModel {
       lower.updateMatrix();
       foot.updateMatrix();
       shoe.updateMatrix();
-      this.shoeFrame.multiplyMatrices(upper.matrix, lower.matrix).multiply(foot.matrix).multiply(shoe.matrix);
+      this.shoeFrame.multiplyMatrices(upper.matrix, lower.matrix);
+      this.coatUniforms.shade.setCannon(i, this.shoeFrame, foot.matrix);
+      this.shoeFrame.multiply(foot.matrix).multiply(shoe.matrix);
+      this.coatUniforms.shade.setHoof(i, this.shoeFrame);
       this.hooves.setMatrixAt(i, this.shoeFrame);
     }
     this.hooves.instanceMatrix.needsUpdate = true;
