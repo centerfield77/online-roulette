@@ -13,7 +13,7 @@ import type { UpperBodyPose } from "./limbMotion";
 import { SOLE_CENTER, SOLE_DEPTH, supportHoof } from "./hoofSupport";
 import { articulateHoof, GallopContacts, GallopLeg, gallopRoll, poseThigh } from "./horseGallop";
 import { gallopCadence, gallopEarTurn, gallopElevation, gallopPhase, gallopPitch, HorseWalk, GallopCarriage, RACE_NECK, RACE_FACE } from "./horseGait";
-import { createNameLabelTexture, createSilkTexture, racingColours } from "./textures";
+import { createNameLabelTexture, createSilkBadge, createSilkTexture, racingColours } from "./textures";
 import { saddleclothFor, type Saddlecloth } from "./saddlecloth";
 import { createZekkenTexture, printZekken } from "./paddockTextures";
 import {
@@ -92,6 +92,7 @@ function launchPose(keys: LaunchPose[], time: number, out: THREE.Vector3) {
 }
 
 export class HorseModel {
+  readonly silkBadge: HTMLCanvasElement;
   readonly root = new THREE.Group();
   readonly label: THREE.Sprite;
   private readonly cloth: THREE.CanvasTexture;
@@ -166,6 +167,7 @@ export class HorseModel {
     const silkTex = this.track(
       createSilkTexture(cloth, seed >>> 3, accent)
     );
+    this.silkBadge = createSilkBadge(silkTex.image);
     const silkMat = this.track(wovenFabric(new THREE.MeshPhysicalMaterial({
       map: silkTex, roughness: 0.51, sheen: 0.61, sheenColor: "#c2cad7", sheenRoughness: 0.52,
     }), "silk"));

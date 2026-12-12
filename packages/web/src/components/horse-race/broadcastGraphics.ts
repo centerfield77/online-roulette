@@ -27,8 +27,9 @@ export interface BroadcastFrame {
   speed: number;
   caption: string;
   finished: boolean;
+  remaining: number | null;
   map: ReturnType<typeof courseGraphic>;
-  runners: Array<{ number: number; color: string; name: string; dot: Point; meters: number; lane: number }>;
+  runners: Array<{ number: number; color: string; name: string; silk?: HTMLCanvasElement; dot: Point; meters: number; lane: number }>;
 }
 
 export function numberInk(hex: string) {
@@ -100,16 +101,19 @@ export function drawBroadcast(ctx: CanvasRenderingContext2D, width: number, heig
   const top = Math.min(45, h * 0.085);
   label(frame.clock, safe, top, tight ? 24 : 29, 143);
   label(frame.status, safe, top + (tight ? 23 : 28), 17, 170, "#fff2ac");
-  if (frame.finished) {
-    // The telemetry stops at the winning post. Leave the run-out and the
-    // photo finish clear of frozen position markers and a stale speed.
+  // Clear the lower third as the camera tightens on the winning post.
+  // The clock, distance and call stay at full contrast through the finish.
+  const visibility = frame.finished ? 0 : frame.remaining === null ? 1 : Math.min(1, Math.max(0, (frame.remaining - 45) / 20));
+  if (!visibility) {
     ctx.textAlign = "center";
     if (frame.caption) label(frame.caption, w / 2, baseline, tight ? 17 : 18, w - 2 * safe);
     ctx.restore();
     return;
   }
+  ctx.save();
+  ctx.globalAlpha *= visibility;
   const row = tight ? 22 : 24;
-  const numbersBottom = baseline - (frame.caption ? 25 : 0);
+  const numbersBottom = baseline - 25;
   const base = numbersBottom - (portrait ? 74 : 0);
   const band = ctx.createLinearGradient(0, base - 3.8 * row, 0, h);
   band.addColorStop(0, "rgba(7,14,15,0)");
@@ -143,7 +147,7 @@ export function drawBroadcast(ctx: CanvasRenderingContext2D, width: number, heig
   }
   ctx.textAlign = "center";
   label(`${frame.speed.toFixed(1)} km/h`, safe + mapWidth / 2, base - 6, 16, mapWidth);
-  const block = tight ? 145 : 186;
+  const block = tight ? 158 : 202;
   const rankX = w - safe - block;
   // Keep all three names clear of the number graphic on very narrow stages.
   label(frame.course, safe + mapWidth / 2, base - 87, 15, mapWidth + 26, "#ffefbf");
@@ -158,8 +162,10 @@ export function drawBroadcast(ctx: CanvasRenderingContext2D, width: number, heig
     ctx.fillStyle = numberInk(runner.color);
     ctx.font = '800 16px "Helvetica Neue", Arial, sans-serif';
     ctx.fillText(String(runner.number), rankX + 12, y + 1);
+    if (runner.silk) ctx.drawImage(runner.silk, rankX + 27, y - 11, 22, 22);
+    const offset = runner.silk ? 53 : 32;
     ctx.textAlign = "left";
-    label(runner.name, rankX + 32, y, 16.5, block - 32);
+    label(runner.name, rankX + offset, y, 16.5, block - offset);
   });
 
   const left = safe + mapWidth + 17;
@@ -179,6 +185,8 @@ export function drawBroadcast(ctx: CanvasRenderingContext2D, width: number, heig
     ctx.font = `800 ${radius * (runner.number >= 10 ? 1.24 : 1.48)}px "Helvetica Neue", Arial, sans-serif`;
     ctx.fillText(String(runner.number), cx, cy + 0.75);
   }
+  ctx.restore();
+  ctx.textAlign = "center";
   if (frame.caption) label(frame.caption, w / 2, baseline, tight ? 17 : 18, w - 2 * safe);
   ctx.restore();
 }

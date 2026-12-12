@@ -72,10 +72,11 @@ export function racingColours(color: string, accent: string) {
   };
 }
 
+const SILK_WAIST = 309;
 /** The body wraps from the centre back over the side seams to the centre front.
  * Each sleeve runs from the shoulder to the elastic cuff on the same atlas. */
 export const createSilkTexture = (color: string, pattern: number, accent: string) => {
-  const size = 512, waist = 309;
+  const size = 512, waist = SILK_WAIST;
   const { canvas, ctx } = makeCanvas(size, size);
   ctx.fillStyle = color;
   ctx.fillRect(0, 0, size, size);
@@ -175,6 +176,32 @@ export const createSilkTexture = (color: string, pattern: number, accent: string
   texture.wrapS = THREE.RepeatWrapping;
   return texture;
 };
+
+/** Project the front panel and both sleeves of the actual jacket onto
+ * the running-order graphic once, while the horse is being dressed. */
+export function createSilkBadge(atlas: HTMLCanvasElement) {
+  const { canvas, ctx } = makeCanvas(88, 88);
+  ctx.scale(4, 4);
+  ctx.imageSmoothingQuality = "high";
+  const jacket = new Path2D("M8 2 Q11 5 14 2 L18 4 L21 18 L18 19 L16 10 L16 20 L6 20 L6 10 L4 19 L1 18 L4 4 Z");
+  ctx.lineJoin = "round";
+  ctx.strokeStyle = "rgba(5,10,15,.9)";
+  ctx.lineWidth = 2.2;
+  ctx.stroke(jacket);
+  ctx.clip(jacket);
+  ctx.drawImage(atlas, 128, 0, 256, SILK_WAIST, 5.5, 2, 11, 18);
+  for (const side of [-1, 1]) {
+    ctx.save();
+    ctx.translate(11 + side * 4.9, 3);
+    ctx.rotate(-side * 0.20);
+    ctx.drawImage(atlas, side < 0 ? 64 : 320, SILK_WAIST, 128, atlas.height - SILK_WAIST, -2.15, -1, 4.3, 17.5);
+    ctx.restore();
+  }
+  ctx.lineWidth = 0.92;
+  ctx.strokeStyle = "rgba(255,255,255,.78)";
+  ctx.stroke(jacket);
+  return canvas;
+}
 
 /** 馬名ラベル（スプライト用） */
 export const createNameLabelTexture = (num: number, name: string, color: string) => {

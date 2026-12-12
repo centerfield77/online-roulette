@@ -1,4 +1,4 @@
-import { packPositions } from "../broadcastGraphics";
+import { courseGraphic, drawBroadcast, packPositions, type BroadcastFrame } from "../broadcastGraphics";
 
 it.each([2, 8, 18])("keeps %i numbers ordered and readable on tight and wide pictures", count => {
   for (const width of [234, 450]) {
@@ -25,4 +25,31 @@ it("puts the inside runner above the rest, including a level break", () => {
   expect(pack[0].x).toEqual(pack[1].x);
   expect(pack[0].y).toBeGreaterThan(pack[1].y);
   expect(packPositions([], 200, 68)).toEqual([]);
+});
+
+it.each([[1280, 720], [390, 844]])("shows the leading riders' silks and clears the finish at %ix%i", (width, height) => {
+  const map = courseGraphic("turf", 1200);
+  const riders = [4, 1, 3, 2].map((number, rank) => ({
+    number, name: "馬" + number, color: "#173154", meters: 1100 - 2 * rank, lane: 1,
+    dot: map.at(1100 - 2 * rank), silk: document.createElement("canvas"),
+  }));
+  const frame: BroadcastFrame = {
+    map, runners: riders, clock: "1:01.3", remaining: 100, finished: false, caption: "",
+    title: "NAKAYAMA · 1R", status: "残り100m", speed: 62.8, course: "芝 1,200m",
+  };
+  const drawImage = jest.fn(), fillText = jest.fn();
+  const ctx = {
+    drawImage, fillText, globalAlpha: 1, save: jest.fn(), restore: jest.fn(), scale: jest.fn(),
+    arc: jest.fn(), fill: jest.fn(), stroke: jest.fn(), moveTo: jest.fn(), lineTo: jest.fn(),
+    fillRect: jest.fn(), beginPath: jest.fn(), strokeText: jest.fn(),
+    createLinearGradient: () => ({ addColorStop: jest.fn() }),
+  } as unknown as CanvasRenderingContext2D;
+  drawBroadcast(ctx, width, height, frame);
+  expect(drawImage).toHaveBeenCalledTimes(3);
+  drawImage.mock.calls.forEach(([silk], i) => expect(silk).toBe(riders[i].silk));
+  drawImage.mockClear();
+  fillText.mockClear();
+  drawBroadcast(ctx, width, height, { ...frame, remaining: 41, status: "残り41m", caption: "先頭" });
+  expect(drawImage).not.toHaveBeenCalled();
+  expect(fillText.mock.calls.map(([text]) => text)).toEqual([frame.clock, "残り41m", "先頭"]);
 });

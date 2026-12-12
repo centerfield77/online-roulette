@@ -17,7 +17,7 @@ const CLOSE_REMAINING_METERS = 250;
 /** 長いレースの道中で、残り距離と隊列を伝える地点（ゴールまでの残り m）。間が空きすぎないようにする */
 const FURLONG_CALLS = [2400, 2000, 1600, 1200, 800];
 /** 鼻先の距離で実況を選ぶ。 */
-const CLOSE_GAP = 3;
+const CLOSE_GAP = 0.95;
 const PHOTO_GAP = 0.45;
 
 export class Commentator {

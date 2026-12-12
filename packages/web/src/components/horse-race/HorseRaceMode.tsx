@@ -77,6 +77,7 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
   const [countdown, setCountdown] = useState<number | null>(null);
   const [commentary, setCommentary] = useState<CommentaryLine | null>(null);
   const [liveOrder, setLiveOrder] = useState<number[]>([]);
+  const [silks, setSilks] = useState<HTMLCanvasElement[]>([]);
   const [remaining, setRemaining] = useState<number | null>(null);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [tracking, setTracking] = useState({ speed: 0, meters: [] as number[], lanes: [] as number[] });
@@ -179,6 +180,7 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
       distance
     );
     setShowingBoard(false);
+    setSilks(scene.getRacingSilks());
     setPhase("idle");
     setCountdown(null);
     setOutcome(null);
@@ -435,6 +437,9 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
         setCountdown(null);
         setPhase("racing");
         setCommentary(commentator.start());
+        // A call describes a moment in the race. Do not leave a duel from
+        // the top of the stretch on screen after one horse has pulled away.
+        let captionUntil = 3;
         scene.startRace(race, {
           onTick: (tick: RaceTick) => {
             setLiveOrder(tick.order);
@@ -442,7 +447,13 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
             setElapsedSeconds(tick.elapsedSeconds);
             setTracking({ speed: tick.speedKph, meters: tick.runnerMeters, lanes: tick.runnerLanes });
             const line = commentator.feed(tick);
-            if (line) setCommentary(line);
+            if (line) {
+              captionUntil = tick.elapsedSeconds + (line.key === "race.commentary.close" ? 1.8 : 3.6);
+              setCommentary(line);
+            } else if (captionUntil > 0 && tick.elapsedSeconds >= captionUntil) {
+              captionUntil = 0;
+              setCommentary(null);
+            }
           },
           onBoardChange: setShowingBoard,
           onWinnerCross: (seconds) => {
@@ -590,17 +601,18 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
     return {
       title: `NAKAYAMA · ${raceNumber}R`,
       course: `${t(`race.course.surfaces.${surface}`)} ${distance.toLocaleString()}m`,
-      clock: raceClock, status: raceStatus, speed: tracking.speed, finished: remaining === 0,
+      clock: raceClock, status: raceStatus, speed: tracking.speed, remaining, finished: remaining === 0,
       caption: commentary ? t(commentary.key, commentary.params) : "",
       map,
       runners: liveOrder.filter(i => entries[i]).map(i => ({
         number: entries[i].number, color: entries[i].color, name: entries[i].name,
+        silk: silks[i],
         dot: map.at(tracking.meters[i] ?? 0),
         meters: tracking.meters[i] ?? 0,
         lane: tracking.lanes[i] ?? 0,
       })),
     };
-  }, [phase, news, showingBoard, raceNumber, surface, distance, t, raceClock, raceStatus, remaining, tracking, commentary, map, liveOrder, entries]);
+  }, [phase, news, showingBoard, raceNumber, surface, distance, t, raceClock, raceStatus, remaining, tracking, commentary, map, liveOrder, entries, silks]);
 
   // 録画に焼き込む HUD（毎フレームは recorder 側が ref から読む）
   useEffect(() => {
