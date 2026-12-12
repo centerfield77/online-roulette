@@ -42,6 +42,7 @@ import type { Saddlecloth } from "./saddlecloth";
 import type { VisionInfo } from "./turfVision";
 import type { NewsSegment } from "../../../utils/raceNews";
 import { CameraOperator, type OperatorFrame } from "../../../utils/cameraOperator";
+import { panBroadcast, zoomBroadcast } from "./broadcastTracking";
 import { cutAt, frameBroadcast, planBroadcast, type BroadcastCut, type RaceShot } from "../../../utils/raceCamera";
 import {
   liveRaceStep,
@@ -1603,9 +1604,12 @@ export class RaceScene {
   private update(realDt: number) {
     const race = this.race;
     let dt = realDt;
+    // 描画・物理は最大0.1秒刻みでも、追走カメラは馬と同じ時間だけ進める。
+    let trackingDt = realDt;
 
     if (race && this.replay) {
       dt = this.updateReplay(race, realDt);
+      trackingDt = dt;
     } else if (race && this.running) {
       const target = race.target;
       const now = performance.now();
@@ -1616,6 +1620,7 @@ export class RaceScene {
         this.finishOrder.length >= this.horses.length
       );
       this.lastLiveFrameAt = now;
+      trackingDt = raceSeconds;
       this.raceT += raceSeconds * this.raceRate;
       // 時計と馬の位置は同じフレームの値で判定する。
       const progresses = this.horses.map((_, i) => this.horseProgress(i));
@@ -1724,7 +1729,7 @@ export class RaceScene {
       this.tickets.update(finishSeconds, this.wind);
       this.environment.vision.update();
     }
-    this.updateCamera(realDt);
+    this.updateCamera(this.isBroadcastShot(this.shot) ? trackingDt : realDt);
     this.updateVideoCamera(realDt);
     this.updateBlur(realDt);
     const cinemaTarget = this.replay ? 0.42 : 0.32;
@@ -2095,6 +2100,8 @@ export class RaceScene {
   private updateCamera(dt: number) {
     this.shotTime += dt;
     if (this.isOperatedShot(this.shot)) this.updatePaddockOperator(dt);
+    // setShot はカット先の注視点と画角を両方設定済み。前カットの速度を引き継がない。
+    const previousFov = this.broadcastFov;
     this.computeShot(this.shotTime);
     const style = SHOT_STYLES[this.shot];
     // 狙いが動く速さ（馬群を追うカットでは毎秒 16 単位ほど）。急に飛んだときは速さとみなさない
@@ -2112,7 +2119,7 @@ export class RaceScene {
       this.lookAt.copy(this.desiredLook);
     } else if (this.isBroadcastShot(this.shot)) {
       this.cameraBase.copy(this.desiredPos);
-      this.lookAt.lerp(this.desiredLook, 1 - Math.exp(-dt * 21));
+      panBroadcast(this.lookAt, this.desiredLook, this.desiredLookVelocity, dt);
     } else {
       // 臨界減衰のバネで追う（行き過ぎず、動き出しと止まりがなめらか）。
       // 狙いの動く速さも合わせて追うので、一定の速さで走る馬群には遅れずに付いていく（速さを合わせないと 2 × 速さ ÷ ω だけ遅れる）
@@ -2143,9 +2150,12 @@ export class RaceScene {
     if (isOperated || this.shot === "board") {
       this.camera.fov = fov;
       this.camera.updateProjectionMatrix();
+    } else if (this.isBroadcastShot(this.shot)) {
+      // 望遠では0.01度未満のズームも画面端で数ピクセルの差になる。
+      this.camera.fov = zoomBroadcast(this.camera.fov, previousFov, fov, dt);
+      this.camera.updateProjectionMatrix();
     } else if (Math.abs(this.camera.fov - fov) > 0.01) {
-      const response = this.isBroadcastShot(this.shot) ? 8 : 3;
-      this.camera.fov += (fov - this.camera.fov) * (1 - Math.exp(-dt * response));
+      this.camera.fov += (fov - this.camera.fov) * (1 - Math.exp(-dt * 3));
       this.camera.updateProjectionMatrix();
     }
     this.cameraRoll += (style.roll - this.cameraRoll) * (1 - Math.exp(-dt * 2));
