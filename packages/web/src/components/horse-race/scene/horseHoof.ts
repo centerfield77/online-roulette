@@ -95,7 +95,7 @@ export function hoof() {
 
 // Keep all four hooves in one instanced draw. Grow the horn streaks down
 // the tapered wall in hoof space so they stay put during breakover.
-export function hoofMaterial(socks: number, sand: { value: THREE.Vector2 }, seed = 0) {
+export function hoofMaterial(socks: number, sand: { value: THREE.Vector2 }, sweat: { value: number }, seed: number) {
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.56 });
   const coat = racingCoat(seed);
   const hair = new THREE.Color(coat.body);
@@ -104,14 +104,14 @@ export function hoofMaterial(socks: number, sand: { value: THREE.Vector2 }, seed
   material.onBeforeCompile = shader => {
     centroidColors(shader);
     Object.assign(shader.uniforms, noise3DUniform(), {
-      uSocks: { value: socks }, uSand: sand, uHair: { value: hair }, uPigment: { value: (seed * 0.618034) % 1 },
+      uSocks: { value: socks }, uSand: sand, uSweat: sweat, uHair: { value: hair }, uPigment: { value: (seed * 0.618034) % 1 },
     });
     shader.vertexShader = varying + "uniform float uSocks, uPigment; attribute float plate;\n" + shader.vertexShader.replace(
       "#include <begin_vertex>", `#include <begin_vertex>
         vHoof = vec4(position, plate);
         vPigment = fract(uPigment + 0.382 * float(gl_InstanceID));
         vStocking = step(float(gl_InstanceID) + 0.5, uSocks);`);
-    shader.fragmentShader = varying + "uniform vec2 uSand; uniform vec3 uHair;\n" + NOISE3D_GLSL + shader.fragmentShader
+    shader.fragmentShader = varying + "uniform vec2 uSand; uniform float uSweat; uniform vec3 uHair;\n" + NOISE3D_GLSL + shader.fragmentShader
       .replace("#include <color_fragment>", `#include <color_fragment>
         vec3 p = vHoof.xyz;
         float depth = -p.y;
@@ -134,8 +134,13 @@ export function hoofMaterial(socks: number, sand: { value: THREE.Vector2 }, seed
         diffuseColor.rgb *= 1.0 + wall * (vStocking * vec3(1.31, 0.83, 0.37)
           + 0.42 * (vPigment - 0.5) + 0.65 * (vein.r - 0.5));
         diffuseColor.rgb *= max(0.24, 0.60 + 0.8 * stain + wall * stria + detail * 0.58 * (grit.g - 0.5));
-        vec3 hair = mix(uHair, vec3(0.76, 0.72, 0.65), vStocking);
-        diffuseColor.rgb = mix(diffuseColor.rgb * (1.0 - 0.43 * rim), hair * (0.78 - 0.32 * rim + 0.26 * stria), fringe);
+        // The fringe is the last few millimetres of the same white marking,
+        // darkening towards the heel on the same stride as the pastern.
+        vec3 white = mix(vec3(0.69, 0.66, 0.60), vec3(0.52, 0.435, 0.339), uSweat);
+        vec3 hair = mix(uHair, white, vStocking);
+        float highlight = 0.78 - 0.29 * rim + 0.27 * stria + 0.28 * (grit.r - 0.5);
+        highlight *= 1.0 - vStocking * 0.33 * (1.0 - smoothstep(-0.034, 0.047, p.x));
+        diffuseColor.rgb = mix(diffuseColor.rgb * (1.0 - 0.43 * rim), hair * max(0.12, highlight), fringe);
         // Flattened nail ends on both quarters, with the darker seat below.
         float nailX = abs(mod(p.x - 0.033 + 0.15 * (depth - 0.141), 0.020) - 0.010);
         float nailY = depth - 0.141 + 0.083 * (p.x - 0.071) + 0.003 * (stain - 0.5);

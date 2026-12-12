@@ -369,8 +369,21 @@ const COAT_COLOR = /* glsl */ `
       #ifdef COAT_POINTS
         diffuseColor.rgb *= mix(vec3(0.24, 0.29, 0.34), vec3(1.0), smoothstep(0.33, 1.11, vCoatPart.y));
       #endif
-      float stocking = 1.0 - smoothstep(0.31, 0.341, vCoatPart.y + 0.055 * sin(leg * 3.72) + (hair - 0.5) * 0.05);
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.76, 0.72, 0.65), stocking * step(leg + 0.5, uSocks));
+      // A white marking replaces the pigment, but leaves the hair, tendons
+      // and the shadow below the fetlock visible. Keep the surface in bind
+      // space so the fringe follows the flexion all the way to the coronet.
+      float fringe = pelt.y + 0.055 * sin(leg * 3.72) + 0.054 * (hair - 0.5)
+        + 0.072 * (coatCloud.r - 0.5) + 0.021 * guard.r;
+      float stocking = (1.0 - smoothstep(0.31, 0.341, fringe)) * step(leg + 0.5, uSocks);
+      float behind = 1.0 - smoothstep(-0.034, 0.042, limbX);
+      float foldLine = pelt.y - 0.102 + 0.27 * limbX + 0.008 * fibres.g;
+      float heel = (1.0 - smoothstep(0.005, 0.041, abs(foldLine))) * behind;
+      float ends = 1.0 - smoothstep(0.024, 0.186, pelt.y + 0.064 * (coatGrain.r - 0.5));
+      float root = 0.98 + 0.55 * (hair - 0.5) + 0.37 * (coatCloud.g - 0.5)
+        + 0.47 * fibres.r - 0.27 * heel - 0.12 * behind;
+      vec3 whiteHair = mix(vec3(0.69, 0.66, 0.60), vec3(0.52, 0.435, 0.339), ends * uSweat);
+      diffuseColor.rgb = mix(diffuseColor.rgb, whiteHair * max(0.26, root), stocking);
+      raisedEdge -= 0.0027 * heel * stocking;
       // Under the shoulder, behind the elbow and around the gaskin the
       // coat receives less sky light and has a denser, cooler undercoat.
       float inner = (1.0 - smoothstep(0.074, 0.235, abs(vCoatPart.z)))
