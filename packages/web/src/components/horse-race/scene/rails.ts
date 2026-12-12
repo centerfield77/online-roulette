@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { centroidColors } from "./centroidColors";
 import type { GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { createRailStay, railStayTransforms } from "./railStays";
+import { createRailStay, railStayProfile, railStayTransforms } from "./railStays";
 import { takeNode } from "./models";
 import { createRailDetail } from "./railTextures";
 import { cullStaticBatch } from "./staticBatch";
@@ -20,10 +20,49 @@ export const RAIL_POST_COLOR = new THREE.Color(0.039, 0.138, 0.078);
 // CinematicBlurPass consumes it before the lens pass writes eye depth.
 const RAIL_OUTPUT = "#include <opaque_fragment>\ngl_FragColor.a = 2.0;";
 
-function railHardware(options: THREE.MeshStandardMaterialParameters) {
-  const material = new THREE.MeshStandardMaterial(options);
+// Retaining saddle around the joint. Shape the rolled ends against the
+// actual pipe in the mesh's local frame, including on shortened segments.
+function railHardware(uniforms: CourseUniforms) {
+  const material = new THREE.MeshStandardMaterial({ color: "#3d5f4e", roughness: 0.48, metalness: 0.11 });
   material.onBeforeCompile = shader => {
-    shader.fragmentShader = shader.fragmentShader.replace("#include <opaque_fragment>", RAIL_OUTPUT);
+    const frame = "centroid varying vec2 vSaddle;\n";
+    shader.uniforms.uWetness = uniforms.uWetness;
+    shader.vertexShader = frame + shader.vertexShader.replace("#include <begin_vertex>", `
+      #include <begin_vertex>
+      // The mounting plate is buried. Keep the two exposed collars at
+      // the same local scale as the seam and gasket on the rail.
+      vSaddle = vec2(position.x, normal.y);
+    `);
+    shader.fragmentShader = frame + "uniform float uWetness;\n" + shader.fragmentShader
+      .replace("#include <color_fragment>", `
+        #include <color_fragment>
+        float s = abs(vSaddle.x);
+        float aa = max(0.001, fwidth(vSaddle.x));
+        float resolved = 1.0 - smoothstep(0.010, 0.048, aa);
+        float edging = 1.0 - smoothstep(0.003, 0.009 + 0.35 * aa, abs(s - 0.038));
+        float recess = 1.0 - smoothstep(0.0, 0.005 + 0.35 * aa, abs(s - 0.026));
+        float zinc = mix(0.10, edging, resolved);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.33, 0.34, 0.29), zinc);
+        diffuseColor.rgb *= (1.0 - 0.56 * recess * resolved) * (0.79 + 0.21 * vSaddle.y);
+      `)
+      .replace("#include <roughnessmap_fragment>", `
+        #include <roughnessmap_fragment>
+        roughnessFactor += 0.12 * recess - 0.09 * zinc - 0.08 * uWetness;
+      `)
+      .replace("#include <metalnessmap_fragment>", `
+        #include <metalnessmap_fragment>
+        metalnessFactor += 0.49 * zinc;
+      `)
+      .replace("#include <normal_fragment_maps>", `
+        #include <normal_fragment_maps>
+        // The highlights roll along the bevel as the camera passes.
+        vec3 dx = dFdx(-vViewPosition), dy = dFdy(-vViewPosition);
+        vec3 tangent = dx * dFdy(vSaddle.x) - dy * dFdx(vSaddle.x);
+        vec3 across = cross(normal, tangent);
+        float bevel = (s - 0.038) * 86.0 * edging * sign(vSaddle.x) * resolved;
+        normal = normalize(normal + bevel * across / max(0.000001, length(across)));
+      `)
+      .replace("#include <opaque_fragment>", RAIL_OUTPUT);
   };
   return material;
 }
@@ -54,7 +93,8 @@ function createStayMaterials(uniforms: CourseUniforms, atlas: THREE.Texture) {
           vColor.rgb *= (0.73 + 0.24 * age) * (1.0 - 0.32 * uWetness);
         } else {
           float dryPaint = 1.0 - smoothstep(0.04, 0.22, position.y);
-          vColor.rgb = mix(vColor.rgb, vec3(0.094, 0.102, 0.049), dryPaint * (0.31 + 0.42 * age));
+          vColor.rgb = mix(vColor.rgb, vec3(0.071, 0.083, 0.034), dryPaint * (0.26 + 0.28 * age));
+          vColor.rgb *= 0.38 + 0.62 * smoothstep(-0.03, 0.10, position.y);
           vColor.rgb *= (0.78 + 0.5 * age) * (1.0 - 0.15 * uWetness);
         }
         #endif
@@ -71,7 +111,7 @@ function createStayMaterials(uniforms: CourseUniforms, atlas: THREE.Texture) {
         }`)
       .replace("#include <opaque_fragment>", `
         // The shaded side of the green brace picks up light off the verge.
-        outgoingLight += vec3(0.012, 0.023, 0.009) * (1.0 - vVerge.z);
+        outgoingLight += vec3(0.010, 0.019, 0.008) * (1.0 - vVerge.z);
         #include <opaque_fragment>
         if (vVerge.z < 0.5) gl_FragColor.a = 2.0;`);
   };
@@ -134,15 +174,23 @@ const RAIL_COLOR = /* glsl */ `
   float gasket = (1.0 - smoothstep(0.003, 0.009 + seamWidth, abs(toClamp - 0.055))) * jointDetail;
   float flange = (1.0 - smoothstep(0.002, 0.008 + seamWidth, abs(toClamp - 0.073))) * jointDetail;
   float foot = (1.0 - smoothstep(0.0, 0.25, vRailHeight)) * (1.0 - vBeam);
-  float wear = 0.83 + railDetail.b * 0.22 + 0.45 * vRailAge;
+  float wear = 0.76 + railDetail.b * 0.22 + 0.41 * vRailAge;
   // Faded green above the buried sleeve, where damp moss collects.
   float tarnish = smoothstep(0.11, 0.22, vRailHeight) * (1.0 - smoothstep(0.24, 0.44, vRailHeight));
   wear *= 1.0 - 0.36 * tarnish;
-  vec3 paint = mix(uPostColor * wear, diffuseColor.rgb, vBeam);
+  // Fewer sky directions reach the crook and the underside of the
+  // brace collar. The inner post curves backwards; the outer one also
+  // carries a lower rail. Both coordinates follow the local grade.
+  float postShade = smoothstep(0.77, 1.02, vRailHeight);
+  float braceBelow = vRailHeight - (uBrace.x - 0.062);
+  postShade += 0.77 * (1.0 - smoothstep(0.0, 0.11, abs(braceBelow)));
+  postShade += uBrace.y * 0.94 * (1.0 - smoothstep(0.0, 0.15, abs(vRailHeight - 0.51)));
+  postShade = min(1.0, postShade) * (1.0 - vBeam);
+  vec3 paint = mix(uPostColor * wear * (1.0 - 0.45 * postShade), diffuseColor.rgb, vBeam);
   // The upper face bleaches in sunlight, while the skirt picks up dust
   // over the length of each replaceable sleeve.
   float weathering = vRailAge * (0.44 + 0.56 * underside);
-  paint *= mix(vec3(1.0), uBeamTint * mix(vec3(1.0), vec3(0.85, 0.82, 0.72), weathering), vBeam);
+  paint *= mix(vec3(1.0), uBeamTint * mix(vec3(1.0), vec3(0.78, 0.75, 0.64), weathering), vBeam);
   float undersideRail = 1.0 - smoothstep(0.60, 0.74, vRailHeight);
   paint *= mix(vec3(1.0), vec3(0.63, 0.68, 0.61), undersideRail * vBeam);
   // The short return sleeve darkens at the seam. A rolled lip catches
@@ -154,8 +202,9 @@ const RAIL_COLOR = /* glsl */ `
   paint = mix(paint, vec3(0.076,0.098,0.049), sleeve * 0.81);
   paint += vec3(0.21) * lip * (1.0-smoothstep(0.01,0.05,aa));
   vec3 railColor = paint * (1.0 - (0.09 + underside * 0.14) * railGrime);
-  railColor *= 1.0 - 0.43 * joint - 0.46 * gasket + 0.22 * flange - 0.29 * foot;
-  railColor *= mix(vec3(1.0), vec3(0.36, 0.47, 0.35), underside * underside);
+  railColor *= 1.0 - 0.35 * joint - 0.46 * gasket + 0.22 * flange - 0.29 * foot;
+  railColor *= mix(vec3(1.0), vec3(0.34, 0.46, 0.35), underside * underside);
+  railColor *= 1.0 - vBeam * (0.08 + 0.10 * underside);
   railColor = mix(railColor, vec3(0.22, 0.15, 0.09), clamp(railMud, 0.0, 0.9));
   // 擦れて塗装の下の灰色の地が見える
   railColor = mix(railColor, vec3(0.42, 0.42, 0.43), railScuff * 0.8);
@@ -174,9 +223,14 @@ const RAIL_REFLECTION = /* glsl */ `
   float skyWidth = 0.18 + 0.36 * fwidth(skyRay.y);
   float skyBand = 1.0 - smoothstep(0.0, skyWidth, abs(skyRay.y - 0.39));
   float gloss = (1.0 - roughnessFactor) * (1.0 - 0.65 * railGrime) * (1.0 - 0.65 * joint);
+  // The bright horizon runs along the crown; the shadowed third reflects
+  // the darker turf. Keep the reflection off the gasket and the sockets.
+  float horizon = smoothstep(-0.27, 0.22, skyRay.y);
+  outgoingLight *= 1.0 - 0.22 * postShade - 0.18 * foot;
+  outgoingLight *= mix(vec3(1.0), vec3(0.82, 0.89, 0.84), vBeam * (1.0 - horizon));
   outgoingLight += mix(uSkyHorizon, vec3(1.0), 0.58) * skyBand * gloss
-    * (0.061 + 0.14 * vBeam) * (0.18 / skyWidth) * vRailCoverage;
-  outgoingLight += vec3(0.013, 0.023, 0.009) * (1.0 - vBeam) * (0.70 + railLow * 0.53);
+    * (0.064 + 0.079 * vBeam) * (0.18 / skyWidth) * vRailCoverage * (1.0 - postShade);
+  outgoingLight += vec3(0.009, 0.017, 0.007) * (1.0 - vBeam) * (0.67 + railLow * 0.28);
 `;
 
 const RAIL_NORMAL = /* glsl */ `
@@ -196,24 +250,25 @@ const createRailPaintMaterial = (uniforms: CourseUniforms, detail: THREE.Data3DT
   const viewport = new THREE.Vector4();
   material.onBeforeRender = renderer => { height.value = Math.max(1, renderer.getCurrentViewport(viewport).w); };
   const varyings = /* glsl */ `
-    varying vec3 vRailWorld;
-    varying vec3 vRailNormal;
-    varying float vRailHeight;
-    varying float vRailCoverage;
-    varying float vRailAlong;
+    centroid varying vec3 vRailWorld;
+    centroid varying vec3 vRailNormal;
+    centroid varying float vRailHeight;
+    centroid varying float vRailCoverage;
+    centroid varying float vRailAlong;
     varying float vBeam;
     varying float vRailAge;
   `;
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms, {
-      uBeamTint: { value: new THREE.Color(inner ? "#fffef6" : "#b3c9b6") },
+      uBeamTint: { value: new THREE.Color(inner ? "#faf9f3" : "#b3c9b6") },
+      uBrace: { value: new THREE.Vector2(railStayProfile(inner).top, inner ? 0 : 1) },
       uPostColor: { value: RAIL_POST_COLOR }, uRailDetail: { value: detail }, uRailViewport: height,
     });
     shader.vertexShader =
       varyings + "attribute vec2 aTube;\nuniform float uRailViewport;\n" +
       shader.vertexShader.replace("#include <begin_vertex>", RAIL_VERTEX);
     shader.fragmentShader =
-      varyings + "uniform sampler3D uRailDetail;\nuniform vec3 uPostColor;\nuniform vec3 uBeamTint;\n" +
+      varyings + "uniform sampler3D uRailDetail;\nuniform vec3 uPostColor;\nuniform vec3 uBeamTint;\nuniform vec2 uBrace;\n" +
       COURSE_UNIFORMS_GLSL +
       BUMP_GLSL +
       shader.fragmentShader
@@ -304,7 +359,7 @@ export const createModelRails = (gltf: GLTF, uniforms: CourseUniforms, layout: R
       const material =
         part.materialName === "RailWhite"
           ? createRailPaintMaterial(uniforms, detail.texture, part.color, inner)
-          : railHardware({ color: "#59665f", roughness: 0.46, metalness: 0.31 });
+          : railHardware(uniforms);
       disposables.push(part.geometry, material);
       // The embedded feet extend below the bounds in the original GLB.
       part.geometry.computeBoundingBox();

@@ -2,14 +2,14 @@ import * as THREE from "three";
 import { nearestCoursePoint } from "../../../utils/trackPath";
 
 type GroundLevel = (x: number, z: number) => number;
-const profile = (inner: boolean) => inner
+export const railStayProfile = (inner: boolean) => inner
   ? { top: 0.64, heel: -0.436, toe: -1.23 }
   : { top: 0.83, heel: 0, toe: -0.84 };
 
 /** Both glTF rail types face the runners along +Z. Keep the attachment
  * on the post as the ground drops away on its field side. */
 export function railStayTransforms(inner: boolean, matrices: THREE.Matrix4[], groundLevel: GroundLevel) {
-  const { top, heel, toe } = profile(inner);
+  const { top, heel, toe } = railStayProfile(inner);
   const foot = new THREE.Vector3();
   const stays: THREE.Matrix4[] = [];
   for (const transform of matrices) {
@@ -42,9 +42,10 @@ export function railStayTransforms(inner: boolean, matrices: THREE.Matrix4[], gr
 /** Sweep rings for the pipe, fixing and ground socket into one indexed
  * mesh. The colours include a little occlusion under the rolled edges. */
 export function createRailStay(inner: boolean) {
-  const { top, heel, toe } = profile(inner);
+  const { top, heel, toe } = railStayProfile(inner);
   const position: number[] = [], color: number[] = [], indices: number[] = [];
   const paint = new THREE.Color("#3f6b4c"), zinc = new THREE.Color("#747a69"), boot = new THREE.Color("#454c37");
+  const contact = paint.clone().multiplyScalar(0.46);
   const ring = (x: number, y: number, z: number, radius: number, tint: THREE.Color, angle = 0, join = true) => {
     const start = position.length / 3;
     for (let i = 0; i < 8; i++) {
@@ -64,13 +65,13 @@ export function createRailStay(inner: boolean) {
   ring(0, 0.017, toe, 0.058, boot);
   ring(0, 0.025, toe, 0.052, zinc);
   ring(0, 0.032, toe, 0.039, boot);
-  ring(0, 0.054, toe, 0.038, paint);
+  ring(0, 0.054, toe, 0.038, contact);
   const angle = Math.atan2(heel - toe - 0.019, top - 0.108);
   ring(0, 0.108, toe + 0.019, 0.026, paint, angle);
-  ring(0, top, heel, 0.026, paint, angle);
+  ring(0, top, heel, 0.026, contact, angle);
   // A split collar wraps around the upright at the upper joint.
   ring(0, top - 0.059, heel, 0.042, boot, 0, false);
-  ring(0, top - 0.048, heel, 0.053, paint);
+  ring(0, top - 0.048, heel, 0.053, contact);
   ring(0, top + 0.043, heel, 0.053, paint);
   ring(0, top + 0.056, heel, 0.041, zinc);
   // The bolt is visible end-on with the long lens. A bevel and flat
