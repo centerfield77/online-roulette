@@ -766,13 +766,19 @@ const CINEMA_FRAGMENT = /* glsl */ `
     color = mix(vec3(luma), color, 1.0 + uAmount * 0.18);
     color *= 1.0 + uAmount * (shadow * 0.24 - 0.10 - highlight * 0.27);
     if (uBroadcast) {
-      // Diffuse daylight, with a soft black point in the shaded coat. Keep
-      // waxy grass highlights paler and warmer than the roots of the turf.
-      float foliage = smoothstep(0.01, 0.115, color.g - max(color.r, color.b));
-      color = mix(color, vec3(dot(color, weights)), foliage * (0.085 + 0.1 * highlight));
-      color.r += foliage * color.g * 0.065;
-      color += vec3(0.0032, 0.0033, 0.004) * shadow;
-      color *= mix(vec3(0.99, 1.0, 1.024), vec3(1.045, 1.021, 0.997), smoothstep(0.05, 0.55, luma));
+      // Keep the shoulder of the response smooth on pale silks and rails.
+      // The red channel in particular used to clip on sunlit chestnuts.
+      float peak = max(color.r, max(color.g, color.b));
+      float knee = max(0.0, peak - 0.68);
+      color *= (min(peak, 0.68) + knee / (1.0 + 0.245 * knee)) / max(peak, 0.0001);
+      float foliage = smoothstep(0.014, 0.125, color.g - max(color.r, color.b));
+      color = mix(color, vec3(dot(color, weights)), foliage * (0.125 + 0.12 * highlight));
+      color.r += foliage * color.g * 0.058;
+      // Cool skylight fills shadows. The warmed bounce is restricted to
+      // midtones so the white balance stays neutral on white saddle numbers.
+      float mids = smoothstep(0.035, 0.40, luma) * (1.0 - smoothstep(0.40, 1.3, luma));
+      color *= vec3(0.982, 0.996, 1.021) + mids * vec3(0.052, 0.02, -0.035);
+      color += vec3(0.0043, 0.0048, 0.0063) * shadow;
     }
     // 周辺減光（横長の画面に合わせた楕円）
     vec2 v = centered * vec2(uAspect, 1.0) / uAspect;

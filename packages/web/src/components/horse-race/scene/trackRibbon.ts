@@ -47,7 +47,16 @@ export function createTrackRibbon(
     const p = path.pointAt(s, lateral, scratch);
     const y = edge ? terrainHeightAt(p.x, p.z) - 0.015 : p.y - (verge ? 0.045 : 0);
     positions.setXYZ(i, p.x, y, p.z);
-    geometry.attributes.uv.setX(i, (s - NAKAYAMA_INNER.straightStart) / TURF_STRIPE_PERIOD);
+    if (verge) {
+      // Match the spacing of courseRails. Values beyond [0,1] in V are
+      // metres outside the running surface. Ordinary terrain remains
+      // entirely inside [0,1] and can share the same ground material.
+      const station = (s - start) / length * Math.ceil(length / 3);
+      const v = edge ? (row < 0 ? -3 : 4) : row / rows;
+      geometry.attributes.uv.setXY(i, station, v);
+    } else {
+      geometry.attributes.uv.setX(i, (s - NAKAYAMA_INNER.straightStart) / TURF_STRIPE_PERIOD);
+    }
     racing.setXYZW(i, s, lateral, p.dirX, p.dirZ);
     if (canCross) {
       const lowered = crossingHeight(p.x, y, p.z);

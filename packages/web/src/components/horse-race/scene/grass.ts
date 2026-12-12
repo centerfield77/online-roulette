@@ -1,5 +1,7 @@
 import * as THREE from "three";
 import type { CoursePath } from "../../../utils/trackPath";
+import type { GroundContact } from "./groundContact";
+import { TurfContact } from "./turfContact";
 import { createBladeAtlas } from "./courseRelief";
 import { HOOF_MARKS_GLSL } from "./hoofMarks";
 import { getNoise3D, NOISE3D_GLSL } from "./noise3d";
@@ -29,13 +31,18 @@ const TURF_COLOR = /* glsl */ `
   float divot = min(1.0, mark.x + mark.y * 0.42);
 
   vec3 base = cover.color * (1.0 + 0.96 * (grain - 0.17));
-  base = mix(base, vec3(0.194, 0.156, 0.060), wear * (0.17 + 0.31 * cover.dry));
+  base = mix(base, vec3(0.132, 0.093, 0.029), wear * (0.18 + 0.43 * cover.dry));
   base *= 1.0 + (runs.g - 0.5) * (0.23 + 0.43 * line) + 0.26 * (thatch.g - 0.5);
-  base *= mix(vec3(1.0), vec3(1.53, 1.07, 0.89), straw * 0.67 + torn * 0.33);
+  // Grass surviving in the hoof lane lies along the direction of travel.
+  // The exposed root layer catches more amber light than the uncut tips.
+  float trampled = smoothstep(0.39, 0.72, 0.45 * runs.r + 0.35 * thatch.r + 0.2 * thatch.g) * wear;
+  base *= mix(vec3(1.0), vec3(1.49, 1.07, 0.78), straw * 0.58 + torn * 0.42);
+  base *= mix(vec3(1.0), vec3(1.04, 0.68, 0.69), trampled);
   base = mix(base, vec3(0.153, 0.085, 0.029) * (0.75 + thatch.g * 0.46), torn * (0.35 + 0.59 * straw));
   base = mix(base, vec3(0.047, 0.030, 0.012), divot * 0.83 * closeDetail);
   base += vec3(0.087, 0.058, 0.022) * mark.z * closeDetail;
-  diffuseColor.rgb = wetTurf(mix(cover.color, base, traffic), uWetness);
+  float moisture = uWetness * (0.65 + 0.35 * (1.0 - runs.r) + 0.18 * trampled);
+  diffuseColor.rgb = wetTurf(mix(cover.color, base, traffic), moisture);
 `;
 
 export function createTurfMaterial(map: THREE.Texture, uniforms: CourseUniforms, stripePeriod: number) {
@@ -56,7 +63,7 @@ export function createTurfMaterial(map: THREE.Texture, uniforms: CourseUniforms,
           vec3 turfNormal = normalize(mix(n, bumpNormal(vTurfWorld, n, bladeHeight), closeDetail));
           normal = normalize(mat3(viewMatrix) * turfNormal);`)
         .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
-          roughnessFactor = mix(roughnessFactor, 0.54, uWetness);`)
+          roughnessFactor = mix(roughnessFactor, 0.49, moisture);`)
         .replace("#include <opaque_fragment>", `outgoingLight = wetReflection(outgoingLight, vTurfWorld, turfNormal, uWetness * 0.13);
           #include <opaque_fragment>`);
   };
@@ -67,6 +74,8 @@ export function createTurfMaterial(map: THREE.Texture, uniforms: CourseUniforms,
 // A short, sampled strip follows the leader through bends, chutes and lap changes.
 // Interpolate the same centreline and elevation used by the hoof and the ground mesh.
 const TRACK_GLSL = /* glsl */ `
+  uniform sampler2D uLeafShadow;
+  uniform vec3 uContactTransform;
   uniform vec3 uTrackSamples[33];
   uniform vec2 uTrackTangent[33];
   uniform float uStripStart;
@@ -89,31 +98,37 @@ const BLADE_VERTEX = /* glsl */ `
   root.x += uPeriod * floor((uCenter - root.x) / uPeriod + 0.5);
   float fromCenter = abs(root.x - uCenter) / (uPeriod * 0.5);
   // 帯の端へ向かって背を低くして、芝が生えている範囲の境目を見せない
-  float margin = 1.0 - smoothstep(0.90 + 0.05 * aBlade.w, 1.0, abs(aBlade.y));
+  float margin = 1.0 - smoothstep(0.969 + 0.022 * aBlade.w, 1.0, abs(aBlade.y));
   float coverage = margin * (1.0 - smoothstep(0.35, 1.0, fromCenter)) * (1.0 - step(uTurfEnd, root.x));
   vec3 anchor = trackToWorld(vec3(root.x, 0.0, root.y));
   // Carry changes in grass growth from the surface up through the leaves.
-  vec2 patchGrowth = noise3(vec3(anchor.xz * 0.086, 0.32)).rg;
-  float height = uBladeHeight * (0.63 + 0.57 * aBlade.z) * coverage * (0.83 + 0.32 * patchGrowth.r);
+  vec3 patchGrowth = noise3(vec3(anchor.xz * 0.086, 0.32)).rgb;
+  float clump = smoothstep(0.22, 0.75, patchGrowth.g * 0.6 + patchGrowth.b * 0.4);
+  float traffic = smoothstep(0.14, 0.74, aBlade.y) * (1.0 - smoothstep(0.84, 0.985, aBlade.y));
+  float worn = traffic * (1.0 - clump);
+  float occlusion = texture2D(uLeafShadow, anchor.xz * uContactTransform.z + uContactTransform.xy).r;
+  float pressed = smoothstep(0.57, 0.94, occlusion);
+  float height = (1.0 - 0.73 * pressed) * uBladeHeight * (0.53 + 0.63 * aBlade.z) * coverage * (0.77 + 0.54 * clump - 0.32 * worn);
   float angle = aBlade.w * 6.28318;
   vec2 axis = vec2(cos(angle), sin(angle));
-  vec2 across = axis * position.x * uBladeWidth * (12.0 + 5.0 * aBlade.z) * smoothstep(0.0, 0.50, coverage);
+  vec2 across = axis * position.x * uBladeWidth * (13.3 + 6.3 * aBlade.z) * smoothstep(0.0, 0.50, coverage);
   float t = position.y;
   // 濡れた葉は重くてあまりなびかない
   float wind = windStrength(anchor.xz) * (1.0 - 0.5 * uWetness);
   // 先端ほど風下へ倒し、倒れた分だけ背を縮める
-  vec2 nap = vec2(-axis.y, axis.x) * (0.15 + 0.33 * fract(aBlade.z * 41.73));
-  vec2 lean = (nap + uWindDir * (0.07 + 0.32 * wind) * uWindStrength) * t * height;
+  vec2 nap = vec2(-axis.y, axis.x) * (0.31 + 0.44 * fract(aBlade.z * 41.73));
+  nap += 1.08 * (patchGrowth.gb - 0.5) + 0.4 * vec2(worn, 0.0);
+  vec2 lean = (nap + uWindDir * (0.045 + 0.21 * wind) * uWindStrength) * t * height;
   vec3 transformed = anchor + vec3(across.x + lean.x, t * height * (1.0 - 0.16 * wind) - 0.005 * (1.0 - t), across.y + lean.y);
   vBladeWorld = transformed;
   float tuft = floor(fract(aBlade.w * 17.83) * 8.0);
   vBladeUv = (vec2(mod(tuft, 2.0), floor(tuft * 0.5)) + vec2(position.x + 0.5, t)) * vec2(0.5, 0.25);
   vec3 eye = normalize(cameraPosition - anchor);
   float transmitted = max(0.0, -dot(eye, uSunDir)) * (1.0 - uCloudCover);
-  float light = mix(0.47, 1.61 + transmitted * 0.78, t) * (0.80 + 0.41 * fract(aBlade.z * 7.0));
-  vBladeShade = mix(0.95, light, coverage) * mix(1.0, 0.64, uWetness) * mowingLight(anchor.xz)
-    * (0.60 + dot(patchGrowth, vec2(0.42, 0.38)));
-  vBladeStraw = smoothstep(0.49, 0.78, patchGrowth.g) * 0.46;
+  float light = mix(0.32, 1.47 + transmitted * 0.85, t) * (0.81 + 0.39 * fract(aBlade.z * 7.0));
+  vBladeShade = (1.0 - 0.94 * occlusion) * mix(0.95, light, coverage) * mix(1.0, 0.74, uWetness) * mowingLight(anchor.xz)
+    * (0.78 + dot(patchGrowth.rg, vec2(0.31, 0.13)) - 0.21 * worn);
+  vBladeStraw = smoothstep(0.49, 0.78, patchGrowth.g) * 0.32 + 0.68 * worn;
   vBladeFold = dot(axis, eye.xz + uSunDir.xz) * t;
   // ゴール線は芝の上から白く塗ってある
   // 周回コースなので、ゴール線との距離は 1 周の長さで折り返して測る
@@ -124,6 +139,7 @@ const BLADE_VERTEX = /* glsl */ `
 export interface GrassFieldOptions {
   /** 葉の本数 */
   count: number;
+  contact: GroundContact;
   /** x 方向の周期。この長さの帯を注視点の近くへ折り返して使う */
   period: number;
   /** 芝の面と葉で共有する刈り込みの縞の周期（m） */
@@ -145,6 +161,9 @@ export class GrassField {
   private readonly geometry = new THREE.InstancedBufferGeometry();
   private readonly material: THREE.MeshStandardMaterial;
   private readonly atlas = createBladeAtlas();
+  private readonly shadow = new TurfContact();
+  private readonly field = { x: 0, y: 0, z: 0, dirX: 1, dirZ: 0 };
+  private readonly contact: GroundContact;
   private readonly center = { value: 0 };
   /** 葉を生やす |z| の範囲（内側, 外側） */
   private readonly zone = { value: new THREE.Vector2(0, 1) };
@@ -157,6 +176,7 @@ export class GrassField {
   private path?: CoursePath;
 
   constructor(uniforms: CourseUniforms, options: GrassFieldOptions) {
+    this.contact = options.contact;
     // A randomly oriented tuft covers several centimetres of the sward.
     // Only its tips move with the wind, the roots stay fixed in world space.
     const shape = [-0.5, 0, 0, 0.5, 0, 0, -0.5, 1, 0, 0.5, 1, 0];
@@ -191,6 +211,8 @@ export class GrassField {
       Object.assign(shader.uniforms, uniforms, {
         uCenter: this.center,
         uBladeAtlas: { value: this.atlas },
+        uLeafShadow: { value: this.shadow.texture },
+        uContactTransform: { value: this.shadow.transform },
         uNoise3D: { value: getNoise3D() },
         uZone: this.zone,
         uPeriod: { value: options.period },
@@ -231,13 +253,13 @@ export class GrassField {
               vec4 leaf = texture2D(uBladeAtlas, vBladeUv);
               // Filter the last few pixels before a whole tuft would collapse
               // to one texel. Coverage is used by MSAA, with a cutout fallback.
-              float visible = 1.0 - smoothstep(0.044, 0.19, length(fwidth(vBladeUv)));
-              if (leaf.a * visible < 0.30) discard;
-              diffuseColor.a = smoothstep(0.22, 0.82, leaf.a * visible);
+              float visible = 1.0 - smoothstep(0.039, 0.172, length(fwidth(vBladeUv)));
+              if (leaf.a * visible < 0.27) discard;
+              diffuseColor.a = smoothstep(0.22, 0.86, leaf.a * visible);
               vec3 fiber = leaf.rgb / leaf.a;
-              vec3 pigment = mix(vec3(0.65, 1.09, 0.90), vec3(1.54, 1.22, 0.76), max(fiber.g, vBladeStraw));
-              float curl = 0.43 * vBladeFold * (fiber.b - 0.5);
-              float shade = vBladeShade * (0.34 + 1.19 * fiber.r + curl);
+              vec3 pigment = mix(vec3(0.53, 1.11, 0.55), vec3(1.72, 1.29, 0.63), max(fiber.g, vBladeStraw));
+              float curl = 0.38 * vBladeFold * (fiber.b - 0.5);
+              float shade = vBladeShade * (0.39 + 1.03 * fiber.r + curl);
               diffuseColor.rgb = mix(diffuseColor.rgb * pigment, vec3(0.9), vBladePaint) * shade;`
           )
           // 裏面でも法線を反転させない（両面とも地面と同じ明るさにする）
@@ -257,6 +279,8 @@ export class GrassField {
   /** 芝を生やす帯の中心（コース上の位置 s） */
   setCenter(x: number, path: CoursePath, turfEnd: number) {
     this.center.value = x;
+    const field = path.pointAt(x - 9, 0, this.field);
+    this.shadow.update(this.contact, field.x, field.z);
     this.turfEnd.value = Math.min(1e8, turfEnd);
     const start = Math.floor((x - 60) / 4) * 4;
     if (this.path === path && this.stripStart.value === start) return;
@@ -276,6 +300,7 @@ export class GrassField {
   }
 
   dispose() {
+    this.shadow.texture.dispose();
     this.atlas.dispose();
     this.geometry.dispose();
     this.material.dispose();

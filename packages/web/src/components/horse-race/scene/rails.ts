@@ -161,6 +161,8 @@ export const createModelRails = (gltf: GLTF, uniforms: CourseUniforms, layout: R
         for (let i = 0; i < positions.count; i++) {
           tube.setXY(i, 0, -0.041);
           const x = positions.getX(i), y = positions.getY(i), z = positions.getZ(i);
+          // The plate is embedded in the sloping verge below track zero.
+          if (y < 0.006) positions.setY(i, -0.13);
           if (Math.min(Math.abs(x), Math.abs(x - 3)) > 0.001) continue;
           // The bent uprights also have x=0 vertices near the tube. Only
           // vertices on the actual elliptical section belong to the beam.
@@ -175,7 +177,8 @@ export const createModelRails = (gltf: GLTF, uniforms: CourseUniforms, layout: R
         // extend into it rather than leaving a visible gap below the plate.
         const position = part.geometry.getAttribute("position");
         for (let i = 0; i < position.count; i++) {
-          if (position.getY(i) < 0) position.setY(i, -0.24);
+          const y = position.getY(i);
+          if (y < 0.012) position.setY(i, y < 0 ? -0.24 : -0.044);
         }
       }
       const material =

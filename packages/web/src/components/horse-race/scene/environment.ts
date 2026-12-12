@@ -7,6 +7,7 @@ import {
 import { createDirtMaterial } from "./dirt";
 import { createTurfMaterial, GrassField } from "./grass";
 import { createTrackRibbon, TURF_STRIPE_PERIOD } from "./trackRibbon";
+import type { GroundContact } from "./groundContact";
 import { loadGroundDetail } from "./groundTextures";
 import { createFarGroundMaterial } from "./landscape";
 import { loadModel } from "./models";
@@ -227,6 +228,7 @@ const SKY_FRAGMENT = /* glsl */ `
 export interface EnvironmentOptions {
   /** カメラの近くに生やす芝の葉の本数 */
   grassBlades: number;
+  contact: GroundContact;
   /** 小画面では外周とパドックの植栽を間引く。 */
   detailedTrees: boolean;
 }
@@ -299,6 +301,7 @@ export const createEnvironment = (sunDirection: THREE.Vector3, options: Environm
   const grass = track(
     new GrassField(courseUniforms, {
       count: options.grassBlades,
+      contact: options.contact,
       // 注視点の前後 56 まで葉を生やす（望遠のカットでも遠くの芝まで葉が立って見える）
       period: 112,
       stripePeriod: TURF_STRIPE_PERIOD,

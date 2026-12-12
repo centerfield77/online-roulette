@@ -36,3 +36,21 @@ it("keeps the visible surface at hoof height through the 1200 m dirt start and r
   turf.dispose();
   dirt.dispose();
 });
+
+it("aligns the verge with the posts without changing the racing surface UVs", () => {
+  for (const section of COURSE_SECTIONS) {
+    const verge = createTrackRibbon(section, true, () => 0).geometry;
+    const track = createTrackRibbon(section, false, () => 0).geometry;
+    const uv = verge.getAttribute("uv"), ground = track.getAttribute("uv");
+    const { widthSegments: steps } = verge.parameters;
+    expect(uv.getY(0)).toBe(-3);
+    expect(uv.getY(steps + 1)).toBe(0);
+    expect(uv.getY(uv.count - steps - 2)).toBe(1);
+    expect(uv.getY(uv.count - 1)).toBe(4);
+    expect(uv.getX(steps)).toBeCloseTo(Math.ceil((section.end - section.start) / 3), 3);
+    expect(ground.getY(0)).toBe(1);
+    expect(ground.getY(ground.count - 1)).toBe(0);
+    verge.dispose();
+    track.dispose();
+  }
+});

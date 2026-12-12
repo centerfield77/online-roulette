@@ -212,7 +212,7 @@ const CLOUD_VERTEX = /* glsl */ `
     field = uv * 2.0 - 1.0;
     seed = particle.x * 37.0 + 0.43 * age;
     opacity = smoothstep(0.0, 0.08, age) * pow(1.0 - age, 1.52) * particle.z;
-    opacity *= 0.65 + 0.35 * smoothstep(7.0, 27.0, -mv.z);
+    opacity *= 0.47 + 0.53 * smoothstep(7.0, 27.0, -mv.z);
     float forward = max(dot(normalize(center - cameraPosition), sun), 0.0);
     backlight = (0.76 + 0.23 * fine + 0.82 * forward * forward) * (1.0 - 0.18 * wet);
   }
@@ -332,9 +332,9 @@ export class HoofKickback {
     this.surface = surface;
     const wet = THREE.MathUtils.clamp(wetness, 0, 1);
     this.wet.value = wet;
-    this.earthColor.set("#766044").lerp(this.wetEarth, wet);
-    this.sandColor.set("#b49b76").lerp(this.wetEarth, wet);
-    this.dustColor.set("#edd7af").lerp(this.wetEarth, wet * 0.70);
+    this.earthColor.set("#6a4d30").lerp(this.wetEarth, wet);
+    this.sandColor.set("#a78665").lerp(this.wetEarth, wet);
+    this.dustColor.set("#e0c8a2").lerp(this.wetEarth, wet * 0.70);
     this.reset();
   }
 

@@ -419,6 +419,7 @@ export class RaceScene {
     this.environment = createEnvironment(sunDir, {
       // 葉を生やす範囲を広げた分だけ増やし、近くの密度は保つ
       grassBlades: this.compact ? 80000 : 210000,
+      contact: this.contact,
       detailedTrees: !this.compact,
     });
     this.scene.add(this.environment.group, this.courseEquipment);

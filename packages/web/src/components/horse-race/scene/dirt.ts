@@ -25,9 +25,9 @@ const SAND = /* glsl */ `
   float furrow = sin(phase);
   float teeth = sin(phase * 2.0 + 0.74 + rake.g);
   float edge = 1.0 - smoothstep(halfWidth - 1.14, halfWidth, abs(track.y));
-  float line = smoothstep(-3.0, halfWidth - 1.3, track.y) * edge;
+  float line = smoothstep(-6.5, halfWidth - 3.8, track.y) * edge;
   float churn = smoothstep(0.25, 0.66, 0.62 * rut.r + 0.38 * rake.g) * line;
-  float depth = (1.0 - 0.83 * churn) * (0.44 + rake.g);
+  float depth = (1.0 - 0.89 * churn) * (0.33 + 0.59 * rake.g + 0.60 * rake.b);
   float harrow = depth * (furrow * (1.0 - smoothstep(1.2, 3.5, footprint))
     + 0.53 * teeth * (1.0 - smoothstep(0.61, 1.7, footprint)));
   // A pair of compacted wheel paths lies underneath each harrow pass.
@@ -43,16 +43,21 @@ const SAND = /* glsl */ `
   float imprint = visible * (0.59 + 0.80 * rut.r) * (1.0 - 0.68 * churn);
   float wheel = (shoulder * (0.105 + 0.13 * sunward) - core * 0.245) * imprint;
   float closeDetail = 1.0 - smoothstep(0.085, 0.30, length(fwidth(track)));
-  vec3 strike = hoofMarks(track + (rake.rg - 0.5) * 0.21, 0.081 + 0.15 * line + 0.43 * churn,
+  vec3 strike = hoofMarks(track + (rake.rg - 0.5) * 0.21, 0.11 + 0.31 * line + 0.45 * churn,
     2.6 * (grit.g - 0.5) + 1.7 * (grain - 0.46)) * edge;
 
   // Saturation changes gradually, with shallow ribbons of free water in the
   // low, compacted lanes. Keep grain visible beneath a thin film of water.
   // Keep equidistant harrow grooves out of the water mask. A reflective
   // film magnifies even a faint, regularly spaced disturbance into bands.
-  float low = 0.46 * earth.r + 0.43 * rut.r + 0.11 * grit.r - 0.065 * line;
+  float low = 0.46 * earth.r + 0.43 * rut.r + 0.11 * grit.r - 0.057 * line
+    + 0.095 * (rake.g - 0.5) + 0.081 * (grit.g - 0.5);
   float damp = (1.0 - smoothstep(0.21, 0.60, low)) * uWetness;
-  float puddle = (1.0 - smoothstep(0.26, 0.38, low)) * smoothstep(0.47, 0.94, uWetness);
+  // Shallow pooled water is interrupted by grains, divots and the torn
+  // edges of the inner line. Avoid mirrored, perfectly clear puddles.
+  float film = (1.0 - smoothstep(0.23, 0.357, low)) * smoothstep(0.47, 0.94, uWetness);
+  float rim = 4.0 * film * (1.0 - film);
+  float puddle = film * (0.78 + 0.33 * grit.r - 0.30 * strike.z * closeDetail);
   // Sand grains and little clumps of damp sand stand proud of the furrows.
   // Disturb the bed with the longer ridges to break up periodic repeats.
   vec2 bedUv = xz * 0.78 + 0.038 * (grit - 0.5);
@@ -68,14 +73,21 @@ const SAND = /* glsl */ `
   float mineral = 1.0 + dryGrain * (0.78 * (grains.a - 0.50) + 0.29 * (grains.b - 0.14) - occlusion);
   // Deeper, darker sand comes up along the inside line. Leave ridges pale
   // where the surface has dried after rain.
-  float relief = (wheel + harrow * 0.104) * (1.0 - 0.87 * puddle)
+  float relief = (wheel + harrow * 0.077) * (1.0 - 0.87 * puddle)
     + closeDetail * (-strike.x * 0.38 - strike.y * 0.40 + strike.z * 0.20);
   float tone = 1.0 + dot(earth - 0.5, vec2(0.45, 0.28)) + dot(rut - 0.5, vec2(0.43, 0.36))
     + dot(grit - 0.5, vec2(0.23, 0.28)) + 0.22 * (rake.g - 0.5);
   float exposed = churn * smoothstep(0.28, 0.74, 0.48 * rake.b + 0.32 * grit.g + 0.20 * earth.g);
-  vec3 sediment = mix(vec3(0.89, 0.73, 0.56), vec3(0.73, 0.54, 0.38), exposed);
+  // Clumps of dark subsoil break through in the inner lanes. Beyond the
+  // track limit the rake leaves coarse sand banked up along the rail.
+  float broken = smoothstep(0.42, 0.72, 0.41 * rake.b + 0.59 * grit.g + 0.18 * (earth.g - 0.5));
+  float bank = 1.0 - edge;
+  float compact = broken * (0.69 * exposed + 0.27 * line + 0.37 * bank);
+  vec3 sediment = mix(vec3(0.78, 0.57, 0.39), vec3(0.49, 0.31, 0.19), exposed);
+  sediment *= 1.0 - 0.49 * compact + 0.22 * (grit.r - 0.50);
+  sediment *= 1.0 - 0.31 * bank * (0.64 + 0.63 * grit.g);
   diffuseColor.rgb = sand * sediment * mineral * max(0.12, tone + relief - churn * 0.26)
-    * mix(vec3(1.0), vec3(0.53, 0.49, 0.43), uWetness) * (1.0 - 0.18 * damp - 0.12 * puddle);
+    * mix(vec3(1.0), vec3(0.53, 0.49, 0.43), uWetness) * (1.0 - 0.18 * damp - 0.10 * puddle - 0.09 * rim);
 `;
 
 export function createDirtMaterial(uniforms: CourseUniforms, options: { detail: THREE.Texture; trackHalfWidth: number }) {
@@ -96,21 +108,21 @@ export function createDirtMaterial(uniforms: CourseUniforms, options: { detail: 
       NOISE3D_GLSL + SURFACE_GLSL + HOOF_MARKS_GLSL + shader.fragmentShader
         .replace("#include <map_fragment>", SAND)
         .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
-          roughnessFactor = mix(mix(0.94, 0.66, uWetness) - 0.12 * damp, 0.24, puddle);`)
+          roughnessFactor = mix(mix(0.94, 0.66, uWetness) - 0.12 * damp, 0.315, puddle);`)
         .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
           // Differentiate the physical height, not the fwidth-filtered
           // colour above. Nested screen derivatives are undefined in GLSL.
           float grooveHeight = (depth * (furrow + 0.47 * teeth) * 0.0044
             - 0.012 * (1.0 - smoothstep(0.026, 0.146, abs(groove)))) * (1.0 - 0.72 * uWetness);
-          float height = grain * 0.019 + grit.g * 0.012 + grooveHeight
+          float height = grain * 0.022 + grit.g * 0.017 + grooveHeight + compact * 0.012
             - strike.x * 0.014 - strike.y * 0.014 + strike.z * 0.007;
           vec3 n = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
           vec3 bed = mix(n, bumpNormal(vWorld, n, height), closeDetail * (1.0 - puddle));
           vec3 sandNormal = normalize(bed + vec3(slope.x, 0.0, slope.y) * (1.25 - 0.37 * uWetness));
           normal = normalize(mat3(viewMatrix) * sandNormal);`)
         .replace("#include <opaque_fragment>", `// A thin sheet of water reflects less of the sand's microstructure than the diffuse layer.
-          vec3 filmNormal = normalize(mix(n, sandNormal, 0.22));
-          outgoingLight = wetReflection(outgoingLight, vWorld, filmNormal, puddle * 0.44 + damp * 0.12 + uWetness * 0.03);
+          vec3 filmNormal = normalize(mix(n, sandNormal, 0.26 + 0.24 * rim));
+          outgoingLight = wetReflection(outgoingLight, vWorld, filmNormal, puddle * 0.30 + damp * 0.081 + uWetness * 0.025);
           #include <opaque_fragment>`);
   };
   return material;
