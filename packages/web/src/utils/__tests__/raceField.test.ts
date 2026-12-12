@@ -2,16 +2,17 @@ import { raceTarget, simulateHorseRace, type RunningStyle } from "@tainakanchu/r
 import { RaceField } from "../raceField";
 import { winningTimeSeconds } from "../raceResult";
 
-const makeField = (count: number, meters: number, seed: number) => {
+const makeField = (count: number, meters: number, seed: number, surface: "turf" | "dirt" = "turf") => {
   const options: RunningStyle[] = ["front", "stalker", "closer", "deep"];
   const styles = Array.from({ length: count }, (_, i) => options[i % options.length]);
-  const gates = styles.map((_, i) => (count / 2 - 0.5 - i) * Math.min(1.7, 24 / count));
+  const halfWidth = surface === "turf" ? 13.5 : 11.5;
+  const gates = styles.map((_, i) => (count / 2 - 0.5 - i) * Math.min(1.7, (2 * halfWidth - 3) / count));
   const race = simulateHorseRace({
     strengths: styles.map(() => 1), styles, target: raceTarget(meters),
     random: () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 2 ** 32; },
   });
-  const seconds = winningTimeSeconds(meters, "turf", "firm");
-  return { race, seconds, field: new RaceField(race, styles, meters, seconds, gates, 13.5), gates };
+  const seconds = winningTimeSeconds(meters, surface, "firm");
+  return { race, seconds, field: new RaceField(race, styles, meters, seconds, gates, halfWidth), gates };
 };
 
 describe("発馬と内ラチ沿いの隊列", () => {
@@ -64,6 +65,29 @@ describe("発馬と内ラチ沿いの隊列", () => {
     }
     expect(overtakes).toBeGreaterThan(0);
     expect(closest).toBeGreaterThan(1.02);
+  });
+
+  it.each(["turf", "dirt"] as const)("%sの最後の直線では外へ出て追い抜いても内ラチへ戻らない", surface => {
+    const meters = 1200;
+    const { field, seconds, gates } = makeField(12, meters, 27, surface);
+    const previous = gates.map(() => Infinity);
+    let passes = 0, widestMove = 0, inward = 0;
+    for (let t = seconds - 21; t < seconds + 6; t += 0.08) {
+      gates.forEach((_, i) => {
+        const x = field.distanceAt(i, t);
+        if (x < meters - 310 || x > meters) return;
+        const lane = field.lateralAt(i, t);
+        inward = Math.max(inward, lane - previous[i]);
+        previous[i] = lane;
+        widestMove = Math.max(widestMove, field.lateralAt(i, t - 1) - lane);
+        for (let j = 0; j < gates.length; j++) {
+          if (field.distanceAt(j, t) < x && field.distanceAt(j, t - 0.08) > field.distanceAt(i, t - 0.08)) passes++;
+        }
+      });
+    }
+    expect(passes).toBeGreaterThan(0);
+    expect(widestMove).toBeGreaterThan(0.5);
+    expect(inward).toBeLessThan(0.00001);
   });
 
   it("後方の馬の計時が打ち切られても、掲示板と同じ順に決勝線を越える", () => {
