@@ -8,6 +8,18 @@ import { getNoise3D, NOISE3D_GLSL } from "./noise3d";
 import { COURSE_UNIFORMS_GLSL, SKY_GLSL, SURFACE_GLSL, WET_REFLECTION_GLSL, WIND_GLSL, type CourseUniforms } from "./surfaceCommon";
 import { MOWING_GLSL, TURF_COVER_GLSL } from "./turfCover";
 
+// Ten to twenty centimetres of neighbouring stems share a growth centre.
+// The lower surface and the tips must agree on where dense and sparse
+// groups lie. Use world coordinates so a camera cut can't move the roots.
+const SWARD_GLSL = /* glsl */ `
+  vec3 stemGroup(vec2 xz, vec2 growth) {
+    vec3 clump = noise3(vec3(xz * 0.77 + (growth - 0.5)*0.046,
+      0.17 + dot(xz, vec2(0.24,-0.27)))).rgb;
+    float crown = 1.0 - smoothstep(0.18,0.68,clump.b);
+    return vec3(crown,clump.rg);
+  }
+`;
+
 const TURF_COLOR = /* glsl */ `
   vec2 xz = vTurfWorld.xz;
   vec2 track = vRaceCoord.xy;
@@ -62,6 +74,25 @@ const TURF_COLOR = /* glsl */ `
   base *= 1.0 + (runs.g - 0.5) * (0.26 + 0.24 * line) + 0.22 * (thatch.g - 0.5);
   base *= mix(vec3(1.0), vec3(0.89, 0.82, 0.86), wear);
   base *= 1.0 + trampled * (nap * 0.20 - 0.18) * (1.0 - uWetness * 0.5);
+  // Between the visible tips, read the root mat in the direction that
+  // the stems lean. Compressed stems cast a shorter shadow and show a
+  // narrow band of silver along the direction of travel. The second
+  // sample faces the sun, so a clump shades only the side away from it.
+  vec2 stemLay = cover.lay + vRaceTangent * (0.82*trampled + 0.29*roller*pressure);
+  vec3 tuft = stemGroup(xz, cover.patchiness);
+  vec3 overhang = stemGroup(xz + (uSunDir.xz - stemLay * 0.51) * 0.052, cover.patchiness);
+  float healthy = (1.0 - 0.68*trampled) * (0.57 + 0.43*cover.rootDensity);
+  float raised = (tuft.x-0.5)*0.64 + (tuft.y-0.5)*0.36;
+  float shade = max(0.0, overhang.x - tuft.x);
+  float skylight = 1.0 - 0.73*uCloudCover;
+  float tuftDetail = healthy * closeDetail;
+  base *= 1.0 + tuftDetail * (0.35*raised + 0.33*(tuft.z-0.5) - 0.68*shade*skylight - 0.092);
+  vec2 fibres = track * vec2(0.31,0.82) + cover.lay * 0.026;
+  float trail = noise3(vec3(fibres,0.76 + dot(track,vec2(0.073,0.128)))).g;
+  float shaft = smoothstep(0.29,0.74,trail) - 0.5;
+  base *= 1.0 + shaft * (0.16 + 0.64*trampled) * closeDetail;
+  base += vec3(0.037,0.046,0.021) * max(0.0,dot(eye-uSunDir.xz,stemLay))
+    * (0.33 + 0.65*tuft.x + 0.54*shaft) * skylight * closeDetail;
   // Pale cut stems surround the exposed root mat. Avoid an abrupt jump
   // from green to bare soil as the lens resolves the individual tracks.
   base = mix(base, vec3(0.173, 0.148, 0.042), stubble * (0.11 + 0.36 * wear));
@@ -86,17 +117,18 @@ export function createTurfMaterial(map: THREE.Texture, uniforms: CourseUniforms,
         vRaceTangent = raceCoord.zw;
         vTurfWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;`);
     shader.fragmentShader = turfVaryings +
-      NOISE3D_GLSL + SURFACE_GLSL + HOOF_MARKS_GLSL + TURF_COVER_GLSL + shader.fragmentShader
+      NOISE3D_GLSL + SURFACE_GLSL + HOOF_MARKS_GLSL + TURF_COVER_GLSL + SWARD_GLSL + shader.fragmentShader
         .replace("#include <map_fragment>", TURF_COLOR)
         .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
           // Differentiate the physical heights before fading the smallest
           // detail. Divot and groove colours contain screen derivatives.
           float bladeHeight = cover.height + traffic * (0.013 * cover.crown + 0.011 * cover.rootDensity
+            + 0.024 * raised * healthy + 0.007 * shaft * trampled
             - 0.013 * rubbed - 0.013 * torn - mark.x * 0.016 - mark.y * 0.006 + mark.z * 0.005);
           vec3 n = normalize(cross(dFdx(vTurfWorld), dFdy(vTurfWorld)));
           // Bent stems tilt the average reflecting surface even after fine
           // relief has filtered away. Do not mute that sheen on long lenses.
-          vec2 tilt = traffic * (cover.lay * 0.16 + vRaceTangent * (0.19 * trampled + 0.047 * roller * pressure));
+          vec2 tilt = traffic * stemLay * (0.18 + 0.16*trampled);
           vec3 turfNormal = normalize(mix(n, bumpNormal(vTurfWorld, n, bladeHeight), closeDetail)
             + vec3(tilt.x, 0.0, tilt.y));
           normal = normalize(mat3(viewMatrix) * turfNormal);`)
@@ -144,17 +176,25 @@ const BLADE_VERTEX = /* glsl */ `
   // Carry changes in grass growth from the surface up through the leaves.
   vec3 patchGrowth = turfPatch(anchor.xz);
   float clump = rootCover(patchGrowth);
+  // Leave the closely shaved dirt chute at its original cut and density.
+  vec3 groupGrowth = uFullTurf > 0.0 ? stemGroup(anchor.xz,patchGrowth.rg) : vec3(0.5);
+  float rise = (groupGrowth.x-0.5)*0.64 + (groupGrowth.y-0.5)*0.36;
   float traffic = racingTraffic(root.y, patchGrowth.r) * turfMargin(aBlade.y, patchGrowth.g);
   float worn = traffic * (0.22 + 0.78 * (1.0 - clump));
   float angle = aBlade.w * 6.28318;
   vec2 axis = vec2(cos(angle), sin(angle));
   vec2 across = axis * position.x * uBladeWidth * (13.3 + 6.3 * aBlade.z) * smoothstep(0.0, 0.50, coverage);
+  across *= 1.0 + 0.10*uFullTurf + 0.24*rise;
   // A tuft can span a whole hoof. Sample the load at each end of the
   // tuft so grass touching the shoe bends before the rest of the clump.
   vec2 contactUv = (anchor.xz + across) * uContactTransform.z + uContactTransform.xy;
   float occlusion = texture2D(uLeafShadow, contactUv).r;
   float pressed = smoothstep(0.49, 0.79, occlusion);
   float lengthAtRest = uBladeHeight * (0.46 + 0.70 * aBlade.z) * coverage * (0.71 + 0.60 * clump - 0.38 * worn);
+  // Keep the original upper envelope and contact plane. Clusters of
+  // shorter stems reveal the shadows between the longer ones.
+  lengthAtRest *= 1.0 + 0.73*rise;
+  lengthAtRest = min(lengthAtRest, 1.52*uBladeHeight*coverage);
   float height = lengthAtRest * (1.0 - 0.83 * pressed);
   float t = position.y;
   // 濡れた葉は重くてあまりなびかない
@@ -163,6 +203,7 @@ const BLADE_VERTEX = /* glsl */ `
   vec2 nap = vec2(-axis.y, axis.x) * (0.18 + 0.47 * fract(aBlade.z * 41.73));
   // Stems are bent along the local path, which reverses on the back stretch.
   nap += 1.13 * (patchGrowth.gb - 0.5) + 0.66 * worn * forward;
+  nap += uFullTurf * ((groupGrowth.yz-0.5)*0.82 + forward*(0.42*worn));
   vec2 lean = (nap + uWindDir * (0.045 + 0.21 * wind) * uWindStrength) * t * height;
   // The flattened part of each stem lies along the running line.
   lean += forward * (0.84 * pressed * lengthAtRest * t);
@@ -179,6 +220,13 @@ const BLADE_VERTEX = /* glsl */ `
   // is only needed here to bend the stems underneath a planted hoof.
   vBladeShade = mix(1.0, light, coverage) * mix(1.0, 0.74, uWetness) * mowingLight(anchor.xz)
     * (0.89 + 0.26 * clump - 0.22 * worn) * (1.0 - 0.44 * pressed);
+  // The shoe holds the leaves flat. As each tip springs up it flashes
+  // in the direction of travel, then returns to the surrounding growth.
+  vec2 direction = mix(nap, forward, pressed);
+  float caught = clamp(dot(eye.xz-uSunDir.xz,direction), -1.2, 1.2) * (1.0-0.62*uCloudCover);
+  float spring = 4.0*pressed*(1.0-pressed);
+  vBladeShade *= 1.0 + uFullTurf * (0.31*rise + (0.23 + 0.29*spring)*caught*t
+    + 0.43*(t-0.50) - 0.09*worn);
   vBladeStraw = 0.45 * (1.0 - clump) + 0.27 * worn;
   vBladeFold = dot(axis, eye.xz + uSunDir.xz) * t;
   // ゴール線は芝の上から白く塗ってある
@@ -225,6 +273,7 @@ export class GrassField {
   private readonly tangents = Array.from({length: 33}, () => new THREE.Vector2());
   private readonly stripStart = {value: Infinity};
   private readonly turfEnd = {value: 1e8};
+  private readonly fullTurf = {value: 1};
   private readonly lapLength = {value: 1667.1};
   private path?: CoursePath;
 
@@ -277,12 +326,14 @@ export class GrassField {
         uStripePeriod: { value: options.stripePeriod },
         uFinish: { value: new THREE.Vector2(options.finishX, options.trackHalfWidth) },
         uBladeHeight: options.bladeHeight,
+        uFullTurf: this.fullTurf,
         uBladeWidth: { value: options.bladeWidth },
         uTurfEnd: this.turfEnd, uTrackSamples: {value: this.samples}, uTrackTangent: {value: this.tangents}, uStripStart: this.stripStart, uLapLength: this.lapLength,
       });
       // Under MSAA a pixel centre can lie far outside a subpixel triangle.
       // Interpolate at a covered sample to avoid black/white pinpricks.
       const leafVaryings = `
+        uniform float uFullTurf;
         centroid varying float vBladeShade;
         centroid varying float vBladeFold;
         varying float vBladeStraw;
@@ -298,6 +349,7 @@ export class GrassField {
         WIND_GLSL +
         TRACK_GLSL +
         MOWING_GLSL +
+        SWARD_GLSL +
         shader.vertexShader
           // 葉は細いので向きどおりに陰影をつけるとちらつく。地面と同じ上向きの法線で照らす
           .replace("#include <beginnormal_vertex>", "vec3 objectNormal = vec3(0.0, 1.0, 0.0);")
@@ -312,15 +364,20 @@ export class GrassField {
               // Filter the last few pixels before a whole tuft would collapse
               // to one texel. Coverage is used by MSAA, with a cutout fallback.
               float footprint = length(fwidth(vBladeUv));
-              float visible = 1.0 - smoothstep(0.052, 0.20, footprint);
-              if (leaf.a * visible < 0.22) discard;
-              diffuseColor.a = smoothstep(0.19, 0.77, leaf.a * visible);
+              float visible = 1.0 - smoothstep(0.052 + 0.032*uFullTurf, 0.20 + 0.08*uFullTurf, footprint);
+              // Premultiplied mip levels have the mean coverage of the
+              // entire tuft. A fixed alpha test would cut away all tips
+              // well before the long lens loses sight of the roots.
+              float coverage = leaf.a * visible;
+              float filtered = smoothstep(0.008,0.057,footprint)*uFullTurf;
+              if (coverage < 0.22 - 0.116*filtered) discard;
+              diffuseColor.a = smoothstep(0.19-0.136*filtered,0.77-0.225*filtered,coverage);
               vec3 fiber = leaf.rgb / leaf.a;
               vec3 pigment = mix(vec3(0.63, 0.94, 0.94), vec3(1.44, 1.13, 0.68), max(fiber.g, vBladeStraw));
               // The two faces of a folded leaf catch the light differently.
               // Turn that contrast down as it shrinks below a pixel.
-              float curl = 0.67 * vBladeFold * (fiber.b - 0.5);
-              float shade = vBladeShade * max(0.18, 1.0 + (0.94 * (fiber.r - 0.58) + curl) * visible);
+              float curl = (0.67+0.48*uFullTurf) * vBladeFold * (fiber.b - 0.5);
+              float shade = vBladeShade * max(0.18, 1.0 + ((0.94+0.44*uFullTurf) * (fiber.r - 0.58) + curl) * visible);
               diffuseColor.rgb = mix(diffuseColor.rgb * pigment, vec3(0.9), vBladePaint) * shade;`
           )
           // 裏面でも法線を反転させない（両面とも地面と同じ明るさにする）
@@ -344,6 +401,7 @@ export class GrassField {
     const field = path.pointAt(x - 9, 0, this.field);
     this.shadow.update(this.contact, field.x, field.z, this.clock.value);
     this.turfEnd.value = Math.min(1e8, turfEnd);
+    this.fullTurf.value = Number(!Number.isFinite(turfEnd));
     const start = Math.floor((x - 60) / 4) * 4;
     if (this.path === path && this.stripStart.value === start) return;
     this.path = path;
