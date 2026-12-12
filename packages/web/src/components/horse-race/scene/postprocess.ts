@@ -1,4 +1,6 @@
 import * as THREE from "three";
+import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
+import { CLOUD_GLSL, type CourseUniforms } from "./surfaceCommon";
 import { FullScreenQuad, Pass } from "three/examples/jsm/postprocessing/Pass.js";
 
 // レース映像用のポストプロセス（深度フォグ・レンズフレア）。
@@ -26,6 +28,12 @@ const FOG_FRAGMENT = /* glsl */ `
   uniform float uHeightFalloff;
   uniform float uStart;
   uniform float uSkyHaze;
+  uniform float uTime;
+  uniform vec2 uWindDir;
+  uniform float uWindStrength;
+  uniform float uCloudCover;
+  ${NOISE3D_GLSL}
+  ${CLOUD_GLSL}
   varying vec2 vUv;
 
   // Pair opposite horizon angles. The two slopes cancel on a flat, tilted
@@ -82,6 +90,12 @@ const FOG_FRAGMENT = /* glsl */ `
       fog = uSkyHaze * (1.0 - smoothstep(0.0, 0.1, dir.y));
     } else {
       base.rgb *= contactLight(1.0 / view.w);
+      // Soften only the sunlit part of a passing cloud. The indirect
+      // skylight in the shaded stands stays cool, even on a bright day.
+      float cover = cloudMass(cloudPlane(world, uSunDir));
+      float shade = smoothstep(0.51, 0.73, cover) * (1.0 - smoothstep(0.44, 0.90, uCloudCover));
+      float daylight = smoothstep(0.02, 0.18, dot(base.rgb, vec3(0.213, 0.715, 0.072)));
+      base.rgb *= 1.0 - shade * (0.31 + 0.69 * daylight) * vec3(0.26, 0.20, 0.13);
       // 手前 uStart までは霞をかけない（馬やゲートをくっきり見せる）
       float skip = min(dist, uStart);
       float len = dist - skip;
@@ -111,6 +125,7 @@ export interface DepthFogOptions {
   start: number;
   /** 地平線付近の空にかける霞の最大量 */
   skyHaze: number;
+  weather: CourseUniforms;
 }
 
 /**
@@ -149,6 +164,11 @@ export class DepthFogPass extends Pass {
         uHeightFalloff: { value: options.heightFalloff },
         uStart: { value: options.start },
         uSkyHaze: { value: options.skyHaze },
+        ...noise3DUniform(),
+        uTime: options.weather.uTime,
+        uWindDir: options.weather.uWindDir,
+        uWindStrength: options.weather.uWindStrength,
+        uCloudCover: options.weather.uCloudCover,
       },
     });
     this.quad = new FullScreenQuad(this.material);
@@ -665,7 +685,21 @@ const CINEMA_FRAGMENT = /* glsl */ `
     // Keep white rails and silks achromatic. Grade in linear light, retaining
     // detail under the horse and rolling off highlights before the ACES pass.
     vec3 color = texture2D(tDiffuse, vUv).rgb;
-    float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
+    const vec3 weights = vec3(0.2126, 0.7152, 0.0722);
+    float luma = dot(color, weights);
+    // Recover fine detail lost to the lens and bloom. Work on luminance
+    // only, and fade the correction away at high-contrast edges (rails,
+    // silhouettes and specular glints) rather than giving them a dark halo.
+    vec2 px = 1.0 / vec2(textureSize(tDiffuse, 0));
+    vec3 surround = texture2D(tDiffuse, vUv + vec2(px.x, 0.0)).rgb
+                  + texture2D(tDiffuse, vUv - vec2(px.x, 0.0)).rgb
+                  + texture2D(tDiffuse, vUv + vec2(0.0, px.y)).rgb
+                  + texture2D(tDiffuse, vUv - vec2(0.0, px.y)).rgb;
+    float local = dot(surround, weights) * 0.25;
+    float contrast = (luma - local) / (0.025 + luma + local);
+    float textureGain = 1.0 - smoothstep(0.10, 0.34, abs(contrast));
+    color *= 1.0 + uAmount * 2.25 * contrast * textureGain;
+    luma = dot(color, weights);
     float shadow = 1.0 - smoothstep(0.035, 0.20, luma);
     float highlight = smoothstep(0.52, 2.5, luma);
     color = mix(vec3(luma), color, 1.0 + uAmount * 0.18);

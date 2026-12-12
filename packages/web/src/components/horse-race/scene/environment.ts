@@ -24,6 +24,7 @@ import { createWaterMaterial } from "./water";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 import {
   CLEAR_SKY,
+  CLOUD_GLSL,
   COURSE_UNIFORMS_GLSL,
   createCourseUniforms,
   type CourseUniforms,
@@ -192,6 +193,7 @@ const SKY_FRAGMENT = /* glsl */ `
   ${COURSE_UNIFORMS_GLSL}
   ${NOISE3D_GLSL}
   ${SKY_GLSL}
+  ${CLOUD_GLSL}
   uniform sampler2D uSkyMap;
   uniform bool uSkyLoaded;
   varying vec3 vWorld;
@@ -201,10 +203,8 @@ const SKY_FRAGMENT = /* glsl */ `
     // 雲: 視線を上空の水平な面に投影した座標で 3D ノイズを引き、風下へゆっくり流す。
     // 地平線に近いほど遠くの雲が詰まって見えるので、投影の分母に少し足して詰まりすぎないようにする
     if (dir.y > 0.0) {
-      vec2 plane = dir.xz / (dir.y + 0.12);
-      vec2 drift = uWindDir * uTime * 0.01;
-      float n = noise3(vec3((plane + drift) * 0.18, uTime * 0.002)).r * 0.65
-        + noise3(vec3((plane + drift) * 0.6, 0.37 + uTime * 0.003)).g * 0.35;
+      vec2 plane = cloudPlane(cameraPosition, dir);
+      float n = cloudMass(plane) * 0.65 + noise3(vec3(plane * 0.6, 0.37 + uTime * 0.003)).g * 0.35;
       // 雲の量が多いほど、しきい値を下げて空を覆う面積を広げる
       float threshold = mix(0.66, 0.26, uCloudCover);
       float cover = smoothstep(threshold, threshold + 0.14, n) * smoothstep(0.0, 0.1, dir.y);

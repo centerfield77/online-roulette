@@ -458,6 +458,7 @@ export class RaceScene {
       heightFalloff: 0.03,
       start: 50,
       skyHaze: 0.10,
+      weather: this.environment.uniforms,
     });
     this.composer.addPass(this.fog);
     const fog = this.fog;

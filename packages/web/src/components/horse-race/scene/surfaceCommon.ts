@@ -75,6 +75,19 @@ export const WIND_GLSL = /* glsl */ `
   }
 `;
 
+// 空から見た雲と地面に落ちる陰を同じ高さ・風・時刻で投影する。
+// 影には広い成分だけを使い、葉や毛並みの上に細かいノイズを重ねない。
+export const CLOUD_GLSL = /* glsl */ `
+  vec2 cloudPlane(vec3 origin, vec3 dir) {
+    const float altitude = 360.0;
+    vec2 plane = (origin.xz + dir.xz * (altitude - origin.y) / (dir.y + 0.12)) / altitude;
+    return plane - uWindDir * (0.0083 * uWindStrength * uTime);
+  }
+  float cloudMass(vec2 plane) {
+    return noise3(vec3(plane * 0.18, uTime * 0.002)).r;
+  }
+`;
+
 /** 空の色。空のドームと、濡れた馬場に映り込む空で同じ式を使う */
 export const SKY_GLSL = /* glsl */ `
   vec3 skyColor(vec3 dir) {

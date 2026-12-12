@@ -42,7 +42,13 @@ const TURF_COLOR = /* glsl */ `
 
   vec3 base = turf * vec3(0.64, 0.97, 0.97);
   base *= 0.68 + 0.27 * patchiness.r + 0.19 * patchiness.g + 0.18 * thatch.r;
-  base *= mowingLight(xz);
+  // Uneven growth and worn stretches remain visible beyond the distance
+  // at which the individual blades and hoof marks become subpixel.
+  vec2 growth = noise3(vec3(xz * 0.022, 0.58)).rg;
+  float dry = smoothstep(0.38, 0.79, 0.64 * growth.r + 0.36 * patchiness.g);
+  base *= mix(vec3(0.83, 0.93, 0.90), vec3(1.26, 1.11, 0.91), dry);
+  base *= (0.82 + 0.34 * growth.g) * mowingLight(xz);
+  base = mix(base, vec3(0.148, 0.114, 0.043), wear * (0.06 + 0.26 * dry));
   base *= 1.0 + (runs.g - 0.5) * (0.17 + 0.29 * line) + 0.15 * (thatch.g - 0.5);
   base = mix(base, base * vec3(1.56, 1.03, 0.91), straw * 0.62 + torn * 0.38);
   base = mix(base, vec3(0.16, 0.092, 0.034), torn * (0.19 + 0.50 * straw));
