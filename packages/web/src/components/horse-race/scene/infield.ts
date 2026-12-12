@@ -1,7 +1,8 @@
 import * as THREE from "three";
 import { boundaryPoles } from "./courseBoundary";
 import { DIRT_HALF_WIDTH, NAKAYAMA_DIRT } from "../../../utils/trackPath";
-import { pavilion, serviceBuildings, serviceOffset } from "./infieldLayout";
+import { pavilion, serviceBuildings, serviceOffset, vergeCoverOffset, vergeCoverRuns } from "./infieldLayout";
+import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 import { createConcreteMaterial } from "./props";
 import type { CourseUniforms } from "./surfaceCommon";
 
@@ -172,7 +173,7 @@ export function createInfield(groundAt: (x: number, z: number) => number, unifor
   if (previous) box(a.x, y+0.44, a.z, 0.111, 1.03, 0.111, green);
   flush("Chase course return rail", rail);
 
-  const covers = createVergeCovers(groundAt);
+  const covers = createVergeCovers(groundAt, uniforms);
   group.add(covers);
 
   // A small number of utility poles and sagging wires separate the
@@ -212,8 +213,7 @@ export function createInfield(groundAt: (x: number, z: number) => number, unifor
 // The covers between the two home rails lie on the grade with one edge
 // rolled back. Build a single strip mesh with scalloped folds and dark
 // contact edges, allowing for gaps at the course crossings.
-function createVergeCovers(groundAt: (x: number, z: number) => number) {
-  const runs = [[-44, -28], [-8, 7], [24, 42], [54, 99], [111, 153], [167, 194], [236, 248]];
+function createVergeCovers(groundAt: (x: number, z: number) => number, uniforms: CourseUniforms) {
   // The unused covers are tied up in narrow rolls against the back of
   // the rail. Turn the edges under to meet the sloping turf on both sides.
   const profile = [
@@ -224,8 +224,8 @@ function createVergeCovers(groundAt: (x: number, z: number) => number) {
   ];
   const positions: number[] = [], colors: number[] = [], indices: number[] = [];
   const rows = profile.length;
-  const cloth = new THREE.Color("#474743"), webbing = new THREE.Color("#858474");
-  for (const [from, to] of runs) {
+  const cloth = new THREE.Color("#444840"), webbing = new THREE.Color("#aaa48d");
+  for (const [from, to] of vergeCoverRuns) {
     const sections = Math.ceil((to - from) / 2.7);
     // Paired rings at each strap let it compress the fabric. A few
     // millimetres of irregularity break the specular line down the roll.
@@ -242,11 +242,12 @@ function createVergeCovers(groundAt: (x: number, z: number) => number) {
       const base = positions.length / 3;
       profile.forEach(([d, height, light], j) => {
         const fold = Math.sin(s * 7.86 + d * 3.1) * Math.cos(s * 1.3 + d * 4.5);
-        const offset = d + 0.023 * Math.sin(s * 0.88) + 0.016 * fold;
+        const offset = vergeCoverOffset + 0.79 * (d - 1.015) + 0.023 * Math.sin(s * 0.88) + 0.016 * fold;
         const x = p.x + p.dirZ * offset, z = p.z - p.dirX * offset;
-        const rise = (height * roll + 0.017 * fold) * end - 0.078 * (1 - end);
+        const rise = (height * roll * 0.78 + 0.016 * fold) * end - 0.078 * (1 - end) - 0.014;
         positions.push(x, groundAt(x, z) + rise, z);
-        const shade = light * (0.91 + 0.20 * fold + 0.095 * Math.sin(s * 1.55));
+        const shade = light * (0.88 + 0.29 * fold + 0.12 * Math.sin(s * 1.55)) *
+          THREE.MathUtils.lerp(0.29, 1, THREE.MathUtils.smoothstep(rise, 0.004, 0.087));
         const color = tie && j < 8 ? webbing : cloth;
         colors.push(color.r * shade, color.g * shade, color.b * shade);
         const k = base + j;
@@ -259,7 +260,30 @@ function createVergeCovers(groundAt: (x: number, z: number) => number) {
   geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
   geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
   geometry.computeVertexNormals();
-  const covers = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92 }));
+  const fabric = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.79 });
+  fabric.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, noise3DUniform(), { uWetness: uniforms.uWetness });
+    shader.vertexShader = "varying vec3 vCover;\n" + shader.vertexShader.replace(
+      "#include <begin_vertex>", "#include <begin_vertex>\nvCover = position;");
+    shader.fragmentShader = NOISE3D_GLSL + "varying vec3 vCover; uniform float uWetness;\n" +
+      shader.fragmentShader.replace("#include <color_fragment>", `
+        #include <color_fragment>
+        // Longitudinal creases break up around the compressed ties.
+        vec3 cloth = noise3(vCover * vec3(0.14, 1.16, 0.84)).rgb - 0.5;
+        float detail = 1.0 - smoothstep(0.012, 0.075, length(fwidth(vCover)));
+        float thread = noise3(vCover * 2.71).g - 0.5;
+        float hem = dot(cloth, vec3(0.81, 0.26, -0.32));
+        diffuseColor.rgb *= (1.0 + hem * 0.69 + thread * detail * 0.49) * (1.0 - 0.38 * uWetness);
+      `).replace("#include <normal_fragment_maps>", `
+        #include <normal_fragment_maps>
+        vec3 across = dFdx(-vViewPosition), along = dFdy(-vViewPosition);
+        vec3 tx = cross(along, normal), ty = cross(normal, across);
+        float det = dot(across, tx);
+        float h = (0.012 * hem + 0.0014 * thread) * detail;
+        normal = normalize(max(abs(det), 1e-12) * normal - sign(det) * (tx * dFdx(h) + ty * dFdy(h)));
+      `);
+  };
+  const covers = new THREE.Mesh(geometry, fabric);
   covers.name = "Dirt verge";
   covers.castShadow = covers.receiveShadow = true;
   return covers;

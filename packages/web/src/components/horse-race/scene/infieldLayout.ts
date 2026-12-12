@@ -1,4 +1,4 @@
-import { NAKAYAMA_DIRT, NAKAYAMA_OUTER, nearestCoursePoint } from "../../../utils/trackPath";
+import { DIRT_HALF_WIDTH, NAKAYAMA_DIRT, NAKAYAMA_OUTER, nearestCoursePoint } from "../../../utils/trackPath";
 import { boundaryHouses } from "./courseBoundary";
 
 // The public infield lies behind the chase course. Keep the sightlines from
@@ -8,6 +8,9 @@ export const pavilion = { x: 204, z: 139, width: 116, depth: 23 };
 export const serviceBuildings = [[-3, 157, 33], [61, 206, 28], [319, 215, 48], [353, 132, 34]] as const;
 export const serviceOffset = 25.4;
 export const serviceSpurs = [50, 288] as const;
+// The folded covers and their shade share the same gaps at the crossings.
+export const vergeCoverRuns = [[-44, -28], [-8, 7], [24, 42], [54, 99], [111, 153], [167, 194], [236, 248]] as const;
+export const vergeCoverOffset = 1.04;
 
 interface Planting { x: number; z: number; height: number; shrub?: boolean; roadside?: boolean }
 let cached: readonly Planting[] | undefined;
@@ -156,6 +159,13 @@ export function infieldMap(trees: readonly Planting[], sun: { x: number; y: numb
   // Keep the fine contact near the roots. Project overlapping lobes of the
   // crown in the same direction as the real-time shadows near the runners.
   const dx = -sun.x / sun.y, dz = -sun.z / sun.y;
+  for (const [from, to] of vergeCoverRuns) {
+    for (let s = from; s < to; s += 0.23) {
+      const { x, z } = NAKAYAMA_DIRT.pointAt(s, -DIRT_HALF_WIDTH - vergeCoverOffset);
+      mark(x, z, 0.72, 1, 0.96, 0.36);
+      mark(x + dx * 0.15, z + dz * 0.15, 0.78, 1, 0.58, 0.33);
+    }
+  }
   for (const [x,z,width] of serviceBuildings) {
     for (let px = x - width/2; px <= x + width/2; px += 1) {
       // The access apron and two eaves touch the terrain even on a slope.

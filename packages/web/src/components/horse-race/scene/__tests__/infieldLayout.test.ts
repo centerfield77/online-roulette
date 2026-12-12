@@ -1,8 +1,23 @@
 import { planBroadcast } from "../../../../utils/raceCamera";
-import { FINISH_S, NAKAYAMA_DIRT, nearestCoursePoint, racePathFor } from "../../../../utils/trackPath";
-import { infieldMap, mapArea, racePlantings, serviceBuildings, serviceOffset } from "../infieldLayout";
+import { DIRT_HALF_WIDTH, FINISH_S, NAKAYAMA_DIRT, nearestCoursePoint, racePathFor } from "../../../../utils/trackPath";
+import { infieldMap, mapArea, racePlantings, serviceBuildings, serviceOffset, vergeCoverOffset, vergeCoverRuns } from "../infieldLayout";
 
 const trees = racePlantings();
+
+it("grounds the covers beside the dirt rail without shading gaps or racing lanes", () => {
+  const pixels = infieldMap([], { x: 0.4, y: 1, z: 0.3 });
+  const shade = (s: number, offset: number) => {
+    const { x, z } = NAKAYAMA_DIRT.pointAt(s, -DIRT_HALF_WIDTH - offset);
+    const u = Math.floor((x - mapArea.x) * mapArea.scale);
+    const v = Math.floor((z - mapArea.z) * mapArea.scale);
+    return pixels[2 * (v * mapArea.width + u) + 1];
+  };
+  for (const [from, to] of vergeCoverRuns) {
+    expect(shade((from + to) / 2, vergeCoverOffset)).toBeGreaterThan(160);
+    expect(shade((from + to) / 2, 0)).toBe(0);
+    expect(shade(to + 2, vergeCoverOffset)).toBe(0);
+  }
+});
 
 it("keeps the service road inside the dirt loop and off the racing strip", () => {
   const pixels = infieldMap(trees, { x: -1, y: 1, z: -1 });
