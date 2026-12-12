@@ -187,6 +187,34 @@ describe("騎手の支持とバランス", () => {
     expect(span(pitchAtCruise)).toBeGreaterThan(0.08);
   });
 
+  it("巡航では一定の手綱を保ち、追い出すと騎手ごとに異なる歩で拳を引き直す", () => {
+    const holds = [4115619848, 4077630024, 3303216448].map(seed => {
+      const rider = new JockeyArticulation(new THREE.Group(), seed);
+      const carriage = new GallopCarriage(seed);
+      const strokes = (effort: number) => Array.from({ length: 5 }, (_, stride) => {
+        let furthest = 0;
+        for (let frame = 0; frame < 24; frame++) {
+          const phase = 2 * Math.PI * (stride + frame / 24);
+          carriage.pose(phase, 1, effort, 0);
+          rider.pose({ phase, speed: 17, effort, raceElapsed: 55, neckPitch: carriage.neck,
+            bodyLift: gallopElevation(phase, 1), bodyPitch: gallopPitch(phase, 1) });
+          furthest = Math.max(furthest, rider.hands[0].x);
+          for (const side of rider.sides) {
+            expect(side.elbow.position.distanceTo(side.knee.position)).toBeGreaterThan(0.115);
+            expect(side.shoulder.position.distanceTo(side.elbow.position)).toBeCloseTo(0.274, 4);
+            expect(side.elbow.position.distanceTo(side.wrist)).toBeCloseTo(0.253, 4);
+          }
+        }
+        return furthest;
+      });
+      expect(span(strokes(0.2))).toBeLessThan(0.012);
+      const driving = strokes(1);
+      expect(span(driving)).toBeGreaterThan(0.03);
+      return driving.indexOf(Math.min(...driving));
+    });
+    expect(new Set(holds).size).toBeGreaterThan(1);
+  });
+
   it("入線後は馬ごとに手綱を取る時期が異なり、鐙を踏んだまま上体を起こす", () => {
     const backs = [3303216448, 4077630024, 1442007589, 4115619848].map(seed => {
       const rider = new JockeyArticulation(new THREE.Group(), seed);
