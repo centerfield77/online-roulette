@@ -102,6 +102,9 @@ export const LED_MODULE_GLSL = /* glsl */ `
   uniform sampler2D uLedModules;
   uniform vec2 uModuleCount;
   uniform float uModulesPerTile;
+  uniform vec3 uSkyHorizon;
+  uniform float uCloudCover;
+  uniform float uWetness;
   // 3in1素子の丸い開口。1灯が2画素以下になる前に平均輝度へ移行し、モアレを防ぐ。
   float ledAperture(vec2 led) {
     vec2 footprint = fwidth(led);
@@ -115,13 +118,21 @@ export const LED_MODULE_GLSL = /* glsl */ `
   // モジュールのごく小さな取り付け角の違いで、映り込みが少しずつずれる。
   vec3 panelLight(vec2 block, vec4 tile) {
     vec2 stand = vLedView.xy + (tile.rb - 0.5) * 16.0;
-    float sky = smoothstep(17.0, 32.0, stand.y);
+    float sky = smoothstep(13.0, 28.0, stand.y);
     float aisle = 1.0 - smoothstep(0.0, 4.5, abs(mod(stand.x - 3.0, 18.0) - 9.0));
     float fascia = 1.0 - smoothstep(0.0, 3.0, abs(stand.y - 8.5));
     float field = 1.0 - smoothstep(-1.5, 3.5, stand.y);
-    float light = 0.75 + 3.2 * (tile.r - 0.5) + 0.32 * aisle + 0.58 * fascia;
-    vec3 matte = vec3(0.015, 0.017, 0.021) * light;
-    matte += vec3(0.004, 0.005, 0.003) * field + vec3(0.012, 0.016, 0.022) * sky;
+    // Only the black mask and the protective face reflect the environment.
+    // A wet cover picks up the long bands of sky between the stand decks.
+    // The LEDs keep their own white point even under a grey sky.
+    float gallery = smoothstep(3.0, 5.0, stand.y) * (1.0 - smoothstep(15.0, 19.0, stand.y));
+    float deck = 0.5 + 0.5 * cos(stand.y * 1.25 - 0.7);
+    float wet = uWetness * uWetness;
+    float light = 0.75 + 3.2 * (tile.r - 0.5) + 0.25 * aisle + 0.54 * fascia;
+    float reflection = 0.005 + sky * 0.029 + gallery * (0.005 + deck * 0.011 + 0.007 * aisle);
+    vec3 matte = vec3(0.010, 0.011, 0.012) * max(0.0, light) * (1.0 - 0.34 * wet);
+    matte += vec3(0.005, 0.006, 0.003) * field * (1.0 - 0.62 * uCloudCover);
+    matte += uSkyHorizon * reflection * (1.0 + 0.54 * wet);
     vec2 edge = min(block, uModuleCount - block);
     float shade = smoothstep(0.0, 0.16, min(edge.x, edge.y));
     float hood = smoothstep(0.02, 0.50, uModuleCount.y - block.y);
@@ -160,6 +171,7 @@ const LED_FRAGMENT = /* glsl */ `
 `;
 
 export interface LedModules {
+  daylight: Pick<CourseUniforms, "uCloudCover" | "uSkyHorizon" | "uWetness">;
   texture: THREE.Texture;
   /** 画面に並ぶモジュールの数（横, 縦） */
   count: THREE.Vector2;
@@ -169,6 +181,9 @@ export interface LedModules {
 
 /** LED モジュールのユニフォーム（画面と中継映像の枠で共有する） */
 export const ledModuleUniforms = (modules: LedModules) => ({
+  uSkyHorizon: modules.daylight.uSkyHorizon,
+  uCloudCover: modules.daylight.uCloudCover,
+  uWetness: modules.daylight.uWetness,
   uLedModules: { value: modules.texture },
   uModuleCount: { value: modules.count },
   uModulesPerTile: { value: modules.perTile },

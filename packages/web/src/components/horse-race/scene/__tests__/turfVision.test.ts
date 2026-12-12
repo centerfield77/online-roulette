@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { TurfVision } from "../turfVision";
+import { createCourseUniforms } from "../surfaceCommon";
 import { VISION_VIDEO_WIDTH, VISION_WIDTH } from "../visionDimensions";
 
 jest.mock("three/examples/jsm/postprocessing/Pass.js", () => ({
@@ -19,12 +20,21 @@ function leftEdge(mesh: THREE.Mesh) {
 
 it("keeps the panel out of the picture during live, photo and result, including a late still frame", () => {
   const context = jest.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({} as CanvasRenderingContext2D);
-  const board = new TurfVision();
+  const daylight = createCourseUniforms(new THREE.Vector3(0, 1, 0));
+  const board = new TurfVision(daylight);
   const [panel, video] = board.group.children as [THREE.Mesh, THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>];
   const still = new THREE.Texture();
   still.image = { width: 1920, height: 1080 };
   const boundary = -VISION_WIDTH / 2 + VISION_VIDEO_WIDTH;
   try {
+    // The video and the standings are portions of one physical display.
+    // Both follow weather changes without rebuilding the screen.
+    const shader = { uniforms: {}, vertexShader: "", fragmentShader: "" } as THREE.WebGLProgramParametersWithUniforms;
+    (panel.material as THREE.MeshBasicMaterial).onBeforeCompile(shader, {} as THREE.WebGLRenderer);
+    for (const name of ["uCloudCover", "uWetness", "uSkyHorizon"] as const) {
+      expect(shader.uniforms[name]).toBe(daylight[name]);
+      expect(video.material.uniforms[name]).toBe(daylight[name]);
+    }
     const panelMap = (panel.material as THREE.MeshBasicMaterial).map!;
     expect(panelMap.image.width).toBe(2373);
     expect(panelMap.image.height).toBe(960);

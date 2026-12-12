@@ -177,13 +177,14 @@ export class TurfVision {
   private judgeX = 0;
   private readonly videoMaterial: THREE.ShaderMaterial;
 
-  constructor() {
+  constructor(daylight: LedModules["daylight"]) {
     this.panelTexture = this.track(canvasTexture(this.panel.canvas));
     this.panelTexture.repeat.x = 1 / (1 - VIDEO_SHARE);
     this.panelTexture.offset.x = -VIDEO_SHARE * this.panelTexture.repeat.x;
     this.overlayTexture = this.track(canvasTexture(this.overlay.canvas));
     const moduleDetail = this.track(createLedModuleDetail());
     const modules: LedModules = {
+      daylight,
       texture: moduleDetail.texture,
       count: new THREE.Vector2(VISION_WIDTH / LED_MODULE_SIZE, VISION_HEIGHT / LED_MODULE_SIZE),
       perTile: moduleDetail.modulesPerTile,

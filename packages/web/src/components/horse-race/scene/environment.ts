@@ -413,7 +413,7 @@ export const createEnvironment = (sunDirection: THREE.Vector3, options: Environm
   // ----- ターフビジョン（表示の中身は turfVision.ts。走路側の -Z を向ける） -----
   // 構造物の原点は画面の中心の真下の地面。画面の中心は高さ 12
   const visionBase = new THREE.Vector3(VISION_BASE.x, 0, VISION_BASE.z);
-  const vision = track(new TurfVision());
+  const vision = track(new TurfVision(courseUniforms));
   vision.group.position.set(visionBase.x, VISION_CENTER_Y, visionBase.z);
   vision.group.rotation.y = Math.PI;
   courseOnly.add(vision.group);
