@@ -86,10 +86,12 @@ export function createLeafTips(source: THREE.BufferGeometry, shrub: boolean, ran
     triangle.c.fromBufferAttribute(position, source.index?.getX(i + 2) ?? i + 2);
     triangle.getNormal(normal);
     triangle.getMidpoint(center);
-    if (normal.y < (shrub ? -0.4 : 0.3) || center.y < 0.24) continue;
-    if (random() > triangle.getArea() * (shrub ? 12 : 2.7)) continue;
+    // The flat vertical faces of the jump hedges need shoots too. Keep
+    // the horizontal bottom of the mesh free of leaves.
+    if (normal.y < (shrub ? -0.4 : -0.12) || center.y < 0.24) continue;
+    if (random() > triangle.getArea() * (shrub ? 16 : 3.5)) continue;
     const width = (shrub ? 0.33 : 0.45) + random() * 0.19;
-    center.addScaledVector(normal, -0.13 * width);
+    center.addScaledVector(normal, (normal.y < 0.25 ? 0.024 : -0.13) * width);
     plants.push({
       x: center.x, y: center.y - width * 0.31, z: center.z, slot: 7, width,
       height: width * (0.53 + random() * 0.21), shade: 0.46 + random() * 0.27,

@@ -187,7 +187,10 @@ const FOLIAGE = {
     float vertical = 1.0 - smoothstep(0.04, 0.75, vExtraNormal.y);
     float screened = smoothstep(0.17, 0.86, canopy.b + 0.25 * canopy.r);
     leafColor *= mix(vec3(0.59, 0.76, 0.79), vec3(0.91, 1.04, 0.92), canopy.g);
-    leafColor *= 1.0 - vertical * (0.18 + 0.43 * screened);
+    leafColor *= 1.0 - vertical * (0.14 + 0.37 * screened);
+    float young = smoothstep(0.47, 0.87, 0.52 * leafFine.g + 0.32 * leafClump + 0.24 * canopy.g);
+    leafColor += vec3(0.035, 0.043, 0.009) * young * crown;
+    leafColor *= 0.61 + 0.39 * smoothstep(0.09, 0.65, vExtraHeight);
     diffuseColor.rgb = leafColor;
     float detailHeight = leafDepth * 0.016 + foliage.g * 0.013;
     float detailPeriod = 1.1;
@@ -313,10 +316,15 @@ function createCourseShadows() {
     }
   }
   return {
-    plantings(transforms: THREE.Matrix4[], hedge: boolean) {
+    plantings(transforms: THREE.Matrix4[], node: ExtraNode) {
       const center = new THREE.Vector3();
       for (const matrix of transforms) {
-        if (hedge) patch(matrix, center, 8.1, 2.6, 0.51, 3);
+        if (node === "SteepleHedge" || node === "SteepleFence") {
+          patch(matrix, center, 3.5, 8.8, 0.78, 5);
+          for (const z of [-2.74, 2.74]) {
+            patch(matrix, new THREE.Vector3(0, 0, z), 3.2, 1.25, 0.42, 2);
+          }
+        } else if (node === "HedgeSegment") patch(matrix, center, 8.1, 2.6, 0.51, 3);
         else patch(matrix, center, 5.8, 4.7, 0.65, 3);
       }
     },
@@ -564,8 +572,8 @@ export class CourseExtras {
 
     // 植え込み: 池のほとり、ターフビジョンの両脇、ゴールの先の内馬場、地下馬道の両脇
     const random = seededRandom(17);
-    const shrub = (x: number, z: number) => {
-      const angle = random() * Math.PI * 2, scale = 0.8 + random() * 0.5;
+    const shrub = (x: number, z: number, size = 1) => {
+      const angle = random() * Math.PI * 2, scale = (0.8 + random() * 0.5) * size;
       // Sink the curved base into the lawn so the whole clump meets the ground.
       placements.push({ node: "ShrubCluster", x, z, angle, scale, y: -0.35 * scale });
     };
@@ -573,6 +581,17 @@ export class CourseExtras {
       const a = (i / 10) * Math.PI * 2 + 0.35 + (random() - 0.5) * 0.3;
       const r = 1.18 + random() * 0.1;
       shrub(POND.x + Math.cos(a) * POND.radiusX * r, POND.z + Math.sin(a) * POND.radiusZ * r);
+    }
+    // Thickets on the pond bank have smaller, low lateral shoots.
+    // Keep the principal crowns fixed as the number of shoots changes.
+    const saplings = seededRandom(481);
+    for (const tree of placements.filter(p => p.node === "ShrubCluster")) {
+      const side = 2 * Math.PI * saplings();
+      for (let j = 0; j < 3; j++) {
+        const angle = side + 2 * j + saplings() * 0.54;
+        const r = 1.34 + 0.69 * saplings();
+        shrub(tree.x + Math.cos(angle) * r, tree.z + Math.sin(angle) * r, 0.34 + 0.40 * saplings());
+      }
     }
     shrub(VISION_BASE.x - 24, VISION_BASE.z - 1);
     shrub(VISION_BASE.x + 24, VISION_BASE.z - 1);
@@ -637,7 +656,9 @@ export class CourseExtras {
     for (const [name, matrices] of byNode) {
       const node = this.models.nodes.get(name);
       if (!node) continue;
-      if (name === "ShrubCluster" || name === "HedgeSegment") contact.plantings(matrices, name === "HedgeSegment");
+      if (name === "ShrubCluster" || name === "HedgeSegment" || name === "SteepleHedge" || name === "SteepleFence") {
+        contact.plantings(matrices, name);
+      }
       const isCrew = name === "StaffPerson" || name === "FlagPerson";
       if (isCrew) {
         const mesh = this.crew.batch(matrices);

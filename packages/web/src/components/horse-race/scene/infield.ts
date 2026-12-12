@@ -190,32 +190,41 @@ export function createInfield(groundAt: (x: number, z: number) => number, unifor
 // contact edges, allowing for gaps at the course crossings.
 function createVergeCovers(groundAt: (x: number, z: number) => number) {
   const runs = [[-44, -28], [-8, 7], [24, 42], [54, 99], [111, 153], [167, 194], [236, 248]];
-  // Distance from rail, height, relative brightness.
+  // The unused covers are tied up in narrow rolls against the back of
+  // the rail. Turn the edges under to meet the sloping turf on both sides.
   const profile = [
-    [0.92, -0.06, 0.34], [1.03, 0.04, 0.48], [1.10, 0.14, 0.76],
-    [1.20, 0.17, 1.24], [1.31, 0.13, 0.88], [1.39, 0.04, 0.49],
-    [1.61, 0.05, 0.89], [1.94, 0.04, 0.78], [2.22, 0.06, 1.07], [2.28, -0.05, 0.41],
+    [0.81, -0.085, 0.21], [0.855, 0.027, 0.36], [0.892, 0.127, 0.61],
+    [0.936, 0.195, 0.84], [1.015, 0.220, 1.37], [1.076, 0.211, 1.17],
+    [1.151, 0.124, 0.91], [1.18, 0.037, 0.46], [1.247, 0.050, 0.80],
+    [1.38, 0.045, 0.98], [1.41, 0.022, 0.58], [1.44, -0.081, 0.29],
   ];
   const positions: number[] = [], colors: number[] = [], indices: number[] = [];
   const rows = profile.length;
-  const cloth = new THREE.Color("#554e46");
+  const cloth = new THREE.Color("#474743"), webbing = new THREE.Color("#858474");
   for (const [from, to] of runs) {
-    const count = Math.ceil((to - from) / 0.35);
+    const sections = Math.ceil((to - from) / 2.7);
+    // Paired rings at each strap let it compress the fabric. A few
+    // millimetres of irregularity break the specular line down the roll.
+    const section = [0, 0.025, 0.048, 0.090, 0.21, 0.39, 0.61, 0.8, 0.91, 0.954, 0.975];
+    const count = sections * section.length;
     for (let i = 0; i <= count; i++) {
-      const s = THREE.MathUtils.lerp(from, to, i / count);
+      const t = section[i % section.length];
+      const at = (Math.floor(i / section.length) + t) / sections;
+      const s = THREE.MathUtils.lerp(from, to, at);
       const p = NAKAYAMA_DIRT.pointAt(s, -DIRT_HALF_WIDTH);
-      const outer = groundAt(p.x + p.dirZ * 3, p.z - p.dirX * 3);
-      const taper = Math.min(1, (to - s) * 1.6, (s - from) * 1.6);
-      const roll = 0.91 + 0.12 * Math.sin(s * 2) + 0.09 * Math.cos(s * 4.4);
+      const end = THREE.MathUtils.smoothstep(Math.min(to - s, s - from), 0, 0.19);
+      const tie = Math.min(t, 1 - t) < 0.029;
+      const roll = (tie ? 0.82 : 1) * (0.94 + 0.047 * Math.sin(s * 2.72) + 0.07 * Math.cos(s * 3.4));
       const base = positions.length / 3;
       profile.forEach(([d, height, light], j) => {
         const fold = Math.sin(s * 7.86 + d * 3.1) * Math.cos(s * 1.3 + d * 4.5);
-        const offset = d + (0.08 * Math.sin(s * 0.8) + 0.056 * fold) * (d - 1);
-        const y = THREE.MathUtils.lerp(p.y - 0.045, outer - 0.015, offset / 3);
-        const rise = (height * roll + 0.025 * fold) * taper - 0.06 * (1 - taper);
-        positions.push(p.x + p.dirZ * offset, y + rise, p.z - p.dirX * offset);
-        const shade = light * (0.94 + 0.22 * fold + 0.13 * Math.sin(s * 1.55));
-        colors.push(cloth.r * shade, cloth.g * shade, cloth.b * shade);
+        const offset = d + 0.023 * Math.sin(s * 0.88) + 0.016 * fold;
+        const x = p.x + p.dirZ * offset, z = p.z - p.dirX * offset;
+        const rise = (height * roll + 0.017 * fold) * end - 0.078 * (1 - end);
+        positions.push(x, groundAt(x, z) + rise, z);
+        const shade = light * (0.91 + 0.20 * fold + 0.095 * Math.sin(s * 1.55));
+        const color = tie && j < 8 ? webbing : cloth;
+        colors.push(color.r * shade, color.g * shade, color.b * shade);
         const k = base + j;
         if (i < count && j + 1 < rows) indices.push(k, k + rows, k + 1, k + 1, k + rows, k + rows + 1);
       });
@@ -228,6 +237,6 @@ function createVergeCovers(groundAt: (x: number, z: number) => number) {
   geometry.computeVertexNormals();
   const covers = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92 }));
   covers.name = "Dirt verge";
-  covers.receiveShadow = true;
+  covers.castShadow = covers.receiveShadow = true;
   return covers;
 }
