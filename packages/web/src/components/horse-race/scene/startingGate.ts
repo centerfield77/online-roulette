@@ -4,6 +4,8 @@ import { loadModel, takeNode, type ModelNode } from "./models";
 import { createGateDetail, type GateDetail } from "./gateTextures";
 import { gateLeaf } from "./startingGateDoor";
 import { createWornPaintMaterial } from "./wornPaint";
+import { axleHeight, axleOffset, gateWheel } from "./gateWheel";
+import { createSceneryShade } from "./sceneryShade";
 
 // スタートゲート（発馬機）。Blender で作ったモジュール（public/models/starting-gate.glb）を馬の頭数ぶん並べて組む。
 // glb を読み込む前や読み込めなかったときは、箱を組み合わせた簡易なゲートを使う。
@@ -38,6 +40,8 @@ function gateSigns(numbers: number[]) {
   const width = canvas.width;
   const finish = ctx.createLinearGradient(0, 0, 0, 48);
   finish.addColorStop(0, "#3b6753");
+  finish.addColorStop(0.08, "#345944");
+  finish.addColorStop(0.67, "#204839");
   finish.addColorStop(1, "#1e4234");
   ctx.fillStyle = finish;
   ctx.fillRect(0, 0, width, 48);
@@ -65,20 +69,41 @@ function gateSigns(numbers: number[]) {
     ctx.fillStyle = "rgba(0,0,0,0.18)";
     ctx.fillRect(i * bay, 0, 2, 48);
   }
+  // Rolled top and bottom edges, with recessed fasteners on the joins.
+  ctx.fillStyle = "#809183";
+  ctx.fillRect(0, 0, width, 1);
+  ctx.fillStyle = "#172d23";
+  ctx.fillRect(0, 46, width, 2);
+  for (let x = 5; x < width; x += bay) {
+    for (const y of [4, 42]) {
+      ctx.fillStyle = "#172d23";
+      ctx.fillRect(x - 1, y - 1, 3, 3);
+      ctx.fillStyle = "#92988a";
+      ctx.fillRect(x - 1, y - 1, 2, 2);
+    }
+  }
   ctx.fillStyle = "#06402b";
   ctx.fillRect(0, 48, canvas.width, bay);
   numbers.forEach((number, i) => {
     const x = i * bay;
-    ctx.fillStyle = "#ffe046";
+    const enamel = ctx.createLinearGradient(0, 53, 0, 235);
+    enamel.addColorStop(0, "#b69e28");
+    enamel.addColorStop(0.08, "#ffdf4a");
+    enamel.addColorStop(1, "#eec637");
+    ctx.fillStyle = enamel;
     ctx.fillRect(x + 5, 53, bay - 10, bay - 10);
     ctx.fillStyle = "#17221b";
     ctx.font = "900 164px Arial, sans-serif";
     ctx.fillText(String(number), x + bay / 2, 155, bay - 24);
-    for (const dx of [15, bay - 15]) {
-      ctx.fillStyle = "#97701c";
-      ctx.beginPath();
-      ctx.arc(x + dx, 67, 4, 0, Math.PI * 2);
-      ctx.fill();
+    for (const dx of [17, bay - 17]) {
+      for (const y of [66, 221]) {
+        ctx.fillStyle = "#72512b";
+        ctx.beginPath();
+        ctx.arc(x + dx, y, 4.8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#eee5bc";
+        ctx.fillRect(x + dx-2, y-3, 4, 3);
+      }
     }
   });
   const texture = new THREE.CanvasTexture(canvas);
@@ -178,7 +203,7 @@ export class StartingGate {
         // 緑の鉄骨は塗装が剥げて錆が垂れる（部材が細かく面が多いので、錆は控えめにしないと全体が茶色に見える）
         material = createWornPaintMaterial({
           paint: "#3e6451",
-          wear: 0.2,
+          wear: 0.14,
           roughness: 0.5,
           metalness: 0.25,
           detail: getGateDetail(),
@@ -189,7 +214,7 @@ export class StartingGate {
         material = createWornPaintMaterial({
           paint: "#f2f2ee",
           // 白い扉や柱はこまめに塗り直されるので、剥がれは小さく少なめ
-          wear: 0.08,
+          wear: 0.045,
           roughness: 0.4,
           metalness: 0.12,
           detail: getGateDetail(),
@@ -197,14 +222,23 @@ export class StartingGate {
         });
         break;
       case "GatePad":
-        material = new THREE.MeshStandardMaterial({ color: "#485054", roughness: 0.85 });
+        material = new THREE.MeshStandardMaterial({ color: "#484c49", roughness: 0.65, vertexColors: true });
         break;
       case "GateRubber":
         material = new THREE.MeshStandardMaterial({ color: "#121212", roughness: 0.9 });
         break;
       case "GateLamp":
         // 枠入り確認ランプ。点いている間はブルームで少し光って見える明るさ、消えている間は暗い赤のレンズ
-        material = new THREE.MeshStandardMaterial({ color: "#ff3b30", emissive: "#ff2a1a", roughness: 0.3 });
+        material = new THREE.MeshStandardMaterial({ color: "#ef1c0d", emissive: "#ff1809", roughness: 0.21 });
+        material.onBeforeCompile = shader => {
+          shader.fragmentShader = shader.fragmentShader.replace("#include <emissivemap_fragment>", `
+            #include <emissivemap_fragment>
+            // A bright reflector centre behind a darker glass shoulder.
+            float lens = max(0.0, dot(normal, normalize(vViewPosition)));
+            totalEmissiveRadiance *= 0.09 + 0.95 * pow(lens, 3.6);
+            totalEmissiveRadiance.g += 0.061 * totalEmissiveRadiance.r * pow(lens, 18.0);
+          `);
+        };
         this.applyLamp(material as THREE.MeshStandardMaterial);
         break;
       default:
@@ -226,14 +260,35 @@ export class StartingGate {
       this.matrix.compose(position, this.quaternion.identity(), new THREE.Vector3(1, 1, stretch ? scaleZ : 1));
       for (const part of node.parts) {
         if (part.materialName === "GateSign") continue;
-        const geometry = part.geometry.clone().applyMatrix4(this.matrix);
+        // Only the end frames have tyres. Keep the rubber lamp surrounds.
+        if (part.materialName === "GateRubber" && (node === model.endFrameLeft || node === model.endFrameRight)) continue;
+        // Replace the flat red end cap with a convex glass lens. The bezel
+        // and wiring retain the partition's original position and timing.
+        const geometry = part.materialName === "GateLamp"
+          ? new THREE.SphereGeometry(1, 20, 7, 0, 2*Math.PI, 0, Math.PI/2)
+            .scale(0.071, 0.046, 0.071).rotateZ(-Math.PI/2)
+            .translate(STALL_FRONT + 0.202, 3.21, position.z).deleteAttribute("uv")
+          : part.geometry.clone().applyMatrix4(this.matrix);
+        if (part.materialName === "GatePad") {
+          // The partition's vinyl-covered cushions sit in four recessed
+          // sections. Darken their seams and the inner ends of the stalls.
+          const vertices = geometry.getAttribute("position");
+          const tones = new THREE.BufferAttribute(new Float32Array(vertices.count * 3), 3);
+          for (let i = 0; i < vertices.count; i++) {
+            const x = vertices.getX(i), y = vertices.getY(i);
+            const edge = Math.abs(x / 1.15 - Math.round(x / 1.15)) < 0.012 || Math.abs(y - 1.17) > 0.58;
+            const value = (edge ? 0.29 : 1) * (0.72 + 0.24 * x / STALL_FRONT + 0.17 * (y - 1));
+            tones.setXYZ(i, value, value, value);
+          }
+          geometry.setAttribute("color", tones);
+        }
         const list = staticParts.get(part.materialName) ?? [];
         list.push(geometry);
         staticParts.set(part.materialName, list);
       }
     };
     const header = new THREE.PlaneGeometry(lanes.length * laneWidth, 0.619)
-      .rotateY(Math.PI / 2).translate(STALL_FRONT + 0.083, 4.57, (top + bottom) * 0.5);
+      .rotateY(Math.PI / 2).translate(STALL_FRONT + 0.101, 4.57, (top + bottom) * 0.5);
     const label = header.getAttribute("uv");
     for (let i = 0; i < label.count; i++) label.setY(i, 0.804 + label.getY(i) * 0.193);
     signs.push(header);
@@ -241,7 +296,7 @@ export class StartingGate {
       place(model.trussBay, new THREE.Vector3(0, 0, z), true);
       place(model.signPanel, new THREE.Vector3(0, 0, z), true);
       const plate = new THREE.PlaneGeometry(0.465, 0.62)
-        .rotateY(Math.PI / 2).translate(STALL_FRONT + 0.12, 3.73, z);
+        .rotateY(Math.PI / 2).translate(STALL_FRONT + 0.135, 3.73, z);
       const uv = plate.getAttribute("uv");
       for (let i = 0; i < uv.count; i++) {
         uv.setXY(i, (bay + uv.getX(i)) / lanes.length, 0.01 + 0.78 * uv.getY(i));
@@ -257,6 +312,7 @@ export class StartingGate {
     }
     place(model.endFrameLeft, new THREE.Vector3(0, 0, bottom), false);
     place(model.endFrameRight, new THREE.Vector3(0, 0, top), false);
+    this.addFrameDetails(lanes, top, bottom, laneWidth, staticParts);
     for (const [name, geometries] of staticParts) {
       const merged = mergeGeometries(geometries);
       geometries.forEach((g) => g.dispose());
@@ -283,6 +339,60 @@ export class StartingGate {
       this.modelDoors.push({ mesh, hinges, openAngle, scaleZ });
     }
     this.apply();
+  }
+
+  private addFrameDetails(lanes: number[], top: number, bottom: number, laneWidth: number,
+    parts: Map<string, THREE.BufferGeometry[]>) {
+    // The GLB has no UVs on the painted parts. Batch the hardware with
+    // those same parts so it gets the same sun shadows and worn finish.
+    function add(name: string, geometry: THREE.BufferGeometry, x: number, y: number, z: number) {
+      geometry.deleteAttribute("uv");
+      parts.get(name)!.push(geometry.translate(x, y, z));
+    }
+    const steel = (x: number, y: number, z: number, d: number, h: number, w: number) =>
+      add("GateGreen", new THREE.BoxGeometry(d, h, w), x, y, z);
+    const bolt = (x: number, y: number, z: number, radius: number) =>
+      add("GateWhite", new THREE.CylinderGeometry(radius, radius, 0.027, 6).rotateZ(Math.PI / 2), x, y, z);
+    const rubber = this.track(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.79 }));
+    const wheels = this.track(new THREE.InstancedMesh(this.track(gateWheel()), rubber, 4));
+    wheels.castShadow = wheels.receiveShadow = true;
+    const feet = this.track(createSceneryShade(4 + 3 * (lanes.length + 1), 0.79));
+    let index = 0;
+    for (const side of [-1, 1]) {
+      const edge = side > 0 ? top : bottom;
+      const axleZ = edge + side * axleOffset;
+      for (const x of [STALL_FRONT, STALL_BACK]) {
+        wheels.setMatrixAt(index, this.matrix.makeTranslation(x, axleHeight, axleZ));
+        feet.setMatrixAt(index++, this.matrix.makeScale(1.21, 1, 0.83).setPosition(x, 0.021, axleZ));
+        // Hub flange and lug nuts on the outside face of the steel disc.
+        for (let i = 0; i < 8; i++) {
+          const a = i * Math.PI/4;
+          add("GateGreen", new THREE.CylinderGeometry(0.026, 0.026, 0.064, 6).rotateX(Math.PI/2),
+            x + 0.16*Math.cos(a), axleHeight + 0.16*Math.sin(a), axleZ + side*0.172);
+        }
+        const column = edge + side*0.24;
+        steel(x, 0.59, column, 0.28, 0.54, 0.29);
+        for (const y of [0.42, 0.75, 3.69, 4.10]) {
+          for (const sign of [-1, 1]) bolt(x + 0.155, y, column + sign*0.08, 0.016);
+        }
+        // The polished piston slides into the green sleeve above the jack.
+        add("GateWhite", new THREE.CylinderGeometry(0.046, 0.046, 0.49, 10), x + 0.128, 1.29, column);
+        add("GateGreen", new THREE.CylinderGeometry(0.077, 0.077, 0.93, 10), x + 0.128, 1.95, column);
+        for (const y of [1.52, 2.38]) steel(x+0.086, y, column, 0.29, 0.078, 0.227);
+      }
+    }
+    for (let i = 0; i <= lanes.length; i++) {
+      const z = top - i*laneWidth;
+      for (const x of [STALL_FRONT, 0, STALL_BACK])
+        feet.setMatrixAt(index++, this.matrix.makeScale(0.61, 1, 0.45).setPosition(x, 0.017, z));
+      steel(STALL_FRONT + 0.074, 3.85, z, 0.053, 0.59, 0.13);
+      add("GateRubber", new THREE.TorusGeometry(0.077, 0.009, 5, 20).rotateY(Math.PI/2),
+        STALL_FRONT + 0.202, 3.21, z);
+      for (const y of [3.63, 4.11]) bolt(STALL_FRONT + 0.115, y, z, 0.016);
+      for (const y of [0.86, 2.16, 2.68]) steel(STALL_FRONT + 0.052, y, z, 0.066, 0.071, 0.147);
+    }
+    for (const z of lanes) steel(STALL_FRONT + 0.064, 3.73, z, 0.074, 0.632, 0.48);
+    this.group.add(wheels, feet);
   }
 
   /** glb を読み込む前に使う、箱を組み合わせた簡易なゲート */
@@ -342,7 +452,7 @@ export class StartingGate {
 
   private applyLamp(material: THREE.MeshStandardMaterial) {
     material.emissiveIntensity = this.lampOn ? 2.2 : 0;
-    material.color.set(this.lampOn ? "#ff3b30" : "#4a1412");
+    material.color.set(this.lampOn ? "#ef1c0d" : "#4a1412");
   }
 
   open() {

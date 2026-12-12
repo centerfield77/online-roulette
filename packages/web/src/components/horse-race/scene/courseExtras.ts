@@ -10,6 +10,7 @@ import { createInfieldBed, hedgeBatches, seatPlanting, softenCanopy, varyHedgeCr
 import { createInfield } from "./infield";
 import { serviceSpurs } from "./infieldLayout";
 import { createGateCrew } from "./gateCrew";
+import { gateStaffLayout } from "./gateStaffLayout";
 import { horseTransport, seatHorseTransport } from "./horseTransport";
 import { loadModel, takeNode, type ModelNode, type ModelPart } from "./models";
 import { createConcreteMaterial } from "./props";
@@ -453,20 +454,7 @@ export class CourseExtras {
     this.gateAttendants?.removeFromParent();
     this.gateAttendants?.dispose();
     if (!lanes.length) return;
-    const staff: THREE.Matrix4[] = [];
-    const stand = (x: number, z: number, angle: number) =>
-      staff.push(new THREE.Matrix4().makeRotationY(angle).setPosition(x, 0.026, z));
-    for (let i = 0; i < lanes.length; i += 2) {
-      stand(-2.99 - (i % 3) * 0.28, lanes[i] - 0.16, i % 4 ? -0.19 : 0.13);
-    }
-    for (const side of [-1, 1]) {
-      const wing = side > 0 ? lanes[0] + laneWidth / 2 : lanes[lanes.length-1] - laneWidth / 2;
-      const room = halfWidth - Math.abs(wing);
-      if (room > 2.05) {
-        stand(-1.21, wing + side * 1.47, side * 0.68);
-        stand(0.66, wing + side * Math.min(room - 0.63, 1.83), side * 1.37);
-      }
-    }
+    const staff = gateStaffLayout(lanes, laneWidth, halfWidth);
     this.gateAttendants = this.crew.batch(staff);
     gate.add(this.gateAttendants);
   }
