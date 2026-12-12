@@ -9,7 +9,7 @@ it.each([0, 47, 3303216448, 0xffffffff])("keeps the jaw full below the eye and t
   const head = headShape(seed), face = headSurface(head);
   const depth = (x: number) => face.rim(x, 0).y - face.rim(x, Math.PI).y;
   const tip = head.getAttribute("position").getX(head.getAttribute("position").count - 1);
-  expect(tip - EYE.x).toBeLessThan(0.54);
+  expect(tip - EYE.x).toBeLessThan(0.50);
   expect(depth(EYE.x)).toBeGreaterThan(0.37);
   expect(depth(0.46)).toBeGreaterThan(0.221);
   expect(depth(0.61)).toBeGreaterThan(depth(0.46));

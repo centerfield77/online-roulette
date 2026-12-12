@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { EYE } from "./horseAnatomy";
+import { EYE, NOSTRIL } from "./horseAnatomy";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 
 // 馬の毛並みのシェーダー。共有の 3D テクスチャ（noise3）を「馬の体の座標」で引くソリッドテクスチャなので、
@@ -74,9 +74,9 @@ const MUZZLE = /* glsl */ `
   uniform float uFlare;
   uniform float uLid;
   vec2 nostrilAt(vec3 p) {
-    vec2 q = p.xy - vec2(0.636, 0.016);
-    q.y -= q.x * 0.39;
-    return q / vec2(0.055, 0.035);
+    vec2 q = p.xy - vec2(${NOSTRIL.x}, ${NOSTRIL.y});
+    q.y -= q.x * ${NOSTRIL.slope};
+    return q / vec2(${NOSTRIL.rx}, ${NOSTRIL.ry});
   }
 `;
 
@@ -347,7 +347,7 @@ const COAT_COLOR = /* glsl */ `
       // The brow bone catches light over the thin, dark orbital skin.
       vec2 orbit = vCoatPart.xy - vec2(${EYE.x}, ${EYE.y});
       orbit.y += 0.19 * orbit.x;
-      float lid = length(orbit / vec2(0.041, 0.023));
+      float lid = length(orbit / vec2(0.041, 0.023)) + 0.13 * abs(orbit.x * orbit.y) / 0.0008;
       float socket = (1.0 - smoothstep(0.88, 2.37, lid + 0.19 * (hair - 0.5)))
         * smoothstep(0.073, 0.12, abs(vCoatPart.z));
       float crease = 1.0 - smoothstep(0.03, 0.22, abs(lid - 1.21 + 0.21 * uLid));
@@ -366,21 +366,23 @@ const COAT_COLOR = /* glsl */ `
         - 0.37 * cheekRun * (1.0 - smoothstep(0.008, 0.038, cheekBand));
       // Velvety muzzle, a damp alar rim and a deep, unlit nasal cavity.
       vec2 opening = nostrilAt(vCoatPart);
-      opening.y *= mix(1.32, 0.94, uFlare);
-      opening.x += 0.23 * min(opening.y, 0.0) * smoothstep(-0.87, 0.41, opening.x);
+      opening.y *= mix(1.42, 0.86, uFlare);
+      opening.x += 0.18 * min(opening.y, 0.0) * smoothstep(-0.87, 0.41, opening.x);
       // The mobile wing closes down over the back corner of the nostril.
-      opening.y *= 1.0 + 0.27 * smoothstep(0.0, 0.92, -opening.x);
+      opening.y *= 1.0 + 0.25 * smoothstep(0.0, 0.96, opening.x);
+      opening.y += (1.0 - uFlare * 0.48) * 0.60 * exp(-4.3 * pow(abs(opening.x - 0.23), 2.0))
+        * smoothstep(-0.67, 0.33, opening.y);
       float nostril = length(opening) + 0.096 * opening.x - 0.043 * clamp(opening.y * opening.y, 0.0, 1.5);
       // Stippled bare skin and a soft fold at the corner of the upper lip.
       float pores = smoothstep(0.42, 0.73, coatGrain.b) * smoothstep(0.49, 0.59, vCoatPart.x);
       float alarRim = 1.0 - smoothstep(0.01, 0.27, abs(nostril - 1.05));
       float nose = smoothstep(0.51, 0.65, vCoatPart.x + 0.026 * (hair - 0.5));
       diffuseColor.rgb *= mix(vec3(1.0), vec3(0.43, 0.47, 0.56), nose);
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.076, 0.053, 0.050), 0.43 * alarRim);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.067, 0.046, 0.044), 0.34 * alarRim);
       cavity = 1.0 - smoothstep(0.71, 0.96, nostril);
-      float foldRadius = length(opening + vec2(0.12, 0.34));
-      innerFold = (1.0 - smoothstep(0.04, 0.23, abs(foldRadius - 0.49)))
-        * smoothstep(0.11, 0.75, -opening.y + 0.34 * opening.x);
+      float fold = opening.y - 0.20 + 0.28 * opening.x - 0.22 * opening.x * opening.x;
+      innerFold = (1.0 - smoothstep(0.04, 0.31, abs(fold)))
+        * smoothstep(-0.54, 0.48, opening.x) * (1.0 - 0.61 * uFlare);
       float lip = smoothstep(0.51, 0.54, vCoatPart.x);
       float split = vCoatPart.y + 0.081 - 0.024 * smoothstep(0.665, 0.722, vCoatPart.x);
       // The upper lip folds in at its centre. A shallow groove runs down
@@ -448,7 +450,7 @@ const COAT_LIGHT = /* glsl */ `
   #endif
   #ifdef COAT_MUZZLE
     outgoingLight = mix(outgoingLight, vec3(0.0022, 0.0015, 0.0016) + 0.046 * outgoingLight
-      + vec3(0.028, 0.016, 0.013) * innerFold, cavity);
+      + vec3(0.045, 0.027, 0.020) * innerFold, cavity);
   #endif
 `;
 

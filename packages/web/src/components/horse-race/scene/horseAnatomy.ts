@@ -92,7 +92,9 @@ export const neckShape = () => contour(NECK_SECTIONS, 30,
   (x, y) => 0.025 * muscle(x, y, 0.3, -0.035, 0.35, 0.05, 0.19));
 
 export const HEAD_SIDES = 56;
-export const EYE = { x: 0.205, y: 0.069 } as const;
+export const EYE = { x: 0.232, y: 0.069 } as const;
+// Local coordinates shared by the sculpt, moving wing and shaded cavity.
+export const NOSTRIL = { x: 0.645, y: 0.014, slope: 0.065, rx: 0.052, ry: 0.035 } as const;
 
 // Short poll to eye, broad masseter under the orbit, a lifted throat and
 // a distinct chin. Keep the bridge of the nose at the race's timing plane.
@@ -106,22 +108,23 @@ export function headShape(seed = 0) {
   return contour([
     [-0.090, 0.054, -0.09, 0.043], [-0.048, 0.132, -0.173, 0.11], [0.022, 0.171, -0.213, 0.147],
     [0.104, 0.184 + brow, -0.239 - cheek, 0.169 + cheek],
-    [0.149, 0.183 + brow, -0.234 - cheek, 0.171 + cheek],
+    [0.165, 0.183 + brow, -0.240 - cheek, 0.171 + cheek],
     [EYE.x, 0.173 + brow, -0.216 - cheek, 0.166 + cheek],
-    [0.244, 0.163 + brow, -0.179 - cheek, 0.149 + cheek],
-    [0.293, 0.151, -0.146 - cheek, 0.129 + cheek],
-    [0.35, 0.139 + nose, -0.124, 0.107 + nose],
+    [0.268, 0.163 + brow, -0.182 - cheek, 0.149 + cheek],
+    [0.309, 0.151, -0.151 - cheek, 0.129 + cheek],
+    [0.357, 0.137 + nose, -0.128, 0.11 + nose],
     [0.408, 0.127 + nose, -0.116, 0.098 + nose],
     [0.475, 0.111 + nose * 0.4, -0.114, 0.094 + nose],
     [0.526, 0.102, -0.117, 0.098], [0.57, 0.096, -0.122, 0.107],
-    [0.605, 0.089, -0.146, 0.116 + nose * 0.55], [0.64, 0.079, -0.14, 0.112 + nose],
-    [0.68, 0.064, -0.113, 0.091 + nose],
-    [0.707, 0.042, -0.090, 0.074], [0.718, 0.010, -0.073, 0.048], [0.722, -0.027, -0.054, 0.017],
+    [0.605, 0.089, -0.146, 0.116 + nose * 0.55], [0.64, 0.079, -0.142, 0.112 + nose],
+    [0.68, 0.064, -0.115, 0.098 + nose],
+    [0.707, 0.042, -0.074, 0.075], [0.718, 0.010, -0.067, 0.058], [0.722, -0.027, -0.054, 0.035],
   ], HEAD_SIDES, (x, y) => {
     // The raised alar fold wraps around the hollow, above a soft upper lip.
-    const nostril = Math.hypot((x - 0.636) / 0.055, (y - 0.016 - (x - 0.636) * 0.39) / 0.035);
-    return 0.022 * muscle(x, y, 0.131, -0.119, 0.109, 0.083, 0.42)
-      - 0.009 * muscle(x, y, 0.255, -0.103, 0.046, 0.064, 0.23)
+    const dx = x - NOSTRIL.x;
+    const nostril = Math.hypot(dx / NOSTRIL.rx, (y - NOSTRIL.y - dx * NOSTRIL.slope) / NOSTRIL.ry);
+    return 0.022 * muscle(x, y, 0.15, -0.119, 0.117, 0.087, 0.42)
+      - 0.009 * muscle(x, y, 0.276, -0.103, 0.046, 0.064, 0.23)
       - 0.006 * muscle(x, y, 0.459, 0.073, 0.112, 0.020, -0.17)
       + 0.01 * muscle(x, y, 0.351, 0.003, 0.104, 0.019, 0.13)
       + 0.009 * muscle(x, y, 0.429, -0.071, 0.163, 0.029, 0.01)
@@ -129,13 +132,13 @@ export function headShape(seed = 0) {
       + 0.004 * muscle(x, y, 0.561, 0.025, 0.074, 0.043, -0.32)
       - 0.009 * muscle(x, y, 0.592, 0.057, 0.085, 0.025, 0.14)
       + 0.006 * muscle(x, y, 0.672, -0.054, 0.056, 0.018, -0.03)
-      + 0.0085 * Math.exp(-(((nostril - 1.13) / 0.40) ** 2)) - 0.024 * Math.exp(-1.5 * nostril ** 2)
+      + 0.012 * Math.exp(-(((nostril - 1.12) / 0.40) ** 2)) - 0.031 * Math.exp(-1.5 * nostril ** 2)
       - 0.011 * muscle(x, y, 0.633, -0.078, 0.115, 0.014, 0.02)
       + 0.022 * muscle(x, y, EYE.x + 0.012, EYE.y + 0.031, 0.067, 0.026, -0.20)
       + 0.009 * muscle(x, y, EYE.x + 0.004, EYE.y - 0.03, 0.056, 0.013, -0.19)
       - 0.012 * muscle(x, y, EYE.x, EYE.y, 0.044, 0.018, -0.19)
-      + 0.014 * muscle(x, y, 0.265, -0.013, 0.105, 0.02, -0.24)
-      - 0.012 * muscle(x, y, 0.304, 0.033, 0.078, 0.04, -0.3);
+      + 0.014 * muscle(x, y, 0.287, -0.013, 0.105, 0.02, -0.24)
+      - 0.012 * muscle(x, y, 0.321, 0.033, 0.078, 0.04, -0.3);
   });
 }
 

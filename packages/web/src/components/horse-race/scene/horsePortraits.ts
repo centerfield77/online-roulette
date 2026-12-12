@@ -35,7 +35,7 @@ export function acquirePortraits() {
 const PROFILE = [
   [-0.09, 0.002, 0.42, 0.93, 0.012, 0.66], [-0.012, 0.085, 0.269, 0.95, 0.03, 0.54],
   [0.083, 0.214, 0.183, 0.988, 0.046, 0.47], [EYE.x, 0.350, 0.213, 0.981, EYE.y, 0.411],
-  [0.293, 0.477, 0.292, 0.964, 0.034, 0.49], [0.425, 0.653, 0.354, 0.950, 0.007, 0.54],
+  [0.309, 0.477, 0.292, 0.964, 0.034, 0.49], [0.425, 0.653, 0.354, 0.950, 0.007, 0.54],
   [0.53, 0.774, 0.376, 0.916, 0.0, 0.533], [0.624, 0.924, 0.426, 0.913, 0.006, 0.566],
   [0.68, 0.958, 0.456, 0.889, -0.015, 0.623], [0.722, 0.995, 0.593, 0.797, -0.045, 0.731],
 ];
@@ -158,16 +158,19 @@ export function polishedGlass(color: string, surface: "eye" | "goggle", lid = { 
         float angle = atan(iris.y, iris.x + 0.00001);
         float spokes = sin(57.0 * angle + 3.0 * cos(21.0 * angle)) * (1.0 - smoothstep(0.017, 0.19, fwidth(angle)));
         float amber = (1.0 - smoothstep(-0.011, 0.013, iris.y)) * (0.87 + 0.16 * spokes);
-        outgoingLight = 0.22 * outgoingLight + vec3(0.044, 0.018, 0.007) * rim * (1.0 - pupil) * (0.43 + amber);
-        outgoingLight += vec3(0.024, 0.035, 0.055) * smoothstep(0.05, 0.6, ray.y) + vec3(0.014, 0.012, 0.011) * rail;
+        outgoingLight = 0.13 * outgoingLight + vec3(0.034, 0.014, 0.006) * rim * (1.0 - pupil) * (0.43 + amber);
+        // The skyline and the breaks between trees interrupt the reflected
+        // rail. The superior eyelid cuts the light reaching the cornea.
+        float bank = 0.048 * sin(32.0 * ray.z) + 0.067 * sin(19.0 * ray.x) + 0.022 * sin(97.0 * ray.z);
+        float canopy = smoothstep(-0.061, 0.118, ray.y - 0.137 - bank);
+        outgoingLight += vec3(0.027, 0.037, 0.053) * canopy * (1.0 - smoothstep(0.21, 0.89, ray.y));
         float windowLight = pow(max(0.0, dot(ray, normalize(vec3(0.41, 0.85, -0.39)))), 47.0);
-        outgoingLight += vec3(0.9, 1.0, 1.11) * windowLight;
+        outgoingLight += vec3(0.42, 0.51, 0.58) * windowLight;
         vec3 pan = normalize(vViewPosition);
         vec2 catchlight = vec2(-0.004, 0.007) + 0.006 * pan.xy;
         float glint = length((iris - catchlight) / vec2(0.0038, 0.0029));
         outgoingLight += vec3(0.32, 0.39, 0.43) * exp(-glint * glint);
-        float surround = 1.0 - smoothstep(0.011, 0.046, abs(ray.y - 0.066 + 0.07 * ray.x));
-        outgoingLight += vec3(0.046, 0.065, 0.079) * surround;
+        outgoingLight += vec3(0.010, 0.013, 0.018) * rail * smoothstep(-0.05, 0.1, bank);
       } else {
         outgoingLight += vec3(0.064, 0.094, 0.135) * sky + vec3(0.056, 0.051, 0.047) * rail;
         float turf = smoothstep(-0.74, -0.24, ray.y) * (1.0 - smoothstep(-0.18, -0.086, ray.y));
@@ -188,15 +191,16 @@ export function polishedGlass(color: string, surface: "eye" | "goggle", lid = { 
         // highlights too, leaving a moist line at the aperture.
         vec2 p = vec2(vOrbit.x, vOrbit.y + 0.19 * vOrbit.x) / vec2(0.036, 0.020);
         float halfSpan = max(0.0, 1.0 - p.x * p.x);
-        float upper = mix(0.94 * halfSpan, -0.63 * halfSpan, uLid);
-        float lower = mix(-0.89 * halfSpan, -0.63 * halfSpan, uLid);
+        float upper = mix((0.83 - 0.19 * p.x) * halfSpan, -0.63 * halfSpan, uLid);
+        float lower = mix((-0.83 - 0.16 * p.x) * halfSpan, -0.63 * halfSpan, uLid);
+        outgoingLight *= 0.23 + 0.77 * smoothstep(0.01, 0.62, upper - p.y);
         float gap = min(upper - p.y, p.y - lower);
         float aa = clamp(fwidth(gap), 0.025, 0.38);
         float edgeLight = 1.0 - smoothstep(0.015, 0.10 + aa, abs(gap + 0.09));
         float arch = max(0.0, 1.0 - 0.76 * dot(p, p));
         float furrow = 1.0 - smoothstep(0.012, 0.098 + aa, abs(p.y - upper));
         vec3 lid = vec3(0.022, 0.016, 0.015) * (0.67 + 0.31 * p.y + 0.90 * arch);
-        lid += vec3(0.021, 0.022, 0.025) * edgeLight;
+        lid += vec3(0.019, 0.020, 0.023) * edgeLight * (0.49 - 0.34 * p.y);
         lid *= 1.0 - 0.74 * furrow;
         outgoingLight = mix(lid, outgoingLight, smoothstep(-aa, aa, gap) * (1.0 - smoothstep(0.88, 1.0, uLid)));
       }
