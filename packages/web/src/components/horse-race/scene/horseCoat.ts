@@ -548,9 +548,16 @@ const COAT_COLOR = /* glsl */ `
       float split = lipDistance(vCoatPart);
       // The upper lip folds in at its centre. A shallow groove runs down
       // from the bare skin between the nostrils into the mouth.
-      float philtrum = smoothstep(0.684, 0.716, vCoatPart.x)
-        * (1.0 - smoothstep(0.007, 0.044, vCoatPart.y))
-        * (1.0 - smoothstep(0.001, 0.011, abs(vCoatPart.z)));
+      float frontLip = smoothstep(0.661, 0.712, vCoatPart.x)
+        * (1.0 - smoothstep(-0.012, 0.046, vCoatPart.y));
+      float sideLip = abs(vCoatPart.z + 0.0018 * (coatCloud.g - 0.5));
+      float philtrum = frontLip * (1.0 - smoothstep(0.001, 0.012, sideLip));
+      // Two soft lobes with short satin hair. The lower roll catches
+      // bounced light from the racetrack even under the shadow of the nose.
+      float lobes = frontLip * smoothstep(0.001, 0.025, sideLip)
+        * (1.0 - smoothstep(0.047, 0.079, sideLip));
+      float stipple = frontLip * muzzleDetail * smoothstep(0.51, 0.73, coatGrain.r + 0.37 * fibres.r);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.054, 0.045, 0.043), 0.58 * lobes);
       float mouth = (1.0 - smoothstep(0.003 + uFlare * 0.002, 0.011, abs(split))) * lip;
       float roll = lip * (1.0 - smoothstep(0.002, 0.011, abs(split + 0.014)));
       // A little lather collects against the mouthpiece, breaking into
@@ -566,11 +573,13 @@ const COAT_COLOR = /* glsl */ `
       float edge = smoothstep(0.0, 0.60, opening.y) * alarRim;
       wetSkin = (0.18 * nose + 0.72 * alarRim + 0.63 * roll + 0.77 * saliva)
         * (0.60 + 0.49 * coatGrain.r) * (1.0 - mouth);
-      diffuseColor.rgb *= 1.0 - 0.85 * mouth + 0.21 * roll - 0.22 * philtrum;
+      diffuseColor.rgb *= (1.0 - 0.84 * mouth + 0.31 * roll) * (1.0 - 0.46 * philtrum - 0.24 * stipple);
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.67, 0.61, 0.49), saliva * (0.08 + 0.89 * uSweat));
       diffuseColor.rgb *= 1.0 - 0.31 * pores - 0.17 * folds;
       raisedEdge += 0.0024 * alarRim - 0.00073 * mouth + 0.00055 * roll - 0.00034 * pores
-        - 0.0017 * philtrum - 0.00038 * folds + 0.00076 * edge + 0.0016 * saliva;
+        - 0.0017 * philtrum - 0.00038 * folds + 0.00076 * edge + 0.0016 * saliva
+        + 0.0014 * lobes - 0.00025 * stipple;
+      wetSkin += (0.27 * lobes + 0.13 * frontLip + 0.21 * roll) * (1.0 - mouth);
       sweatFilm = min(1.0, 0.57 * wetSkin + 0.84 * saliva + 0.36 * behindEar * uSweat);
       shine = (1.0 - cavity) * (1.0 - 0.52 * muzzle - 0.61 * socket + 0.24 * alarRim + 0.83 * roll + 0.72 * saliva)
         * (1.0 - 0.49 * behindEar);

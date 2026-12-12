@@ -116,6 +116,24 @@ it.each([0, 3303216448, 0xffffffff])("息を吸うと鼻翼が立ち上がり、
   head.dispose();
 });
 
+it.each([0, 3101127333, 0xffffffff])("keeps both lip pads ahead of the midline and all profile rows ordered (%i)", seed => {
+  const head = headShape(seed), p = head.getAttribute("position");
+  let separation = Infinity;
+  for (let i = HEAD_SIDES; i < p.count; i += HEAD_SIDES) {
+    separation = Math.min(separation, p.getX(i) - p.getX(i - HEAD_SIDES));
+  }
+  expect(separation).toBeGreaterThan(0);
+  // The two pads project beyond the groove under the nose, but neither
+  // may become the leading point at any gallop pitch.
+  const end = p.count - HEAD_SIDES;
+  const mid = p.getX(end + HEAD_SIDES / 2);
+  const pad = p.getX(end + HEAD_SIDES / 4);
+  expect(pad - mid).toBeGreaterThan(0.002);
+  expect(p.getX(end + 3 * HEAD_SIDES / 4)).toBeCloseTo(pad, 6);
+  expect(pad).toBeLessThanOrEqual(0.722);
+  head.dispose();
+});
+
 it("keeps both lips continuous around the bit without a separate seam mesh", () => {
   for (const seed of [0, 0xffffffff]) {
     const head = headShape(seed), surface = headSurface(head);

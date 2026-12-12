@@ -101,6 +101,31 @@ export const EYE_FRAME = `mat2(${Math.cos(EYE.angle)}, -${Math.sin(EYE.angle)}, 
 // Local coordinates shared by the sculpt, moving wing and shaded cavity.
 export const NOSTRIL = { x: 0.645, y: 0.013, slope: -0.19, rx: 0.055, ry: 0.036 } as const;
 
+// The upper lip is two soft pads, with a groove between them. The front of
+// the lip rolls back towards the mouth. Keep the nose bridge fixed, since
+// its upper profile defines the finish regardless of nostril dilation.
+function shapeMuzzle(head: THREE.BufferGeometry) {
+  const p = head.getAttribute("position");
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    if (x < 0.548) continue;
+    const lateral = Math.abs(z);
+    const pad = Math.exp(-(((lateral - 0.047) / 0.034) ** 2 + ((y + 0.033) / 0.033) ** 2));
+    const groove = Math.exp(-((lateral / 0.015) ** 2));
+    const lip = THREE.MathUtils.smoothstep(x, 0.661, 0.722)
+      * (1 - THREE.MathUtils.smoothstep(y, -0.105, 0.041));
+    // Narrow the central column between the nostrils, opening the airway
+    // towards the front instead of drilling a round hole into each side.
+    const column = Math.exp(-(((x - 0.684) / 0.040) ** 2 + ((y - 0.004) / 0.040) ** 2));
+    const wing = Math.exp(-(((x - 0.611) / 0.027) ** 2 + ((y - 0.006) / 0.043) ** 2));
+    const hollow = Math.exp(-(((x - 0.573) / 0.022) ** 2 + ((y - 0.057) / 0.035) ** 2));
+    const edge = THREE.MathUtils.smoothstep(lateral, 0.028, 0.088);
+    p.setX(i, x - lip * (0.006 * groove + 0.0025 * (1 - pad)));
+    p.setZ(i, z + Math.sign(z) * edge * (0.008 * wing - 0.012 * column - 0.007 * hollow));
+  }
+  head.computeVertexNormals();
+}
+
 /** Lift the muscular rear wing and roll the thinner front edge inwards.
  * Author both normals and positions in the same frame. This also moves
  * the silhouette in the shadow and photo-finish passes. */
@@ -233,6 +258,7 @@ export function headShape(seed = 0) {
       + 0.014 * muscle(x, y, 0.287, -0.013, 0.105, 0.02, -0.24)
       - 0.012 * muscle(x, y, 0.321, 0.033, 0.078, 0.04, -0.3);
   }, lipSection);
+  shapeMuzzle(head);
   return fitNostrils(head, seed);
 }
 
@@ -425,71 +451,7 @@ export function maneTexture() {
   return texture;
 }
 
-/** A pinna has a muscular, round base. Above it, the cartilage folds
- * forward around the concha, thinning to a dark recurved tip. Both
- * surfaces and the fine inner tufts ride on one instance per ear. */
-export function earShell(coat: string) {
-  const p: number[] = [], colors: number[] = [], uv: number[] = [], index: number[] = [];
-  const base = new THREE.Color(coat), shadow = new THREE.Color("#201718"), c = new THREE.Color();
-  const hair = new THREE.Color("#b5987b"), rows = 22, cols = 24;
-  const { smoothstep } = THREE.MathUtils;
-  function shell(t: number, u: number, front: boolean) {
-    const span = Math.sin(Math.PI * t);
-    const width = 0.029 * span ** 0.71 + (1 - t) * 0.029 + 0.001;
-    const bowl = Math.sqrt(Math.max(0, 1 - u * u));
-    const roll = Math.exp(-(((Math.abs(u) - 0.78) / 0.17) ** 2));
-    const arc = 0.39 * (1 - t) + 0.83 * span ** 0.88;
-    const root = 1 - smoothstep(t, 0.15, 0.48);
-    const cup = front ? 0.047 * root - 0.035 * bowl ** 3 + 0.015 * roll : -0.053;
-    const x = -0.017 * t * t + 0.011 * span + arc * (bowl * cup + 0.011 * u * span);
-    return { x, y: 0.211 * t - 0.041, z: width * u + 0.008 * t * t - 0.011 * span, roll, bowl };
-  }
-  for (const face of [0, 1]) for (let r = 0; r <= rows; r++) for (let col = 0; col <= cols; col++) {
-    const t = r / rows, u = col / cols * 2 - 1;
-    const { x, y, z, roll, bowl } = shell(t, u, face === 1);
-    p.push(x, y, z);
-    uv.push(col / cols, t);
-    c.copy(base).lerp(shadow, face ? smoothstep(bowl, 0.33, 0.91) * smoothstep(t, 0.23, 0.56) : 0.16);
-    c.lerp(shadow, 0.88 * smoothstep(t, 0.55, 0.94));
-    if (face) c.lerp(hair, 0.18 * roll * Math.sin(t * Math.PI));
-    else {
-      // Keep the fine back rim distinct from the dark tip when the cup
-      // faces away from a head-on camera.
-      const rim = smoothstep(Math.abs(u), 0.86, 1);
-      c.lerp(shadow, (1 - roll) * (0.16 + 0.34 * smoothstep(t, 0.32, 0.84)));
-      c.lerp(hair, 0.115 * rim * Math.sin(t * Math.PI));
-    }
-    c.multiplyScalar((0.46 + 0.51 * smoothstep(t, 0.19, 0.42)) * (1 + 0.083 * Math.sin(15 * u + 9 * t)));
-    colors.push(c.r, c.g, c.b);
-    if (r < rows && col < cols) {
-      const a = (face * (rows + 1) + r) * (cols + 1) + col, b = a + cols + 1;
-      if (face) index.push(a, b, a + 1, a + 1, b, b + 1); else index.push(a, a + 1, b, a + 1, b + 1, b);
-    }
-  }
-  let seed = 82;
-  const rand = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
-  for (const side of [-1, 1]) for (let i = 0; i < 86; i++) {
-    const t = 0.23 + 0.62 * rand(), u = side * (0.57 + 0.32 * rand());
-    const { x, y, z } = shell(t, u, true);
-    const len = (0.012 + 0.026 * rand()) * (1 - t * t), w = 0.00043 + rand() * 0.00068;
-    const a = p.length / 3;
-    p.push(x - 0.001, y, z - w, x + 0.001, y, z + w,
-      x - 0.004 + len * 0.09, y + len, z - side * len * (0.31 + rand() * 0.41));
-    c.copy(shadow).lerp(hair, rand() ** 2 * (1 - t) * 0.58);
-    for (let k = 0; k < 3; k++) {
-      colors.push(c.r, c.g, c.b);
-      uv.push(0.5 * (1 + u), t);
-    }
-    index.push(a, a + 2, a + 1);
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute("position", new THREE.Float32BufferAttribute(p, 3));
-  g.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
-  g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
-  g.setIndex(index);
-  g.computeVertexNormals();
-  return g;
-}
+export { earShell } from "./horseEar";
 
 /** A varying elliptical section swept along a curved centreline. Used for
  * articulated clothing, where intersecting cylinders would leave hard seams. */
