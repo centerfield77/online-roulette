@@ -274,6 +274,7 @@ export class RaceScene {
   /** 旗の布を動かす物理エンジン。WebAssembly を読み込むまでは頂点シェーダーで旗を揺らす */
   private softWorld: SoftBodyWorld | null = null;
   private readonly tailWind = new THREE.Vector3();
+  private readonly hindHoof = new THREE.Vector3();
   private clothFlags: ClothFlags | null = null;
   private courseMarks = new THREE.Group();
   private courseDisposables: Array<{ dispose: () => void }> = [];
@@ -1395,12 +1396,15 @@ export class RaceScene {
       horse.groundGrade = gradeAt(this.runningPath, x, z, this.trackAhead);
       horse.update(Math.min(dt, 0.12), this.speeds[i], effort, raw > FINISH_X ? undefined : elapsed, turnLean, runOut);
       if (horse.hoofStrikes && this.speeds[i] > 1.5) {
-        const toeOff = x - 0.92;
+        // 接地影と同じ蹄底を使う。歩幅と進路が変わっても足跡と砂煙の起点を合わせる。
+        const dirX = Math.cos(horse.root.rotation.y), dirZ = -Math.sin(horse.root.rotation.y);
         for (let side = 0; side < 2; side++) {
           if (!(horse.hoofStrikes & (1 << side))) continue;
-          const hoof = this.runningPath.pointAt(toeOff, z + (side === 0 ? -0.23 : 0.23), this.trackPoint);
-          this.dust.emit(hoof.x, hoof.y, hoof.z, this.speeds[i], hoof.dirX, hoof.dirZ,
-            raceSurfaceAt(this.surface, this.path, toeOff));
+          const sole = horse.getHoofPosition(side, this.hindHoof);
+          const x0 = p.x + dirX * sole.x - dirZ * sole.z;
+          const z0 = p.z + dirZ * sole.x + dirX * sole.z;
+          this.dust.emit(x0, p.y + horse.groundGrade * sole.x, z0, this.speeds[i], dirX, dirZ,
+            raceSurfaceAt(this.surface, this.path, x + sole.x));
         }
       }
     });

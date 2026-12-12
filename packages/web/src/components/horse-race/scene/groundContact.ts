@@ -89,8 +89,12 @@ export class GroundContact {
         if (lift >= 0.38) continue;
         const length = barrel ? 3.62 : 0.42 + lift * 1.55;
         const width = barrel ? 1.85 : 0.32 + lift * 1.42;
+        // The belly blocks more light than a single foot in open shade.
+        // Give a lifting hoof a wider penumbra all the way to toe-off.
+        const occlusion = barrel ? (paddock ? 0.31 : 0.45)
+          : (paddock ? 0.72 : 0.82) * (1 - lift / 0.38) ** (paddock ? 3 : 2);
         this.ellipse(position.x + c * p.x + s * p.z, y + grade * p.x, position.z - s * p.x + c * p.z,
-          c, s, length, width, barrel ? 0.31 : 0.72 * (1 - lift / 0.38) ** 3, grade);
+          c, s, length, width, occlusion, grade);
       }
     }
     this.end();

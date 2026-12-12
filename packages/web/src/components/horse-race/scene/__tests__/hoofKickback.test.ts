@@ -36,3 +36,52 @@ it("uses the actual surface on a turf start and clears all traces on replays and
   expect(active()).toHaveLength(0);
   fx.dispose();
 });
+
+it("separates suspended dust from the low spray and suppresses the haze on a wet or slow track", () => {
+  const fx = kickback();
+  const cloud = fx.points.getObjectByName("sand-plume") as THREE.Mesh<THREE.InstancedBufferGeometry>;
+  const velocity = cloud.geometry.getAttribute("velocity");
+  const particle = cloud.geometry.getAttribute("particle");
+  fx.setStyle("dirt", 0);
+  fx.emit(0, 0, 0, 17, 1, 0);
+  expect(cloud.geometry.instanceCount).toBe(2);
+  // The broad, thin veil follows the denser spray upward and lasts longer.
+  expect(velocity.getW(1)).toBeGreaterThan(1.5);
+  expect(velocity.getW(0)).toBeLessThan(0.8);
+  expect(velocity.getX(1)).toBeGreaterThan(velocity.getX(0));
+  expect(velocity.getX(1)).toBeLessThan(0);
+  expect(particle.getY(1)).toBeGreaterThan(particle.getY(0));
+  expect(particle.getZ(1)).toBeLessThan(particle.getZ(0));
+  fx.setStyle("dirt", 1);
+  fx.emit(0, 0, 0, 17, 1, 0);
+  expect(cloud.geometry.instanceCount).toBe(1);
+  fx.update(0.5);
+  expect(cloud.visible).toBe(false);
+  fx.setStyle("dirt", 0);
+  fx.emit(0, 0, 0, 2, 0, -1);
+  expect(cloud.geometry.instanceCount).toBe(1);
+  expect(velocity.getZ(0)).toBeGreaterThan(0);
+  fx.dispose();
+});
+
+it("uses one pool for turf and sand fragments and leaves time for each fragment to settle", () => {
+  const fx = kickback();
+  const debris = fx.points.getObjectByName("hoof-fragments") as THREE.Mesh<THREE.InstancedBufferGeometry>;
+  const geometry = debris.geometry;
+  fx.setStyle("dirt", 0);
+  fx.emit(0, 0, 0, 16, 1, 0, "turf");
+  const transition = geometry.instanceCount;
+  fx.emit(1, 0, 1, 16, 1, 0, "dirt");
+  const velocity = geometry.getAttribute("velocity");
+  const particle = geometry.getAttribute("particle");
+  expect(transition).toBeGreaterThan(0);
+  expect(geometry.instanceCount).toBeGreaterThan(transition);
+  expect(geometry.getAttribute("aRoot").count).toBe(geometry.getAttribute("position").count);
+  for (let i = 0; i < geometry.instanceCount; i++) {
+    expect(velocity.getW(i)).toBeGreaterThan(2 * velocity.getY(i) / 9.81);
+    expect(particle.getZ(i)).toBe(i < transition ? 1 : 0);
+  }
+  fx.update(1.1);
+  expect(debris.visible).toBe(false);
+  fx.dispose();
+});
