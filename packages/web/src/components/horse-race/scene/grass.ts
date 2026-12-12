@@ -12,35 +12,42 @@ const TURF_COLOR = /* glsl */ `
   vec2 xz = vTurfWorld.xz;
   vec2 track = vRaceCoord.xy;
   TurfCover cover = cutTurf(map, xz);
-  vec2 lane = track + (cover.growth - 0.5) * vec2(1.8, 0.32);
-  vec2 runs = noise3(vec3(lane * vec2(0.010, 0.20), 0.14 + lane.x * 0.0043)).rg;
-  vec3 thatch = noise3(vec3(track * vec2(0.17, 0.45), 0.36 + dot(track, vec2(0.071, 0.18)))).rgb;
-  vec3 swath = texture2D(map, lane * vec2(0.071, 0.132) + vec2(0.22, 0.37)).rgb;
-  float grain = dot(swath, vec3(0.26, 0.59, 0.15));
-  float grit = 2.3 * (thatch.g - 0.5) + 1.7 * (grain - 0.20);
+  // A hoof leaves a narrow trail of flattened, reflective stems. Follow
+  // the course through turns but let successive runners drift off line.
+  vec2 lane = track + (cover.growth - 0.5) * vec2(1.8, 0.64);
+  vec2 runs = noise3(vec3(lane * vec2(0.006, 0.25), 0.14 + lane.x * 0.0043)).rg;
+  vec2 thatch = noise3(vec3(track * vec2(0.055, 0.47), 0.36 + dot(track, vec2(0.029, 0.18)))).rg;
+  vec3 swath = texture2D(map, lane * vec2(0.074, 0.21) + vec2(0.22, 0.37)).rgb;
+  float grain = dot(swath, vec3(0.26, 0.59, 0.15)) - 0.20;
+  float grit = 1.6 * (thatch.g - 0.5) + 1.9 * grain;
 
-  // Repeated traffic crushes the grass in narrow, broken lanes. Follow the
-  // inside racing line, leaving the strip directly beneath the rail intact.
   float traffic = 1.0 - smoothstep(0.86 + 0.06 * (cover.patchiness.g - 0.5), 0.996, abs(vRaceCoord.z));
-  float line = smoothstep(-6.0, 10.0, track.y);
-  float wear = line * smoothstep(0.25, 0.66, 0.60 * runs.r + 0.40 * runs.g);
-  float straw = smoothstep(0.48, 0.78, 0.50 * thatch.r + 0.30 * cover.patchiness.g + 0.20 * runs.r + 0.18 * grit);
-  float torn = smoothstep(0.51, 0.84, thatch.r + grit * 0.24 + (0.5 - thatch.b) * 0.44) * wear;
-  float closeDetail = 1.0 - smoothstep(0.085, 0.30, length(fwidth(track)));
-  vec3 mark = hoofMarks(track + (runs - 0.5) * 0.18, 0.04 + 0.46 * wear, grit * 1.38);
-  float divot = min(1.0, mark.x + mark.y * 0.42);
+  float line = smoothstep(-4.0, 8.5, track.y);
+  float wear = line * smoothstep(0.21, 0.68, 0.72 * runs.r + 0.28 * runs.g);
+  float trampled = wear * smoothstep(0.26, 0.68, 0.67 * thatch.r + 0.33 * runs.g + 0.13 * grit);
+  // Filter out the narrow shoe groove before the larger depression.
+  // Only a broken lip or a fresh cut through the roots exposes soil.
+  float footprint = length(fwidth(track));
+  float closeDetail = 1.0 - smoothstep(0.073, 0.23, footprint);
+  float groove = 1.0 - smoothstep(0.016, 0.074, footprint);
+  vec3 mark = hoofMarks(track + (runs - 0.5) * 0.17, 0.025 + 0.38 * wear + 0.50 * trampled, grit);
+  float divot = min(1.0, mark.x + mark.y * 0.42 * groove);
+  float torn = trampled * smoothstep(0.31, 0.67, grit) * closeDetail;
 
-  vec3 base = cover.color * (1.0 + 0.77 * (grain - 0.20));
-  base = mix(base, vec3(0.132, 0.093, 0.029), wear * (0.075 + 0.22 * cover.dry));
-  base *= 1.0 + (runs.g - 0.5) * (0.11 + 0.21 * line) + 0.19 * (thatch.g - 0.5);
-  // Grass surviving in the hoof lane lies along the direction of travel.
-  // The exposed root layer catches more amber light than the uncut tips.
-  float trampled = smoothstep(0.39, 0.72, 0.45 * runs.r + 0.35 * thatch.r + 0.2 * thatch.g) * wear;
-  base *= mix(vec3(1.0), vec3(1.27, 1.045, 0.87), straw * 0.58 + torn * 0.42);
-  base *= mix(vec3(1.0), vec3(1.04, 0.85, 0.79), trampled);
-  base = mix(base, vec3(0.153, 0.085, 0.029) * (0.75 + thatch.g * 0.46), torn * (0.28 + 0.46 * straw));
-  base = mix(base, vec3(0.047, 0.030, 0.012), divot * 0.83 * closeDetail);
-  base += vec3(0.087, 0.058, 0.022) * mark.z * closeDetail;
+  vec3 base = cover.color * (1.0 + grain * (0.38 + 0.32 * closeDetail));
+  // A finishing pass along the rail lays the nap in opposite directions
+  // on adjacent swaths. The effect reverses as the camera pans past.
+  vec2 eye = normalize(cameraPosition.xz - xz + vec2(0.0001, 0.0));
+  float passWidth = uStripePeriod * 0.25;
+  float lay = sin((lane.y + 0.10 * (runs.r - 0.5)) * 6.283185 / passWidth);
+  float roller = 2.0 * smoothstep(-0.28, 0.28, lay) - 1.0;
+  base *= 1.0 + (1.0 - wear) * roller * (0.027 + dot(eye, vRaceTangent) * 0.038);
+  base *= 1.0 + (runs.g - 0.5) * (0.09 + 0.18 * line) + 0.12 * (thatch.g - 0.5);
+  base *= mix(vec3(1.0), vec3(0.91, 0.86, 0.93), wear);
+  base *= mix(vec3(1.0), vec3(0.96, 0.80, 0.82), trampled);
+  base = mix(base, vec3(0.134, 0.091, 0.038), torn * (0.46 + 0.38 * cover.dry));
+  base = mix(base, vec3(0.043, 0.028, 0.013), divot * 0.91 * closeDetail);
+  base += vec3(0.097, 0.079, 0.036) * mark.z * groove;
   float moisture = uWetness * (0.65 + 0.35 * (1.0 - runs.r) + 0.18 * trampled);
   diffuseColor.rgb = wetTurf(mix(cover.color, base, traffic), moisture);
 `;
@@ -49,16 +56,18 @@ export function createTurfMaterial(map: THREE.Texture, uniforms: CourseUniforms,
   const material = new THREE.MeshStandardMaterial({ map, roughness: 0.84 });
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms, { uNoise3D: { value: getNoise3D() }, uStripePeriod: { value: stripePeriod } });
-    shader.vertexShader = "attribute vec4 raceCoord;\nvarying vec3 vRaceCoord;\nvarying vec3 vTurfWorld;\n" +
+    const turfVaryings = "varying vec3 vRaceCoord;\nvarying vec2 vRaceTangent;\nvarying vec3 vTurfWorld;\n";
+    shader.vertexShader = "attribute vec4 raceCoord;\n" + turfVaryings +
       shader.vertexShader.replace("#include <begin_vertex>", `#include <begin_vertex>
         // UV.y spans the actual ribbon width, including the narrower chute.
         vRaceCoord = vec3(raceCoord.xy, uv.y * 2.0 - 1.0);
+        vRaceTangent = raceCoord.zw;
         vTurfWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;`);
-    shader.fragmentShader = "varying vec3 vRaceCoord;\nvarying vec3 vTurfWorld;\n" +
+    shader.fragmentShader = turfVaryings +
       NOISE3D_GLSL + SURFACE_GLSL + HOOF_MARKS_GLSL + TURF_COVER_GLSL + shader.fragmentShader
         .replace("#include <map_fragment>", TURF_COLOR)
         .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
-          float bladeHeight = cover.height + traffic * (-0.018 * torn - divot * 0.019 + mark.z * 0.006);
+          float bladeHeight = cover.height + traffic * (-0.009 * torn - divot * 0.014 + mark.z * groove * 0.004);
           vec3 n = normalize(cross(dFdx(vTurfWorld), dFdy(vTurfWorld)));
           vec3 turfNormal = normalize(mix(n, bumpNormal(vTurfWorld, n, bladeHeight), closeDetail));
           normal = normalize(mat3(viewMatrix) * turfNormal);`)
@@ -126,10 +135,14 @@ const BLADE_VERTEX = /* glsl */ `
   vBladeUv = (vec2(mod(tuft, 2.0), floor(tuft * 0.5)) + vec2(position.x + 0.5, t)) * vec2(0.5, 0.25);
   vec3 eye = normalize(cameraPosition - anchor);
   float transmitted = max(0.0, -dot(eye, uSunDir)) * (1.0 - uCloudCover);
-  float light = mix(0.38, 1.48 + transmitted * 0.85, t) * (0.81 + 0.39 * fract(aBlade.z * 7.0));
-  vBladeShade = (1.0 - 0.94 * occlusion) * mix(0.95, light, coverage) * mix(1.0, 0.74, uWetness) * mowingLight(anchor.xz)
-    * (0.78 + dot(patchGrowth.rg, vec2(0.31, 0.13)) - 0.21 * worn);
-  vBladeStraw = smoothstep(0.49, 0.78, patchGrowth.g) * 0.32 + 0.68 * worn;
+  // The tip of a blade transmits more light than the root. Keep the
+  // mean colour of the tuft close to the surface under it as it recedes.
+  float light = mix(0.79, 1.34 + transmitted * 0.72, t) * (0.91 + 0.18 * fract(aBlade.z * 7.0));
+  // GroundContact will shade both the turf and the leaf tips. Its map
+  // is only needed here to bend the stems underneath a planted hoof.
+  vBladeShade = mix(1.0, light, coverage) * mix(1.0, 0.74, uWetness) * mowingLight(anchor.xz)
+    * (0.85 + dot(patchGrowth.rg, vec2(0.20, 0.10)) - 0.12 * worn);
+  vBladeStraw = smoothstep(0.49, 0.78, patchGrowth.g) * 0.23 + 0.39 * worn;
   vBladeFold = dot(axis, eye.xz + uSunDir.xz) * t;
   // ゴール線は芝の上から白く塗ってある
   // 周回コースなので、ゴール線との距離は 1 周の長さで折り返して測る
@@ -206,6 +219,10 @@ export class GrassField {
       color: options.color,
       roughness: 0.8,
       alphaToCoverage: true,
+      // Test the blades against the runners, but keep the continuous
+      // ground depth for contact shading and camera motion. At grazing
+      // angles a few centimetres of grass otherwise produce dark pits.
+      depthWrite: false,
       side: THREE.DoubleSide,
     });
     this.material.onBeforeCompile = (shader) => {
@@ -254,13 +271,14 @@ export class GrassField {
               vec4 leaf = texture2D(uBladeAtlas, vBladeUv);
               // Filter the last few pixels before a whole tuft would collapse
               // to one texel. Coverage is used by MSAA, with a cutout fallback.
-              float visible = 1.0 - smoothstep(0.039, 0.172, length(fwidth(vBladeUv)));
+              float footprint = length(fwidth(vBladeUv));
+              float visible = 1.0 - smoothstep(0.044, 0.19, footprint);
               if (leaf.a * visible < 0.27) discard;
               diffuseColor.a = smoothstep(0.22, 0.86, leaf.a * visible);
               vec3 fiber = leaf.rgb / leaf.a;
-              vec3 pigment = mix(vec3(0.68, 1.11, 0.83), vec3(1.57, 1.25, 0.72), max(fiber.g, vBladeStraw));
-              float curl = 0.38 * vBladeFold * (fiber.b - 0.5);
-              float shade = vBladeShade * (0.46 + 0.94 * fiber.r + curl);
+              vec3 pigment = mix(vec3(0.78, 1.12, 1.12), vec3(1.30, 1.19, 0.88), max(fiber.g, vBladeStraw));
+              float curl = 0.27 * vBladeFold * (fiber.b - 0.5);
+              float shade = vBladeShade * (1.0 + (0.55 * (fiber.r - 0.58) + curl) * visible);
               diffuseColor.rgb = mix(diffuseColor.rgb * pigment, vec3(0.9), vBladePaint) * shade;`
           )
           // 裏面でも法線を反転させない（両面とも地面と同じ明るさにする）
@@ -272,6 +290,7 @@ export class GrassField {
     };
 
     this.mesh = new THREE.Mesh(this.geometry, this.material);
+    this.mesh.renderOrder = 1;
     // 位置は頂点シェーダーで決まるので、境界球による視錐台カリングは使えない
     this.mesh.frustumCulled = false;
     this.mesh.receiveShadow = true;

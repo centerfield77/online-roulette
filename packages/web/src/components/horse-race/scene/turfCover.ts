@@ -7,18 +7,18 @@ export const MOWING_GLSL = /* glsl */ `
     return noise3(vec3(xz * 0.086, 0.32 + dot(xz, vec2(0.031, 0.017)))).rgb;
   }
   float mowingLight(vec2 xz) {
-    float across = xz.x + 0.106 * xz.y + 0.78 * sin(xz.y * 0.039);
+    float across = xz.x + 0.106 * xz.y + 0.48 * sin(xz.y * 0.039);
     float band = sin(across * 6.283185 / uStripePeriod);
-    float nap = 1.0 - 2.0 * smoothstep(-0.24, 0.24, band);
-    float overlap = 1.0 - smoothstep(0.0, 0.078, abs(band));
+    float nap = 1.0 - 2.0 * smoothstep(-0.13, 0.13, band);
+    float overlap = 1.0 - smoothstep(0.0, 0.070, abs(band));
     vec2 eye = cameraPosition.xz - xz + vec2(0.0001, 0.0);
     float fade = 1.0 - 0.85 * smoothstep(145.0, 310.0, length(eye));
     // The roller lays the fibres down in alternating directions. At
     // grazing angles one pass catches more sky and the other more sun.
     float direction = dot(normalize(eye), vec2(0.994, 0.106));
     float sunward = 1.0 - uCloudCover;
-    float pass = nap * (0.036 + direction * 0.061 + 0.024 * sunward);
-    return 1.0 + (pass - overlap * 0.021) * fade;
+    float pass = nap * (0.032 + direction * 0.073 + 0.021 * sunward);
+    return 1.0 + (pass - overlap * 0.032) * fade;
   }
 `;
 
@@ -47,21 +47,25 @@ export const TURF_COVER_GLSL = MOWING_GLSL + /* glsl */ `
     float grain = dot(blades, vec3(0.26, 0.59, 0.15));
     float density = 0.29 * patchiness.r + 0.16 * patchiness.g + 0.55 * growth.r;
     float dry = smoothstep(0.35, 0.82, 0.60 * growth.r + 0.23 * patchiness.r + 0.17 * stubble.g);
-    float height = grain * 0.017 + 0.007 * stubble.g;
+    float height = grain * 0.014 + 0.006 * stubble.g;
     // Dense, closely cut grass has a shared root colour. Preserve the
     // photographed fibres without amplifying every island of noise.
-    vec3 base = blades * vec3(0.54, 0.78, 0.84) + grain * vec3(0.046, 0.061, 0.083);
-    base *= 0.99 + 0.32 * (density - 0.5) + 0.23 * (stubble.r - 0.5);
-    base *= mix(vec3(0.96, 0.98, 1.01), vec3(1.18, 1.06, 0.90), dry);
-    base *= (0.91 + 0.18 * growth.g) * mowingLight(xz);
+    vec3 base = blades * vec3(0.57, 0.82, 0.86) + grain * vec3(0.058, 0.077, 0.10);
+    // When several blades share a pixel, keep the change in hue from
+    // a greener root to a dry tip but attenuate the contrast between them.
+    float broad = smoothstep(0.008, 0.12, length(fwidth(xz)));
+    base = mix(base, vec3(0.115, 0.205, 0.056), 0.13 + 0.25 * broad);
+    base *= 1.0 + 0.36 * (density - 0.5) + 0.12 * (stubble.r - 0.5);
+    base *= mix(vec3(0.97, 0.99, 1.04), vec3(1.13, 1.04, 0.90), dry);
+    base *= (0.93 + 0.14 * growth.g) * mowingLight(xz);
     // Short cut fibres catch the sun when viewed against the nap. Scatter
     // light along the local lay of the grass on both sides of the rail.
     vec2 lay = (stubble - 0.5) + 0.57 * (patchiness - 0.5);
     vec2 eye = normalize(cameraPosition.xz - xz + vec2(0.0001, 0.0));
     float sheen = max(0.0, dot(eye - uSunDir.xz, lay));
     float rim = max(0.0, -dot(eye, uSunDir.xz));
-    base *= 1.0 + 0.16 * (stubble.g - 0.5) + 0.12 * dot(lay, uSunDir.xz);
-    base += vec3(0.035, 0.041, 0.021) * (0.28 + dry) * (sheen + 0.44 * rim) * (1.0 - uCloudCover);
+    base *= 1.0 + 0.085 * (stubble.g - 0.5) + 0.08 * dot(lay, uSunDir.xz);
+    base += vec3(0.042, 0.049, 0.026) * (0.37 + dry) * (sheen + 0.77 * rim) * (1.0 - uCloudCover);
     return TurfCover(base, growth, patchiness, dry, height);
   }
 

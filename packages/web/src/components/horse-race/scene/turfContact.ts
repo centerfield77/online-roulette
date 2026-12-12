@@ -1,10 +1,9 @@
 import * as THREE from "three";
 import type { GroundContact } from "./groundContact";
 
-// The translucent contact mesh shades bare soil, but is hidden underneath
-// the grass. Reproject the same instances into a single-channel, 32 m
-// patch for the blades. Snap to a world grid so the map cannot swim with
-// the camera. The turf outside the moving strip has no raised blades.
+// The translucent contact mesh shades the ground and the grass. Project
+// the same footprints into a 32 m patch to flatten stems under the hooves.
+// Snap to a world grid so the map cannot swim with the camera.
 const SIZE = 512;
 const SCALE = 16;
 
