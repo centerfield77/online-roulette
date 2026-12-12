@@ -1,9 +1,26 @@
 import * as THREE from "three";
 import { NECK_ANGLE, NECK_SECTIONS } from "./horseAnatomy";
 
+/** Glove centres in the same frame as the moving locks. The reins and
+ * rider live in the body frame, even on a banked turn. */
+export class ManeContact {
+  readonly gloves = [new THREE.Vector3(0, -1, 0), new THREE.Vector3(0, -1, 0)];
+  private readonly inverse = new THREE.Quaternion();
+
+  pose(neck: THREE.Group, hands?: readonly [THREE.Vector3, THREE.Vector3]) {
+    this.inverse.copy(neck.quaternion).invert();
+    for (let i = 0; i < 2; i++) {
+      if (!hands) this.gloves[i].set(0, -1, 0);
+      else this.gloves[i].copy(hands[i]).sub(neck.position)
+        .add(gloveCentre).applyQuaternion(this.inverse);
+    }
+  }
+}
+const gloveCentre = new THREE.Vector3(-0.027, 0.014, 0);
+
 /** The long axis of each lock follows the hair texture. Recover it
  * after morphing so the travelling highlights follow the bend. */
-export function groomedMane(color: string, body: string, map: THREE.Texture) {
+export function groomedMane(color: string, body: string, map: THREE.Texture, contact: ManeContact) {
   const material = new THREE.MeshPhysicalMaterial({
     color: new THREE.Color(color).lerp(new THREE.Color(body), 0.18).multiplyScalar(1.48),
     vertexColors: true, roughness: 0.67, specularIntensity: 0.24,
@@ -12,6 +29,21 @@ export function groomedMane(color: string, body: string, map: THREE.Texture) {
     map, alphaTest: 0.19, alphaToCoverage: true, side: THREE.DoubleSide,
   });
   material.onBeforeCompile = shader => {
+    shader.uniforms.uGloves = { value: contact.gloves };
+    shader.vertexShader = "uniform vec3 uGloves[2]; attribute float freeHair;\n" +
+      shader.vertexShader.replace("#include <morphtarget_vertex>", `
+        #include <morphtarget_vertex>
+        // Compress the hair against the neck underneath the hand after
+        // the wind and stride have been applied. Leave the roots anchored.
+        if (freeHair > 0.0) {
+          vec3 hand = transformed.z < 0.0 ? uGloves[0] : uGloves[1];
+          vec3 d = (transformed - hand) / vec3(0.089, 0.073, 0.10);
+          float contact = freeHair * (1.0 - smoothstep(0.65, 2.3, dot(d, d)));
+          float inset = max(0.0, abs(transformed.z) - abs(hand.z) + 0.060);
+          transformed.z -= sign(hand.z) * inset * contact;
+          transformed.y -= 0.019 * contact;
+        }
+      `);
     shader.fragmentShader = shader.fragmentShader.replace("#include <map_fragment>", `
       #include <map_fragment>
       // Break up broad, parallel highlights with fine strands in the
@@ -164,6 +196,13 @@ function locks(seed: number, forelock: boolean) {
   g.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
   g.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
   g.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+  const free = new THREE.Uint8BufferAttribute(positions.length / 3, 1, true);
+  if (!forelock) {
+    for (let i = 0; i < free.count; i++) {
+      free.setX(i, THREE.MathUtils.smoothstep(1 - uvs[2 * i + 1], 0, 0.32));
+    }
+  }
+  g.setAttribute("freeHair", free);
   g.setIndex(indices);
   g.computeVertexNormals();
   g.morphTargetsRelative = true;

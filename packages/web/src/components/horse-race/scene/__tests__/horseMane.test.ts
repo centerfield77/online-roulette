@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { NECK_ANGLE } from "../horseAnatomy";
-import { HorseMane } from "../horseMane";
+import { HorseMane, ManeContact } from "../horseMane";
 
 // The hair map runs from root (v = 1) to tip (v = 0).
 function sample(mesh: THREE.Mesh, v: number) {
@@ -15,6 +15,37 @@ function sample(mesh: THREE.Mesh, v: number) {
 function maxMotion(a: THREE.Vector3[], b: THREE.Vector3[]) {
   return Math.max(...a.map((p, i) => p.distanceTo(b[i])));
 }
+
+it("follows each hand in the nodding neck frame and releases it in the paddock", () => {
+  const neck = new THREE.Group(), contact = new ManeContact();
+  neck.position.set(0.78, 1.58, 0);
+  const hands = [new THREE.Vector3(0.82, 2, -0.13), new THREE.Vector3(0.93, 2.04, 0.12)] as const;
+  for (const pitch of [0.55, 0.70, 0.95]) {
+    neck.rotation.set(0, 0.02, pitch);
+    contact.pose(neck, hands);
+    for (const [i, point] of contact.gloves.entries()) {
+      const centre = point.clone().applyQuaternion(neck.quaternion).add(neck.position);
+      expect(centre.distanceTo(hands[i])).toBeLessThan(0.033);
+      expect(Math.sign(point.z)).toBe(Math.sign(hands[i].z));
+    }
+  }
+  contact.pose(neck);
+  expect(contact.gloves.every(p => p.y < -0.5)).toBe(true);
+});
+
+it("limits glove contact to loose hair on the neck", () => {
+  const mane = new HorseMane(47, new THREE.MeshPhysicalMaterial());
+  for (const part of [mane.crest, mane.forelock]) {
+    const free = part.geometry.getAttribute("freeHair"), uv = part.geometry.getAttribute("uv");
+    let rootWeight = 0, tipWeight = 0;
+    for (let i = 0; i < free.count; i++) {
+      if (uv.getY(i) === 1) rootWeight += free.getX(i);
+      if (uv.getY(i) === 0) tipWeight += free.getX(i);
+    }
+    expect(rootWeight).toBe(0);
+    expect(tipWeight > 0).toBe(part === mane.crest);
+  }
+});
 
 it.each(["crest", "forelock"] as const)("pins %s roots while the tips lift and move with the stride", part => {
   const mane = new HorseMane(47, new THREE.MeshPhysicalMaterial());

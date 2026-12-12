@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { drapedCloth, earShell, EYE, faceFringe, HEAD_SIDES, headShape, headSurface, hoof, oval, NECK_ROOT, NECK_LENGTH, noseProjection } from "./horseAnatomy";
-import { HorseMane, groomedMane } from "./horseMane";
+import { HorseMane, groomedMane, ManeContact } from "./horseMane";
 import { batchRigidMeshes, BIT_RING, fitBridle, fitSaddle, Reins, workedLeather } from "./horseTack";
 import { acquirePortraits, createRiderFace, fitHeadPortrait, polishedGlass } from "./horsePortraits";
 import { dressJockey, wovenFabric, type JockeyRig } from "./horseRider";
@@ -107,6 +107,7 @@ export class HorseModel {
   private readonly walking: HorseWalk;
   private readonly tail: HorseTail;
   private readonly mane: HorseMane;
+  private readonly maneContact = new ManeContact();
   private readonly jockey = new THREE.Group();
   private readonly rider: JockeyRig;
   private readonly riderFrame: JockeyPoseInput = { phase: 0, speed: 0, effort: 0, bodyLift: 0, bodyPitch: 0, neckPitch: 0.92 };
@@ -156,7 +157,7 @@ export class HorseModel {
     // 顔の白斑（なし・星・流星）。流星のときは額の星もつける
     const marking = MARKINGS[(seed >>> 9) % MARKINGS.length];
     const faceMat = this.track(createCoatMaterial(this.coatUniforms, { ...coatOptions, space: "part", marking, facePlate: portraits.horse }));
-    const hairCards = this.track(groomedMane(coat.mane, coat.body, portraits.hair));
+    const hairCards = this.track(groomedMane(coat.mane, coat.body, portraits.hair, this.maneContact));
     const earMat = this.track(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.78, side: THREE.DoubleSide }));
     const hoofMat = this.track(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.56 }));
     const leatherMat = this.track(workedLeather("#332018", 0.53));
@@ -359,6 +360,7 @@ export class HorseModel {
 
   private poseMountedRider() {
     this.rider.pose(this.riderFrame);
+    this.maneContact.pose(this.neck, this.rider.hands);
     this.reins.pose(this.neck, this.head, this.rider.hands, this.riderFrame);
   }
 
@@ -638,6 +640,7 @@ export class HorseModel {
     this.jockey.visible = visible;
     this.reins.mesh.visible = visible;
     if (visible) this.poseMountedRider();
+    else this.maneContact.pose(this.neck);
   }
 
   /** 引き手が歩く左側（−Z）のハミ環。綱が口を横切らない位置へ結ぶ。 */
