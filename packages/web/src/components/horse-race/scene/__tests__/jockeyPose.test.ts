@@ -187,6 +187,45 @@ describe("騎手の支持とバランス", () => {
     expect(span(pitchAtCruise)).toBeGreaterThan(0.08);
   });
 
+  it("入線後は馬ごとに手綱を取る時期が異なり、鐙を踏んだまま上体を起こす", () => {
+    const backs = [3303216448, 4077630024, 1442007589, 4115619848].map(seed => {
+      const rider = new JockeyArticulation(new THREE.Group(), seed);
+      const angle = (runOut: number) => {
+        rider.pose({ phase: 1.4, speed: 16, effort: 0, bodyLift: 0, bodyPitch: 0, neckPitch: 0.71, runOut });
+        for (const side of rider.sides) {
+          expect(side.tread.position.y).toBe(STIRRUP_TREAD.y);
+          expect(side.elbow.position.distanceTo(side.wrist)).toBeCloseTo(0.253, 4);
+        }
+        return rider.chest.rotation.z;
+      };
+      let last = angle(0);
+      for (let i = 1; i <= 50; i++) {
+        const next = angle(i / 50);
+        expect(next).toBeGreaterThan(last);
+        expect(next - last).toBeLessThan(0.04);
+        last = next;
+      }
+      return angle(0.88);
+    });
+    expect(span(backs)).toBeGreaterThan(THREE.MathUtils.degToRad(12));
+  });
+
+  it("向きを変えて手綱を引くときも、肘が膝の外側を通る", () => {
+    let nearest = Infinity;
+    for (const k of [14, 39, 72]) {
+      const rider = new JockeyArticulation(new THREE.Group(), Math.imul(k + 31, 2982308561) >>> 0);
+      for (const turnLean of [-0.14, 0, 0.14]) for (let i = 0; i < 32; i++) {
+        const phase = i * Math.PI / 16;
+        for (const runOut of [0.2, 0.55, 0.75, 0.84, 0.98]) {
+          rider.pose({ phase, speed: 16, effort: (k % 6) / 5 * (1 - runOut), bodyLift: gallopElevation(phase, 1),
+            bodyPitch: gallopPitch(phase, 1), neckPitch: 0.68, turnLean, runOut });
+          for (const side of rider.sides) nearest = Math.min(nearest, side.elbow.position.distanceTo(side.knee.position));
+        }
+      }
+    }
+    expect(nearest).toBeGreaterThan(0.10);
+  });
+
   it("発馬で拳を前に送り、入線後は徐々に上体を起こす。リプレイでも同じ姿勢に戻る", () => {
     const rider = new JockeyArticulation(new THREE.Group(), 723);
     const frame: JockeyPoseInput = {
