@@ -195,7 +195,8 @@ export function fitBridle(head: THREE.Group, face: Face, mesh: MeshFactory, leat
     head.add(ring, collar);
     // The bar passes through the corner of the mouth to the forward edge
     // of the ring. Wrap the rein around the lower, rear edge under tension.
-    head.add(mesh(piping([[0.544, BIT_RING.y, 0.073 * side], [0.555, BIT_RING.y, 0.109 * side],
+    const corner = face.flank(0.544, BIT_RING.y);
+    head.add(mesh(piping([[0.544, BIT_RING.y, (corner - 0.012) * side], [0.555, BIT_RING.y, 0.109 * side],
       [BIT_RING.x + BIT_RING.radius, BIT_RING.y, BIT_RING.z * side]], 0.0072, 8), iron));
   }
 }

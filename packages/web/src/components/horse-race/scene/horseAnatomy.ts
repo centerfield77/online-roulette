@@ -92,7 +92,10 @@ export const neckShape = () => contour(NECK_SECTIONS, 30,
   (x, y) => 0.025 * muscle(x, y, 0.3, -0.035, 0.35, 0.05, 0.19));
 
 export const HEAD_SIDES = 56;
-export const EYE = { x: 0.232, y: 0.069 } as const;
+// The palpebral fissure rises relative to the long axis of the skull.
+// Keep the sculpt, lid, lashes and iris in the same orbital frame.
+export const EYE = { x: 0.232, y: 0.069, angle: 0.28 } as const;
+export const EYE_FRAME = `mat2(${Math.cos(EYE.angle)}, -${Math.sin(EYE.angle)}, ${Math.sin(EYE.angle)}, ${Math.cos(EYE.angle)})`;
 // Local coordinates shared by the sculpt, moving wing and shaded cavity.
 export const NOSTRIL = { x: 0.645, y: 0.014, slope: 0.065, rx: 0.052, ry: 0.035 } as const;
 
@@ -111,19 +114,23 @@ export function headShape(seed = 0) {
     [0.165, 0.183 + brow, -0.240 - cheek, 0.171 + cheek],
     [EYE.x, 0.173 + brow, -0.216 - cheek, 0.166 + cheek],
     [0.268, 0.163 + brow, -0.182 - cheek, 0.149 + cheek],
-    [0.309, 0.151, -0.151 - cheek, 0.129 + cheek],
-    [0.357, 0.137 + nose, -0.128, 0.11 + nose],
-    [0.408, 0.127 + nose, -0.116, 0.098 + nose],
-    [0.475, 0.111 + nose * 0.4, -0.114, 0.094 + nose],
+    [0.309, 0.154, -0.158 - cheek, 0.132 + cheek],
+    [0.357, 0.138 + nose, -0.134, 0.115 + nose],
+    [0.408, 0.127 + nose, -0.123, 0.104 + nose],
+    [0.475, 0.111 + nose * 0.4, -0.117, 0.097 + nose],
     [0.526, 0.102, -0.117, 0.098], [0.57, 0.096, -0.122, 0.107],
-    [0.605, 0.089, -0.146, 0.116 + nose * 0.55], [0.64, 0.079, -0.142, 0.112 + nose],
+    [0.605, 0.089, -0.154, 0.116 + nose * 0.55], [0.64, 0.079, -0.148, 0.112 + nose],
     [0.68, 0.064, -0.115, 0.098 + nose],
     [0.707, 0.042, -0.074, 0.075], [0.718, 0.010, -0.067, 0.058], [0.722, -0.027, -0.054, 0.035],
   ], HEAD_SIDES, (x, y) => {
     // The raised alar fold wraps around the hollow, above a soft upper lip.
     const dx = x - NOSTRIL.x;
     const nostril = Math.hypot(dx / NOSTRIL.rx, (y - NOSTRIL.y - dx * NOSTRIL.slope) / NOSTRIL.ry);
-    return 0.022 * muscle(x, y, 0.15, -0.119, 0.117, 0.087, 0.42)
+    // Broad frontal plane between the eyes, transitioning to the two
+    // slimmer nasal bones. A shallow channel runs behind each ala.
+    return 0.023 * muscle(x, y, 0.177, 0.147, 0.167, 0.039, -0.091)
+      + 0.012 * muscle(x, y, 0.355, 0.106, 0.135, 0.027, -0.21)
+      + 0.022 * muscle(x, y, 0.15, -0.119, 0.117, 0.087, 0.42)
       - 0.009 * muscle(x, y, 0.276, -0.103, 0.046, 0.064, 0.23)
       - 0.006 * muscle(x, y, 0.459, 0.073, 0.112, 0.020, -0.17)
       + 0.01 * muscle(x, y, 0.351, 0.003, 0.104, 0.019, 0.13)
@@ -134,9 +141,9 @@ export function headShape(seed = 0) {
       + 0.006 * muscle(x, y, 0.672, -0.054, 0.056, 0.018, -0.03)
       + 0.012 * Math.exp(-(((nostril - 1.12) / 0.40) ** 2)) - 0.031 * Math.exp(-1.5 * nostril ** 2)
       - 0.011 * muscle(x, y, 0.633, -0.078, 0.115, 0.014, 0.02)
-      + 0.022 * muscle(x, y, EYE.x + 0.012, EYE.y + 0.031, 0.067, 0.026, -0.20)
-      + 0.009 * muscle(x, y, EYE.x + 0.004, EYE.y - 0.03, 0.056, 0.013, -0.19)
-      - 0.012 * muscle(x, y, EYE.x, EYE.y, 0.044, 0.018, -0.19)
+      + 0.021 * muscle(x, y, EYE.x - 0.006, EYE.y + 0.032, 0.068, 0.028, 0.18)
+      + 0.009 * muscle(x, y, EYE.x + 0.005, EYE.y - 0.028, 0.057, 0.015, Math.tan(EYE.angle))
+      - 0.012 * muscle(x, y, EYE.x, EYE.y, 0.044, 0.018, Math.tan(EYE.angle))
       + 0.014 * muscle(x, y, 0.287, -0.013, 0.105, 0.02, -0.24)
       - 0.012 * muscle(x, y, 0.321, 0.033, 0.078, 0.04, -0.3);
   });
@@ -172,20 +179,20 @@ export function headSurface(head: THREE.BufferGeometry) {
   return { flank, rim };
 }
 
-/** Close shots resolve the wet lid and the longer tactile hairs on the
- * chin. Pick their roots from the actual head sections so they stay
- * attached as the muzzle shape changes. Combine them with the bridle. */
+/** Batch the lashes and whiskers with the eyes. Negative U stores the
+ * distance down to the closed lid, V the fraction from root to tip.
+ * The cornea is a UV sphere, so its U coordinates are always nonnegative. */
 export function faceFringe(head: THREE.BufferGeometry, surface: ReturnType<typeof headSurface>) {
   const pos = head.getAttribute("position");
   const points: number[] = [], uv: number[] = [], indices: number[] = [];
   let seed = 109;
   const rand = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
-  function hair(x: number, y: number, z: number, dx: number, dy: number, dz: number, width: number) {
+  function hair(x: number, y: number, z: number, dx: number, dy: number, dz: number, width: number, drop = 0) {
     const i = points.length / 3;
     points.push(x - width, y, z, x + width, y, z,
       x + dx * 0.55 - width * 0.58, y + dy * 0.36, z + dz * 0.53,
       x + dx * 0.55 + width * 0.58, y + dy * 0.36, z + dz * 0.53, x + dx, y + dy, z + dz);
-    uv.push(0, 1, 1, 1, 0, 0.5, 1, 0.5, 0.5, 0);
+    for (const t of [0, 0, 0.5, 0.5, 1]) uv.push(-1 - drop, t);
     for (const [a, b, c] of [[0, 1, 2], [2, 1, 3], [2, 3, 4]]) {
       if (dy * z < 0) indices.push(i + a, i + c, i + b);
       else indices.push(i + a, i + b, i + c);
@@ -194,10 +201,11 @@ export function faceFringe(head: THREE.BufferGeometry, surface: ReturnType<typeo
   for (const side of [-1, 1]) {
     for (let i = 0; i < 37; i++) {
       const u = (i + rand()) / 37 * 2 - 1;
-      const lid = Math.sqrt(1 - u * u);
-      const x = EYE.x + u * 0.036, y = EYE.y - u * 0.007 + lid * 0.018;
-      hair(x, y, side * (surface.flank(x, y) - 0.002), 0.012 * u + 0.003, -0.002 + rand() * 0.009,
-        side * (0.018 + 0.018 * lid * rand()), 0.00068 + 0.00062 * rand());
+      const span = 1 - u * u, lid = (0.83 - 0.19 * u) * span * 0.020;
+      const x = EYE.x + u * 0.036 * Math.cos(EYE.angle) - lid * Math.sin(EYE.angle);
+      const y = EYE.y + u * 0.036 * Math.sin(EYE.angle) + lid * Math.cos(EYE.angle);
+      hair(x, y, side * (surface.flank(x, y) - 0.002), 0.011 * u + 0.003, 0.002 + rand() * 0.008,
+        side * (0.018 + 0.020 * span * rand()), 0.00054 + 0.00051 * rand(), lid + 0.0126 * span);
     }
     for (let i = 0; i < 48; i++) {
       const row = Math.floor((pos.count / HEAD_SIDES - 1) * (0.64 + 0.33 * rand()));

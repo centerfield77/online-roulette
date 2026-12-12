@@ -197,7 +197,9 @@ export class HorseModel {
     this.neck.add(this.head);
     const face = fitHeadPortrait(headShape(seed), HEAD_SIDES);
     const surface = headSurface(face);
-    this.head.add(mesh(face, faceMat), mesh(faceFringe(face, surface), leatherMat), this.mane.forelock);
+    const fringe = mesh(faceFringe(face, surface), eyeMat);
+    fringe.castShadow = false;
+    this.head.add(mesh(face, faceMat), fringe, this.mane.forelock);
     const ironMat = this.track(new THREE.MeshStandardMaterial({ color: "#ccbea4", metalness: 0.63, roughness: 0.27 }));
     this.ears = this.track(new THREE.InstancedMesh(earShell(coat.body), earMat, 2));
     this.ears.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -207,7 +209,7 @@ export class HorseModel {
     for (const side of [-1, 1]) {
       const eye = mesh(oval(0.035, 0.019, 0.015), eyeMat);
       eye.position.set(EYE.x, EYE.y, side * (surface.flank(EYE.x, EYE.y) + 0.011));
-      eye.rotation.set(-0.24 * side, 0.30 * side, -0.19);
+      eye.rotation.set(-0.24 * side, 0.30 * side, EYE.angle);
       const lip = mesh(piping([0.52, 0.565, 0.602, 0.642, 0.67, 0.69, 0.706, 0.718].map(x => {
         const y = BIT_RING.y + 0.024 * THREE.MathUtils.smoothstep(x, 0.665, 0.722);
         return [x, y, side * surface.flank(x, y)];

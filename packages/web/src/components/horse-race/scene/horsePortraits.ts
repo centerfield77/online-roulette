@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
-import { EYE, maneTexture } from "./horseAnatomy";
+import { EYE, EYE_FRAME, maneTexture } from "./horseAnatomy";
 
 /** All runners share the mane and portrait maps. The coat renders while the photographs load. */
 let users = 0;
@@ -151,18 +151,30 @@ export function polishedGlass(color: string, surface: "eye" | "goggle", lid = { 
     shader.uniforms.uLid = lid;
     // Both eyes are batched into the head frame. The pupil follows the
     // eye socket, while reflected light travels across the cornea.
-    shader.vertexShader = "varying vec2 vOrbit;\n" + shader.vertexShader.replace("#include <begin_vertex>",
-      `#include <begin_vertex>\n vOrbit = position.xy - vec2(${EYE.x}, ${EYE.y});`);
-    shader.fragmentShader = "uniform bool uEye; uniform float uLid; varying vec2 vOrbit;\n" + shader.fragmentShader.replace("#include <opaque_fragment>", `
+    const orbit = "uniform bool uEye; uniform float uLid; varying vec2 vOrbit; varying float vFringe;\n";
+    shader.vertexShader = orbit + shader.vertexShader.replace("#include <begin_vertex>", `
+      #include <begin_vertex>
+      vOrbit = ${EYE_FRAME} * (position.xy - vec2(${EYE.x}, ${EYE.y}));
+      vFringe = 0.0;
+      if (uEye && uv.x < -0.5) {
+        vFringe = 1.0 + uv.y;
+        float drop = -uv.x - 1.0;
+        // Follow the curved cornea on the way down and brush the long
+        // ends of the lashes forward. Whiskers have zero lid travel.
+        transformed.xy += vec2(${Math.sin(EYE.angle)}, -${Math.cos(EYE.angle)}) *
+          drop * uLid * (1.0 + uv.y * 0.24);
+        transformed.z += sign(position.z) * drop * uLid * (0.93 - 1.25 * uLid);
+      }`);
+    shader.fragmentShader = orbit + shader.fragmentShader.replace("#include <opaque_fragment>", `
       vec3 ray = inverseTransformDirection(reflect(-normalize(vViewPosition), normal), viewMatrix);
       float sky = smoothstep(-0.03, 0.14, ray.y) * (1.0 - 0.8 * smoothstep(0.2, 1.0, ray.y));
       float rail = 1.0 - smoothstep(0.013, 0.062, abs(ray.y + 0.097));
       float horizon = smoothstep(-0.17, 0.02, ray.y) * (1.0 - smoothstep(0.05, 0.33, ray.y));
       float edge = pow(clamp(1.0 - abs(dot(normal, normalize(vViewPosition))), 0.0, 1.0), 2.4);
       if (uEye) {
-        vec2 iris = vec2(vOrbit.x - 0.003, vOrbit.y + 0.19 * vOrbit.x);
+        vec2 iris = vOrbit - vec2(0.003, 0.0);
         float rim = 1.0 - smoothstep(0.68, 1.0, length(iris / vec2(0.032, 0.019)));
-        float pupil = 1.0 - smoothstep(0.52, 1.17, length(vec2(0.77 * iris.x + 0.64 * iris.y, -0.64 * iris.x + 0.77 * iris.y) / vec2(0.027, 0.009)));
+        float pupil = 1.0 - smoothstep(0.52, 1.17, length(vec2(0.90 * iris.x + 0.436 * iris.y, -0.436 * iris.x + 0.90 * iris.y) / vec2(0.027, 0.009)));
         // The horizontal pupil stays under a warm iris; the upper lid
         // shades the upper half even when the eye is fully open.
         float angle = atan(iris.y, iris.x + 0.00001);
@@ -199,7 +211,7 @@ export function polishedGlass(color: string, surface: "eye" | "goggle", lid = { 
       if (uEye) {
         // Both lids travel over the convex cornea. Clip its moving
         // highlights too, leaving a moist line at the aperture.
-        vec2 p = vec2(vOrbit.x, vOrbit.y + 0.19 * vOrbit.x) / vec2(0.036, 0.020);
+        vec2 p = vOrbit / vec2(0.036, 0.020);
         float halfSpan = max(0.0, 1.0 - p.x * p.x);
         float upper = mix((0.83 - 0.19 * p.x) * halfSpan, -0.63 * halfSpan, uLid);
         float lower = mix((-0.83 - 0.16 * p.x) * halfSpan, -0.63 * halfSpan, uLid);
@@ -213,6 +225,7 @@ export function polishedGlass(color: string, surface: "eye" | "goggle", lid = { 
         lid += vec3(0.019, 0.020, 0.023) * edgeLight * (0.49 - 0.34 * p.y);
         lid *= 1.0 - 0.74 * furrow;
         outgoingLight = mix(lid, outgoingLight, smoothstep(-aa, aa, gap) * (1.0 - smoothstep(0.88, 1.0, uLid)));
+        if (vFringe > 0.5) outgoingLight = vec3(0.018, 0.012, 0.010) * vFringe + 0.019 * reflectedLight.directDiffuse;
       }
       #include <opaque_fragment>
     `);

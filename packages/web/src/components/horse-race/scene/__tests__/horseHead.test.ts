@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { EYE, HEAD_SIDES, headShape, headSurface, NECK_ANGLE, NECK_ROOT, neckShape } from "../horseAnatomy";
+import { EYE, faceFringe, HEAD_SIDES, headShape, headSurface, NECK_ANGLE, NECK_ROOT, neckShape } from "../horseAnatomy";
 import { shapeRacehorse } from "../horseMuscles";
 import { BIT_RING, fitBridle, Reins } from "../horseTack";
 
@@ -16,6 +16,34 @@ it.each([0, 47, 3303216448, 0xffffffff])("keeps the jaw full below the eye and t
   expect(face.flank(EYE.x, 0)).toBeGreaterThan(face.flank(0.61, 0));
   expect(face.flank(0.61, 0)).toBeGreaterThan(face.flank(0.46, 0));
   head.dispose();
+});
+
+it("瞬きのときに左右のまつ毛は上まぶたから閉じ位置に沿い、ひげは動かない", () => {
+  const head = headShape(47), surface = headSurface(head);
+  const fringe = faceFringe(head, surface);
+  const points = fringe.getAttribute("position"), uv = fringe.getAttribute("uv");
+  const sides = new Set<number>();
+  let whiskers = 0;
+  for (let i = 0; i < points.count; i += 5) {
+    const x = (points.getX(i) + points.getX(i + 1)) * 0.5, y = points.getY(i);
+    const drop = -1 - uv.getX(i);
+    expect(uv.getX(i + 4)).toBe(uv.getX(i));
+    if (x > 0.40) {
+      expect(drop).toBe(0);
+      whiskers++;
+    } else {
+      sides.add(Math.sign(points.getZ(i)));
+      expect(Math.abs(points.getZ(i))).toBeCloseTo(surface.flank(x, y) - 0.002, 6);
+      const dx = x - EYE.x, dy = y - EYE.y;
+      const u = (dx * Math.cos(EYE.angle) + dy * Math.sin(EYE.angle)) / 0.036;
+      const closed = dy * Math.cos(EYE.angle) - dx * Math.sin(EYE.angle) - drop;
+      expect(closed).toBeCloseTo(-0.0126 * (1 - u ** 2), 6);
+    }
+  }
+  expect(sides.size).toBe(2);
+  expect(whiskers).toBeGreaterThan(0);
+  head.dispose();
+  fringe.dispose();
 });
 
 it("varies the cheek, brow and bridge independently without moving the upper lip", () => {

@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { EYE, NOSTRIL } from "./horseAnatomy";
+import { EYE, EYE_FRAME, NOSTRIL } from "./horseAnatomy";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 
 // 馬の毛並みのシェーダー。共有の 3D テクスチャ（noise3）を「馬の体の座標」で引くソリッドテクスチャなので、
@@ -356,8 +356,7 @@ const COAT_COLOR = /* glsl */ `
       pigment = mix(pigment, plate.rgb, 0.63 * muzzle);
       diffuseColor.rgb = mix(diffuseColor.rgb, pigment, sideMask);
       // The brow bone catches light over the thin, dark orbital skin.
-      vec2 orbit = vCoatPart.xy - vec2(${EYE.x}, ${EYE.y});
-      orbit.y += 0.19 * orbit.x;
+      vec2 orbit = ${EYE_FRAME} * (vCoatPart.xy - vec2(${EYE.x}, ${EYE.y}));
       float lid = length(orbit / vec2(0.041, 0.023)) + 0.13 * abs(orbit.x * orbit.y) / 0.0008;
       float socket = (1.0 - smoothstep(0.88, 2.37, lid + 0.19 * (hair - 0.5)))
         * smoothstep(0.073, 0.12, abs(vCoatPart.z));
@@ -385,7 +384,9 @@ const COAT_COLOR = /* glsl */ `
         * smoothstep(-0.67, 0.33, opening.y);
       float nostril = length(opening) + 0.096 * opening.x - 0.043 * clamp(opening.y * opening.y, 0.0, 1.5);
       // Stippled bare skin and a soft fold at the corner of the upper lip.
-      float pores = smoothstep(0.42, 0.73, coatGrain.b) * smoothstep(0.49, 0.59, vCoatPart.x);
+      float muzzleDetail = smoothstep(0.49, 0.59, vCoatPart.x)
+        * (1.0 - smoothstep(0.002, 0.007, length(fwidth(vCoatPart))));
+      float pores = smoothstep(0.49, 0.75, coatGrain.b + 0.42 * fibres.r) * muzzleDetail;
       float alarRim = 1.0 - smoothstep(0.01, 0.27, abs(nostril - 1.05));
       float nose = smoothstep(0.51, 0.65, vCoatPart.x + 0.026 * (hair - 0.5));
       diffuseColor.rgb *= mix(vec3(1.0), vec3(0.43, 0.47, 0.56), nose);
@@ -404,12 +405,19 @@ const COAT_COLOR = /* glsl */ `
       float mouth = (1.0 - smoothstep(0.003 + uFlare * 0.002, 0.011, abs(split))) * lip;
       float roll = lip * (1.0 - smoothstep(0.002, 0.011, abs(split + 0.014)));
       float saliva = lip * (1.0 - smoothstep(0.003, 0.019, abs(split))) *
-        (1.0 - smoothstep(0.52, 0.64, vCoatPart.x)) * smoothstep(0.52, 0.76, coatGrain.g + 0.15 * fibres.r);
+        (1.0 - smoothstep(0.52, 0.64, vCoatPart.x)) * smoothstep(0.41, 0.71, coatGrain.g + 0.15 * fibres.r);
+      // Folds fan outward from the bit. The skin at the corners shines
+      // in the light, while the short hair below the chin stays matte.
+      float wrinkle = sin(681.0 * vCoatPart.x + 194.0 * split + 4.3 * coatGrain.r);
+      float folds = muzzleDetail * exp(-pow(abs(split) / 0.018, 2.0))
+        * smoothstep(0.08, 0.98, wrinkle) * smoothstep(0.024, 0.073, abs(vCoatPart.z));
+      float edge = smoothstep(0.0, 0.60, opening.y) * alarRim;
       diffuseColor.rgb *= 1.0 - 0.85 * mouth + 0.21 * roll - 0.22 * philtrum;
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.43, 0.33, 0.25), saliva * uSweat);
-      diffuseColor.rgb *= 1.0 - 0.24 * pores;
-      raisedEdge += 0.0022 * alarRim - 0.003 * mouth + 0.002 * roll - 0.00027 * pores - 0.0017 * philtrum;
-      shine = (1.0 - cavity) * (1.0 - 0.55 * muzzle - 0.61 * socket + 0.58 * alarRim + 0.64 * roll);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.52, 0.42, 0.34), saliva * (0.12 + 0.88 * uSweat));
+      diffuseColor.rgb *= 1.0 - 0.31 * pores - 0.28 * folds;
+      raisedEdge += 0.0024 * alarRim - 0.003 * mouth + 0.002 * roll - 0.00034 * pores
+        - 0.0017 * philtrum - 0.00063 * folds + 0.00076 * edge;
+      shine = (1.0 - cavity) * (1.0 - 0.52 * muzzle - 0.61 * socket + 0.69 * alarRim + 0.83 * roll + 0.72 * saliva);
     #endif
     #ifdef COAT_BLAZE
       float white = abs(vCoatPart.z - 0.007 * sin(12.0 * vCoatPart.x) + 0.006 * (hair - 0.5));
