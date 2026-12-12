@@ -252,6 +252,9 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory, see
       float ear = step(0.3, vNape.y);
       float shade = 0.61 + 0.34 * smoothstep(0.017, 0.081, vNape.y) - 0.25 * smoothstep(0.035, 0.077, vNape.x);
       float cartilage = 0.56 + 0.33 * smoothstep(0.087, 0.097, abs(vNape.z));
+      vec2 bowl = (vNape.xy - vec2(0.405, 0.534)) / vec2(0.010, 0.016);
+      cartilage *= 1.0 - 0.78 * exp(-dot(bowl, bowl)) * (1.0 - smoothstep(0.094, 0.097, abs(vNape.z)));
+      diffuseColor.rgb *= mix(vec3(1.0), vec3(1.19, 0.84, 0.78), ear);
       float pores = noise3(vNape * 7.2).g - 0.5;
       diffuseColor.rgb *= mix(shade, cartilage, ear) * (1.0 + 0.23 * pores);
     `);
@@ -268,6 +271,15 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory, see
   // projection. The texture underneath can vary without moving the features.
   const features = mat.face.features.value;
   features.set(((seed >>> 5) % 19 - 9) / 9, ((seed >>> 7) % 107 - 53) / 53, ((seed >>> 21) % 63 - 31) / 31);
+  // Skull depth and the fit of the cap vary separately from the colour of the silks.
+  const profile = features.z;
+  const earSize = 1 + 0.12 * profile;
+  if (mat.skin instanceof THREE.MeshStandardMaterial) {
+    mat.skin.color.multiply(new THREE.Color(1 + profile * 0.13, 1 + profile * 0.09, 1 + profile * 0.04));
+  }
+  mat.lens.transparent = true;
+  mat.lens.depthWrite = false;
+  mat.lens.opacity = 0.62 - 0.19 * features.x;
   const face = addShape(faceShape(features), mat.face, [0.429, 0.54, 0]);
   face.rotation.z = -0.12;
   const helmetCenter: Point = [0.420, 0.593, 0];
@@ -284,6 +296,8 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory, see
   visor.geometry.computeVertexNormals();
   visor.rotation.z = -0.018 - 0.014 * ((seed >>> 7) % 4);
   cap.rotation.z = -0.015;
+  cap.scale.y = 0.96 + 0.062 * profile;
+  helmet.scale.x = 1.0 + 0.042 * profile;
   // The dark piping and returned cloth follow the projecting lip, rather
   // than drawing a black line straight across the field of view.
   const peak: Point[] = [];
@@ -298,7 +312,7 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory, see
   // visible against light-coloured caps in a head-on camera.
   const fittings: THREE.Object3D[] = [cap, visor,
     addShape(piping(peak, 0.0022, 5), mat.boot, helmetCenter),
-    addShape(oval(0.016, 0.008, 0.015), mat.cap, [0.419, 0.732, 0]),
+    addShape(oval(0.016, 0.008, 0.015), mat.cap, [0.419, helmetCenter[1] + 0.139 * cap.scale.y, 0]),
     addShape(oval(0.124, 0.036, 0.113), mat.boot, [0.416, 0.590, 0])];
   for (const side of [-1, 1]) {
     const edge: Point[] = [];
@@ -322,20 +336,34 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory, see
     const side = (x: number, y: number, z: number): Point => [x, y, s * z];
     const p = (points: Point[], radius: number, m: THREE.Material) => head.add(mesh(piping(points, radius), m));
     // Cropped hair runs down behind the ear and into the nape.
-    addShape(oval(0.048, 0.035, 0.031), mat.boot, side(0.357, 0.543, 0.042)).rotation.z = 0.29;
+    const hair = oval(0.048, 0.035, 0.031);
+    const fringe = hair.getAttribute("position");
+    for (let i = 0; i < fringe.count; i++) {
+      const x = fringe.getX(i), y = fringe.getY(i), z = fringe.getZ(i);
+      const lock = Math.sin(478 * z + 103 * x) * THREE.MathUtils.smoothstep(-y, 0.004, 0.03);
+      fringe.setXYZ(i, x + 0.002 * lock, y + 0.004 * lock, z);
+    }
+    hair.computeVertexNormals();
+    addShape(hair, mat.boot, side(0.357, 0.545 + 0.006 * profile, 0.042)).rotation.z = 0.29;
     p([side(0.379, 0.574, 0.080), side(0.408, 0.56, 0.085), side(0.430, 0.548, 0.089),
       side(0.428, 0.532, 0.088)], 0.008, mat.boot);
-    addShape(oval(0.020, 0.032, 0.012), mat.skin, side(0.404, 0.537, 0.083));
-    p([side(0.414, 0.527, 0.092), side(0.418, 0.545, 0.094), side(0.401, 0.555, 0.095),
-      side(0.386, 0.537, 0.093), side(0.398, 0.514, 0.092)], 0.004, mat.skin);
+    addShape(oval(0.020, 0.029 * earSize, 0.012), mat.skin, side(0.404, 0.537, 0.083)).rotation.z = 0.22;
+    const ear = (x: number, y: number, z: number) => side(x, 0.537 + (y - 0.537) * earSize, z);
+    p([ear(0.415, 0.540, 0.093), ear(0.410, 0.552, 0.095), ear(0.395, 0.557, 0.096),
+      ear(0.386, 0.545, 0.094), ear(0.391, 0.525, 0.094), ear(0.402, 0.515, 0.092)], 0.0033, mat.skin);
+    addShape(oval(0.009, 0.010, 0.006), mat.skin, ear(0.405, 0.516, 0.090));
     p([side(0.406, 0.529, 0.093), side(0.400, 0.539, 0.096), side(0.410, 0.543, 0.095)], 0.0036, mat.skin);
     p([side(0.319, 0.561, 0.051), side(0.345, 0.561, 0.076),
       side(0.379, 0.562, 0.086), side(0.383, 0.535, 0.082)], 0.012, mat.boot);
     const goggle = racingGoggle(s);
     const lens = addShape(goggle.lens, mat.lens, side(0.508, 0.558, 0.048));
-    lens.rotation.y = -s * 0.56;
+    lens.rotation.y = -s * (0.56 + 0.052 * features.x);
+    lens.rotation.z = -0.065 * profile;
+    lens.scale.y = 0.975 + 0.095 * profile;
     lens.castShadow = false;
-    addShape(goggle.gasket, mat.boot, side(0.508, 0.558, 0.048)).rotation.copy(lens.rotation);
+    const gasket = addShape(goggle.gasket, mat.boot, side(0.508, 0.558, 0.048));
+    gasket.rotation.copy(lens.rotation);
+    gasket.scale.copy(lens.scale);
     addShape(oval(0.008, 0.006, 0.004), mat.trim, side(0.473, 0.565, 0.100));
     // Flat elastic, a folded keeper and the two snaps beside each lens.
     head.add(mesh(sweptForm([
@@ -394,8 +422,8 @@ export function dressJockey(jockey: THREE.Group, mat: Materials, mesh: MeshFacto
     // sleeve. Evaluate from the stride itself to make replays deterministic.
     const flexion = Math.sin(input.phase - 0.43 + rig.sides[0].elbow.position.y * 0.13);
     mat.silk.strain.value.set(exertion * (0.45 + 0.55 * input.effort) * flexion, exertion * draw);
-    const parting = 0.5 + 0.5 * mat.face.features.value.y;
-    mat.face.breath.value = exertion * (0.05 + 0.34 * parting + 0.23 * input.effort + draw * (0.11 + 0.27 * parting));
+    const parting = 0.5 + 0.27 * mat.face.features.value.y + 0.23 * mat.face.features.value.z;
+    mat.face.breath.value = exertion * (0.04 + 0.34 * parting + 0.23 * input.effort + draw * (0.12 + 0.27 * parting));
   }
   return {torso, hands: rig.hands, pose, dispose: () => skeleton.dispose()};
 }
@@ -404,8 +432,10 @@ export function dressJockey(jockey: THREE.Group, mat: Materials, mesh: MeshFacto
  * sockets attached to the skull even when viewed from the other rail. */
 function faceShape(features: THREE.Vector3) {
   const g = contour([
-    [-0.108, -0.016, -0.061, 0.023], [-0.100, 0.039, -0.084, 0.045], [-0.08, 0.069, -0.087, 0.062],
-    [-0.061, 0.09, -0.082, 0.079], [-0.046, 0.099, -0.093, 0.082], [-0.031, 0.101, -0.097, 0.086],
+    [-0.108, -0.016, -0.061, 0.023], [-0.100, 0.039, -0.081, 0.045], [-0.083, 0.069, -0.084, 0.062],
+    [-0.069, 0.086, -0.088, 0.073], [-0.061, 0.09, -0.092, 0.077], [-0.053, 0.095, -0.094, 0.080],
+    [-0.046, 0.099, -0.095, 0.082], [-0.031, 0.101, -0.097, 0.086], [-0.022, 0.102, -0.094, 0.087],
+    [-0.019, 0.103, -0.094, 0.087],
     [-0.016, 0.104, -0.094, 0.088], [0.001, 0.103, -0.089, 0.091], [0.017, 0.102, -0.088, 0.091],
     [0.032, 0.106, -0.087, 0.09], [0.05, 0.106, -0.09, 0.086], [0.073, 0.089, -0.088, 0.082], [0.10, 0.071, -0.068, 0.066],
   ], 58).rotateZ(Math.PI / 2);
@@ -416,13 +446,19 @@ function faceShape(features: THREE.Vector3) {
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), y = pos.getY(i), z = Math.abs(pos.getZ(i));
     const front = THREE.MathUtils.smoothstep(x, 0.02, 0.083);
-    const noseTip = feature(y, z, -0.012, 0, 0.020, 0.019), bridge = feature(y, z, 0.014, 0, 0.046, 0.014);
+    const noseTip = feature(y, z, -0.012 - 0.002 * projection, 0, 0.014, 0.018 + boneWidth * 0.003);
+    const bridge = feature(y, z, 0.011, 0, 0.032, 0.013);
+    const wing = feature(y, z, -0.016, 0.016, 0.008, 0.010);
     const socket = feature(y, z, 0.026, 0.045, 0.014, 0.021), cheek = feature(y, z, -0.01, 0.056, 0.026, 0.023);
-    const upperLip = feature(y, z, -0.049, 0.015, 0.005, 0.024), lowerLip = feature(y, z, -0.058, 0, 0.0055, 0.035);
+    const upperLip = feature(y, z, -0.049, 0.015, 0.005, 0.024), lowerLip = feature(y, z, -0.059, 0, 0.007, 0.035);
     const mouth = feature(y, z, -0.054 + z * z * 2, 0, 0.0036, 0.037), nostril = feature(y, z, -0.021, 0.015, 0.0035, 0.007);
     const smileLine = feature(y, z - 0.32 * (-y - 0.019), -0.04, 0.025, 0.024, 0.006);
     const jaw = feature(y, z, -0.084, 0.017, 0.014, 0.041);
-    pos.setX(i, x + front * ((0.006 + projection * 0.008) * jaw - 0.003 * smileLine + (0.017 + 0.003 * boneWidth) * noseTip + 0.015 * bridge - 0.012 * socket + 0.012 * cheek + 0.007 * upperLip + 0.006 * lowerLip - 0.005 * mouth - 0.002 * nostril));
+    const nose = (0.016 + 0.003 * projection) * noseTip + (0.017 + 0.003 * projection) * bridge
+      + 0.010 * wing - 0.005 * nostril;
+    const midFace = -0.009 * socket + (0.011 + 0.005 * boneWidth) * cheek - 0.004 * smileLine;
+    const chin = (0.009 + projection * 0.005) * jaw + 0.007 * upperLip + 0.006 * lowerLip - 0.004 * mouth;
+    pos.setX(i, x + front * (nose + midFace + chin));
     const lower = THREE.MathUtils.smoothstep(-y, 0.012, 0.076);
     pos.setZ(i, pos.getZ(i) * (1 + 0.13 * boneWidth * lower));
     pos.setY(i, y + front * (0.0025 * mouthSet * lower - 0.009 * projection * THREE.MathUtils.smoothstep(-y, 0.064, 0.10)));
