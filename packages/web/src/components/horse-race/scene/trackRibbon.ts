@@ -4,16 +4,17 @@ import { DIRT_CHUTE, DIRT_HALF_WIDTH, NAKAYAMA_INNER, type CourseSection } from 
 /** One pair of light and dark mowing passes, in metres. */
 export const TURF_STRIPE_PERIOD = 16;
 
-// The tangent start crosses both grass loops. They are up to 45 cm higher
-// than the path used by the horses, hiding their feet and the start of the
-// sand. Ease the crossing down under the active chute, including its verge.
+// The turf loops are up to 45 cm higher than the tangent start. The sand
+// bend also overlaps it by up to 1 cm just before the merge. Lower those
+// layers locally and meet the regular sand oval at the end of the chute.
 function crossingHeight(x: number, y: number, z: number) {
   const { merge, mergeS, length } = DIRT_CHUTE;
   const dx = x - merge.x, dz = z - merge.z;
   const along = dx * merge.dirX + dz * merge.dirZ;
   const across = Math.abs(-dx * merge.dirZ + dz * merge.dirX);
   if (along < -length || along > 0 || across >= DIRT_HALF_WIDTH + 7) return y;
-  const level = DIRT_CHUTE.pointAt(mergeS + along).y - 0.055;
+  const separation = 0.055 * THREE.MathUtils.smoothstep(-along, 0, 12);
+  const level = DIRT_CHUTE.pointAt(mergeS + along).y - separation;
   const shoulder = THREE.MathUtils.smoothstep(across - DIRT_HALF_WIDTH, 3, 7);
   return THREE.MathUtils.lerp(Math.min(y, level), y, shoulder);
 }
@@ -26,7 +27,7 @@ export function createTrackRibbon(
   const { start, end, path, halfWidth } = section;
   const length = end - start;
   const width = halfWidth + (verge ? 3 : 0);
-  const canCross = section.surface === "turf" && path !== DIRT_CHUTE;
+  const canCross = path !== DIRT_CHUTE;
   // Keep the crossing tessellation fine enough that no triangle spans an
   // entire lane and pokes through the other track between its vertices.
   const rows = canCross ? 8 : (verge ? 2 : 1);

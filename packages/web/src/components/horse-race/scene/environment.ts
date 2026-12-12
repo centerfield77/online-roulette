@@ -295,6 +295,7 @@ export const createEnvironment = (sunDirection: THREE.Vector3, options: Environm
     add(course.geometry, section.surface === "turf" ? turfMat : dirtMat, { receive: true });
     return [shoulder, course];
   });
+  const bladeHeight = { value: 0.068 };
   const grass = track(
     new GrassField(courseUniforms, {
       count: options.grassBlades,
@@ -303,7 +304,7 @@ export const createEnvironment = (sunDirection: THREE.Vector3, options: Environm
       stripePeriod: TURF_STRIPE_PERIOD,
       finishX: FINISH_X,
       trackHalfWidth: TRACK_HALF_WIDTH,
-      bladeHeight: 0.068,
+      bladeHeight,
       bladeWidth: 0.010,
       color: "#68763d",
     })
@@ -315,6 +316,9 @@ export const createEnvironment = (sunDirection: THREE.Vector3, options: Environm
     raceSurface = surface;
     grass.mesh.visible = surface === "turf";
     grass.setZone(0, surface === "turf" ? TRACK_HALF_WIDTH : DIRT_HALF_WIDTH);
+    // The only grass rendered for dirt is the short start strip. Keep its
+    // tallest leaves below half the hoof wall, even at the gate camera angle.
+    bladeHeight.value = surface === "turf" ? 0.068 : 0.028;
     courseUniforms.uWetness.value = wetness;
     // 天気は馬場状態に合わせる（良は青空にちぎれ雲、渋るほど雲が増え、不良は一面の曇り空）
     const overcast = overcastAmount(wetness);

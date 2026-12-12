@@ -7,6 +7,7 @@ import type { JockeyPoseInput } from "./jockeyPose";
 import { fitSkin, LIMBS, NECK_ANGLE, HIP_HEIGHT, UPPER_LENGTH, CANNON_LENGTH } from "./thoroughbredSkin";
 import { createCoatMaterial, createCoatUniforms, setCoatAccent, type CoatMarking } from "./horseCoat";
 import { HorseTail } from "./horseTail";
+import { SOLE_CENTER, SOLE_DEPTH, supportHoof } from "./hoofSupport";
 import { gallopCadence, gallopElevation, gallopPitch } from "./horseGait";
 import { createNameLabelTexture, createSilkTexture } from "./textures";
 import { createZekkenTexture } from "./paddockTextures";
@@ -126,6 +127,9 @@ export class HorseModel {
   private readonly disposables: Array<{ dispose: () => void }> = [];
   /** Bits for left/right hind hoof leaving the turf during this frame. */
   hoofStrikes = 0;
+  /** Local rise per metre along the track. Zero on the paddock floor. */
+  groundGrade = 0;
+  private readonly support = { ankleY: 0, pitch: 0 };
   private phase: number;
   private lastRaceTime = -1;
   private readonly footTarget = new THREE.Vector3();
@@ -434,7 +438,9 @@ export class HorseModel {
   private placeHoof(leg: Leg, reach: number, clearance: number, pitch: number) {
     // Solve the knee/hock against the ground in the pitched body's local space.
     // Sliding of the scapula and hip lets an extended limb reach through the stride.
-    const worldX = leg.hipX + reach, worldY = 0.173 + clearance - this.body.position.y;
+    const worldX = leg.hipX + reach;
+    const support = supportHoof(worldX, clearance, pitch, this.groundGrade, this.support);
+    const worldY = support.ankleY - this.body.position.y;
     const cos = Math.cos(this.body.rotation.z), sin = Math.sin(this.body.rotation.z);
     const x = worldX * cos + worldY * sin, y = worldY * cos - worldX * sin;
     const upperLength = UPPER_LENGTH, lowerLength = CANNON_LENGTH;
@@ -448,13 +454,13 @@ export class HorseModel {
     const angle = Math.atan2(dx, dy) - Math.atan2(lowerLength * Math.sin(bend), upperLength + lowerLength * Math.cos(bend));
     leg.upper.rotation.z = angle;
     leg.lower.rotation.z = bend;
-    leg.foot.rotation.z = pitch - this.body.rotation.z - angle - bend;
+    leg.foot.rotation.z = support.pitch - this.body.rotation.z - angle - bend;
   }
 
   /** 蹄の底面中心。行列の更新前でも今の姿勢を root のローカル座標で返す。 */
   getHoofPosition(index: number, target: THREE.Vector3): THREE.Vector3 {
     const { foot, lower, upper } = this.legs[index];
-    return target.set(0.057, -0.173, 0)
+    return target.set(SOLE_CENTER, -SOLE_DEPTH, 0)
       .applyQuaternion(foot.quaternion).add(foot.position)
       .applyQuaternion(lower.quaternion).add(lower.position)
       .applyQuaternion(upper.quaternion).add(upper.position)

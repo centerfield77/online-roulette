@@ -140,7 +140,7 @@ export interface GrassFieldOptions {
   /** ゴール線の x 座標と、ゴール線を引く走路の半幅（線の上の葉は白く塗る） */
   finishX: number;
   trackHalfWidth: number;
-  bladeHeight: number;
+  bladeHeight: THREE.IUniform<number>;
   bladeWidth: number;
   color: THREE.ColorRepresentation;
 }
@@ -197,7 +197,7 @@ export class GrassField {
         uPeriod: { value: options.period },
         uStripePeriod: { value: options.stripePeriod },
         uFinish: { value: new THREE.Vector2(options.finishX, options.trackHalfWidth) },
-        uBladeHeight: { value: options.bladeHeight },
+        uBladeHeight: options.bladeHeight,
         uBladeWidth: { value: options.bladeWidth },
         uTurfEnd: this.turfEnd, uTrackSamples: {value: this.samples}, uTrackTangent: {value: this.tangents}, uStripStart: this.stripStart, uLapLength: this.lapLength,
       });

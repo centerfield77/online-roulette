@@ -26,6 +26,7 @@ import { SoftBodyWorld } from "./softBodyPhysics";
 import { createDaylightProbe, loadPhotographicDaylight } from "./daylight";
 import { HoofKickback } from "./hoofKickback";
 import { GroundContact } from "./groundContact";
+import { gradeAt } from "./hoofSupport";
 import { TicketShower } from "./ticketShower";
 import { CourseWind } from "./wind";
 import { FINISH_RUNNER_LAYER, PHOTO_WIDTH, PhotoFinish } from "./photoFinish";
@@ -850,7 +851,10 @@ export class RaceScene {
       this.setShot("idle", true, true);
       return;
     }
-    for (const horse of this.horses) horse.setJockeyVisible(false);
+    for (const horse of this.horses) {
+      horse.groundGrade = 0;
+      horse.setJockeyVisible(false);
+    }
     if (reset || !this.paddock.isActive) this.paddock.setActive(true);
     this.showPaddockEnvironment(true);
     if (!this.isPaddockShot(this.shot)) this.setShot("paddockWide", true, true);
@@ -1098,6 +1102,7 @@ export class RaceScene {
     this.horses.forEach((horse, i) => {
       horse.root.position.y = 0;
       placeOnTrack(horse.root, this.startX, this.lanes[i], 0, this.path);
+      horse.groundGrade = gradeAt(this.path, this.startX, this.lanes[i], this.trackAhead);
     });
     this.prevWorldX = this.horses.map(() => this.startX);
     this.speeds = this.horses.map(() => 0);
@@ -1382,6 +1387,7 @@ export class RaceScene {
       const rank = order.indexOf(i);
       const runOut = THREE.MathUtils.smootherstep(x + HORSE_NOSE_REACH - FINISH_X, 0, 65);
       const effort = THREE.MathUtils.lerp(0.2, Math.max(0, 1 - rank / 4), drive) * (1 - runOut);
+      horse.groundGrade = gradeAt(this.runningPath, x, z, this.trackAhead);
       horse.update(Math.min(dt, 0.12), this.speeds[i], effort, raw > FINISH_X ? undefined : elapsed, turnLean, runOut);
       if (horse.hoofStrikes && this.speeds[i] > 1.5) {
         const toeOff = x - 0.92;
