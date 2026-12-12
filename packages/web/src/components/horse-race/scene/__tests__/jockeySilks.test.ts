@@ -1,0 +1,43 @@
+import * as THREE from "three";
+import { contour, sweptForm } from "../horseAnatomy";
+import { BREECHES_SIDES } from "../jockeyBreeches";
+import { armholeVertex, cutArmholes, sewSleeve, SLEEVE_SIDES } from "../jockeySilks";
+
+it("sews a matching sleeve around every open edge of both shoulders", () => {
+  const chest = new THREE.Bone();
+  chest.rotation.set(0.1, -0.05, -1.4);
+  chest.position.set(0.1, 2.2, -0.05);
+  const torso = new THREE.Mesh(contour(Array.from({ length: 9 }, (_, i) =>
+    [0.05 * i - 0.15, 0.13, -0.1, 0.16] as [number, number, number, number]), BREECHES_SIDES)
+    .rotateZ(Math.PI / 2));
+  torso.position.y = 0.278;
+  torso.scale.set(1.03, 1.23, 1.05);
+  cutArmholes(torso.geometry);
+
+  // The closed torso has no boundary until the two armholes are cut.
+  const index = torso.geometry.getIndex()!;
+  const edges = new Set<string>();
+  for (let i = 0; i < index.count; i += 3) {
+    for (let j = 0; j < 3; j++) {
+      const a = index.getX(i + j), b = index.getX(i + (j + 1) % 3);
+      if (!edges.delete(b + ":" + a)) edges.add(a + ":" + b);
+    }
+  }
+  expect(edges.size).toBe(2 * SLEEVE_SIDES);
+  for (const side of [-1, 1]) {
+    const arm = sweptForm(Array.from({ length: 6 }, (_, i) =>
+      [0.5, 2.24 - i * 0.05, side * 0.2, 0.064, 0.062] as [number, number, number, number, number]), SLEEVE_SIDES);
+    sewSleeve(torso, arm, chest, side);
+    for (let i = 0; i < SLEEVE_SIDES; i++) {
+      const a = armholeVertex(side, i), b = armholeVertex(side, (i + 1) % SLEEVE_SIDES);
+      expect(edges.delete(b + ":" + a)).toBeTruthy();
+      const bodyPoint = new THREE.Vector3().fromBufferAttribute(torso.geometry.getAttribute("position"), a)
+        .applyMatrix4(torso.matrix).applyMatrix4(chest.matrix);
+      const armPoint = new THREE.Vector3().fromBufferAttribute(arm.getAttribute("position"), i);
+      expect(armPoint.distanceTo(bodyPoint)).toBeLessThan(1e-6);
+    }
+    arm.dispose();
+  }
+  expect(edges.size).toBe(0);
+  torso.geometry.dispose();
+});
