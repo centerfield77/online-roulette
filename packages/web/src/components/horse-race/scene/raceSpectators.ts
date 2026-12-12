@@ -85,6 +85,16 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture) {
         // Keep hands, paper, lens and cuff on the same motion path. Do not
         // turn them about the neck even when a fist is above the forehead.
         transformed += lift * pose.z;
+        if (part == 11.0) {
+          // Only the front group extends. The ring held by the supporting
+          // hand stays put, even on the longer telephoto lenses.
+          float zoom = smoothstep(0.416,0.55,position.z);
+          transformed.z += zoom * (style.y * 0.146 - 0.063);
+          transformed.xy += zoom * (style.x - 0.5) * 0.33 * (position.xy - vec2(0.0,1.177));
+          float ivory = step(0.62,style.x);
+          float enamel = step(0.339,position.z) * (1.0-step(0.487,position.z));
+          vColor.rgb = mix(vColor.rgb, vec3(0.59,0.56,0.5), ivory * enamel);
+        }
         if (part == 2.0 || footwear) {
           // Stagger the feet without moving the hems off the shoes. The
           // softer knee follows the forward lean, the other supports it.
@@ -318,9 +328,18 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture) {
           diffuseColor.rgb *= mix(0.08,1.0,smoothstep(0.006,0.009,camera));
           diffuseColor.rgb += vec3(0.014,0.018,0.023) * smoothstep(1.19,1.34,vCloth.y);
         } else if (part == 11.0) {
-          float ring = 0.5 + 0.5 * cos(vCloth.z * 164.0);
-          diffuseColor.rgb *= mix(0.43,1.0,ring);
-          diffuseColor.rgb += vec3(0.035,0.051,0.075) * smoothstep(0.46,0.52,vCloth.z);
+          vec2 lens = vFace.xz;
+          float radius = length(lens);
+          float grip = smoothstep(0.348,0.355,vCloth.z) * (1.0-smoothstep(0.414,0.42,vCloth.z));
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.024), grip);
+          diffuseColor.rgb += vec3(0.27,0.23,0.19) * (1.0-smoothstep(0.002,0.006,abs(vCloth.z-0.459)));
+          if (vCloth.z > 0.51 && radius < 0.96) {
+            float sky = smoothstep(-0.04,0.45,-lens.y);
+            vec3 glass = mix(vec3(0.008,0.012,0.017),vec3(0.064,0.105,0.13),sky);
+            vec2 glint = vec2(0.08+0.024*vPortrait.w,0.33);
+            glass += vec3(0.15,0.22,0.25) * (1.0-smoothstep(0.03,0.25,length(lens+glint)));
+            diffuseColor.rgb = glass * (1.0-smoothstep(0.63,0.96,radius));
+          }
         }
         diffuseColor.rgb *= vLight;
       `);
@@ -369,7 +388,7 @@ export function createRaceViewers(
   // same animated head and gestures at a lower cost.
   function sector(people: RaceViewer[], style: Gesture) {
     if (!people.length) return;
-    const geometry = spectatorGeometry(style, people[0].terraceY === undefined);
+    const geometry = spectatorGeometry(style, people[0].terraceY === undefined, "race");
     const mesh = new THREE.InstancedMesh(geometry, material, people.length);
     mesh.name = "Trackside spectators: " + style;
     const attribute = (name: string) => {
