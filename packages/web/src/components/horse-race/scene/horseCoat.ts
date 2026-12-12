@@ -182,14 +182,16 @@ const COAT_RELIEF = /* glsl */ `
       float haunch = 0.012 * ridge(thigh - vec2(0.075, 0.095), vec2(0.124, 0.22), 0.34)
         - 0.006 * ridge(thigh + vec2(0.07, 0.035), vec2(0.047, 0.26), -0.34)
         + 0.007 * ridge(thigh + vec2(0.145, 0.076), vec2(0.085, 0.20), -0.37);
-      float throat = 0.006 * ridge(p - vec2(1.12, 1.91), vec2(0.066, 0.27), 0.80)
-        - 0.004 * ridge(p - vec2(1.19, 1.87), vec2(0.039, 0.22), 0.88);
+      float channelX = 1.19 + 0.062 * (uGroom.y - 0.5);
+      float rake = 0.78 + 0.20 * uGroom.x;
+      float throat = 0.004 * ridge(p - vec2(channelX - 0.07, 1.91), vec2(0.088, 0.24), rake)
+        - 0.0026 * ridge(p - vec2(channelX, 1.87), vec2(0.054, 0.20), rake);
       // Small branching surface veins on the cheek of the shoulder and the
       // inside of the neck. Their highlights fade before they turn subpixel.
       float vein = 0.0013 * ridge(shoulder - vec2(0.15 + 0.019 * sin(26.0 * p.y), -0.05),
         vec2(0.012, 0.155), 0.54);
-      float neck = 0.0013 * ridge(p - vec2(1.18 + 0.013 * sin(31.0 * p.y), 1.87),
-        vec2(0.015, 0.163), 0.93);
+      float neck = 0.0013 * ridge(p - vec2(channelX + 0.013 * sin(31.0 * p.y + uGroom.z * 5.0), 1.87),
+        vec2(0.015, 0.163), rake);
       float upper = (0.68 * scapula + 0.74 * haunch + 0.54 * throat + vein + neck)
         * smoothstep(0.07, 0.20, abs(rest.z));
       return mix(tendon, upper, smoothstep(0.84, 1.0, p.y));
@@ -285,16 +287,19 @@ const COAT_COLOR = /* glsl */ `
       float volume = clamp((localY - 0.119) * 3.9, -0.31, 0.30);
       coatRelief = (0.75 * textureBand + volume) * localMask;
       raisedEdge += (0.00115 * textureBand + 0.0058 * volume) * localMask;
-      vec2 dxNeck = dFdx(vNeckUV.xy), dyNeck = dFdy(vNeckUV.xy);
+      // The photographic relief should give us hair detail without
+      // stamping the same dark neck crease into the entire field.
+      vec2 nUV = vNeckUV.xy + (uGroom.zx - 0.5) * vec2(0.073, 0.092) * vNeckUV.z;
+      vec2 dxNeck = dFdx(nUV), dyNeck = dFdy(nUV);
       if (vNeckUV.z > 0.001) {
-        vec3 n = textureGrad(uNeckImage, vNeckUV.xy, dxNeck, dyNeck).rgb;
-        float base = dot(value, textureLod(uNeckImage, vNeckUV.xy, 5.1).rgb);
+        vec3 n = textureGrad(uNeckImage, nUV, dxNeck, dyNeck).rgb;
+        float base = dot(value, textureLod(uNeckImage, nUV, 4.4).rgb);
         float fine = clamp((dot(value, n) - base) / (base + 0.024), -0.39, 0.4);
         fine *= 1.0 - smoothstep(0.010, 0.031, length(abs(dxNeck) + abs(dyNeck)));
         float mask = vNeckUV.z * smoothstep(0.012, 0.055, n.r - n.b);
         float muscle = clamp((base - 0.126) * 3.88, -0.33, 0.27);
-        coatRelief += mask * (0.73 * fine + muscle);
-        raisedEdge += (0.00118 * fine + 0.0049 * muscle) * mask;
+        coatRelief += mask * (0.64 * fine + 0.54 * muscle);
+        raisedEdge += (0.00089 * fine + 0.0024 * muscle) * mask;
       }
       // Dark creases occlude skylight. Avoid baking the light streaks
       // on the source shoulder and rump into every runner's pigment.
@@ -319,7 +324,8 @@ const COAT_COLOR = /* glsl */ `
       float sternum = ridge(vCoatPart.zy - vec2(0.0, 1.31), vec2(0.069, 0.236), 0.0)
         * smoothstep(0.76, 0.88, vCoatPart.x);
       float channel = ridge(vCoatPart.xy - vec2(-0.74, 1.37), vec2(0.067, 0.24), -0.30)
-        + ridge(vCoatPart.xy - vec2(1.22, 1.84), vec2(0.045, 0.22), 0.95);
+        + 0.76 * ridge(vCoatPart.xy - vec2(1.19 + 0.062 * (uGroom.y - 0.5), 1.87),
+          vec2(0.054, 0.20), 0.78 + 0.20 * uGroom.x);
       diffuseColor.rgb *= (1.0 - 0.36 * inner) * (1.0 - 0.38 * saddleEdge)
         * (1.0 - 0.19 * pocket - 0.16 * channel - 0.30 * sternum);
       // A tensioned girth follows the animated rib cage at every point. Rest

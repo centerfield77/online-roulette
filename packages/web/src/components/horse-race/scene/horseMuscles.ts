@@ -34,27 +34,32 @@ const contours: Relief[] = [
   [0.772, 1.518, 0.051, 0.231, -0.36, -0.010],
   [0.849, 1.476, 0.083, 0.164, -0.27, 0.016],
   // Splenius and jugular groove, tapering off under the jaw.
-  [1.033, 1.913, 0.034, 0.178, 0.87, 0.01],
-  [1.082, 1.925, 0.03, 0.168, 0.87, -0.011],
-  [1.204, 2.118, 0.059, 0.138, 0.95, 0.014],
-  [0.847, 1.693, 0.052, 0.109, 0.76, -0.01],
-  [0.980, 1.960, 0.130, 0.210, 0.81, 0.021],
-  [1.143, 1.876, 0.093, 0.216, 0.92, 0.021],
-  [1.218, 1.839, 0.066, 0.215, 0.94, -0.016],
-  [1.277, 1.851, 0.064, 0.172, 0.85, 0.015],
-  [1.033, 1.793, 0.057, 0.178, 0.93, -0.012],
+  [1.027, 1.926, 0.092, 0.180, 0.83, 0.008],
+  [1.083, 1.921, 0.056, 0.148, 0.96, -0.005],
+  [1.204, 2.118, 0.082, 0.138, 0.95, 0.009],
+  [0.847, 1.693, 0.071, 0.109, 0.76, -0.006],
+  [0.980, 1.960, 0.130, 0.210, 0.81, 0.015],
+  [1.143, 1.876, 0.093, 0.216, 0.92, 0.014],
+  [1.218, 1.839, 0.072, 0.215, 0.94, -0.011],
+  [1.277, 1.851, 0.070, 0.172, 0.85, 0.013],
+  [1.033, 1.793, 0.071, 0.178, 0.93, -0.007],
   [0.929, 1.834, 0.070, 0.189, 0.31, 0.014],
 ];
 
 // A loaded triceps broadens behind the shoulder. The upper hindquarter
 // contracts over the stifle and draws in below the point of the hip.
 // The same four targets also drive the normal and shadow passes.
-const triceps: Relief[] = [
+const forequarter: Relief[] = [
   [0.51, 1.29, 0.097, 0.173, 0.43, 0.026],
   [0.422, 1.272, 0.058, 0.169, 0.34, -0.013],
   [0.594, 1.223, 0.048, 0.158, -0.28, -0.011],
   [0.717, 1.279, 0.105, 0.204, 0.50, 0.018],
   [0.66, 1.035, 0.090, 0.117, -0.27, 0.012],
+  // Carry the load into the same side of the neck. The crest and poll
+  // stay still as the base widens just above the working shoulder.
+  [0.910, 1.764, 0.121, 0.116, 0.40, 0.013],
+  [1.067, 1.900, 0.092, 0.115, 0.81, 0.014],
+  [1.151, 1.875, 0.068, 0.121, 0.63, -0.007],
 ];
 const hindquarter: Relief[] = [
   [-0.695, 1.563, 0.15, 0.16, 0.23, 0.022],
@@ -305,7 +310,7 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
     // Integrate the active fibres on top of the resting contour. Write
     // only the delta to this leg's target so its opposite stays still.
     for (let pose = 0; pose < 2; pose++) {
-      const shapes = pose === 0 ? contours : x > 0 ? triceps : hindquarter;
+      const shapes = pose === 0 ? contours : x > 0 ? forequarter : hindquarter;
       for (const [cx, cy, width, height, slope, depth] of shapes) {
         const v = (y - cy) / height;
         if (Math.abs(v) > 3) continue;

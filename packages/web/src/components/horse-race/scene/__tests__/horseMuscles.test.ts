@@ -31,6 +31,27 @@ it("loads the triceps and hindquarter separately, keeping the girth and hooves f
   skin.dispose();
 });
 
+it("moves the near side of the neck under foreleg load without pulling the mane or opposite side", () => {
+  const p = new THREE.Float32BufferAttribute([
+    1.067, 1.90, -0.18, 1.067, 1.90, 0.18,
+    1.067, 1.90, 0, 1.37, 2.25, 0.094,
+  ], 3);
+  const n = new THREE.Float32BufferAttribute([0,0,-1, 0,0,1, 0,1,0, 0,0,1], 3);
+  const skin = new THREE.BufferGeometry().setAttribute("position", p).setAttribute("normal", n)
+    .setAttribute("skinIndex", new THREE.Uint8BufferAttribute(p.count * 4, 4))
+    .setAttribute("skinWeight", new THREE.Float32BufferAttribute(p.count * 4, 4));
+  shapeRacehorse(skin);
+  for (const side of [0, 1]) {
+    const delta = skin.morphAttributes.position![side + 2], tilt = skin.morphAttributes.normal![side + 2];
+    const push = delta.getZ(side) * (2 * side - 1);
+    expect(push).toBeGreaterThan(0.007);
+    expect(push).toBeLessThan(0.019);
+    expect(new THREE.Vector3().fromBufferAttribute(tilt, side).length()).toBeGreaterThan(0.01);
+    for (const anchored of [1 - side, 2, 3]) expect(delta.getZ(anchored)).toBeCloseTo(0, 8);
+  }
+  skin.dispose();
+});
+
 it.each([true, false])("releases the muscle as the limb folds (front = %s)", front => {
   const bend = front ? -0.094 : 0.4;
   const loaded = muscleTension(front, -0.1, bend, 1);
