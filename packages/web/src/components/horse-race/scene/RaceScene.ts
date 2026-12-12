@@ -718,7 +718,7 @@ export class RaceScene {
   }
 
   /** Build the running lines and allocate the finish camera while the horses are in the stalls. */
-  prepareRace(race: RaceSimulation) {
+  prepareRace(race: RaceSimulation, upset = false) {
     this.sizeFinishStillTarget();
     this.winnerSeconds = winningTimeSeconds(this.distanceMeters, this.surface, this.going, Math.random() * 2 - 1);
     this.secondsPerUnit = this.winnerSeconds / Math.max(0.1, winnerTime(race));
@@ -729,7 +729,7 @@ export class RaceScene {
     const unitsPerTime = (FINISH_X - this.startX) / Math.max(0.1, winnerTime(race));
     const timePerPixel = HORSE_LENGTH_UNITS / unitsPerTime / PHOTO_PIXELS_PER_LENGTH;
     const finish = this.path.pointAt(FINISH_X);
-    this.warmFinishBroadcast();
+    this.warmFinishBroadcast(upset);
     // Allow a small tolerance for sub-frame interpolation of the two measured crossing times.
     const second = race.order[1];
     const limitSeconds = (PHOTO_MARGIN_LENGTHS + 0.08) * HORSE_LENGTH_UNITS / unitsPerTime * this.secondsPerUnit;
@@ -758,32 +758,44 @@ export class RaceScene {
   }
 
   /** Compile and upload the final straight's scenery and its depth materials during the gate setup. */
-  private warmFinishBroadcast() {
+  private warmFinishBroadcast(upset: boolean) {
     const camera = this.camera.clone();
     const plan = this.getBroadcastPlan();
     const prev = this.renderer.getRenderTarget();
     const sunOrigin = this.sun.position.clone();
     const targetOrigin = this.sun.target.position.clone();
     const dir = SUN_DIRECTION;
-    for (const station of [plan.cuts[plan.cuts.length - 1], plan.winner]) {
-      const at = this.path.pointAt(FINISH_X + (station === plan.winner ? 25 : -18));
-      camera.position.copy(station.position);
-      camera.fov = 32;
-      camera.updateProjectionMatrix();
-      camera.lookAt(at.x, at.y + 1.5, at.z);
-      this.sun.target.position.set(at.x, at.y + 1.5, at.z);
-      this.sun.position.copy(this.sun.target.position).addScaledVector(dir, 120);
-      this.renderer.setRenderTarget(this.finishWarmTarget);
-      this.renderer.render(this.scene, camera);
+    // The paper is invisible until the first throw, about a second before
+    // the winner crosses. Draw one instance into the offscreen target so
+    // its shader and texture are resident before the countdown.
+    const slips = this.tickets.mesh;
+    const visible = slips.visible, count = slips.count;
+    try {
+      for (const station of [plan.cuts[plan.cuts.length - 1], plan.winner]) {
+        slips.visible = upset && station !== plan.winner;
+        slips.count = Math.min(1, slips.instanceMatrix.count);
+        const at = this.path.pointAt(FINISH_X + (station === plan.winner ? 25 : -18));
+        camera.position.copy(station.position);
+        camera.fov = 32;
+        camera.updateProjectionMatrix();
+        camera.lookAt(at.x, at.y + 1.5, at.z);
+        this.sun.target.position.set(at.x, at.y + 1.5, at.z);
+        this.sun.position.copy(this.sun.target.position).addScaledVector(dir, 120);
+        this.renderer.setRenderTarget(this.finishWarmTarget);
+        this.renderer.render(this.scene, camera);
+      }
+      this.environment.vision.copyBroadcast(this.renderer, this.finishWarmTarget);
+    } finally {
+      slips.visible = visible;
+      slips.count = count;
+      this.sun.position.copy(sunOrigin);
+      this.sun.target.position.copy(targetOrigin);
+      this.renderer.setRenderTarget(prev);
     }
-    this.environment.vision.copyBroadcast(this.renderer, this.finishWarmTarget);
-    this.sun.position.copy(sunOrigin);
-    this.sun.target.position.copy(targetOrigin);
-    this.renderer.setRenderTarget(prev);
   }
 
   startRace(race: RaceSimulation, callbacks: RaceCallbacks, upset: boolean) {
-    if (!this.racingLine) this.prepareRace(race);
+    if (!this.racingLine) this.prepareRace(race, upset);
     this.upset = upset;
     this.race = race;
     this.raceT = 0;

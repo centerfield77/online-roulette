@@ -417,7 +417,8 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
 
       setShowingBoard(false);
       scene.resetToGate();
-      scene.prepareRace(race);
+      const upset = field[race.winner]?.mark === "";
+      scene.prepareRace(race, upset);
       scene.showGate();
       setOutcome(null);
       setLiveOrder([]);
@@ -463,7 +464,7 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
             // 録画はニュースの終わりまで続ける（止めるのは beginNews の後）
             later(() => beginNews(scene, field), NEWS_DELAY_MS);
           },
-        }, field[race.winner]?.mark === "");
+        }, upset);
       };
       later(() => tickCountdown(2), COUNTDOWN_INTERVAL_MS);
     }
