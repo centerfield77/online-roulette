@@ -1,6 +1,6 @@
 import { createCourseRails } from "../courseRails";
 import {
-  COURSE_SECTIONS, DIRT_CHUTE, DIRT_HALF_WIDTH, MILE_CHUTE, NAKAYAMA_INNER,
+  COURSE_SECTIONS, DIRT_CHUTE, DIRT_HALF_WIDTH, FINISH_S, MILE_CHUTE, NAKAYAMA_INNER, runningPathFor,
   TURF_2200_CHUTE, TURF_HALF_WIDTH, type CourseSection,
 } from "../trackPath";
 
@@ -14,6 +14,29 @@ const straight = (from: number, to: number, z: number, halfWidth: number): Cours
 });
 
 describe("中山の走路とラチ", () => {
+  it("合流時は内ラチ沿いも外枠も馬体の幅を残して柵を通過する", () => {
+    const junction = NAKAYAMA_INNER.pointAt(FINISH_S - 740);
+    const nearby = rails.filter(({ a }) => Math.hypot(a.x - junction.x, a.z - junction.z) < 110);
+    expect(nearby.length).toBeGreaterThan(0);
+    for (const meters of [1200, 2500, 2600]) {
+      const path = runningPathFor("turf", meters);
+      const start = FINISH_S - meters;
+      let clearance = Infinity;
+      for (const lane of [-12.7, -9, -4, 0, 5, 9, 12]) {
+        for (let s = start + (meters === 1200 ? 390 : 0); s <= start + (meters === 1200 ? 505 : 140); s++) {
+          const p = path.pointAt(s, lane);
+          for (const { a, b } of nearby) {
+            const x = b.x - a.x, z = b.z - a.z;
+            const f = ((p.x - a.x) * x + (p.z - a.z) * z) / (x * x + z * z);
+            const t = Math.max(0, Math.min(1, f));
+            clearance = Math.min(clearance, Math.hypot(p.x - a.x - t * x, p.z - a.z - t * z));
+          }
+        }
+      }
+      expect(clearance).toBeGreaterThan(0.5);
+    }
+  });
+
   it.each([0, 2 ** -44, -(2 ** -44)])("重なる直線の座標差 %f m で外縁が二重にならない", difference => {
     const edges = createCourseRails([straight(0, 20, 0, 5), straight(11.4, 30, difference, 5)]);
     const length = edges.reduce((total, {a, b}) => total + Math.hypot(b.x - a.x, b.z - a.z), 0);

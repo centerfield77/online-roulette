@@ -5,6 +5,7 @@ import {
   NAKAYAMA_OUTER,
   nearestCoursePoint,
   racePathFor,
+  runningPathFor,
   raceSurfaceAt,
   tracksideOffset,
   type CoursePath,
@@ -154,5 +155,42 @@ describe("中山Aコースの距離とスタンド通過", () => {
         expect(maxDistanceToRoad).toBeLessThan(1.6);
       }
     }
+  });
+});
+
+describe("外回りから共通走路への合流", () => {
+  it.each([1200, 1600, 2200, 2500, 2600, 3200])("芝%imで発走位置は動かさず、合流を一続きのカーブで抜ける", meters => {
+    const course = racePathFor("turf", meters);
+    const route = runningPathFor("turf", meters, course);
+    const lap = meters === 2500 || meters === 3200 ? NAKAYAMA_INNER.circumference : 0;
+    const post = FINISH_S - lap;
+    for (const lane of [7, 10, 12]) {
+      const start = FINISH_S - meters;
+      expect(route.pointAt(start, lane)).toEqual(course.pointAt(start, lane));
+      expect(route.pointAt(post - 690, lane)).toEqual(course.pointAt(post - 690, lane));
+      let maxYaw = 0, maxSpeedError = 0;
+      for (let s = post - 811; s < post - 690; s++) {
+        const a = route.pointAt(s, lane), b = route.pointAt(s + 1, lane);
+        maxSpeedError = Math.max(maxSpeedError, Math.abs(1 - Math.hypot(b.x - a.x, b.z - a.z)));
+        maxYaw = Math.max(maxYaw, Math.abs(a.dirX * b.dirZ - b.dirX * a.dirZ));
+      }
+      expect(maxSpeedError).toBeLessThan(0.06);
+      expect(maxYaw).toBeLessThan(Math.sin(0.4 * Math.PI / 180));
+    }
+  });
+
+  it("2600mの発馬直後にも急加速せず、内回りだけの周回とダートの引込線は変更しない", () => {
+    const early = runningPathFor("turf", 2600);
+    let maxStep = 0;
+    for (let s = FINISH_S - 2600; s < FINISH_S - 2535; s++) {
+      const a = early.pointAt(s, 12), b = early.pointAt(s + 1, 12);
+      maxStep = Math.max(maxStep, Math.hypot(a.x - b.x, a.z - b.z));
+    }
+    expect(maxStep).toBeLessThan(1.16);
+    for (const meters of [2500, 3200, 3600]) {
+      const p = runningPathFor("turf", meters).pointAt(FINISH_S - 750, 12);
+      expect(p).toEqual(NAKAYAMA_INNER.pointAt(FINISH_S - 750, 12));
+    }
+    expect(runningPathFor("dirt", 1200)).toBe(racePathFor("dirt", 1200));
   });
 });

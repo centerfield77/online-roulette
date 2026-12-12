@@ -6,7 +6,7 @@ import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { runningStyleFor, winnerTime, type RaceSimulation } from "@tainakanchu/roulette-core";
 import { RaceField } from "../../../utils/raceField";
-import { racePathFor, raceSurfaceAt, NAKAYAMA_DIRT, type CoursePath, TURF_HALF_WIDTH, DIRT_HALF_WIDTH } from "../../../utils/trackPath";
+import { racePathFor, runningPathFor, raceSurfaceAt, NAKAYAMA_DIRT, type CoursePath, TURF_HALF_WIDTH, DIRT_HALF_WIDTH } from "../../../utils/trackPath";
 import type { TrackGoing, TrackSurface } from "../../../utils/raceCourse";
 import {
   createEnvironment,
@@ -278,6 +278,7 @@ export class RaceScene {
   private courseDisposables: Array<{ dispose: () => void }> = [];
   private distanceMeters = 1600;
   private path = racePathFor("turf", 1600);
+  private runningPath = runningPathFor("turf", 1600, this.path);
   private get halfWidth() {
     return this.surface === "turf" ? TURF_HALF_WIDTH : DIRT_HALF_WIDTH;
   }
@@ -567,6 +568,7 @@ export class RaceScene {
     this.stopRace();
     this.distanceMeters = distanceMeters;
     this.path = racePathFor(this.surface, distanceMeters);
+    this.runningPath = runningPathFor(this.surface, distanceMeters, this.path);
     this.broadcastPlan = null;
     this.startX = FINISH_X - distanceMeters * WORLD_PER_METER;
     const pool = new Map<string, HorseModel[]>();
@@ -644,6 +646,7 @@ export class RaceScene {
     this.going = going;
     if (reroute) {
       this.path = racePathFor(surface, this.distanceMeters);
+      this.runningPath = runningPathFor(surface, this.distanceMeters, this.path);
       this.broadcastPlan = null;
       this.setLanes(this.horses.length);
       if (!this.paddock?.isActive) this.placeAtGate();
@@ -1358,7 +1361,7 @@ export class RaceScene {
       this.trackX[i] = x;
       this.trackZ[i] = z;
       // コース上の位置を周回コースの形へ写し、走る向きへ向ける
-      const p = this.path.pointAt(x, z, this.trackPoint);
+      const p = this.runningPath.pointAt(x, z, this.trackPoint);
       horse.root.position.set(p.x, p.y, p.z);
       // The same tangent is used at 30/60/120 Hz and when seeking into a replay.
       // Differencing this frame against the previous display frame twisted a horse at cuts.
@@ -1371,7 +1374,7 @@ export class RaceScene {
       // Read the bend over several metres so the rider's balance depends on the
       // track and speed, including the first frame after a replay cut.
       const previewMetres = 8;
-      const ahead = this.path.pointAt(x + previewMetres, z, this.trackAhead);
+      const ahead = this.runningPath.pointAt(x + previewMetres, z, this.trackAhead);
       const bend = Math.atan2(p.dirX * ahead.dirZ - p.dirZ * ahead.dirX, p.dirX * ahead.dirX + p.dirZ * ahead.dirZ);
       const lateralAcceleration = this.speeds[i] ** 2 * bend / previewMetres;
       const turnLean = THREE.MathUtils.clamp(0.6 * Math.atan(lateralAcceleration / 9.81), -0.15, 0.15);
@@ -1384,7 +1387,7 @@ export class RaceScene {
         const toeOff = x - 0.92;
         for (let side = 0; side < 2; side++) {
           if (!(horse.hoofStrikes & (1 << side))) continue;
-          const hoof = this.path.pointAt(toeOff, z + (side === 0 ? -0.23 : 0.23), this.trackPoint);
+          const hoof = this.runningPath.pointAt(toeOff, z + (side === 0 ? -0.23 : 0.23), this.trackPoint);
           this.dust.emit(hoof.x, hoof.y, hoof.z, this.speeds[i], hoof.dirX, hoof.dirZ,
             raceSurfaceAt(this.surface, this.path, toeOff));
         }
@@ -1617,7 +1620,7 @@ export class RaceScene {
     }
 
     this.paddock?.update(dt, this.time);
-    this.contact.update(this.horses, this.path, this.trackX, this.trackZ, this.isInPaddock());
+    this.contact.update(this.horses, this.runningPath, this.trackX, this.trackZ, this.isInPaddock());
     if (this.time >= this.mountAt) {
       this.mountAt = Infinity;
       for (const horse of this.horses) horse.setJockeyVisible(true);
