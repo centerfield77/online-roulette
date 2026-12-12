@@ -486,7 +486,7 @@ export class RaceScene {
     });
     this.composer.addPass(this.flare);
     // 色調とレンズの周辺減光。馬名ラベルは後から描く
-    this.cinema = new CinemaGradePass();
+    this.cinema = new CinemaGradePass(this.camera, depth);
     this.composer.addPass(this.cinema);
     // 馬名のラベル（レイヤー 1）は霧・ぶれ・ぼけ・ブルームの後から重ねて、くっきり読めるようにする
     this.labels = new LayerOverlayPass(this.scene, this.camera, LABEL_LAYER);
@@ -688,9 +688,9 @@ export class RaceScene {
     const cloudy = overcastAmount(GOING_WETNESS[this.going]);
     const lerp = THREE.MathUtils.lerp;
     // 開けた走路では、曇天でも空全体から反射光が回り込む。
-    this.sun.intensity = paddock ? lerp(3.35, 0.65, cloudy) : lerp(4.34, 0.95, cloudy);
-    this.hemisphere.intensity = paddock ? lerp(0.76, 1.12, cloudy) : lerp(0.78, 1.61, cloudy);
-    this.scene.environmentIntensity = paddock ? lerp(0.32, 0.25, cloudy) : lerp(0.32, 0.41, cloudy);
+    this.sun.intensity = paddock ? lerp(3.35, 0.65, cloudy) : lerp(4.00, 0.95, cloudy);
+    this.hemisphere.intensity = paddock ? lerp(0.76, 1.12, cloudy) : lerp(1.00, 1.69, cloudy);
+    this.scene.environmentIntensity = paddock ? lerp(0.32, 0.25, cloudy) : lerp(0.37, 0.43, cloudy);
   }
 
   /** 会場の風（向きと強さ）。旗のなびき方・尻尾の流れ・芝と木の揺れが変わる */
@@ -1710,7 +1710,9 @@ export class RaceScene {
     this.updateBlur(realDt);
     const cinemaTarget = this.replay ? 0.42 : 0.32;
     this.cinemaAmount += (cinemaTarget - this.cinemaAmount) * (1 - Math.exp(-realDt * 1.5));
-    this.cinema.setAmount(this.cinemaAmount, !this.isPaddockShot(this.shot));
+    const broadcast = !this.isPaddockShot(this.shot);
+    this.cinema.setAmount(this.cinemaAmount, broadcast,
+      broadcast && this.shot !== "board" ? this.camera.position.distanceTo(this.lookAt) : 0);
   }
 
   /** コースの風を馬の尾と旗に渡す。尾は馬体に追従し、旗は布の物理でなびく。 */

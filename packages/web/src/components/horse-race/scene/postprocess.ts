@@ -748,6 +748,9 @@ export class LayerOverlayPass extends Pass {
 
 const CINEMA_FRAGMENT = /* glsl */ `
   uniform sampler2D tDiffuse;
+  uniform highp sampler2D tDepth;
+  uniform mat4 uProjectionInverse;
+  uniform float uFocus;
   uniform float uAmount;
   uniform bool uBroadcast;
   uniform float uAspect;
@@ -771,7 +774,24 @@ const CINEMA_FRAGMENT = /* glsl */ `
     float local = dot(surround, weights) * 0.25;
     float contrast = (luma - local) / (0.025 + luma + local);
     float textureGain = 1.0 - smoothstep(0.10, 0.34, abs(contrast));
-    color *= 1.0 + uAmount * 2.25 * contrast * textureGain;
+    float diffuse = 0.0;
+    if (uBroadcast && uFocus > 0.0) {
+      float depth = texture2D(tDepth, vUv).r;
+      float invZ = uProjectionInverse[2][3] * (2.0 * depth - 1.0) + uProjectionInverse[3][3];
+      diffuse = smoothstep(0.095, 0.34, abs(1.0 - uFocus * invZ));
+      // Recombine the interleaved aperture samples on each side of the
+      // focal plane. Subpixel offsets give a separable 3x3 tent using
+      // four bilinear fetches. Limit cross-talk at occluding edges.
+      if (diffuse > 0.0) {
+        vec2 halfPx = px * 0.58;
+        vec3 tent = texture2D(tDiffuse, vUv + halfPx).rgb + texture2D(tDiffuse, vUv - halfPx).rgb
+                  + texture2D(tDiffuse, vUv + vec2(halfPx.x, -halfPx.y)).rgb
+                  + texture2D(tDiffuse, vUv - vec2(halfPx.x, -halfPx.y)).rgb;
+        float edge = smoothstep(0.13, 0.45, abs(contrast));
+        color = mix(color, 0.25 * tent, diffuse * (0.87 - 0.73 * edge));
+      }
+    }
+    color *= 1.0 + uAmount * 2.25 * contrast * textureGain * (1.0 - diffuse);
     luma = dot(color, weights);
     float shadow = 1.0 - smoothstep(0.035, 0.20, luma);
     float highlight = smoothstep(0.52, 2.5, luma);
@@ -781,16 +801,20 @@ const CINEMA_FRAGMENT = /* glsl */ `
       // Keep the shoulder of the response smooth on pale silks and rails.
       // The red channel in particular used to clip on sunlit chestnuts.
       float peak = max(color.r, max(color.g, color.b));
-      float knee = max(0.0, peak - 0.68);
-      color *= (min(peak, 0.68) + knee / (1.0 + 0.245 * knee)) / max(peak, 0.0001);
+      float knee = max(0.0, peak - 0.76);
+      color *= (min(peak, 0.76) + knee / (1.0 + 0.18 * knee)) / max(peak, 0.0001);
       float foliage = smoothstep(0.014, 0.125, color.g - max(color.r, color.b));
       color = mix(color, vec3(dot(color, weights)), foliage * (0.125 + 0.12 * highlight));
       color.r += foliage * color.g * 0.058;
       // Cool skylight fills shadows. The warmed bounce is restricted to
       // midtones so the white balance stays neutral on white saddle numbers.
       float mids = smoothstep(0.035, 0.40, luma) * (1.0 - smoothstep(0.40, 1.3, luma));
-      color *= vec3(0.982, 0.996, 1.021) + mids * vec3(0.052, 0.02, -0.035);
-      color += vec3(0.0043, 0.0048, 0.0063) * shadow;
+      color *= vec3(0.972, 1.014, 1.056) + mids * vec3(0.032, 0.011, -0.019);
+      // Skylight and internal flare keep detail in the blacks. A distant
+      // telephoto shot looks through more air than a rail-side portrait.
+      float air = smoothstep(12.0, 132.0, uFocus);
+      color += (vec3(0.0068, 0.0075, 0.0098) + air * vec3(0.0056, 0.0060, 0.0073)) * shadow;
+      color *= 1.0 + 0.072 * mids;
     }
     // 周辺減光（横長の画面に合わせた楕円）
     vec2 v = centered * vec2(uAspect, 1.0) / uAspect;
@@ -811,7 +835,7 @@ export class CinemaGradePass extends Pass {
   private readonly material: THREE.ShaderMaterial;
   private readonly quad: FullScreenQuad;
 
-  constructor() {
+  constructor(camera: THREE.PerspectiveCamera, depth: THREE.DepthTexture) {
     super();
     this.material = new THREE.ShaderMaterial({
       vertexShader: FULLSCREEN_VERTEX,
@@ -820,6 +844,9 @@ export class CinemaGradePass extends Pass {
       depthWrite: false,
       uniforms: {
         tDiffuse: { value: null },
+        tDepth: { value: depth },
+        uProjectionInverse: { value: camera.projectionMatrixInverse },
+        uFocus: { value: 0 },
         uAmount: { value: 0 },
         uBroadcast: { value: false },
         uAspect: { value: 16 / 9 },
@@ -828,7 +855,8 @@ export class CinemaGradePass extends Pass {
     this.quad = new FullScreenQuad(this.material);
   }
 
-  setAmount(amount: number, broadcast = false) {
+  setAmount(amount: number, broadcast: boolean, focusDistance: number) {
+    this.material.uniforms.uFocus.value = focusDistance;
     this.material.uniforms.uBroadcast.value = broadcast;
     this.material.uniforms.uAmount.value = amount;
   }
