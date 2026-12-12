@@ -11,8 +11,8 @@ export const HIP_HEIGHT = 1.265;
 export const UPPER_LENGTH = 0.64;
 export const CANNON_LENGTH = 0.485;
 export const LIMBS = [
-  { x: -0.64, z: -0.23, offset: 0, front: false }, { x: -0.64, z: 0.23, offset: 0.12, front: false },
-  { x: 0.62, z: -0.225, offset: 0.39, front: true }, { x: 0.62, z: 0.225, offset: 0.51, front: true },
+  { x: -0.64, z: -0.23, offset: 0, front: false }, { x: -0.64, z: 0.23, offset: 0.15, front: false },
+  { x: 0.62, z: -0.225, offset: 0.34, front: true }, { x: 0.62, z: 0.225, offset: 0.49, front: true },
 ];
 
 /** Sample the contoured cross sections (including their asymmetric muscles)
@@ -66,7 +66,7 @@ export function bakeHorseSkin(resolution: number) {
   const lower = volume(cannon().rotateZ(Math.PI / 2), 16);
   const ankle = volume(pastern().rotateZ(Math.PI / 2), 14);
   const material = new THREE.MeshBasicMaterial();
-  const mc = new MarchingCubes(resolution, material, false, false, 32000);
+  const mc = new MarchingCubes(resolution, material, false, false, Math.max(32000, 6 * resolution * resolution));
   // At the lower resolution, place samples on the cannon bones' centre lines.
   // A half-voxel offset would otherwise miss the narrowest part of the leg.
   const center = new THREE.Vector3(resolution === 36 ? 0.20 : 0.24, 1.26, 0);
@@ -147,7 +147,7 @@ function loadHorseSkin() {
   });
 }
 
-export function fitSkin(body: THREE.Group, neck: THREE.Group, legs: { upper: THREE.Group; lower: THREE.Group; foot: THREE.Group }[], material: THREE.Material) {
+export function fitSkin(body: THREE.Group, neck: THREE.Group, legs: { shoulder: THREE.Group; upper: THREE.Group; lower: THREE.Group; foot: THREE.Group }[], material: THREE.Material) {
   loadHorseSkin();
   const usesFallback = !detailed;
   if (usesFallback) {
@@ -155,11 +155,20 @@ export function fitSkin(body: THREE.Group, neck: THREE.Group, legs: { upper: THR
     horsesUsingFallback++;
   }
   const skin = new THREE.SkinnedMesh(detailed ?? fallback!, material);
-  const joints = [body, neck, ...legs.flatMap(leg => [leg.upper, leg.lower, leg.foot])];
+  const joints = [body, neck, ...legs.flatMap(leg => [leg.upper, leg.lower, leg.foot]), ...legs.map(leg => leg.shoulder)];
   const bones = joints.map(joint => {
     const bone = new THREE.Bone();
     joint.add(bone);
     return bone;
+  });
+  // Half-angle bones keep the outside of the carpus and hock round when
+  // folded. They share the pivot of the real joint and never move the shoe.
+  const caps = legs.map(({ upper, lower }) => {
+    const cap = new THREE.Bone();
+    cap.position.copy(lower.position);
+    upper.add(cap);
+    bones.push(cap);
+    return cap;
   });
   body.add(skin);
   body.updateWorldMatrix(true, true);
@@ -170,8 +179,11 @@ export function fitSkin(body: THREE.Group, neck: THREE.Group, legs: { upper: THR
   skin.boundingSphere = new THREE.Sphere(new THREE.Vector3(0.1, 1.28, 0), 2.2);
   return {
     skin,
+    poseJoints() {
+      for (let i = 0; i < caps.length; i++) caps[i].rotation.z = legs[i].lower.rotation.z * 0.5;
+    },
     setProjectedHeight(pixelHeight: number) {
-      if (detailed && distant) skin.geometry = pixelHeight < (skin.geometry === distant ? 85 : 65) ? distant : detailed;
+      if (detailed && distant) skin.geometry = pixelHeight < (skin.geometry === distant ? 154 : 124) ? distant : detailed;
     },
     dispose() {
       skin.skeleton.dispose();

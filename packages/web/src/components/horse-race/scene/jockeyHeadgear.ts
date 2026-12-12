@@ -10,7 +10,7 @@ export function helmetCover() {
     const a = Math.atan2(z, x);
     const seam = Math.pow(Math.abs(Math.cos(a * 3)), 80);
     const tension = Math.sin(a * 23 + 2 * y) * (1 - THREE.MathUtils.smoothstep(y, 0.0, 0.36));
-    const radius = 1 + 0.013 * tension - 0.019 * seam;
+    const radius = 1 + 0.018 * tension - 0.032 * seam;
     p.setXYZ(i, x * radius * 0.132, 0.139 * y + 0.015 * x - 0.005 * z * z,
       z * radius * 0.119);
   }
@@ -21,16 +21,16 @@ export function helmetCover() {
 /** Curve both the lens and its continuous rubber seal back towards the
  * temple. Relieve the inner corners above the bridge of the nose. */
 export function racingGoggle(side: number) {
-  const lens = new THREE.SphereGeometry(1, 28, 16).scale(0.014, 0.032, 0.052);
-  const gasket = new THREE.TorusGeometry(0.041, 0.0049, 7, 32).scale(1.26, 0.795, 1).rotateY(Math.PI / 2);
+  const lens = new THREE.SphereGeometry(1, 32, 18).scale(0.016, 0.032, 0.052);
+  const gasket = new THREE.TorusGeometry(0.041, 0.0054, 8, 36).scale(1.26, 0.795, 1).rotateY(Math.PI / 2);
   for (const g of [lens, gasket]) {
     const p = g.getAttribute("position");
     for (let i = 0; i < p.count; i++) {
       const u = side * p.getZ(i) / 0.052;
       const y = p.getY(i);
-      const bridge = 0.009 * THREE.MathUtils.smoothstep(-u, 0.31, 0.90)
+      const bridge = 0.013 * THREE.MathUtils.smoothstep(-u, 0.26, 0.87)
         * THREE.MathUtils.smoothstep(-y, -0.005, 0.018);
-      p.setXYZ(i, p.getX(i) - 0.007 * u * u, y * (1 - 0.10 * u) + 0.004 * u + bridge, p.getZ(i));
+      p.setXYZ(i, p.getX(i) - 0.007 * u * u, y * (1 - 0.084 * u) + 0.003 * u + bridge, p.getZ(i));
     }
     g.computeVertexNormals();
   }

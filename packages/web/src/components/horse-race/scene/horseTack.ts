@@ -6,6 +6,13 @@ import { STIRRUP_TREAD } from "./jockeyPose";
 
 type MeshFactory = (geometry: THREE.BufferGeometry, material: THREE.Material) => THREE.Mesh;
 type Point = [x: number, y: number, z: number];
+const REIN_ANCHOR: Point = [0.458, -0.104, 0.135];
+const REIN_SEGMENTS = 12;
+const reinProfile = Array.from({length: 8}, (_, j) => {
+  const a = j * Math.PI / 4;
+  const y = 0.009 * Math.cos(a), z = 0.0038 * Math.sin(a);
+  return {y, z, normal: new THREE.Vector3(0, y / 0.009 ** 2, z / 0.0038 ** 2).normalize()};
+});
 
 /** Creases in worked leather follow the material through a stride. */
 export function workedLeather(color: string, roughness: number) {
@@ -20,10 +27,10 @@ export function workedLeather(color: string, roughness: number) {
         vec2 pores = noise3(vHide * 5.7).rg - 0.5;
         float wax = noise3(vHide * vec3(1.4, 2.1, 1.6)).r;
         float detail = 1.0 - smoothstep(0.001, 0.013, length(fwidth(vHide)));
-        diffuseColor.rgb *= 0.73 + 0.58 * wax + 0.42 * pores.g;
+        diffuseColor.rgb *= 0.61 + 0.78 * wax + 0.53 * pores.g;
       `).replace("#include <roughnessmap_fragment>", `
         #include <roughnessmap_fragment>
-        roughnessFactor += 0.16 * (wax - 0.5) + 0.12 * pores.r;
+        roughnessFactor += 0.21 * (wax - 0.5) + 0.12 * pores.r - 0.036;
       `).replace("#include <normal_fragment_maps>", `
         #include <normal_fragment_maps>
         vec3 dx = dFdx(-vViewPosition), dy = dFdy(-vViewPosition);
@@ -66,16 +73,30 @@ export function fitBridle(head: THREE.Group, mesh: MeshFactory, leather: THREE.M
       [0.344, -0.041, 0.116], [0.43, -0.049, 0.108], [0.497, -0.061, 0.122]];
     head.add(mesh(sweptForm(cheek.map(([x, y, z]) => [x, y, z * side, 0.013, 0.005]), 8), leather));
     // Slim piping follows the outer face, with a folded keeper at the bit.
-    head.add(mesh(sweptForm(cheek.slice(2).map(([x, y, z]) =>
+    const inlay: Point[] = [[0.043, 0.019, 0.162], ...cheek.slice(3)];
+    head.add(mesh(sweptForm(inlay.map(([x, y, z]) =>
       [x, y + 0.002, (z + 0.005) * side, 0.0038, 0.0016]), 5), trim));
+    // The browband threads through a folded keeper at the temple. Raise
+    // the outer skin and stud above both straps at the crossing.
+    head.add(mesh(sweptForm([
+      [-0.018, 0.059, 0.147 * side, 0.014, 0.005],
+      [0.006, 0.039, 0.166 * side, 0.021, 0.007],
+      [0.025, 0.028, 0.170 * side, 0.019, 0.007],
+      [0.049, 0.016, 0.162 * side, 0.014, 0.004],
+    ], 10), leather));
+    const stud = mesh(new THREE.SphereGeometry(0.009, 14, 8), iron);
+    stud.position.set(0.016, 0.033, 0.176 * side);
+    stud.scale.z = 0.42;
+    head.add(stud);
     const tab = mesh(new THREE.TorusGeometry(0.011, 0.0028, 5, 14), iron);
     tab.position.set(0.425, -0.048, 0.115 * side);
     tab.scale.set(0.72, 1.34, 1);
     tab.rotation.z = -0.16;
     head.add(tab);
-    const keeper = mesh(new THREE.TorusGeometry(0.016, 0.003, 5, 14), iron);
-    keeper.position.set(0.22, -0.026, 0.152 * side);
+    const keeper = mesh(new THREE.TorusGeometry(0.016, 0.003, 7, 24), iron);
+    keeper.position.set(0.22, -0.026, 0.158 * side);
     keeper.rotation.z = -0.13;
+    keeper.rotation.y = 0.21 * side;
     keeper.scale.set(1.34, 1, 1);
     head.add(keeper);
     const fastener = mesh(new THREE.SphereGeometry(0.006, 10, 6), iron);
@@ -83,10 +104,22 @@ export function fitBridle(head: THREE.Group, mesh: MeshFactory, leather: THREE.M
     head.add(fastener);
     head.add(mesh(piping([[0.200, -0.023, 0.156 * side], [0.217, -0.024, 0.160 * side],
       [0.239, -0.029, 0.150 * side]], 0.0027, 5), iron));
-    const ring = mesh(new THREE.TorusGeometry(0.027, 0.0055, 8, 24), iron);
+    const ring = mesh(new THREE.TorusGeometry(0.027, 0.0047, 8, 32), iron);
     ring.position.set(0.515, -0.078, 0.122 * side);
     head.add(ring);
-    head.add(mesh(piping([[0.515, -0.078, 0.078 * side], [0.516, -0.077, 0.125 * side]], 0.008, 8), iron));
+    // The bar passes through the corner of the mouth to the forward edge
+    // of the ring. Wrap the rein around the lower, rear edge under tension.
+    head.add(mesh(piping([[0.526, -0.078, 0.073 * side], [0.537, -0.078, 0.109 * side],
+      [0.541, -0.078, 0.123 * side]], 0.0072, 8), iron));
+    const [x, y, z] = REIN_ANCHOR;
+    head.add(mesh(sweptForm([
+      [x - 0.007, y - 0.002, z * side, 0.008, 0.005], [0.474, -0.098, 0.136 * side, 0.011, 0.005],
+      [0.493, -0.093, 0.131 * side, 0.009, 0.004], [0.501, -0.088, 0.123 * side, 0.008, 0.004],
+      [0.494, -0.092, 0.113 * side, 0.009, 0.004], [0.469, -0.100, 0.126 * side, 0.009, 0.005],
+    ], 8), leather));
+    const rivet = mesh(new THREE.SphereGeometry(0.004, 10, 6), iron);
+    rivet.position.set(0.473, -0.098, side * 0.141);
+    head.add(rivet);
   }
 }
 
@@ -230,25 +263,26 @@ export function batchRigidMeshes(group: THREE.Object3D, preserve: Set<THREE.Obje
   }
 }
 
-/** Each rein is a dark, four-sided leather cord. Only the cord's vertices are
+/** Each rein is a flat, rolled leather strap. Only the strap's vertices are
  * updated as the bit and the rider's hands move relative to the withers. */
 export class Reins {
   readonly mesh: THREE.Mesh;
   private readonly bit = new THREE.Vector3();
-  private readonly positions = new THREE.BufferAttribute(new Float32Array(2 * 9 * 4 * 3), 3);
+  private readonly positions = new THREE.BufferAttribute(new Float32Array(2 * (REIN_SEGMENTS + 1) * reinProfile.length * 3), 3);
 
   constructor(material: THREE.Material) {
     const g = new THREE.BufferGeometry();
     this.positions.setUsage(THREE.DynamicDrawUsage);
     g.setAttribute("position", this.positions);
     const normals: number[] = [], indices: number[] = [];
+    const n = reinProfile.length;
     for (let side = 0; side < 2; side++) {
-      for (let row = 0; row < 9; row++) {
-        for (let j = 0; j < 4; j++) {
-          const a = (side * 9 + row) * 4 + j;
-          const b = (side * 9 + row) * 4 + (j + 1) % 4;
-          if (row < 8) indices.push(a, b, a + 4, b, b + 4, a + 4);
-          normals.push(0, Math.cos(j * Math.PI / 2), Math.sin(j * Math.PI / 2));
+      for (let row = 0; row <= REIN_SEGMENTS; row++) {
+        const start = (side * (REIN_SEGMENTS + 1) + row) * n;
+        for (let j = 0; j < n; j++) {
+          const a = start + j, b = start + (j + 1) % n;
+          if (row < REIN_SEGMENTS) indices.push(a, b, a + n, b, b + n, a + n);
+          normals.push(...reinProfile[j].normal.toArray());
         }
       }
     }
@@ -262,16 +296,18 @@ export class Reins {
     neck.updateMatrix(); head.updateMatrix();
     for (let k = 0; k < 2; k++) {
       const side = k * 2 - 1;
-      this.bit.set(0.515, -0.078, 0.124 * side).applyMatrix4(head.matrix).applyMatrix4(neck.matrix);
+      this.bit.set(REIN_ANCHOR[0], REIN_ANCHOR[1], REIN_ANCHOR[2] * side).applyMatrix4(head.matrix).applyMatrix4(neck.matrix);
       const hand = hands[k];
-      for (let row = 0; row < 9; row++) {
-        const t = row / 8, sag = 4 * t * (1 - t);
+      const slack = THREE.MathUtils.lerp(0.064, 0.023, THREE.MathUtils.smoothstep(hand.distanceTo(this.bit), 1.14, 1.57));
+      for (let row = 0; row <= REIN_SEGMENTS; row++) {
+        const t = row / REIN_SEGMENTS, sag = 4 * t * (1 - t);
         const x = THREE.MathUtils.lerp(hand.x, this.bit.x, t);
-        const y = THREE.MathUtils.lerp(hand.y, this.bit.y, t) - 0.058 * sag;
+        const y = THREE.MathUtils.lerp(hand.y, this.bit.y, t) - slack * sag;
         // Both reins fan out at the thick base of the neck, then taper to the muzzle.
         const z = THREE.MathUtils.lerp(hand.z, this.bit.z, t) + 0.124 * sag * (1.5 - 1.45 * t) * side;
-        for (let j = 0; j < 4; j++) {
-          this.positions.setXYZ((k * 9 + row) * 4 + j, x, y + 0.009 * Math.cos(j * Math.PI / 2), z + 0.005 * Math.sin(j * Math.PI / 2));
+        const start = (k * (REIN_SEGMENTS + 1) + row) * reinProfile.length;
+        for (let j = 0; j < reinProfile.length; j++) {
+          this.positions.setXYZ(start + j, x, y + reinProfile[j].y, z + reinProfile[j].z);
         }
       }
     }

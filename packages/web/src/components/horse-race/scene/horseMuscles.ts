@@ -34,6 +34,10 @@ const contours: Relief[] = [
   [0.772, 1.518, 0.051, 0.231, -0.36, -0.010],
   [0.849, 1.476, 0.083, 0.164, -0.27, 0.016],
   // Splenius and jugular groove, tapering off under the jaw.
+  [1.033, 1.913, 0.034, 0.178, 0.87, 0.01],
+  [1.082, 1.925, 0.03, 0.168, 0.87, -0.011],
+  [1.204, 2.118, 0.059, 0.138, 0.95, 0.014],
+  [0.847, 1.693, 0.052, 0.109, 0.76, -0.01],
   [0.980, 1.960, 0.130, 0.210, 0.81, 0.021],
   [1.143, 1.876, 0.093, 0.216, 0.92, 0.021],
   [1.218, 1.839, 0.066, 0.215, 0.94, -0.016],
@@ -64,6 +68,18 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
       const width = 1 + swell + joint;
       const gradient = -2 * (knee * swell / 0.064 + fetlock * joint / 0.039);
       const localX = x - centreX, localZ = z - centreZ;
+      // Linear blending collapses the outside of a folded joint by
+      // cos(bend/2). Share that contour with the bisector bone. The skin
+      // inside the fold must still compress, particularly behind the knee.
+      const offset = y - 0.625;
+      if (Math.abs(offset) < 0.114 && localX * Math.sign(x) > 0) {
+        const leg = (x > 0 ? 2 : 0) + (z > 0 ? 1 : 0);
+        const outside = smoothstep(localX * Math.sign(x), 0, 0.047);
+        const cap = pack(0.98 * outside * (1 - smoothstep(Math.abs(offset), 0, 0.114)));
+        const upper = pack((1 - cap) * weights.getY(i));
+        indices.setXYZW(i, 18 + leg, 2 + 3 * leg, 3 + 3 * leg, 0);
+        weights.setXYZW(i, cap, upper, Math.max(0, 1 - cap - upper), 0);
+      }
       p.setX(i, centreX + localX * width);
       p.setZ(i, centreZ + localZ * width);
       const nx = n.getX(i) / width, nz = n.getZ(i) / width;
@@ -83,8 +99,11 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
       const limb = pack(weights.getY(i) * THREE.MathUtils.lerp(1, spread * girth, chest));
       const alongNeck = (x - NECK_ROOT[0]) * cos + (y - NECK_ROOT[1]) * sin;
       const neck = pack(smoothstep(alongNeck, -0.04, 0.40) * (1 - limb));
-      indices.setXYZW(i, 0, joint, 1, 0);
-      weights.setXYZW(i, Math.max(0, 1 - limb - neck), limb, neck, 0);
+      // The shoulder bones follow scapular glide and pelvis rotation
+      // without pulling the whole shoulder around the knee's pivot.
+      const shoulder = pack(limb * smoothstep(y, 0.96, 1.31));
+      indices.setXYZW(i, 0, joint, 1, 14 + (joint - 2) / 3);
+      weights.setXYZW(i, Math.max(0, 1 - limb - neck), limb - shoulder, neck, shoulder);
     }
 
     // Paired pectorals flank a shallow groove on the front of the chest.

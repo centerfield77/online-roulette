@@ -3,11 +3,14 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { contour, oval, piping, sweptForm } from "./horseAnatomy";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 import { helmetCover, racingGoggle } from "./jockeyHeadgear";
+import type { createRiderFace } from "./horsePortraits";
 import { BREECHES_SIDES, makeBreeches } from "./jockeyBreeches";
 import { JockeyArticulation, type JockeyPoseInput, type JockeySide } from "./jockeyPose";
 
 type Point = [x: number, y: number, z: number];
-type Materials = Record<"silk" | "trim" | "cap" | "breeches" | "boot" | "skin" | "face" | "lens", THREE.Material>;
+type Materials = Record<"silk" | "trim" | "cap" | "breeches" | "boot" | "skin" | "lens", THREE.Material> & {
+  face: ReturnType<typeof createRiderFace>;
+};
 type MeshFactory = (g: THREE.BufferGeometry, m: THREE.Material) => THREE.Mesh;
 
 export interface JockeyRig {
@@ -151,9 +154,10 @@ function makeJacket(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory) 
   }
   torso.geometry.computeVertexNormals();
   const collar = mesh(contour([
-    [-0.033, 0.071, -0.067, 0.084], [0.005, 0.075, -0.066, 0.078], [0.027, 0.067, -0.058, 0.069],
-  ], 22).rotateZ(Math.PI / 2), mat.trim);
-  collar.position.set(0.005, 0.544, 0); rig.chest.add(collar);
+    [-0.038, 0.084, -0.078, 0.084], [0.002, 0.078, -0.076, 0.083],
+    [0.033, 0.074, -0.072, 0.077], [0.040, 0.076, -0.074, 0.079],
+  ], 24).rotateZ(Math.PI / 2), mat.trim);
+  collar.position.set(0.014, 0.558, 0); rig.chest.add(collar);
   rig.chest.add(mesh(piping([[0.088, 0.536, 0], [0.112, 0.49, 0], [0.117, 0.441, 0]], 0.0044), mat.trim));
   return torso;
 }
@@ -165,10 +169,26 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory) {
   const helmet = new THREE.Group();
   helmet.name = "rider-helmet"; helmet.position.set(0.076, 0.314, 0);
   rig.head.add(helmet);
+  // A tapered neck widens just below the ears. Ear pieces are batched
+  // into the head, so their rest coordinates are well above the neck.
+  mat.skin.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, noise3DUniform());
+    shader.vertexShader = "varying vec3 vNape;\n" + shader.vertexShader.replace("#include <begin_vertex>",
+      "#include <begin_vertex>\n vNape = position;");
+    shader.fragmentShader = NOISE3D_GLSL + "varying vec3 vNape;\n" + shader.fragmentShader.replace("#include <color_fragment>", `
+      #include <color_fragment>
+      float ear = step(0.3, vNape.y);
+      float shade = 0.61 + 0.34 * smoothstep(0.017, 0.081, vNape.y) - 0.25 * smoothstep(0.035, 0.077, vNape.x);
+      float cartilage = 0.56 + 0.33 * smoothstep(0.087, 0.097, abs(vNape.z));
+      float pores = noise3(vNape * 7.2).g - 0.5;
+      diffuseColor.rgb *= mix(shade, cartilage, ear) * (1.0 + 0.23 * pores);
+    `);
+  };
   rig.nape.add(mesh(sweptForm([
-    [-0.024, -0.031, 0, 0.057, 0.060], [0.006, 0.001, 0, 0.067, 0.062],
-    [0.048, 0.073, 0, 0.071, 0.066], [0.081, 0.112, 0, 0.053, 0.059],
-  ]), mat.skin));
+    [-0.025, -0.031, 0, 0.059, 0.061], [0.002, 0.001, 0, 0.061, 0.061],
+    [0.032, 0.051, 0, 0.060, 0.056], [0.057, 0.080, 0, 0.060, 0.063],
+    [0.081, 0.112, 0, 0.055, 0.058],
+  ], 18), mat.skin));
   function addShape(g: THREE.BufferGeometry, m: THREE.Material, position: Point) {
     const part = mesh(g, m); part.position.set(...position); head.add(part); return part;
   }
@@ -194,12 +214,16 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory) {
     addShape(oval(0.124, 0.036, 0.113), mat.boot, [0.416, 0.590, 0])];
   for (const side of [-1, 1]) {
     const edge: Point[] = [];
+    const band: Point[] = [];
     for (let i = 0; i <= 20; i++) {
       const a = Math.PI * i / 20;
-      edge.push([0.420 - 0.131 * Math.cos(a),
-        0.583 - 0.013 * Math.cos(a) - 0.005 * Math.sin(a) ** 2, side * 0.119 * Math.sin(a)]);
+      const x = 0.420 - 0.133 * Math.cos(a), z = side * 0.120 * Math.sin(a);
+      const y = 0.583 - 0.013 * Math.cos(a) - 0.005 * Math.sin(a) ** 2;
+      edge.push([x, y, z]);
+      band.push([x, y + 0.017, z]);
     }
-    fittings.push(mesh(piping(edge, 0.0034, 5), mat.boot));
+    fittings.push(mesh(piping(edge, 0.0037, 6), mat.boot));
+    fittings.push(mesh(piping(band, 0.0062, 6), mat.boot));
   }
   for (const part of fittings) {
     part.position.add(head.position).sub(helmet.position);
@@ -231,6 +255,11 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory) {
     p([side(0.441, 0.557, 0.101), side(0.441, 0.568, 0.106), side(0.444, 0.581, 0.102)], 0.0029, mat.trim);
     p([side(0.374, 0.577, 0.095), side(0.390, 0.510, 0.090), side(0.438, 0.460, 0.081),
       side(0.457, 0.438, 0.052), side(0.463, 0.430, 0)], 0.007, mat.boot);
+    // A short second strap stabilises the helmet behind the ear.
+    p([side(0.330, 0.562, 0.079), side(0.347, 0.513, 0.075),
+      side(0.389, 0.482, 0.075), side(0.425, 0.474, 0.084)], 0.0058, mat.boot);
+    addShape(oval(0.015, 0.010, 0.007), mat.boot, side(0.420, 0.476, 0.086)).rotation.z = -0.75;
+    addShape(oval(0.0045, 0.0045, 0.002), mat.trim, side(0.420, 0.476, 0.093));
   }
 }
 
@@ -264,7 +293,13 @@ export function dressJockey(jockey: THREE.Group, mat: Materials, mesh: MeshFacto
     skin.bind(skeleton, jockey.matrixWorld);
   }
   rig.pose({phase: 0, speed: 0, effort: 0, bodyLift: 0, bodyPitch: 0, neckPitch: 0.95});
-  return {torso, hands: rig.hands, pose: input => rig.pose(input), dispose: () => skeleton.dispose()};
+  function pose(input: JockeyPoseInput) {
+    rig.pose(input);
+    const exertion = THREE.MathUtils.smoothstep(input.speed, 2.5, 15);
+    const draw = 0.5 + 0.5 * Math.sin(input.phase * 0.37 + (seed % 41));
+    mat.face.breath.value = exertion * (0.19 + 0.39 * input.effort + 0.42 * draw);
+  }
+  return {torso, hands: rig.hands, pose, dispose: () => skeleton.dispose()};
 }
 
 /** Front relief and pigment on a single face keep the mouth, nostrils and eye
@@ -285,10 +320,10 @@ function faceShape() {
     const noseTip = feature(y, z, -0.012, 0, 0.020, 0.019), bridge = feature(y, z, 0.014, 0, 0.046, 0.014);
     const socket = feature(y, z, 0.026, 0.045, 0.014, 0.021), cheek = feature(y, z, -0.01, 0.056, 0.026, 0.023);
     const upperLip = feature(y, z, -0.049, 0.015, 0.005, 0.024), lowerLip = feature(y, z, -0.058, 0, 0.0055, 0.035);
-    const mouth = feature(y, z, -0.054 + z * z * 2, 0, 0.0024, 0.037), nostril = feature(y, z, -0.021, 0.015, 0.0035, 0.007);
+    const mouth = feature(y, z, -0.054 + z * z * 2, 0, 0.0036, 0.037), nostril = feature(y, z, -0.021, 0.015, 0.0035, 0.007);
     const smileLine = feature(y, z - 0.32 * (-y - 0.019), -0.04, 0.025, 0.024, 0.006);
     const jaw = feature(y, z, -0.084, 0.017, 0.014, 0.041);
-    pos.setX(i, x + front * (0.004 * jaw - 0.003 * smileLine + 0.019 * noseTip + 0.017 * bridge - 0.012 * socket + 0.012 * cheek + 0.009 * upperLip + 0.008 * lowerLip - 0.009 * mouth));
+    pos.setX(i, x + front * (0.005 * jaw - 0.003 * smileLine + 0.017 * noseTip + 0.015 * bridge - 0.012 * socket + 0.012 * cheek + 0.007 * upperLip + 0.006 * lowerLip - 0.005 * mouth - 0.002 * nostril));
     color.copy(flesh).lerp(stubble, front * THREE.MathUtils.smoothstep(-y, 0.042, 0.105) * 0.48);
     color.lerp(lips, front * Math.min(1, upperLip * 0.75 + lowerLip * 0.68 + mouth));
     color.multiplyScalar(1 - front * (0.15 * socket + nostril * 0.67 + mouth * 0.50 + smileLine * 0.12)); colors.push(color.r, color.g, color.b);
@@ -310,17 +345,36 @@ export function wovenFabric(material: THREE.MeshStandardMaterial, relief = 1) {
       float tension = 0.5 + 0.5 * sin(cp.x * 30.0 + cp.y * 16.0 + cp.z * 9.0);
       float fold = pow(0.5 + 0.5 * cos(wrinkles + 2.0 * tension), 5.0) * (0.18 + 0.82 * tension);
       fold *= uGather * (1.0 - smoothstep(0.5, 2.5, fwidth(wrinkles)));
+      // Longer diagonal creases show at broadcast distance. A tight return
+      // fold rises beside the shadow, like satin bunching under tension.
+      float bias = 46.0 * cp.y - 29.0 * cp.x + 2.4 * sin(23.0 * cp.z + 16.0 * cp.x + cp.y * 6.0);
+      float bunch = 0.5 + 0.5 * sin(bias);
+      float pinch = pow(bunch, 4.0) * (0.44 + 0.56 * tension) * uGather;
+      float distanceFade = 1.0 - smoothstep(0.56, 2.70, fwidth(bias));
+      pinch *= distanceFade;
       // Filter the two thread directions in texture space, including
       // the shoulder and the curved cap where a single projected weave aliases.
       vec2 twill = noise3(cp * vec3(6.4, 8.1, 7.7)).rg - 0.5;
-      diffuseColor.rgb *= 0.978 - 0.20 * fold + 0.11 * threads.r + 0.21 * twill.g;
+      diffuseColor.rgb *= 0.978 - 0.25 * fold - 0.27 * pinch + 0.13 * threads.r + 0.25 * twill.g;
+      #ifdef USE_MAP
+        // Occlusion from the cantle and skirt on the top edge of the
+        // number cloth. Sleeves and jacket use the full gathering depth.
+        if (uGather < 0.5) {
+          float cantle = smoothstep(1.64, 1.80, cp.y) * smoothstep(-0.54, -0.32, cp.x);
+          float flap = smoothstep(0.00, 0.13, cp.x) * smoothstep(1.51, 1.68, cp.y);
+          diffuseColor.rgb *= 1.0 - 0.44 * max(cantle, flap);
+        }
+      #endif
+    `).replace('#include <roughnessmap_fragment>', `
+      #include <roughnessmap_fragment>
+      roughnessFactor = clamp(roughnessFactor + 0.12 * threads.g + uGather * (0.13 * fold - 0.09 * tension), 0.39, 0.97);
     `).replace('#include <normal_fragment_maps>', `
       #include <normal_fragment_maps>
       vec3 dx = dFdx(-vViewPosition), dy = dFdy(-vViewPosition);
       vec3 tx = cross(dy, normal), ty = cross(normal, dx);
       float det = dot(dx, tx);
       // Relief varies with the cut of the garment and fades to flat in a long shot.
-      float height = 0.0029 * fold + 0.00024 * threads.r + 0.00022 * twill.r;
+      float height = 0.0036 * fold - 0.0040 * pinch + 0.00024 * threads.r + 0.00022 * twill.r;
       normal = normalize(max(abs(det), 1e-12) * normal - sign(det) * (tx * dFdx(height) + ty * dFdy(height)));
     `);
   };

@@ -43,7 +43,7 @@ function locks(seed: number, forelock: boolean) {
     for (let i = 0; i < count; i++) {
       const u = (i + 0.20 + 0.60 * random()) / count, span = Math.sin(u * Math.PI);
       const base = positions.length / 3;
-      const width = (forelock ? 0.12 : 1.12) * (wisps ? 0.14 : 3.24) / count * (0.74 + random() * 0.53);
+      const width = (forelock ? 0.12 : 1.12) * (wisps ? 0.14 : under ? 3.24 : 2.30) / count * (0.74 + random() * 0.53);
       const twist = (random() - 0.5) * (wisps ? 1.82 : 1.03);
       const uvStart = 0.91 * random();
       const length = (under ? 0.77 : 1) * (0.81 + 0.36 * random() + 0.10 * Math.sin(u * 41.8 + side));
@@ -61,7 +61,7 @@ function locks(seed: number, forelock: boolean) {
         const flutter = free * (wisps ? 1.38 : 0.76);
         for (let k = 0; k <= columns; k++) {
           const edge = k / columns - 0.5;
-          const across = edge * width * (1 - 0.921 * t * t * t);
+          const across = edge * width * (1 - 0.972 * t * t);
           const ridge = (1 - (2 * edge) ** 2) * arch * 0.006 + across * twist * t;
           const ripple = curl * Math.sin(7.8 * t + phase) * t;
           if (forelock) {
@@ -97,7 +97,7 @@ function locks(seed: number, forelock: boolean) {
           wind.push(0, 0.008 * side * free, (forelock ? 0.022 : 0.037) * free);
           const light = (under ? 0.68 : 1) * tint * (0.47 + 0.87 * t + 0.36 * arch) * (1 - 0.61 * edge * edge);
           colors.push(light, light * 0.98, light * 0.95);
-          uvs.push(uvStart + k / columns * (wisps ? 0.009 : 0.039) + 0.002 * Math.sin(4.2 * t + phase), 1 - t);
+          uvs.push(uvStart + k / columns * (wisps ? 0.009 : 0.045) + 0.004 * Math.sin(4.2 * t + phase), 1 - t);
           if (j < steps && k < columns) {
             const p = base + j * (columns + 1) + k, q = p + columns + 1;
             if (side > 0) indices.push(p, q, p + 1, p + 1, q, q + 1);
@@ -109,8 +109,8 @@ function locks(seed: number, forelock: boolean) {
   }
   for (const side of forelock ? [1] : [-1, 1]) {
     if (!forelock) layer(side, 26, false, true);
-    layer(side, forelock ? 17 : 41, false);
-    layer(side, forelock ? 17 : 57, true);
+    layer(side, forelock ? 23 : 53, false);
+    layer(side, forelock ? 28 : 71, true);
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));

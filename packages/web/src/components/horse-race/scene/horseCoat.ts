@@ -10,6 +10,7 @@ export interface CoatUniforms {
   uHorseFur: { value: THREE.DataTexture };
   /** Nasal dilation resumes at the current stride after a replay cut. */
   uFlare: { value: number };
+  uLid: { value: number };
   /** 汗のツヤ 0..1 */
   uSweat: { value: number };
   /** 馬全体（root）のワールド行列の逆行列 */
@@ -23,12 +24,24 @@ export interface CoatUniforms {
 export const createCoatUniforms = (fur: THREE.DataTexture): CoatUniforms => ({
   uHorseFur: { value: fur },
   uFlare: { value: 0 },
+  uLid: { value: 0 },
   uSweat: { value: 0 },
   uRootInverse: { value: new THREE.Matrix4() },
   uAccentA: { value: new THREE.Color() },
   uAccentB: { value: new THREE.Color() },
   uAccent: { value: 0 },
 });
+
+/** A faster downward sweep and a slower return. Derive the whole motion
+ * from elapsed time, including an occasional paired blink, for replay cuts. */
+export function horseBlink(time: number, seed: number) {
+  const offset = ((Math.imul(seed, 2654435761) >>> 0) / 4294967296) * 5.7;
+  const period = 6.1 + ((seed >>> 4) % 21) * 0.13;
+  const cycle = (time + offset) / period;
+  let t = (cycle - Math.floor(cycle)) * period;
+  if (t > 0.31 && (Math.floor(cycle) + seed) % 5 === 0) t -= 0.31;
+  return THREE.MathUtils.smoothstep(t, 0, 0.057) * (1 - THREE.MathUtils.smoothstep(t, 0.064, 0.168));
+}
 
 /** 毛色にアイコンの色の斑を足す。ユニフォームを書き換えるだけなので、シェーダーは作り直さない */
 export const setCoatAccent = (uniforms: CoatUniforms, [a, b]: [THREE.Color, THREE.Color]) => {
@@ -58,6 +71,7 @@ export interface CoatOptions {
 
 const MUZZLE = /* glsl */ `
   uniform float uFlare;
+  uniform float uLid;
   vec2 nostrilAt(vec3 p) {
     vec2 q = p.xy - vec2(0.636, 0.016);
     q.y -= q.x * 0.39;
@@ -74,7 +88,10 @@ const COAT_VERTEX = /* glsl */ `
     vec2 alar = nostrilAt(position);
     float flare = (uFlare - 0.45) * (1.0 - smoothstep(0.86, 1.88, length(alar)))
       * smoothstep(0.028, 0.076, abs(position.z));
-    transformed += flare * vec3(0.013 * alar.x, 0.012 * alar.y, sign(position.z) * 0.008);
+    transformed += flare * vec3(0.014 * alar.x, 0.015 * alar.y, sign(position.z) * 0.012);
+    // Lower lip flexes against the bit, independently of the nostril.
+    float lip = smoothstep(0.51, 0.67, position.x) * (1.0 - smoothstep(-0.096, -0.067, position.y));
+    transformed.y -= (0.001 + 0.005 * uFlare) * lip;
   #endif
   #ifdef COAT_HORSE_SPACE
     vCoatPos = (uRootInverse * modelMatrix * vec4(transformed, 1.0)).xyz;
@@ -155,10 +172,11 @@ const COAT_COLOR = /* glsl */ `
   #endif
   vec4 coatCloud = noise3(vCoatPos * vec3(0.84, 0.97, 1.07) + 0.37);
   vec4 coatGrain = noise3(vec3(along * 2.1, across * 6.8, pelt.z * 4.2));
-  vec2 fibreUV = vec2(along, across) * vec2(3.8, 4.7) + 0.11 * coatCloud.rg;
+  vec2 fibreUV = vec2(along, across) * vec2(3.8, 4.7) + 0.065 * coatCloud.rg;
   vec2 fibres = texture2D(uHorseFur, fibreUV).rg - 0.5;
   float hair = clamp(0.53 * coatGrain.g + 0.47 * coatGrain.r + 0.60 * fibres.g, 0.0, 1.0);
   float shine = 1.0;
+  float sweatFilm = 0.0;
   float raisedEdge = 0.0;
   #ifdef COAT_MUZZLE
     float cavity = 0.0;
@@ -173,7 +191,7 @@ const COAT_COLOR = /* glsl */ `
       diffuseColor.rgb = mix(diffuseColor.rgb, uAccentA, smoothstep(0.55, 0.65, spots) * 0.85 * uAccent);
     }
     // Grain, broad changes of pigment and the lighter tips never drift over the skin.
-    diffuseColor.rgb *= (0.68 + 0.62 * hair) * mix(vec3(0.65, 0.65, 0.71), vec3(1.35, 1.20, 1.12), coatCloud.r);
+    diffuseColor.rgb *= (0.67 + 0.64 * hair) * mix(vec3(0.54, 0.57, 0.61), vec3(1.54, 1.33, 1.19), coatCloud.r);
     diffuseColor.rgb *= mix(0.55, 1.0, smoothstep(-0.82, 0.55, vCoatUp));
     #ifdef COAT_DAPPLE
       // 芦毛のまだら: セル（Worley）の中心は明るく、縁は暗い輪になる
@@ -231,9 +249,20 @@ const COAT_COLOR = /* glsl */ `
       float nearSkin = 1.0 - smoothstep(0.018, 0.054, length(fwidth(vCoatPart)));
       raisedEdge = (0.0048 + 0.0016 * seamLine) * girth + nearSkin * muscleRelief(vCoatPart);
       // Dark damp hair gathers in the crook of the neck and behind the girth.
-      float damp = smoothstep(0.25, 0.72, 0.62 * coatCloud.g + 0.38 * hair) * uSweat;
-      float fold = seam + 0.65 * exp(-pow(abs(vCoatPart.x - 0.172) * 12.0, 2.0));
-      diffuseColor.rgb *= 1.0 - 0.25 * damp * fold;
+      float fold = 0.62 * seam + 0.81 * exp(-pow(abs(vCoatPart.x - 0.172) * 12.0, 2.0));
+      // Sweat collects in the jugular groove and under the girth first.
+      // Narrow damp locks follow the local grain and merge into larger
+      // pools of darker pigment under the saddle and over the haunches.
+      float neck = ridge(vCoatPart.xy - vec2(1.12, 1.90), vec2(0.159, 0.26), 0.88);
+      float patchiness = 0.45 * coatCloud.r + 0.26 * coatCloud.g + 0.29 * hair;
+      float sweatZone = clamp(fold + 0.81 * neck + 0.34 * copper + 0.40 * channel + 0.48 * pocket, 0.0, 1.0);
+      float gather = smoothstep(0.33, 0.88, sweatZone * 0.42 + patchiness);
+      sweatFilm = uSweat * gather * smoothstep(0.70, 1.29, vCoatPart.y) * (1.0 - girth);
+      diffuseColor.rgb *= 1.0 - 0.35 * sweatFilm;
+      // A broken narrow line of pale lather where the strap rubs the hair.
+      float lather = 1.0 - smoothstep(0.002, 0.014, abs(band - 0.042 + 0.010 * (coatCloud.g - 0.5)));
+      lather *= nearSkin * sweatFilm * smoothstep(0.51, 0.76, coatGrain.g + 0.19 * fibres.r);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.37, 0.30, 0.22), 0.60 * lather);
       shine = (1.0 - max(girth, withers)) * (1.0 - 0.48 * saddleEdge - 0.36 * inner);
     #endif
     #ifdef COAT_MUZZLE
@@ -254,30 +283,46 @@ const COAT_COLOR = /* glsl */ `
       float lid = length(orbit / vec2(0.041, 0.023));
       float socket = (1.0 - smoothstep(0.88, 2.37, lid + 0.19 * (hair - 0.5)))
         * smoothstep(0.073, 0.12, abs(vCoatPart.z));
-      float crease = 1.0 - smoothstep(0.03, 0.22, abs(lid - 1.21));
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.012, 0.008, 0.008), 0.86 * socket);
-      diffuseColor.rgb *= 1.0 - 0.60 * crease * socket;
-      raisedEdge = 0.0014 * crease * socket;
+      float crease = 1.0 - smoothstep(0.03, 0.22, abs(lid - 1.21 + 0.21 * uLid));
+      float browLine = (1.0 - smoothstep(0.03, 0.27, abs(lid - 1.63))) * smoothstep(0.009, 0.026, orbit.y);
+      float tear = exp(-pow(abs(orbit.y - 0.003 + 0.33 * orbit.x) / 0.006, 2.0))
+        * smoothstep(0.023, 0.037, orbit.x) * (1.0 - smoothstep(0.046, 0.091, orbit.x));
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.012, 0.008, 0.008), 0.82 * socket);
+      diffuseColor.rgb *= 1.0 - 0.60 * crease * socket - 0.24 * browLine - 0.34 * tear;
+      raisedEdge = (0.0014 * crease - 0.0014 * browLine) * socket - 0.0016 * tear;
+      // Local contact shadows under the noseband and the cheek strap.
+      float cheekBand = abs(vCoatPart.y + 0.104 * vCoatPart.x + 0.005);
+      float cheekRun = smoothstep(0.07, 0.17, vCoatPart.x) * (1.0 - smoothstep(0.44, 0.51, vCoatPart.x));
+      float noseBand = abs(vCoatPart.x - 0.453 + 0.132 * vCoatPart.y);
+      float browBand = abs(vCoatPart.x - 0.008 - 0.24 * vCoatPart.y);
+      diffuseColor.rgb *= 1.0 - 0.44 * (1.0 - smoothstep(0.011, 0.034, min(noseBand, browBand)))
+        - 0.37 * cheekRun * (1.0 - smoothstep(0.008, 0.038, cheekBand));
       // Velvety muzzle, a damp alar rim and a deep, unlit nasal cavity.
       vec2 opening = nostrilAt(vCoatPart);
-      opening.y *= mix(1.12, 0.95, uFlare);
-      float nostril = length(opening) + 0.088 * opening.x - 0.063 * opening.y * opening.y;
+      opening.y *= mix(1.34, 0.83, uFlare);
+      opening.x += 0.16 * min(opening.y, 0.0) * smoothstep(-0.87, 0.41, opening.x);
+      float nostril = length(opening) + 0.096 * opening.x - 0.043 * clamp(opening.y * opening.y, 0.0, 1.5);
       // Stippled bare skin and a soft fold at the corner of the upper lip.
       float pores = smoothstep(0.42, 0.73, coatGrain.b) * smoothstep(0.49, 0.59, vCoatPart.x);
       float alarRim = 1.0 - smoothstep(0.01, 0.27, abs(nostril - 1.05));
       float nose = smoothstep(0.51, 0.65, vCoatPart.x + 0.026 * (hair - 0.5));
       diffuseColor.rgb *= mix(vec3(1.0), vec3(0.43, 0.47, 0.56), nose);
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.076, 0.053, 0.050), 0.43 * alarRim);
-      cavity = 1.0 - smoothstep(0.42, 0.98, nostril);
+      cavity = 1.0 - smoothstep(0.71, 0.96, nostril);
       float foldRadius = length(opening + vec2(0.12, 0.34));
       innerFold = (1.0 - smoothstep(0.04, 0.23, abs(foldRadius - 0.49)))
         * smoothstep(0.11, 0.75, -opening.y + 0.34 * opening.x);
-      float lip = smoothstep(0.53, 0.59, vCoatPart.x) * (1.0 - smoothstep(0.678, 0.724, vCoatPart.x));
-      float mouth = (1.0 - smoothstep(0.001, 0.012, abs(vCoatPart.y + 0.078))) * lip;
-      diffuseColor.rgb *= 1.0 - 0.77 * mouth;
+      float lip = smoothstep(0.48, 0.54, vCoatPart.x) * (1.0 - smoothstep(0.709, 0.724, vCoatPart.x));
+      float split = vCoatPart.y + 0.081 - 0.013 * smoothstep(0.665, 0.722, vCoatPart.x);
+      float mouth = (1.0 - smoothstep(0.003 + uFlare * 0.002, 0.011, abs(split))) * lip;
+      float roll = lip * (1.0 - smoothstep(0.002, 0.011, abs(split + 0.014)));
+      float saliva = lip * (1.0 - smoothstep(0.003, 0.019, abs(split))) *
+        (1.0 - smoothstep(0.52, 0.64, vCoatPart.x)) * smoothstep(0.52, 0.76, coatGrain.g + 0.15 * fibres.r);
+      diffuseColor.rgb *= 1.0 - 0.85 * mouth + 0.21 * roll;
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.43, 0.33, 0.25), saliva * uSweat);
       diffuseColor.rgb *= 1.0 - 0.24 * pores;
-      raisedEdge += 0.0013 * alarRim - 0.003 * mouth - 0.00027 * pores;
-      shine = (1.0 - cavity) * (1.0 - 0.57 * muzzle - 0.61 * socket + 0.37 * alarRim);
+      raisedEdge += 0.0022 * alarRim - 0.003 * mouth + 0.002 * roll - 0.00027 * pores;
+      shine = (1.0 - cavity) * (1.0 - 0.55 * muzzle - 0.61 * socket + 0.58 * alarRim + 0.64 * roll);
     #endif
     #ifdef COAT_BLAZE
       float white = abs(vCoatPart.z - 0.007 * sin(12.0 * vCoatPart.x) + 0.006 * (hair - 0.5));
@@ -291,13 +336,13 @@ const COAT_COLOR = /* glsl */ `
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.84, 0.79, 0.70), star);
     #endif
     // 汗をかくと毛が濡れて少し暗くなる
-    diffuseColor.rgb *= 1.0 - 0.19 * shine * uSweat;
+    diffuseColor.rgb *= 1.0 - 0.14 * shine * uSweat;
   }
 `;
 
 const COAT_ROUGHNESS = /* glsl */ `
   roughnessFactor += (coatCloud.r - 0.5) * 0.25 + (hair - 0.5) * 0.16;
-  roughnessFactor = clamp(roughnessFactor - shine * (0.107 + 0.054 * max(vCoatUp, 0.0) + 0.108 * uSweat), 0.365, 0.84);
+  roughnessFactor = clamp(roughnessFactor - shine * (0.100 + 0.061 * max(vCoatUp, 0.0) + 0.058 * uSweat + 0.148 * sweatFilm), 0.317, 0.84);
 `;
 
 // Directional reflection on the short fibre tips. Normals and tangent share
@@ -322,11 +367,13 @@ const COAT_LIGHT = /* glsl */ `
     float key = dot(reflectedLight.directDiffuse, vec3(1.0)) / max(0.001, dot(diffuseColor.rgb, vec3(1.0)));
     float lit = smoothstep(0.01, 0.17, key);
     vec3 lustre = directionalLights[0].color * sunSheen * lit + vec3(0.78, 0.88, 1.0) * skySheen;
-    outgoingLight += lustre * shine * (0.06 + 0.85 * coatCloud.r + hair * 0.97 + 0.27 * fibres.r) * (0.77 + 0.81 * uSweat);
+    float wetStreak = smoothstep(0.32, 0.84, 0.50 * coatGrain.r + 0.50 * hair);
+    outgoingLight += lustre * shine * (0.06 + 0.85 * coatCloud.r + hair * 0.97 + 0.27 * fibres.r)
+      * (0.72 + 0.50 * uSweat + (0.43 + 0.98 * wetStreak) * sweatFilm);
   #endif
   #ifdef COAT_MUZZLE
     outgoingLight = mix(outgoingLight, vec3(0.0022, 0.0015, 0.0016) + 0.046 * outgoingLight
-      + vec3(0.019, 0.010, 0.009) * innerFold, cavity);
+      + vec3(0.028, 0.016, 0.013) * innerFold, cavity);
   #endif
 `;
 

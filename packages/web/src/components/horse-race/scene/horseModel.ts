@@ -2,15 +2,16 @@ import * as THREE from "three";
 import { drapedCloth, earShell, faceFringe, HEAD_SIDES, headShape, hoof, oval, piping, NECK_ROOT } from "./horseAnatomy";
 import { HorseMane, groomedMane } from "./horseMane";
 import { batchRigidMeshes, fitBridle, fitSaddle, Reins, workedLeather } from "./horseTack";
-import { acquirePortraits, createRiderFace, fitHeadPortrait } from "./horsePortraits";
+import { acquirePortraits, createRiderFace, fitHeadPortrait, polishedGlass } from "./horsePortraits";
 import { dressJockey, wovenFabric, type JockeyRig } from "./horseRider";
 import type { JockeyPoseInput } from "./jockeyPose";
 import { fitSkin, LIMBS, NECK_ANGLE, HIP_HEIGHT, UPPER_LENGTH, CANNON_LENGTH } from "./thoroughbredSkin";
-import { createCoatMaterial, createCoatUniforms, setCoatAccent, type CoatMarking } from "./horseCoat";
+import { createCoatMaterial, createCoatUniforms, horseBlink, setCoatAccent, type CoatMarking } from "./horseCoat";
 import { acquireHorseFur } from "./horseFur";
 import { HorseTail } from "./horseTail";
 import { SOLE_CENTER, SOLE_DEPTH, supportHoof } from "./hoofSupport";
-import { gallopCadence, gallopElevation, gallopPitch, HorseWalk } from "./horseGait";
+import { articulateHoof, GallopLeg } from "./horseGallop";
+import { gallopCadence, gallopElevation, gallopPhase, gallopPitch, HorseWalk } from "./horseGait";
 import { createNameLabelTexture, createSilkTexture } from "./textures";
 import { createZekkenTexture } from "./paddockTextures";
 import {
@@ -37,53 +38,6 @@ const SILK_ACCENTS = ["#ffffff", "#111111", "#ffd23f", "#e53935", "#1e88e5", "#4
 const GREY_COAT = 4;
 const MARKINGS: CoatMarking[] = ["none", "star", "blaze"];
 
-/** Curved, wet surfaces pick up the sky and a narrow glint even without an
- * environment cubemap. Use the reflected view ray so the lights move in a pan. */
-function polishedGlass(color: string, surface: "eye" | "goggle") {
-  const material = new THREE.MeshPhysicalMaterial({
-    color, roughness: 0.16, specularIntensity: 0.76, clearcoat: 1, clearcoatRoughness: 0.08,
-  });
-  material.onBeforeCompile = shader => {
-    shader.uniforms.uEye = { value: surface === "eye" };
-    // Both eyes are batched into the head frame. The pupil follows the
-    // eye socket, while reflected light travels across the cornea.
-    shader.vertexShader = "varying vec2 vOrbit;\n" + shader.vertexShader.replace("#include <begin_vertex>",
-      "#include <begin_vertex>\n vOrbit = position.xy - vec2(0.128, 0.057);");
-    shader.fragmentShader = "uniform bool uEye; varying vec2 vOrbit;\n" + shader.fragmentShader.replace("#include <opaque_fragment>", `
-      vec3 ray = inverseTransformDirection(reflect(-normalize(vViewPosition), normal), viewMatrix);
-      float sky = smoothstep(-0.03, 0.14, ray.y) * (1.0 - 0.8 * smoothstep(0.2, 1.0, ray.y));
-      float rail = 1.0 - smoothstep(0.013, 0.062, abs(ray.y + 0.097));
-      float horizon = smoothstep(-0.17, 0.02, ray.y) * (1.0 - smoothstep(0.05, 0.33, ray.y));
-      float edge = pow(clamp(1.0 - abs(dot(normal, normalize(vViewPosition))), 0.0, 1.0), 2.4);
-      if (uEye) {
-        vec2 iris = vec2(vOrbit.x - 0.003, vOrbit.y + 0.19 * vOrbit.x);
-        float rim = 1.0 - smoothstep(0.68, 1.0, length(iris / vec2(0.032, 0.019)));
-        float pupil = 1.0 - smoothstep(0.52, 1.17, length(vec2(0.77 * iris.x + 0.64 * iris.y, -0.64 * iris.x + 0.77 * iris.y) / vec2(0.027, 0.009)));
-        outgoingLight = 0.22 * outgoingLight + vec3(0.025, 0.010, 0.005) * rim * (1.0 - pupil);
-        outgoingLight += vec3(0.024, 0.035, 0.055) * smoothstep(0.05, 0.6, ray.y) + vec3(0.014, 0.012, 0.011) * rail;
-        float windowLight = pow(max(0.0, dot(ray, normalize(vec3(0.41, 0.85, -0.39)))), 47.0);
-        outgoingLight += vec3(0.9, 1.0, 1.11) * windowLight;
-        vec3 pan = normalize(vViewPosition);
-        vec2 catchlight = vec2(-0.004, 0.007) + 0.006 * pan.xy;
-        float glint = length((iris - catchlight) / vec2(0.0038, 0.0029));
-        outgoingLight += vec3(0.32, 0.39, 0.43) * exp(-glint * glint);
-      } else {
-        outgoingLight += vec3(0.064, 0.094, 0.135) * sky + vec3(0.056, 0.051, 0.047) * rail;
-        float turf = smoothstep(-0.74, -0.24, ray.y) * (1.0 - smoothstep(-0.18, -0.086, ray.y));
-        float canopy = 1.0 - smoothstep(0.012, 0.066, abs(ray.y - 0.18 - 0.022 * sin(6.0 * ray.z)));
-        outgoingLight += vec3(0.059, 0.123, 0.14) * horizon + vec3(0.088, 0.052, 0.023) * edge;
-        outgoingLight += vec3(0.058, 0.066, 0.031) * turf + vec3(0.30, 0.35, 0.36) * canopy;
-      }
-      #if NUM_DIR_LIGHTS > 0
-        vec3 sun = inverseTransformDirection(directionalLights[0].direction, viewMatrix);
-        outgoingLight += vec3(0.97, 0.99, 1.0) * pow(max(0.0, dot(ray, sun)), 84.0);
-      #endif
-      #include <opaque_fragment>
-    `);
-  };
-  return material;
-}
-
 export interface HorseSpec {
   number: number;
   name: string;
@@ -95,9 +49,12 @@ export interface HorseSpec {
 
 interface Leg {
   hipX: number;
+  hipZ: number;
+  shoulder: THREE.Group;
   upper: THREE.Group;
   lower: THREE.Group;
   foot: THREE.Group;
+  shoe: THREE.Mesh;
   offset: number;
   front: boolean;
 }
@@ -159,7 +116,7 @@ export class HorseModel {
   private readonly support = { ankleY: 0, pitch: 0 };
   private phase: number;
   private lastRaceTime = -1;
-  private readonly footTarget = new THREE.Vector3();
+  private readonly gallop = new GallopLeg();
   private readonly launchTarget = new THREE.Vector3();
   private idleTime = 0;
   private readonly coatUniforms = createCoatUniforms(this.track(acquireHorseFur()).texture);
@@ -187,7 +144,7 @@ export class HorseModel {
     const earMat = this.track(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.78, side: THREE.DoubleSide }));
     const hoofMat = this.track(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.56 }));
     const leatherMat = this.track(workedLeather("#332018", 0.53));
-    const eyeMat = this.track(polishedGlass("#16100e", "eye"));
+    const eyeMat = this.track(polishedGlass("#16100e", "eye", this.coatUniforms.uLid));
     const accent = SILK_ACCENTS[(seed >>> 6) % SILK_ACCENTS.length];
     const silkTex = this.track(
       createSilkTexture(spec.color, seed >>> 3, accent)
@@ -247,13 +204,16 @@ export class HorseModel {
     LIMBS.forEach(({ x, z, offset, front }) => {
       const upper = new THREE.Group(), lower = new THREE.Group(), foot = new THREE.Group();
       upper.position.set(x, HIP_HEIGHT, z);
+      const shoulder = new THREE.Group();
+      shoulder.position.copy(upper.position);
       lower.position.y = -UPPER_LENGTH;
       foot.position.y = -CANNON_LENGTH;
-      foot.add(mesh(hoof(), hoofMat));
+      const shoe = mesh(hoof(), hoofMat);
+      foot.add(shoe);
       lower.add(foot);
       upper.add(lower);
-      this.body.add(upper);
-      this.legs.push({ hipX: x, upper, lower, foot, offset, front });
+      this.body.add(upper, shoulder);
+      this.legs.push({ hipX: x, hipZ: z, upper, lower, foot, shoulder, shoe, offset, front });
     });
 
     this.skinDetail = this.track(fitSkin(this.body, this.neck, this.legs, bodyMat));
@@ -325,15 +285,18 @@ export class HorseModel {
    * @param speed 前進速度（ワールド単位/秒）
    * @param effort 追い込み具合 0..1（騎手のアクション）
    * @param raceElapsed 発走からの秒数。ゲート待機中は負、パドックと入線後は未指定
+   * @param distance ゲートからの走行距離。リプレイでも同じ時刻・位置で同じ脚が接地する
    */
-  update(dt: number, speed: number, effort = 0, raceElapsed?: number, turnLean = 0, runOut = 0) {
+  update(dt: number, speed: number, effort = 0, raceElapsed?: number, turnLean = 0, runOut = 0, distance?: number) {
     const gallopTime = raceElapsed !== undefined && raceElapsed >= 0 ? raceElapsed : undefined;
     const newRacePose = gallopTime !== undefined && (this.lastRaceTime < 0 || gallopTime < this.lastRaceTime);
-    this.poseHorse(dt, speed, effort, gallopTime, newRacePose);
+    this.poseHorse(dt, speed, effort, gallopTime, newRacePose, distance);
+    this.skinDetail.poseJoints();
     const gallop = THREE.MathUtils.smoothstep(speed, 2, 15);
+    this.coatUniforms.uLid.value = horseBlink(gallopTime ?? this.idleTime, this.spec.seed);
     this.coatUniforms.uFlare.value = THREE.MathUtils.lerp(
       0.12 + 0.10 * Math.sin(this.idleTime * 2),
-      0.67 + 0.11 * effort + 0.21 * Math.sin(this.phase - 0.76), gallop);
+      0.61 + 0.11 * effort + 0.28 * Math.sin(this.phase - 0.76), gallop);
     if (!this.walking.active) this.poseEars(gallop);
     this.mane.update(dt, speed, this.phase, this.idleTime, newRacePose);
     const frame = this.riderFrame;
@@ -354,7 +317,7 @@ export class HorseModel {
     this.reins.pose(this.neck, this.head, this.rider.hands);
   }
 
-  private poseHorse(dt: number, speed: number, effort: number, raceElapsed: number | undefined, newRacePose: boolean) {
+  private poseHorse(dt: number, speed: number, effort: number, raceElapsed: number | undefined, newRacePose: boolean, distance?: number) {
     this.hoofStrikes = 0;
     const previousRaceTime = this.lastRaceTime;
     this.lastRaceTime = raceElapsed ?? -1;
@@ -380,17 +343,17 @@ export class HorseModel {
     if (this.walking.active) {
       this.walking.active = false;
       this.body.position.x = this.neck.rotation.y = this.head.rotation.y = 0;
-      this.legs.forEach((leg, i) => { leg.upper.position.z = LIMBS[i].z; });
     }
 
     if (s < 0.02 && !launch) {
       // 待機中: 呼吸と首振り
       const breathe = Math.sin(this.idleTime * 2 + this.phase) * 0.015;
-      this.body.position.y = breathe;
+      this.body.position.set(0, breathe, 0);
       this.body.rotation.z = 0;
       this.neck.rotation.z = 0.95 + Math.sin(this.idleTime * 0.9 + this.phase) * 0.06;
       this.head.rotation.z = -1.65;
       for (const leg of this.legs) {
+        leg.upper.position.z = leg.hipZ;
         this.placeHoof(leg, leg.front ? 0.025 : -0.04, 0, 0);
       }
       this.updateTail(dt, speed);
@@ -398,8 +361,10 @@ export class HorseModel {
     }
 
     const oldPhase = this.phase;
-    const cadence = gallopCadence(s, this.spec.seed);
-    this.phase += dt * Math.PI * 2 * cadence;
+    const cadence = gallopCadence(Math.max(0, speed) / 16, this.spec.seed);
+    this.phase = distance !== undefined && raceElapsed !== undefined
+      ? gallopPhase(raceElapsed, distance, this.spec.seed)
+      : this.phase + dt * Math.PI * 2 * cadence;
     const p = this.phase;
     const compression = Math.exp(-(((startTime - 0.145) / 0.105) ** 2));
     const thrust = Math.exp(-(((startTime - 0.37) / 0.135) ** 2));
@@ -408,26 +373,33 @@ export class HorseModel {
     this.body.rotation.z = gallopPitch(p, s);
     this.body.position.y = THREE.MathUtils.lerp(this.body.position.y, -0.18 * compression + 0.08 * thrust - 0.12 * landing, launch);
     this.body.rotation.z = THREE.MathUtils.lerp(this.body.rotation.z, 0.035 * compression + 0.13 * thrust - 0.089 * landing, launch);
-    const stance = 0.245;
-    const stride = THREE.MathUtils.clamp(speed * stance / (2 * cadence), 0.40, 0.92);
+    // Pivot about the barrel. The feet stay in track coordinates during
+    // the transfer from the driving hindquarters to the forehand.
+    this.body.position.x = HIP_HEIGHT * Math.sin(this.body.rotation.z);
+    const gait = this.gallop;
     for (const [index, leg] of this.legs.entries()) {
       const cycle = p / (Math.PI * 2) - leg.offset;
       const wrapped = cycle - Math.floor(cycle);
-      this.legTarget(leg, wrapped, stance, stride, (leg.front ? 0.63 : 0.60) * (0.58 + 0.42 * s));
+      const stance = gait.sample(leg.front, index % 2 === 1, wrapped, speed, cadence, this.groundGrade);
       if (launch > 0) {
         const delay = (index % 2) * 0.048;
         launchPose(leg.front ? FORE_LAUNCH : HIND_LAUNCH, startTime - delay, this.launchTarget);
-        this.footTarget.lerp(this.launchTarget, launch);
+        gait.target.lerp(this.launchTarget, launch);
         const toeOff = 0.382 + delay;
-        if (!leg.front && previousRaceTime < toeOff && startTime >= toeOff) this.hoofStrikes |= 1 << index;
+        if (!newRacePose && !leg.front && previousRaceTime < toeOff && startTime >= toeOff) this.hoofStrikes |= 1 << index;
       }
-      if (!leg.front && startTime > 0.82 && Math.floor(cycle - stance) > Math.floor(oldPhase / (2 * Math.PI) - leg.offset - stance)) {
+      if (!newRacePose && !leg.front && startTime > 0.82 && Math.floor(cycle - stance) > Math.floor(oldPhase / (2 * Math.PI) - leg.offset - stance)) {
         this.hoofStrikes |= 1 << index;
       }
-      this.placeHoof(leg, this.footTarget.x, this.footTarget.y, this.footTarget.z);
+      // During gathered suspension, hind feet pass just outside the
+      // returning forefeet. Re-centre both before their next footfall.
+      const z = leg.hipZ;
+      const pass = THREE.MathUtils.smoothstep(gait.swing, 0.14, 0.37) * (1 - THREE.MathUtils.smoothstep(gait.swing, 0.66, 0.9));
+      leg.upper.position.z = z + Math.sign(z) * (leg.front ? -0.052 : 0.077) * pass * (1 - launch);
+      this.placeHoof(leg, gait.target.x, gait.target.y, gait.target.z, 1 - launch);
     }
-    this.neck.rotation.z = THREE.MathUtils.lerp(0.74 + Math.sin(p + 1.8) * 0.12 * s, 0.94 - 0.35 * thrust - 0.20 * landing, launch);
-    this.head.rotation.z = THREE.MathUtils.lerp(-1.47 + Math.sin(p + 1.15) * 0.08 * s, -1.62 + 0.41 * thrust + 0.13 * landing, launch);
+    this.neck.rotation.z = THREE.MathUtils.lerp(0.745 + Math.cos(p - 0.36) * 0.094 * s, 0.94 - 0.35 * thrust - 0.20 * landing, launch);
+    this.head.rotation.z = THREE.MathUtils.lerp(-1.49 - Math.cos(p - 0.78) * 0.057 * s, -1.62 + 0.41 * thrust + 0.13 * landing, launch);
     this.updateTail(dt, speed, newRacePose && startTime > 0.91);
   }
 
@@ -461,54 +433,80 @@ export class HorseModel {
     this.head.rotation.set(0, walk.headYaw, walk.headPitch);
     this.poseEars();
     for (let i = 0; i < this.legs.length; i++) {
-      const leg = this.legs[i], z = LIMBS[i].z;
+      const leg = this.legs[i], z = leg.hipZ;
       const foot = walk.foot(i, this.phase, leg.hipX, z);
       leg.upper.position.z = z + foot.lateral;
       this.placeHoof(leg, foot.reach, foot.lift, foot.pitch);
     }
   }
 
-  private legTarget(leg: Leg, cycle: number, stance: number, stride: number, lift: number) {
-    // A planted hoof travels straight back relative to the moving horse. Only
-    // after toe-off does it move through the folded recovery arc.
-    if (cycle <= stance) {
-      this.footTarget.set(stride * (1 - 2 * cycle / stance), 0, -0.17 * THREE.MathUtils.smoothstep(cycle / stance, 0.72, 1));
-      return;
-    }
-    const t = (cycle - stance) / (1 - stance);
-    const swing = Math.sin(Math.PI * t);
-    const reach = -stride * Math.cos(Math.PI * t) - (leg.front ? 0.29 : 0.13) * Math.sin(2 * Math.PI * t);
-    const fold = Math.pow(swing, 1.45) * (1 + (leg.front ? 0.20 : -0.12) * Math.cos(Math.PI * t));
-    this.footTarget.set(reach, lift * fold, -0.17 * (1 - t) - (leg.front ? 0.98 : 0.74) * fold);
-  }
-
-  private placeHoof(leg: Leg, reach: number, clearance: number, pitch: number) {
-    // Solve the knee/hock against the ground in the pitched body's local space.
-    // Sliding of the scapula and hip lets an extended limb reach through the stride.
+  private placeHoof(leg: Leg, reach: number, clearance: number, pitch: number, galloping = 0) {
+    const gait = this.gallop;
+    const flexion = gait.flexion * galloping;
+    const shoe = leg.shoe;
+    shoe.rotation.z = -flexion;
+    articulateHoof(flexion, shoe.position);
     const worldX = leg.hipX + reach;
     const support = supportHoof(worldX, clearance, pitch, this.groundGrade, this.support);
-    const worldY = support.ankleY - this.body.position.y;
+    // Solve in the pitched body's local space after moving the target from
+    // the rigid shoe up to the joint bearing the load.
+    const pastern = support.pitch + flexion;
+    const c = Math.cos(pastern), s = Math.sin(pastern);
+    const worldY = support.ankleY - this.body.position.y - s * shoe.position.x - c * shoe.position.y;
+    const relativeX = worldX - this.body.position.x - c * shoe.position.x + s * shoe.position.y;
     const cos = Math.cos(this.body.rotation.z), sin = Math.sin(this.body.rotation.z);
-    const relativeX = worldX - this.body.position.x;
     const x = relativeX * cos + worldY * sin, y = worldY * cos - relativeX * sin;
     const upperLength = UPPER_LENGTH, lowerLength = CANNON_LENGTH;
     leg.upper.position.x = leg.hipX + reach * 0.20;
-    const dx = x - leg.upper.position.x;
+    let dx = x - leg.upper.position.x;
     const maxReach = upperLength + lowerLength - 0.003;
     leg.upper.position.y = Math.min(HIP_HEIGHT, y + Math.sqrt(Math.max(0, maxReach * maxReach - dx * dx)));
+    if (galloping > 0) {
+      // Protract the elbow before the folded cannon opens. A gliding
+      // shoulder lets the foreleg straighten under the load while the
+      // reciprocal hind mechanism keeps a visible bend in the hock.
+      const fold = Math.sin(Math.PI * gait.swing) ** 2;
+      const aimX = leg.hipX + reach * (leg.front ? 0.33 : 0.29) + fold * (leg.front ? 0.126 : -0.072);
+      const aimY = HIP_HEIGHT + fold * (leg.front ? 0.075 : 0.023);
+      const swing = THREE.MathUtils.smoothstep(gait.swing, 0, leg.front ? 0.24 : 0.48) *
+        (1 - THREE.MathUtils.smoothstep(gait.swing, leg.front ? 0.55 : 0.69, leg.front ? 0.81 : 0.97));
+      const extension = leg.front ? 0.11 : 0.42 + 0.19 * gait.load;
+      const full = Math.sqrt(upperLength ** 2 + lowerLength ** 2 + 2 * upperLength * lowerLength * Math.cos(extension));
+      const distance = Math.hypot(aimX - x, aimY - y);
+      // Smooth minimum keeps the hock from snapping at full extension.
+      const deficit = full - distance;
+      const length = full - swing * 0.5 * (deficit + Math.sqrt(deficit * deficit + 0.0016));
+      const scale = length / Math.max(distance, 0.001);
+      leg.upper.position.x = THREE.MathUtils.lerp(leg.upper.position.x, x + (aimX - x) * scale, galloping);
+      leg.upper.position.y = THREE.MathUtils.lerp(leg.upper.position.y, y + (aimY - y) * scale, galloping);
+      dx = x - leg.upper.position.x;
+    }
     const dy = leg.upper.position.y - y;
     const cosBend = (dx * dx + dy * dy - upperLength ** 2 - lowerLength ** 2) / (2 * upperLength * lowerLength);
     const bend = (leg.front ? -1 : 1) * Math.acos(THREE.MathUtils.clamp(cosBend, -1, 1));
     const angle = Math.atan2(dx, dy) - Math.atan2(lowerLength * Math.sin(bend), upperLength + lowerLength * Math.cos(bend));
     leg.upper.rotation.z = angle;
     leg.lower.rotation.z = bend;
-    leg.foot.rotation.z = support.pitch - this.body.rotation.z - angle - bend;
+    leg.foot.rotation.z = pastern - this.body.rotation.z - angle - bend;
+
+    // Move the muscle over the ribs by a fraction of the elbow/stifle
+    // travel. At a walk this bone reproduces the original skin transform.
+    const shoulder = leg.shoulder;
+    shoulder.position.copy(leg.upper.position);
+    shoulder.position.x += (leg.hipX - shoulder.position.x) * 0.64 * galloping;
+    shoulder.position.z = THREE.MathUtils.lerp(shoulder.position.z, leg.hipZ, 0.72 * galloping);
+    shoulder.position.y += (HIP_HEIGHT - shoulder.position.y) * 0.76 * galloping;
+    shoulder.rotation.z = angle * (1 - 0.78 * galloping);
   }
 
-  /** 蹄の底面中心。行列の更新前でも今の姿勢を root のローカル座標で返す。 */
-  getHoofPosition(index: number, target: THREE.Vector3): THREE.Vector3 {
-    const { foot, lower, upper } = this.legs[index];
+  /** 蹄底と、必要なら前膝または飛節の中心。行列更新前でも root のローカル座標で返す。 */
+  getHoofPosition(index: number, target: THREE.Vector3, joint?: THREE.Vector3): THREE.Vector3 {
+    const { shoe, foot, lower, upper } = this.legs[index];
+    joint?.copy(lower.position)
+      .applyQuaternion(upper.quaternion).add(upper.position)
+      .applyQuaternion(this.body.quaternion).add(this.body.position);
     return target.set(SOLE_CENTER, -SOLE_DEPTH, 0)
+      .applyQuaternion(shoe.quaternion).add(shoe.position)
       .applyQuaternion(foot.quaternion).add(foot.position)
       .applyQuaternion(lower.quaternion).add(lower.position)
       .applyQuaternion(upper.quaternion).add(upper.position)

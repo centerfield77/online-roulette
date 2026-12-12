@@ -3,14 +3,24 @@ import { SOLE_CENTER, SOLE_DEPTH } from "./hoofSupport";
 
 // Express the gallop in horse-local metres and radians. The rider, limbs and
 // live tail follow the same body pose that a cut into a replay reconstructs.
+// Frequency has a base term and a velocity term. Its exact integral
+// depends only on elapsed race time and distance, not on render rate or
+// a replay's starting frame. Preserve the small differences between horses.
+const baseRate = 1.57;
+const cyclesPerMetre = 0.046;
+const frequencyScale = (seed: number) => 0.977 + (seed >>> 0) % 4093 * (0.046 / 4093);
+
 export const gallopCadence = (speedFraction: number, seed: number) =>
-  (1.55 + 0.81 * speedFraction) * (0.977 + (seed % 7) * 0.007);
+  (baseRate + cyclesPerMetre * 16 * speedFraction) * frequencyScale(seed);
+
+export const gallopPhase = (seconds: number, distance: number, seed: number) =>
+  2 * Math.PI * (0.47 + (seed % 11) * 0.003 + (baseRate * seconds + cyclesPerMetre * distance) * frequencyScale(seed));
 
 export const gallopElevation = (phase: number, speedFraction: number) =>
-  -0.055 + Math.sin(phase - 1.00) * 0.087 * speedFraction;
+  -0.063 + Math.cos(phase - 5.29) * 0.060 * speedFraction;
 
 export const gallopPitch = (phase: number, speedFraction: number) =>
-  Math.sin(phase + 0.24) * 0.079 * speedFraction;
+  Math.cos(phase - 0.93) * 0.069 * speedFraction;
 
 const TAU = 2 * Math.PI;
 const { clamp, lerp, smoothstep } = MathUtils;

@@ -60,14 +60,22 @@ export function fitHeadPortrait(geometry: THREE.BufferGeometry, sides: number) {
 }
 
 export function createRiderFace(map: THREE.Texture, portrait: number) {
-  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.79 });
+  const mat = Object.assign(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.71 }), {
+    breath: { value: 0 },
+  });
   mat.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, noise3DUniform());
     shader.uniforms.uPortrait = { value: map };
     shader.uniforms.uHalf = { value: portrait };
-    shader.vertexShader = "varying vec3 vSkull;\n" + shader.vertexShader.replace("#include <begin_vertex>",
-      "#include <begin_vertex>\n vSkull = position;");
-    shader.fragmentShader = NOISE3D_GLSL + "uniform sampler2D uPortrait; uniform float uHalf; varying vec3 vSkull;\n" + shader.fragmentShader.replace(
+    shader.uniforms.uBreath = mat.breath;
+    const face = "uniform float uBreath; varying vec3 vSkull;\n";
+    shader.vertexShader = face + shader.vertexShader.replace("#include <begin_vertex>", `
+      #include <begin_vertex>
+      vSkull = position;
+      float jaw = smoothstep(0.048, 0.063, -position.y) * smoothstep(-0.032, 0.055, position.x);
+      transformed.xy -= uBreath * jaw * vec2(0.0023, 0.0055);
+    `);
+    shader.fragmentShader = NOISE3D_GLSL + face + "uniform sampler2D uPortrait; uniform float uHalf;\n" + shader.fragmentShader.replace(
       "#include <color_fragment>", `
         #include <color_fragment>
         vec2 photoUv = vec2((uHalf + clamp(0.5 + vSkull.z * 4.80, 0.08, 0.92)) * 0.5, clamp(0.528 + (vSkull.y - 0.027) * 3.80, 0.015, 0.975));
@@ -84,7 +92,103 @@ export function createRiderFace(map: THREE.Texture, portrait: number) {
         diffuseColor.rgb *= (1.0 - 0.37 * socket - 0.28 * brow) * (1.0 + (0.18 + 0.31 * stubble) * pores);
         diffuseColor.rgb *= mix(vec3(1.0), vec3(0.68, 0.78, 0.86), stubble);
         diffuseColor.rgb *= 0.69 + 0.31 * smoothstep(-0.098, -0.043, vSkull.x);
+        // Lower lip under tension and the shadow of the nose. Limit the
+        // aperture to the front of the mouth, never to the side of the jaw.
+        vec2 lip = vec2(vSkull.z, vSkull.y + 0.054 - 1.8 * vSkull.z * vSkull.z);
+        float corner = smoothstep(0.058, 0.080, vSkull.x);
+        float lips = length(lip / vec2(0.031, 0.002 + 0.0037 * uBreath));
+        float aperture = (1.0 - smoothstep(0.66, 1.16, lips)) * corner;
+        float lower = (1.0 - smoothstep(0.001, 0.005, abs(lip.y + 0.006)))
+          * (1.0 - smoothstep(0.016, 0.030, abs(lip.x))) * corner;
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.017, 0.004, 0.004), aperture);
+        diffuseColor.rgb *= 1.0 + 0.27 * lower;
+        vec2 nare = (vec2(abs(vSkull.z), vSkull.y) - vec2(0.015, -0.022)) / vec2(0.007, 0.004);
+        diffuseColor.rgb *= 1.0 - 0.69 * corner * exp(-dot(nare, nare));
+        float blush = smoothstep(0.024, 0.067, abs(vSkull.z)) * (1.0 - smoothstep(0.01, 0.054, abs(vSkull.y + 0.014)));
+        diffuseColor.rgb *= mix(vec3(1.0), vec3(1.13, 0.87, 0.79), blush);
+        float temple = smoothstep(0.057, 0.089, abs(vSkull.z));
+        float strap = abs(vSkull.x + 0.016 + (vSkull.y + 0.014) * 0.72);
+        diffuseColor.rgb *= 1.0 - 0.46 * temple * (1.0 - smoothstep(0.005, 0.029, strap));
+      `).replace("#include <roughnessmap_fragment>", `
+        #include <roughnessmap_fragment>
+        roughnessFactor -= 0.19 * blush + 0.27 * lower + 0.13 * pores;
       `);
   };
   return mat;
+}
+
+/** Curved, wet surfaces pick up the sky and a narrow glint even without an
+ * environment cubemap. Use the reflected view ray so the lights move in a pan. */
+export function polishedGlass(color: string, surface: "eye" | "goggle", lid = { value: 0 }) {
+  const material = new THREE.MeshPhysicalMaterial({
+    color, roughness: 0.16, specularIntensity: 0.76, clearcoat: 1, clearcoatRoughness: 0.08,
+  });
+  material.onBeforeCompile = shader => {
+    shader.uniforms.uEye = { value: surface === "eye" };
+    shader.uniforms.uLid = lid;
+    // Both eyes are batched into the head frame. The pupil follows the
+    // eye socket, while reflected light travels across the cornea.
+    shader.vertexShader = "varying vec2 vOrbit;\n" + shader.vertexShader.replace("#include <begin_vertex>",
+      "#include <begin_vertex>\n vOrbit = position.xy - vec2(0.128, 0.057);");
+    shader.fragmentShader = "uniform bool uEye; uniform float uLid; varying vec2 vOrbit;\n" + shader.fragmentShader.replace("#include <opaque_fragment>", `
+      vec3 ray = inverseTransformDirection(reflect(-normalize(vViewPosition), normal), viewMatrix);
+      float sky = smoothstep(-0.03, 0.14, ray.y) * (1.0 - 0.8 * smoothstep(0.2, 1.0, ray.y));
+      float rail = 1.0 - smoothstep(0.013, 0.062, abs(ray.y + 0.097));
+      float horizon = smoothstep(-0.17, 0.02, ray.y) * (1.0 - smoothstep(0.05, 0.33, ray.y));
+      float edge = pow(clamp(1.0 - abs(dot(normal, normalize(vViewPosition))), 0.0, 1.0), 2.4);
+      if (uEye) {
+        vec2 iris = vec2(vOrbit.x - 0.003, vOrbit.y + 0.19 * vOrbit.x);
+        float rim = 1.0 - smoothstep(0.68, 1.0, length(iris / vec2(0.032, 0.019)));
+        float pupil = 1.0 - smoothstep(0.52, 1.17, length(vec2(0.77 * iris.x + 0.64 * iris.y, -0.64 * iris.x + 0.77 * iris.y) / vec2(0.027, 0.009)));
+        // The horizontal pupil stays under a warm iris; the upper lid
+        // shades the upper half even when the eye is fully open.
+        float angle = atan(iris.y, iris.x + 0.00001);
+        float spokes = sin(57.0 * angle + 3.0 * cos(21.0 * angle)) * (1.0 - smoothstep(0.017, 0.19, fwidth(angle)));
+        float amber = (1.0 - smoothstep(-0.011, 0.013, iris.y)) * (0.87 + 0.16 * spokes);
+        outgoingLight = 0.22 * outgoingLight + vec3(0.044, 0.018, 0.007) * rim * (1.0 - pupil) * (0.43 + amber);
+        outgoingLight += vec3(0.024, 0.035, 0.055) * smoothstep(0.05, 0.6, ray.y) + vec3(0.014, 0.012, 0.011) * rail;
+        float windowLight = pow(max(0.0, dot(ray, normalize(vec3(0.41, 0.85, -0.39)))), 47.0);
+        outgoingLight += vec3(0.9, 1.0, 1.11) * windowLight;
+        vec3 pan = normalize(vViewPosition);
+        vec2 catchlight = vec2(-0.004, 0.007) + 0.006 * pan.xy;
+        float glint = length((iris - catchlight) / vec2(0.0038, 0.0029));
+        outgoingLight += vec3(0.32, 0.39, 0.43) * exp(-glint * glint);
+        float surround = 1.0 - smoothstep(0.011, 0.046, abs(ray.y - 0.066 + 0.07 * ray.x));
+        outgoingLight += vec3(0.046, 0.065, 0.079) * surround;
+      } else {
+        outgoingLight += vec3(0.064, 0.094, 0.135) * sky + vec3(0.056, 0.051, 0.047) * rail;
+        float turf = smoothstep(-0.74, -0.24, ray.y) * (1.0 - smoothstep(-0.18, -0.086, ray.y));
+        float canopy = 1.0 - smoothstep(0.012, 0.066, abs(ray.y - 0.18 - 0.022 * sin(6.0 * ray.z)));
+        // A dark smoked lens, with near-vertical supports breaking up
+        // the glints from the stand and the second, lower rail.
+        float bays = 0.67 + 0.33 * smoothstep(0.12, 0.54, abs(sin(31.0 * ray.z + 16.0 * ray.x)));
+        float rail2 = 1.0 - smoothstep(0.011, 0.047, abs(ray.y + 0.19));
+        outgoingLight += vec3(0.044, 0.082, 0.112) * horizon * bays + vec3(0.11, 0.066, 0.029) * edge;
+        outgoingLight += vec3(0.026, 0.032, 0.016) * turf + vec3(0.26, 0.30, 0.32) * canopy * bays + vec3(0.035) * rail2;
+      }
+      #if NUM_DIR_LIGHTS > 0
+        vec3 sun = inverseTransformDirection(directionalLights[0].direction, viewMatrix);
+        outgoingLight += vec3(0.97, 0.99, 1.0) * pow(max(0.0, dot(ray, sun)), 84.0);
+      #endif
+      if (uEye) {
+        // Both lids travel over the convex cornea. Clip its moving
+        // highlights too, leaving a moist line at the aperture.
+        vec2 p = vec2(vOrbit.x, vOrbit.y + 0.19 * vOrbit.x) / vec2(0.036, 0.020);
+        float halfSpan = max(0.0, 1.0 - p.x * p.x);
+        float upper = mix(0.94 * halfSpan, -0.63 * halfSpan, uLid);
+        float lower = mix(-0.89 * halfSpan, -0.63 * halfSpan, uLid);
+        float gap = min(upper - p.y, p.y - lower);
+        float aa = clamp(fwidth(gap), 0.025, 0.38);
+        float edgeLight = 1.0 - smoothstep(0.015, 0.10 + aa, abs(gap + 0.09));
+        float arch = max(0.0, 1.0 - 0.76 * dot(p, p));
+        float furrow = 1.0 - smoothstep(0.012, 0.098 + aa, abs(p.y - upper));
+        vec3 lid = vec3(0.022, 0.016, 0.015) * (0.67 + 0.31 * p.y + 0.90 * arch);
+        lid += vec3(0.021, 0.022, 0.025) * edgeLight;
+        lid *= 1.0 - 0.74 * furrow;
+        outgoingLight = mix(lid, outgoingLight, smoothstep(-aa, aa, gap) * (1.0 - smoothstep(0.88, 1.0, uLid)));
+      }
+      #include <opaque_fragment>
+    `);
+  };
+  return material;
 }

@@ -35,3 +35,38 @@ it.each(["GLB", "fallback"])("anchors the sternum while each %s shoulder still f
     expect(weight.getX(i) + weight.getY(i) + weight.getZ(i) + weight.getW(i)).toBeCloseTo(1, 6);
   }
 });
+
+it.each([true, false])("前膝と飛節の外側に丸みを残し、内側は曲がりに合わせて縮む（量子化 %s）", packed => {
+  const positions: number[] = [], normals: number[] = [];
+  for (const x of [-0.64, 0.62]) {
+    for (const z of [-0.23, 0.23]) {
+      for (const distance of [0.06, -0.06]) {
+        positions.push(x + Math.sign(x) * distance, 0.625, z);
+        normals.push(Math.sign(x * distance), 0, 0);
+      }
+    }
+  }
+  const skin = new THREE.BufferGeometry();
+  skin.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  skin.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
+  const bones = new THREE.Uint8BufferAttribute(32, 4);
+  const weights = packed ? new THREE.Uint8BufferAttribute(32, 4, true) : new THREE.Float32BufferAttribute(32, 4);
+  for (let i = 0; i < 8; i++) {
+    const leg = Math.floor(i / 2);
+    bones.setXYZW(i, 0, 2 + 3 * leg, 3 + 3 * leg, 4 + 3 * leg);
+    weights.setXYZW(i, 0, 128 / 255, 127 / 255, 0);
+  }
+  skin.setAttribute("skinIndex", bones);
+  skin.setAttribute("skinWeight", weights);
+  shapeRacehorse(skin);
+  for (let i = 0; i < 8; i++) {
+    const leg = Math.floor(i / 2);
+    if (i % 2 === 0) expect(bones.getX(i)).toBe(18 + leg);
+    expect(bones.getY(i)).toBe(2 + 3 * leg);
+    expect(bones.getZ(i)).toBe(3 + 3 * leg);
+    expect(weights.getX(i) + weights.getY(i) + weights.getZ(i)).toBeCloseTo(1, 6);
+    if (i % 2) expect(weights.getX(i)).toBeLessThan(0.4);
+    else expect(weights.getX(i)).toBeGreaterThan(0.9);
+  }
+  skin.dispose();
+});
