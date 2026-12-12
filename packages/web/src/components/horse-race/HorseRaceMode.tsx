@@ -10,7 +10,7 @@ import { RaceCard } from "./RaceCard";
 import { Commentator, type CommentaryLine } from "./commentary";
 import { formatRaceTime, winningTimeSeconds } from "../../utils/raceResult";
 import { RaceBroadcastHud } from "./RaceBroadcastHud";
-import { courseGraphic, type BroadcastFrame } from "./broadcastGraphics";
+import { courseGraphic, numberInk, type BroadcastFrame } from "./broadcastGraphics";
 import { isRaceRecordingSupported, RaceRecorder, type RaceVideo } from "./raceRecorder";
 import { BLACKOUT_MS, type RecorderNews } from "./recorderNews";
 import { NewsOverlay } from "./NewsOverlay";
@@ -754,7 +754,7 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
                 return (
                   <li key={i} className={`race-result-row race-result-row--${rank + 1}`}>
                     <span className="race-result-rank">{t("race.result.rank", { rank: rank + 1 })}</span>
-                    <span className="race-card-number" style={{ background: e.color }}>
+                    <span className="race-card-number" style={{ background: e.color, color: numberInk(e.color) }}>
                       {e.number}
                     </span>
                     <span className="race-result-name">{e.name}</span>

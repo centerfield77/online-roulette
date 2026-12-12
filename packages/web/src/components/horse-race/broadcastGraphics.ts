@@ -30,7 +30,7 @@ export interface BroadcastFrame {
   runners: Array<{ number: number; color: string; name: string; dot: Point }>;
 }
 
-function numberInk(hex: string) {
+export function numberInk(hex: string) {
   const rgb = Number.parseInt(hex.slice(1), 16);
   return (((rgb >> 16) & 255) * 0.299 + ((rgb >> 8) & 255) * 0.587 + (rgb & 255) * 0.114) > 147 ? "#112019" : "#fff";
 }
@@ -50,18 +50,22 @@ export function drawBroadcast(ctx: CanvasRenderingContext2D, width: number, heig
     ctx.font = `${weight} ${px}px ${FONT}`;
     ctx.fillText(text, x, y, max);
   };
-  const headerW = Math.min(compact ? 237 : 300, w * 0.58);
-  const shade = ctx.createLinearGradient(pad, 0, pad + headerW, 0);
-  shade.addColorStop(0, "rgba(9,23,26,.9)");
-  shade.addColorStop(0.85, "rgba(9,23,26,.81)");
-  shade.addColorStop(1, "rgba(9,23,26,0)");
-  ctx.fillStyle = shade; ctx.fillRect(pad, pad, headerW, 44);
-  ctx.fillStyle = "#92e3b2"; ctx.fillRect(pad, pad, 2.4, 44);
-  label(frame.title, pad + 10, pad + 11, 11, "#c0edd0", 750, headerW * .54);
-  label(frame.course, pad + headerW * .58, pad + 11, 10, "#e7eee8", 580, headerW * .35);
-  label(frame.clock, pad + 9, pad + 31, 19, "#fff", 750);
-  label(frame.status, pad + 77, pad + 32, 12, "#fff", 670);
-  if (headerW > 226) label(`${frame.speed.toFixed(1)} km/h`, pad + 152, pad + 32, 11, "#b6ddcd");
+  const headerW = Math.min(compact ? 224 : 251, w * 0.65);
+  const shade = ctx.createLinearGradient(pad, pad, pad + headerW, pad + 44);
+  shade.addColorStop(0, "rgba(5,28,33,.97)");
+  shade.addColorStop(1, "rgba(8,30,34,.86)");
+  ctx.fillStyle = shade; ctx.fillRect(pad, pad, headerW, 46);
+  ctx.fillStyle = "#09584d"; ctx.fillRect(pad, pad, headerW, 19);
+  ctx.fillStyle = "#f2cd81"; ctx.fillRect(pad, pad, 2.5, 46);
+  label(frame.title, pad + 10, pad + 10, 11, "#fff", 760, headerW * .52);
+  ctx.textAlign = "right";
+  label(frame.course, pad + headerW - 9, pad + 10, 10.5, "#deefe6", 620, headerW * .38);
+  label(frame.clock, pad + 69, pad + 33, 18, "#fff", 750, 60);
+  ctx.fillStyle = "#658584"; ctx.fillRect(pad + 77, pad + 25, 1, 15);
+  const speed = headerW > 212;
+  if (speed) label(`${frame.speed.toFixed(1)} km/h`, pad + headerW - 9, pad + 33, 11, "#b6ddcd");
+  ctx.textAlign = "left";
+  label(frame.status, pad + 86, pad + 33, 12, "#ffdb97", 720, headerW - (speed ? 157 : 94));
 
   const captionH = frame.caption ? 20 : 0;
   const rankY = h - pad - captionH - 13;
@@ -90,11 +94,13 @@ export function drawBroadcast(ctx: CanvasRenderingContext2D, width: number, heig
   }
   const rankX = mapX + mapW + 15;
   const available = w - rankX - pad;
-  const pitch = Math.min(compact ? 92 : 144, available / Math.max(1, Math.min(3, frame.runners.length)));
+  const pitch = Math.min(compact ? 103 : 132, available / Math.max(1, Math.min(3, frame.runners.length)));
   frame.runners.slice(0, 3).forEach((runner, i) => {
     const x = rankX + i * pitch;
-    ctx.fillStyle = runner.color; ctx.fillRect(x, rankY - 9, 20, 18);
-    ctx.textAlign = "center"; label(String(runner.number), x + 10, rankY, 13, numberInk(runner.color), 800);
+    ctx.fillStyle = i === 0 ? "rgba(7,72,64,.94)" : "rgba(6,29,34,.88)";
+    ctx.fillRect(x, rankY - 10, pitch - 3, 20);
+    ctx.fillStyle = runner.color; ctx.fillRect(x, rankY - 10, 20, 20);
+    ctx.textAlign = "center"; label(String(runner.number), x + 10, rankY + 0.5, 13, numberInk(runner.color), 800);
     ctx.textAlign = "left"; label(runner.name, x + 25, rankY, 13, "#fff", 720, pitch - 31);
   });
   if (frame.runners.length > 3) {
@@ -102,7 +108,7 @@ export function drawBroadcast(ctx: CanvasRenderingContext2D, width: number, heig
     frame.runners.forEach((runner, i) => {
       const x = rankX + smallPitch * i;
       ctx.fillStyle = runner.color; ctx.fillRect(x, rankY - 24, smallPitch - 2, 11);
-      ctx.textAlign = "center"; label(String(runner.number), x + (smallPitch - 2) / 2, rankY - 18.2, 9, numberInk(runner.color), 760);
+      ctx.textAlign = "center"; label(String(runner.number), x + (smallPitch - 2) / 2, rankY - 18.2, 9, numberInk(runner.color), 760, smallPitch - 3);
     });
     ctx.textAlign = "left";
   }
