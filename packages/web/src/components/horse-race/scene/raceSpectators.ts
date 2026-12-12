@@ -5,12 +5,18 @@ import { createSceneryShade } from "./sceneryShade";
 import { gestures, sampleRaceViewer, type Gesture, type RaceViewer } from "./spectatorMotion";
 import type { CrowdUniforms } from "./stands";
 
-// Portrait centres at eye height, cheek radii and chin offsets on the
-// existing spectator atlas. Hair, hats, hands and props have their own mesh.
+// Eye centres and cheek radii on the 4 × 4 frontal portrait sheet.
+// Read skin only inside the jaw and temple. Hair, ears, hats and hands
+// belong to the articulated geometry and move independently.
 const faces = [
-  [132, 46, 32, 41], [397, 46, 31, 41], [642, 47, 30, 41], [883, 43, 33, 37],
-  [138, 554, 29, 37], [645, 567, 31, 41], [897, 552, 27, 38],
+  [160, 140, 115], [475, 142, 111], [785, 142, 111], [1102, 138, 118],
+  [165, 453, 115], [474, 446, 115], [787, 452, 111], [1102, 436, 110],
+  [163, 764, 113], [475, 766, 110], [787, 756, 108], [1103, 761, 110],
+  [162, 1069, 114], [472, 1077, 111], [787, 1080, 111], [1103, 1075, 112],
 ] as const;
+const quiet = [0, 1, 2, 3, 4, 5, 6, 8, 9, 12, 13, 15];
+const cheering = [7, 8, 10, 11, 13, 14];
+const longCoat = [1, 4, 6, 8, 14];
 const varying = /* glsl */ `
   varying vec4 vFace;
   varying vec4 vPortrait;
@@ -20,10 +26,11 @@ const varying = /* glsl */ `
   varying vec3 vLight;
 `;
 
-function makeViewerMaterial(atlas: THREE.Texture) {
+function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture) {
   const material = new THREE.MeshBasicMaterial({ vertexColors: true });
   material.onBeforeCompile = shader => {
     shader.uniforms.uPeople = { value: atlas };
+    shader.uniforms.uPortraits = { value: portraits };
     Object.assign(shader.uniforms, noise3DUniform());
     shader.vertexShader = varying + /* glsl */ `
       attribute vec4 portrait;
@@ -39,8 +46,9 @@ function makeViewerMaterial(atlas: THREE.Texture) {
         bool hair = part == 4.0;
         bool face = part == 3.0;
         bool jacket = part == 1.0 || part == 7.0;
-        bool grey = portrait.x == 132.0 || portrait.x == 645.0;
-        bool longHair = portrait.x == 397.0 || portrait.x == 897.0 || portrait.x == 138.0;
+        float id = portrait.w;
+        bool grey = id == 0.0 || id == 5.0 || id == 12.0;
+        bool longHair = id == 1.0 || id == 4.0 || id == 6.0 || id == 8.0 || id == 11.0 || id == 14.0;
         vec3 tint = vec3(1.0);
         if (jacket) tint = instanceColor;
         if (hair) tint = mix(vec3(0.024,0.015,0.013), vec3(0.34,0.31,0.28), grey ? 0.83 : 0.12 * style.x);
@@ -81,7 +89,13 @@ function makeViewerMaterial(atlas: THREE.Texture) {
         }
         float upper = part == 7.0 || part == 9.0 ? 1.0 : smoothstep(0.39, 1.12, position.y);
         bool head = face || hair || part == 6.0 || (part == 0.0 && position.y > 1.51);
-        if (head) transformed.y -= 0.017;
+        if (head) {
+          // Coat width varies more than skull width. Limit the inherited
+          // stretch, keeping the ears, hairline and cap on the same head.
+          float build = length(instanceMatrix[0].xyz) / length(instanceMatrix[1].xyz);
+          transformed.x *= 0.928 / mix(1.0, build, 0.76);
+          transformed.y = 1.476 + (transformed.y - 1.49) * 1.055;
+        }
         float turn = pose.x * (head ? 1.0 : upper * style.w);
         float tilt = head ? pose.y : 0.0;
         mat2 nod = mat2(cos(tilt), sin(tilt), -sin(tilt), cos(tilt));
@@ -102,34 +116,54 @@ function makeViewerMaterial(atlas: THREE.Texture) {
         vLight = (vec3(0.89,0.94,1.03) * ambient + vec3(1.22,1.08,0.92) * (sun + rim))
           * (0.54 + 0.55 * smoothstep(0.09,1.24,position.y));
       `);
-    shader.fragmentShader = NOISE3D_GLSL + varying + "uniform sampler2D uPeople;\n" + shader.fragmentShader
+    shader.fragmentShader = NOISE3D_GLSL + varying + /* glsl */ `
+      uniform sampler2D uPeople;
+      uniform sampler2D uPortraits;
+      vec4 samplePortrait(vec2 uv) {
+        float row = floor((vPortrait.w + 0.5) * 0.25);
+        float chin = (row + 1.0) * 313.5 - 7.0;
+        vec2 px = vPortrait.xy + uv * vec2(vPortrait.z, (chin - vPortrait.y) / 1.04);
+        return texture2D(uPortraits, vec2(px.x/1254.0, 1.0-px.y/1254.0));
+      }
+    ` + shader.fragmentShader
       .replace("#include <color_fragment>", /* glsl */ `
         #include <color_fragment>
-        float part = vFace.w;
+        float part = floor(vFace.w + 0.5);
         if (part == 3.0) {
           // Eye, cheek and lip coordinates are local to each portrait. Move
           // the lip corners first, then part the lips and reveal the teeth.
           vec2 p = vFace.xy;
-          p.x *= 0.96 - 0.26 * smoothstep(0.35, 1.0, p.y);
-          bool smiling = vPortrait.x == 897.0;
-          float lip = smiling ? 0.537 : vPortrait.x == 132.0 ? 0.604 : 0.553;
+          p.x *= 1.06 - 0.36 * smoothstep(0.41, 1.0, p.y);
+          float id = floor(vPortrait.w + 0.5);
+          bool smiling = id == 7.0 || id == 10.0 || id == 11.0 || id == 14.0;
+          float lip = smiling ? 0.663 : 0.648;
           float mouth = 1.0 - smoothstep(0.25, 0.47, abs(p.x));
           float corner = vMood.z * abs(p.x) * 0.14;
           float opening = mouth * vMood.y;
           float line = p.y - lip + corner - 0.041 * opening;
           p.y += (corner - 0.067 * opening * smoothstep(-0.02, 0.12, line))
             * (1.0 - smoothstep(0.11, 0.32, abs(line))) * mouth;
+          if (smiling) {
+            float jaw = 1.0 - smoothstep(0.13, 0.38, abs(line));
+            p.y += (0.39 - 0.48 * vMood.y) * (p.y - lip) * jaw * mouth;
+          }
           float eyelid = 1.0 - smoothstep(0.055, 0.125, abs(p.y));
-          float eye = 1.0 - smoothstep(0.12, 0.27, abs(abs(p.x) - 0.364));
-          p.y += 0.14 * vMood.x * eye * eyelid;
-          vec2 pixel = vPortrait.xy + vPortrait.zw * vec2(p.x, clamp(p.y,-0.72,0.87));
-          vec4 photo = texture2D(uPeople, vec2(pixel.x/1024.0, 1.0 - pixel.y/2048.0));
-          photo.rgb *= 1.0 - 0.44 * eye * vMood.x * (1.0 - smoothstep(0.01,0.04,abs(vFace.y)));
+          float eye = 1.0 - smoothstep(0.12, 0.27, abs(abs(p.x) - 0.422));
+          p.y += 0.098 * vMood.x * eye * eyelid;
+          // Taper the sides towards the temple and sample the cheek
+          // around the jaw. This avoids a hard skin-colour seam as a fan
+          // turns from the home straight to the post.
+          float cheek = 1.0 - smoothstep(0.21, 0.69, vFace.z);
+          vec2 uv = vec2(p.x * (1.0 - 0.29 * cheek), clamp(p.y,-0.72,0.87));
+          uv.y = mix(uv.y, 0.27, 0.88 * cheek);
+          vec4 photo = samplePortrait(uv);
+          photo.rgb *= 1.0 - 0.29 * eye * vMood.x * (1.0 - smoothstep(0.008,0.026,abs(vFace.y)));
+          photo.rgb *= 1.0 - 0.25 * cheek - 0.23 * smoothstep(0.78,1.04,p.y);
           float gap = opening * 0.057;
           float inside = (1.0 - smoothstep(gap, gap+0.019, abs(line))) * smoothstep(0.08, 0.51, opening);
           vec3 lips = mix(vec3(0.057,0.015,0.013), vec3(0.63,0.52,0.41), smoothstep(0.005,0.029,-line));
-          photo.rgb = mix(photo.rgb, lips, inside * (smiling ? 0.18 : 0.91));
-          float mask = smoothstep(0.28,0.72,vFace.z) * (1.0 - smoothstep(0.79,1.17,p.y));
+          photo.rgb = mix(photo.rgb, lips, inside * (smiling ? 0.0 : 0.42));
+          float mask = smoothstep(-0.19,0.31,vFace.z) * (1.0 - smoothstep(0.81,1.17,p.y));
           diffuseColor.rgb = mix(diffuseColor.rgb, photo.rgb * 1.04, photo.a * mask);
         } else if (part == 4.0) {
           vec3 strand = vCloth.xyz * vec3(22.0, 1.6, 14.0);
@@ -138,13 +172,14 @@ function makeViewerMaterial(atlas: THREE.Texture) {
           float shine = 0.61 + 0.89 * noise3(strand).r;
           diffuseColor.rgb *= shine * (0.35 + curl.y * 1.68);
           diffuseColor.rgb *= 0.6 + 0.6 * smoothstep(1.5, 1.7, vCloth.y);
-          vec2 hair = vec2(vFace.x * 0.76, -0.62 - clamp((vCloth.y-1.618) * 3.0,0.0,0.18));
-          vec2 pixel = vPortrait.xy + vPortrait.zw * hair;
-          vec4 strands = texture2D(uPeople, vec2(pixel.x/1024.0,1.0-pixel.y/2048.0));
+          vec2 hair = vec2(vFace.x * 0.89, -0.60 - clamp((vCloth.y-1.618) * 2.1,0.0,0.114));
+          vec4 strands = samplePortrait(hair);
           float dark = 1.0 - smoothstep(0.065,0.21,strands.r - strands.b);
           diffuseColor.rgb = mix(diffuseColor.rgb, strands.rgb * shine, dark * strands.a * 0.45);
         } else if (part == 5.0 || part == 6.0) {
-          diffuseColor.rgb *= 0.59 + 0.81 * noise3(vCloth.xyz * vec3(3.1,16.2,3.9)).r;
+          vec2 knit = noise3(vCloth.xyz * vec3(3.1,16.2,3.9)).rg;
+          diffuseColor.rgb *= 0.43 + 0.76 * knit.r + 0.31 * knit.g;
+          diffuseColor.rgb *= 1.0 - 0.32 * smoothstep(1.42,1.49,vCloth.y) * (1.0 - smoothstep(1.5,1.58,vCloth.y));
         } else if (part == 1.0 || part == 7.0) {
           vec2 folds = noise3(vCloth.xyz * vec3(2.7,6.9,1.87) + vCloth.w).rg;
           vec2 cloth = vec2(clamp(vCloth.x / 0.44, -0.47, 0.47), clamp((1.4-vCloth.y)/0.61, 0.0, 1.0));
@@ -157,14 +192,20 @@ function makeViewerMaterial(atlas: THREE.Texture) {
           float seam = abs(fract(vCloth.y * 8.7 + 0.38 * folds.x + abs(vCloth.x)*0.52) - 0.5);
           float quilting = mix(0.49, 1.04, smoothstep(0.015,0.17,seam));
           float lining = smoothstep(1.22, 1.38, vCloth.y) * (1.0 - smoothstep(0.04,0.17,abs(vCloth.x)));
-          diffuseColor.rgb *= mix(0.38,1.29,clamp(weave * 0.73,0.0,1.0)) * (1.0 - 0.76 * zip);
+          // Wrinkles are carried by the local cloth coordinates even
+          // when a sleeve moves from chest height to a raised hand.
+          float raised = smoothstep(0.29, 0.77, folds.x);
+          float teeth = 0.5 + 0.5 * sin(282.0 * vCloth.y);
+          diffuseColor.rgb *= mix(0.53,1.34,clamp(weave * 0.77,0.0,1.0)) * (1.0 - 0.63 * zip);
+          diffuseColor.rgb += vec3(0.038,0.044,0.051) * zip * (0.68 + 0.43 * teeth) * raised;
           diffuseColor.rgb *= (0.62 + 0.78 * folds.y) * mix(1.0, quilting, smoothstep(1.2,7.0,vCloth.w));
           diffuseColor.rgb *= 1.0 - 0.74 * lining;
         } else if (part == 9.0) {
           diffuseColor.rgb *= 0.87 + 0.26 * noise3(vCloth.xyz * 15.0).r;
           diffuseColor.rb *= vec2(0.92,1.09);
         } else if (part == 2.0) {
-          diffuseColor.rgb *= 0.54 + 0.95 * noise3(vCloth.xyz * vec3(2.0,8.0,2.0)).g;
+          float wrinkles = noise3(vCloth.xyz * vec3(2.0,8.0,2.0)).g;
+          diffuseColor.rgb *= 0.64 + 0.74 * wrinkles;
         } else if (part == 8.0) {
           vec2 page = vec2(129.0 + 191.0 * vCloth.x, 177.0 - 280.0 * (vCloth.y-1.23));
           vec3 print = texture2D(uPeople, vec2(page.x/1024.0,1.0-page.y/2048.0)).rgb;
@@ -186,10 +227,15 @@ function makeViewerMaterial(atlas: THREE.Texture) {
 
 export function createRaceViewers(
   viewers: RaceViewer[], atlas: THREE.Texture, uniforms: CrowdUniforms & { uField: { value: THREE.Vector2 } },
+  apronY: number,
 ) {
   const group = new THREE.Group();
   const resources: { dispose(): void }[] = [];
-  const material = makeViewerMaterial(atlas);
+  const portraits = new THREE.TextureLoader().load(`${import.meta.env.BASE_URL}textures/race/stand-portraits.webp`);
+  portraits.colorSpace = THREE.SRGBColorSpace;
+  portraits.anisotropy = 4;
+  resources.push(portraits);
+  const material = makeViewerMaterial(atlas, portraits);
   const shadow = createSceneryShade(viewers.length, 0.57);
   const shape = new THREE.Object3D(), tint = new THREE.Color();
   const updates: (() => void)[] = [];
@@ -200,7 +246,8 @@ export function createRaceViewers(
   const looks = new Map<RaceViewer, { face: number; coat: number }>();
   const lastFaces: number[] = [], lastCoats: number[] = [];
   for (const viewer of viewers) {
-    const candidates = viewer.gesture === "coat" ? [1, 4, 6] : [0, 1, 2, 3, 4, 5, 6];
+    const candidates = viewer.gesture === "coat" ? longCoat
+      : viewer.gesture === "cheer" || viewer.gesture === "clap" ? cheering : quiet;
     const unused = candidates.filter(id => !lastFaces.includes(id));
     const face = unused[Math.floor(random() * unused.length)];
     let coat = Math.floor(random() * coats.length);
@@ -208,7 +255,7 @@ export function createRaceViewers(
     looks.set(viewer, { face, coat });
     lastFaces.unshift(face);
     lastCoats.unshift(coat);
-    lastFaces.length = Math.min(lastFaces.length, 2);
+    lastFaces.length = Math.min(lastFaces.length, 4);
     lastCoats.length = Math.min(lastCoats.length, 3);
   }
   // Tight spatial batches let Three skip most of the front row when the
@@ -228,16 +275,17 @@ export function createRaceViewers(
     const mood = attribute("mood").setUsage(THREE.DynamicDrawUsage);
     people.forEach((viewer, i) => {
       const height = 0.91 + 0.16 * random(), width = height * (0.89 + 0.27 * random());
-      shape.position.set(viewer.x, 0.014, viewer.z);
+      shape.position.set(viewer.x, apronY - 0.01 * height, viewer.z);
       shape.rotation.y = viewer.yaw;
       shape.scale.set(width, height, width);
       shape.updateMatrix();
       mesh.setMatrixAt(i, shape.matrix);
+      shape.matrix.elements[13] = apronY + 0.004;
       shadow.setMatrixAt(count++, shape.matrix);
       const look = looks.get(viewer)!;
       mesh.setColorAt(i, tint.set(coats[look.coat]));
       const face = faces[look.face];
-      portrait.setXYZW(i, face[0], face[1], face[2], face[3]);
+      portrait.setXYZW(i, face[0], face[1], face[2], look.face);
       const cloth = jacketPanels[Math.floor(random() * jacketPanels.length)];
       fabric.setXYZW(i, cloth[0], cloth[1], cloth[2], cloth[3]);
       const pan = style === "camera" ? 0.96 : style === "cap" || style === "coat" ? 0.82 : 0.48;

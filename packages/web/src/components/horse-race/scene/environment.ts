@@ -371,7 +371,7 @@ export const createEnvironment = (sunDirection: THREE.Vector3, options: Environm
   disposables.push({ dispose: () => posts.dispose() }, { dispose: () => railBars.dispose() });
 
   // ----- スタンド -----
-  const grandstand = track(createGrandstand(STANDS.start, STANDS.end, -(TRACK_HALF_WIDTH + 9), FINISH_X, courseUniforms));
+  const grandstand = track(createGrandstand(STANDS.start, STANDS.end, -(TRACK_HALF_WIDTH + 9), FINISH_X, courseUniforms, sceneryGroundY));
   courseOnly.add(grandstand.group);
   const { crowdUniforms } = grandstand;
   const concrete = track(createConcreteMaterial(courseUniforms, { color: "#c9c4bb" }));

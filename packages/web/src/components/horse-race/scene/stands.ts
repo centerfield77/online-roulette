@@ -101,7 +101,7 @@ export const createSeatMaterial = (options: SeatOptions) => {
 
 // ----- 観客 -----
 
-// Sixteen original photographed-style figures share one alpha-tested atlas.
+// The racing terraces add twelve standing figures to the sixteen shared spectators.
 // The gently bowed mesh keeps its volume at oblique angles. Feet stay planted,
 // while the upper body can lean and the shoulder can rise at a ticket release.
 export function createSpectatorGeometry() {
@@ -112,10 +112,11 @@ export function createSpectatorGeometry() {
 
 /** Keep distinctive gestures further apart than quiet poses, even when there
  * are more people than tiles in three adjacent rows. Only used during setup. */
-export function createCrowdVariants() {
+export function createCrowdVariants(race = false) {
   type Spot = { x: number; y: number; z: number; tile: number; mirror: number };
   const cells = new Map<number, Spot[]>();
-  const distance = new Float32Array(16), reverse = new Uint8Array(16);
+  const count = race ? 28 : 16;
+  const distance = new Float32Array(count), reverse = new Uint8Array(count);
   const values: number[] = [];
   return {
     add(x: number, y: number, z: number, seed: number, exposure: number) {
@@ -134,12 +135,14 @@ export function createCrowdVariants() {
         }
       }
       let tile = 0, best = -1;
-      for (let i = 0; i < 16; i++) {
-        const id = (Math.floor(seed * 16) + 7 * i) % 16;
+      for (let i = 0; i < count; i++) {
+        // Both strides are coprime to their respective atlas counts.
+        const id = (Math.floor(seed * count) + (race ? 11 : 7) * i) % count;
         const gesture = id === 4 || id === 11 || id === 13 || id === 15;
-        const score = distance[id] * (gesture ? 0.34 : 1);
+        const prominent = race && (id === 6 || id === 10 || id === 21 || id === 27);
+        const score = distance[id] * (gesture ? 0.34 : prominent ? 0.52 : 1);
         if (score > best) { best = score; tile = id; }
-        if (best >= 8) break;
+        if (best >= (race ? 13 : 8)) break;
       }
       const mirror = distance[tile] < 25 ? reverse[tile] : Number(seed < 0.5);
       const spot = {x, y, z, tile, mirror};
@@ -173,7 +176,7 @@ export interface CrowdUniforms {
   uField?: { value: THREE.Vector2 };
 }
 
-export const createCrowdMaterial = (uniforms: CrowdUniforms) => {
+export const createCrowdMaterial = (uniforms: CrowdUniforms, supporters?: THREE.Texture) => {
   const map = new THREE.TextureLoader().load(`${import.meta.env.BASE_URL}textures/race/spectators.webp`);
   map.colorSpace = THREE.SRGBColorSpace;
   map.anisotropy = 4;
@@ -182,6 +185,7 @@ export const createCrowdMaterial = (uniforms: CrowdUniforms) => {
   material.addEventListener("dispose", () => map.dispose());
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
+    if (supporters) shader.uniforms.uSupporters = { value: supporters };
     shader.vertexShader = (uniforms.uField ? "#define TRACK_FIELD\n" : "") + /* glsl */ `
       attribute float aPhase;
       attribute float aEnergy;
@@ -192,6 +196,7 @@ export const createCrowdMaterial = (uniforms: CrowdUniforms) => {
       uniform float uFinishSeconds;
       #ifdef TRACK_FIELD
         uniform vec2 uField;
+        varying float vSupporter;
       #endif
       varying vec3 vClothingTint;
       varying vec2 vFigure;
@@ -202,6 +207,20 @@ export const createCrowdMaterial = (uniforms: CrowdUniforms) => {
         float id = aVariant.x;
         float photoU = mix(uv.x, 1.0 - uv.x, aVariant.z);
         vMapUv = (vec2(mod(id, 4.0), 3.0 - floor(id * 0.25)) + 0.007 + vec2(photoU, uv.y) * 0.986) * 0.25;
+        #ifdef TRACK_FIELD
+          // Rows differ in height. Only the first three rows of the
+          // second sheet contain full figures with visible shoes.
+          vSupporter = step(16.0, id);
+          float photoWidth = 1.0;
+          if (id >= 16.0) {
+            vec2 range = id < 20.0 ? vec2(8.0,507.0) : id < 24.0 ? vec2(518.0,1013.0) : vec2(1023.0,1458.0);
+            photoWidth = 433.0 / (range.y - range.x);
+            vMapUv.x = (mod(id, 4.0) + mix(0.012, 0.988, photoU)) * 0.25;
+            vMapUv.y = 1.0 - mix(range.y, range.x, uv.y) / 1774.0;
+          } else {
+            vMapUv.y = (3.0 - floor(id * 0.25) + 0.0215 + 0.973 * uv.y) * 0.25;
+          }
+        #endif
         vFigure = uv;
         vExposure = aVariant.y;
         vClothingTint = vec3(1.0);
@@ -220,7 +239,7 @@ export const createCrowdMaterial = (uniforms: CrowdUniforms) => {
         #ifdef TRACK_FIELD
           // Photographers pan early. Other spectators turn from the board
           // or their form guides as the field reaches their section.
-          float lens = float(id == 5.0 || id == 8.0 || id == 12.0);
+          float lens = float(id == 5.0 || id == 8.0 || id == 12.0 || id == 20.0 || id == 21.0 || id == 25.0);
           vec2 field = uField - origin.xz - vec2(8.0 * (1.0 - lens) + 4.0 * scan, 0.0);
           float arrive = 1.0 - smoothstep(34.0, 146.0 + lens * 40.0, length(field));
           float attention = mix(0.22 + 0.66 * fract(aPhase * 5.3), 1.0, lens);
@@ -245,7 +264,7 @@ export const createCrowdMaterial = (uniforms: CrowdUniforms) => {
           float wave = jump * reaction * smoothstep(-0.72,0.57,sin(uTime * 1.46 + aPhase));
           // The rear rows lean around neighbours. A long lens and an
           // outstretched ticket project farther than the wearer's torso.
-          float reach = float(id == 8.0 || id == 11.0 || id == 12.0);
+          float reach = max(lens, float(id == 11.0 || id == 16.0 || id == 23.0));
           float shoulder = arm * reach * (0.22 + 0.12 * reaction);
           p.xz += axis * (shoulder + (0.13 * head + 0.26 * top) * uv.x * (1.0 - uv.x));
           p.xz += right * (0.064 * wave * arm + 0.048 * head * sway);
@@ -255,9 +274,24 @@ export const createCrowdMaterial = (uniforms: CrowdUniforms) => {
           p.y += (0.048 * reaction + wave * 0.108) * top;
           p.y += 0.09 * wave * arm - head * (1.0 - arrive) * 0.034 * max(scan, 0.0);
           vExposure *= 0.85 + 0.31 * fract(5.0 * aEnergy) + 0.15 * dot(facing, vec2(-0.65, -0.58));
-          vClothingTint *= 0.44 + 1.26 * fract(aPhase * 13.7);
+          vClothingTint *= 0.48 + 1.10 * fract(aPhase * 13.7);
+          // A white cap and bright down jackets are recognisable across
+          // several rows. Vary the crown with its owner's outfit.
+          if (id == 10.0 || id == 3.0) vSupporter = -1.0;
+          // Some bettors check their paper between passes. Applause
+          // comes in independent little bursts as the field goes by.
+          float reader = float(id == 0.0 || id == 6.0 || id == 10.0 || id == 17.0);
+          float clap = float(id == 7.0 || id == 14.0 || id == 18.0 || id == 27.0);
+          float nod = reader * (1.0 - arrive) * (0.51 + 0.49 * scan);
+          float beat = sin(uTime * (12.0 + 4.9 * aEnergy) + 4.3 * aPhase + 0.69 * scan);
+          float applause = clap * reaction * (0.4 + 0.6 * pulse) * beat;
+          p.y += 0.032 * arm * applause - head * 0.036 * nod;
+          p.xz += facing * (0.093 * head * nod) + right * (0.034 * applause * arm);
         #endif
         float width = (0.83 + 0.17 * abs(dot(facing, sight))) * length(world[0].xyz);
+        #ifdef TRACK_FIELD
+          width *= photoWidth;
+        #endif
         p.xz += right * position.x * width;
         p.xz += facing * lean + across * top * (sway * (0.043 + 0.13 * uAmp) + 0.027 * scan);
         p.y -= lean * lean * 0.55;
@@ -272,12 +306,28 @@ export const createCrowdMaterial = (uniforms: CrowdUniforms) => {
         float fabric = smoothstep(0.15, 0.37, vFigure.y) * (1.0 - smoothstep(0.71, 0.84, vFigure.y));
         float lightness = dot(diffuseColor.rgb, vec3(0.27, 0.63, 0.10));
         vec3 coat = mix(diffuseColor.rgb, vec3(lightness), 0.78) * vClothingTint;
+        #ifdef STAND_FABRICS
+          float cap = step(vSupporter, -0.5) * smoothstep(0.916, 0.953, vFigure.y);
+          float bright = smoothstep(0.39, 0.64, lightness);
+          vec3 textile = max(vec3(0.16), vClothingTint);
+          vec3 dye = mix(vec3(1.0), textile, 0.71) * (0.46 + 0.54 * textile);
+          coat = mix(coat, diffuseColor.rgb * dye, bright);
+          diffuseColor.rgb *= mix(vec3(1.0), dye * 0.78, cap);
+        #endif
         diffuseColor.rgb = mix(diffuseColor.rgb, coat, fabric);
         float falloff = 0.48 + 0.52 * smoothstep(0.08, 0.88, vFigure.y);
         vec3 skylight = mix(vec3(0.76, 0.88, 1.02), vec3(1.0, 0.99, 0.96), vExposure);
         float edgeLight = smoothstep(0.62, 0.89, vFigure.y) * smoothstep(0.57, 0.93, vFigure.x);
         diffuseColor.rgb *= skylight * vExposure * falloff * (0.92 + 0.34 * edgeLight);
       `);
+    if (supporters) {
+      // Both sheets are sRGB alpha cutouts. Keep a single material and
+      // fetch just the selected portrait for each fragment.
+      shader.fragmentShader = "#define STAND_FABRICS\nuniform sampler2D uSupporters;\nvarying float vSupporter;\n" +
+        shader.fragmentShader.replace("#include <map_fragment>", `
+          diffuseColor *= vSupporter > 0.5 ? texture2D(uSupporters, vMapUv) : texture2D(map, vMapUv);
+        `);
+    }
   };
   return material;
 };

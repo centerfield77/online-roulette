@@ -27,7 +27,8 @@ export function sampleRaceViewer(
   const paper = gesture === "paper";
   // Photographers follow the leader. Some bettors keep watching a horse a
   // few lengths behind and only start to react as it comes level with them.
-  const dx = leadX - x - (lens ? 0 : 2 + 12 * energy);
+  const delayed = Math.sin(phase * 3.27);
+  const dx = leadX - x - (lens ? 0 : 3.5 + 11 * energy + 1.5 * delayed);
   const dz = Math.max(8, leadZ - z);
   const distance = Math.hypot(dx, dz);
   const near = 1 - ease(distance, 27, lens ? 153 : 121);
@@ -45,8 +46,11 @@ export function sampleRaceViewer(
   const reaction = (cheering ? 1 : lens ? 0.08 : 0.45) * action;
   const glance = (paper || phone ? 0.47 + 0.13 * check : 0.04 + 0.12 * check) * (1 - near);
   const ready = 0.22 * Math.sin(1.3 * time + phase) + 0.07 * scan;
-  pose[slot] = tracking * near + ready * (1 - near);
-  pose[slot + 1] = glance - 0.085 * reaction * shout + 0.028 * scan;
+  // Heads lead the body very slightly as each viewer picks up a
+  // different runner. A camera held to the eye steadies the head.
+  const look = lens ? 0 : near * (0.021 + 0.03 * energy) * Math.sin(4.2 * beat + scan);
+  pose[slot] = (tracking + look) * near + ready * (1 - near);
+  pose[slot + 1] = glance - 0.085 * reaction * shout + 0.028 * scan + 0.33 * look;
   if (gesture === "clap") {
     // A brief contact and a slower recovery, in short, irregular bursts.
     const rhythm = Math.cos(beat * (13.25 + 6.31 * energy) + 0.67 * scan);
@@ -60,7 +64,10 @@ export function sampleRaceViewer(
   const blinkPeriod = 2.47 + 2.89 * energy;
   const blinkTime = (time + phase) % blinkPeriod;
   expression[slot] = 1 - ease(Math.abs(blinkTime - 0.094), 0.017, 0.093);
-  expression[slot + 1] = reaction * (0.22 + 0.78 * shout);
-  expression[slot + 2] = reaction * (0.37 + energy * 0.63);
+  // A smile lingers between calls. Quiet observers still blink, but
+  // only a few call out as the horses draw level.
+  const vocal = cheering ? 1.0 : 0.13 + 0.38 * energy;
+  expression[slot + 1] = reaction * vocal * (0.07 + 0.93 * shout);
+  expression[slot + 2] = reaction * (0.37 + energy * 0.63) * (0.81 + 0.19 * scan);
   expression[slot + 3] = reaction * (0.031 + 0.055 * anticipation) + 0.01 * scan + 0.037 * toss;
 }

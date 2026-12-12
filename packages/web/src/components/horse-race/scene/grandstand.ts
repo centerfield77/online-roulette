@@ -13,7 +13,8 @@ import type { TicketThrow } from "./ticketShower";
 
 // The public side of the course: open terraces below the glazed galleries and a
 // projecting canopy. The occupied apron is also the source of the ticket throws.
-export function createGrandstand(start: number, end: number, front: number, finishX: number, uniforms: CourseUniforms) {
+export function createGrandstand(start: number, end: number, front: number, finishX: number, uniforms: CourseUniforms,
+  groundAt: (x: number, z: number) => number) {
   const group = new THREE.Group();
   const resources: { dispose(): void }[] = [];
   const own = <T extends { dispose(): void }>(item: T) => { resources.push(item); return item; };
@@ -34,7 +35,15 @@ export function createGrandstand(start: number, end: number, front: number, fini
     if (batch) batch.push(geometry);
     else batches.set(mat, [geometry]);
   }
-  box(concrete, center, -0.13, front + 4, width + 8, 0.28, 9);
+  // A level apron crosses the rising ground past the winning post. Keep
+  // its paving, footings, shoes and soft shadows on the same datum.
+  let apronY = 0.01;
+  for (let x = start - 4; x <= end + 4; x += 2) {
+    for (const z of [front + 2, front + 5.5, front + 8.5]) {
+      apronY = Math.max(apronY, groundAt(x, z) + 0.034);
+    }
+  }
+  box(concrete, center, apronY - 1.28, front + 4, width + 8, 2.56, 9);
   const rowDepth = 1.02, rowRise = 0.52, spacing = 0.72;
   const terraces = [
     { front, bottom: 0, rows: 13 },
@@ -109,9 +118,18 @@ export function createGrandstand(start: number, end: number, front: number, fini
       }
     }
   }
-  box(metal, center, 1.04, front + 6.35, width + 1, 0.065, 0.065);
-  box(shade, center, 0.51, front + 6.35, width + 1, 0.035, 0.05);
-  for (let x = start; x <= end; x += 2.45) box(metal, x, 0.54, front + 6.35, 0.055, 1.08, 0.065);
+  const apronRail = front + 6.35;
+  box(metal, center, apronY + 1.04, apronRail, width + 1, 0.065, 0.065);
+  box(shade, center, apronY + 0.51, apronRail, width + 1, 0.035, 0.05);
+  box(shade, center, apronY + 0.07, apronRail, width + 1, 0.062, 0.064);
+  // A dark drain and a weathered kerb separate the paving from the turf.
+  box(shade, center, apronY, apronRail + 0.32, width + 2, 0.018, 0.25);
+  box(metal, center, apronY + 0.045, apronRail + 0.54, width + 2, 0.09, 0.14);
+  for (let x = start; x <= end; x += 2.45) {
+    box(metal, x, apronY + 0.54, apronRail, 0.055, 1.08, 0.065);
+    box(shade, x, apronY + 0.089, apronRail, 0.105, 0.18, 0.106);
+    box(metal, x, apronY + 0.018, apronRail, 0.183, 0.036, 0.173);
+  }
   for (const [mat, parts] of batches) {
     const geometry = own(mergeGeometries(parts));
     parts.forEach(g => g.dispose());
@@ -124,9 +142,12 @@ export function createGrandstand(start: number, end: number, front: number, fini
   const crowdUniforms = {
     uTime: { value: 0 }, uAmp: { value: 0.02 }, uFinishSeconds: { value: -100 }, uField: { value: new THREE.Vector2() },
   };
-  const crowdMaterial = own(createCrowdMaterial(crowdUniforms));
+  const supporters = own(new THREE.TextureLoader().load(`${import.meta.env.BASE_URL}textures/race/stand-supporters.webp`));
+  supporters.colorSpace = THREE.SRGBColorSpace;
+  supporters.anisotropy = 4;
+  const crowdMaterial = own(createCrowdMaterial(crowdUniforms, supporters));
   const positions: THREE.Matrix4[] = [], colors: THREE.Color[] = [];
-  const variants = createCrowdVariants();
+  const variants = createCrowdVariants(true);
   const phases: number[] = [], energies: number[] = [], throwsAt: number[] = [], throwers: TicketThrow[] = [];
   const palette = ["#526687","#46474a","#836947","#a74b5c","#cf9c50","#507c9c","#657861","#e9dbc9","#ba664a","#79b0c0","#ebe9dd"];
   const pose = new THREE.Object3D();
@@ -178,9 +199,9 @@ export function createGrandstand(start: number, end: number, front: number, fini
           x: px, z, gesture: throws ? "cheer" : gestures[style], throwAt: throws ? release : 1000,
           phase: Math.random() * Math.PI * 2, energy: Math.random(), yaw: (Math.random() - 0.5) * 0.61,
         });
-        if (throws) throwers.push({x: px + 0.32, y: 1.88, z: z + 0.22, at: release});
+        if (throws) throwers.push({x: px + 0.32, y: apronY + 1.87, z: z + 0.22, at: release});
       } else {
-        fan(px, 0.01, z, 0.86 + 0.09 * line, throws ? release : 1000);
+        fan(px, apronY, z, 0.86 + 0.09 * line, throws ? release : 1000);
       }
     }
   }
@@ -191,13 +212,13 @@ export function createGrandstand(start: number, end: number, front: number, fini
   const people = own(new THREE.InstancedMesh(person, crowdMaterial, positions.length));
   positions.forEach((m, i) => { people.setMatrixAt(i, m); people.setColorAt(i, colors[i]); });
   addCrowdShadows(people, apronStart);
-  const frontRow = own(createRaceViewers(foreground, crowdMaterial.map!, crowdUniforms));
+  const frontRow = own(createRaceViewers(foreground, crowdMaterial.map!, crowdUniforms, apronY));
   group.add(people, frontRow.group);
 
   // Keep the infield spectators in their own, independently culled batch.
   // A view from the stand toward the infield need not submit the grandstand.
   const terrace = own(createSpectatorGeometry());
-  const visitors = createCrowdVariants();
+  const visitors = createCrowdVariants(true);
   const upstairs: THREE.Matrix4[] = [];
   const shades: THREE.Color[] = [], times: number[] = [], motion: number[] = [];
   let state = 411;
