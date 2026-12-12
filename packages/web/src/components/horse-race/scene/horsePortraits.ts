@@ -77,17 +77,20 @@ export function createRiderFace(map: THREE.Texture, portrait: number) {
       #include <begin_vertex>
       vSkull = position;
       float jaw = smoothstep(0.048, 0.063, -position.y) * smoothstep(-0.032, 0.055, position.x);
-      transformed.xy -= uBreath * jaw * vec2(0.0048, 0.011);
+      transformed.xy -= uBreath * jaw * vec2(0.0037, 0.008);
     `);
     shader.fragmentShader = NOISE3D_GLSL + face + "uniform sampler2D uPortrait; uniform float uHalf;\n" + shader.fragmentShader.replace(
       "#include <color_fragment>", `
         #include <color_fragment>
-        vec2 photoUv = vec2((uHalf + clamp(0.5 + vSkull.z * 4.80, 0.08, 0.92)) * 0.5, clamp(0.528 + (vSkull.y - 0.027) * 3.80, 0.015, 0.975));
+        // Match the eye and lip rows to the portrait. Fade the frontal
+        // projection out over the zygoma, before the ear and jaw turn away.
+        vec2 photoUv = vec2((uHalf + clamp(0.5 + vSkull.z * 5.32, 0.08, 0.92)) * 0.5,
+          clamp(0.528 + (vSkull.y - 0.027) * 3.39, 0.015, 0.975));
         vec4 facial = texture2D(uPortrait, photoUv);
-        float cheeks = smoothstep(0.009, 0.067, vSkull.x) * (1.0 - smoothstep(0.066, 0.087, abs(vSkull.z)));
+        float cheeks = smoothstep(0.016, 0.074, vSkull.x) * (1.0 - smoothstep(0.047, 0.078, abs(vSkull.z)));
         float mouthZone = (1.0 - smoothstep(0.031, 0.049, abs(vSkull.z)))
           * (1.0 - smoothstep(0.007, 0.019, abs(vSkull.y + 0.054)));
-        diffuseColor.rgb = mix(diffuseColor.rgb, facial.rgb, cheeks * (1.0 - 0.64 * mouthZone)
+        diffuseColor.rgb = mix(diffuseColor.rgb, facial.rgb, cheeks * (0.82 - 0.38 * mouthZone)
           * step(0.01, dot(facial.rgb, vec3(1.0))));
         diffuseColor.rgb *= vec3(1.13, 1.1, 1.08) + uFeatures.z * vec3(0.17, 0.13, 0.09);
         // Under the visor and the padded lower gasket, the eyes and
@@ -96,8 +99,12 @@ export function createRiderFace(map: THREE.Texture, portrait: number) {
         float socket = 1.0 - smoothstep(0.78, 1.35, length(lens));
         float brow = smoothstep(-0.018, 0.040, vSkull.y);
         float stubble = smoothstep(0.036, 0.097, -vSkull.y) * smoothstep(-0.004, 0.051, vSkull.x);
-        float pores = noise3(vSkull * 8.3).g - 0.5;
-        diffuseColor.rgb *= (1.0 - 0.37 * socket - 0.28 * brow) * (1.0 + (0.18 + 0.31 * stubble) * pores);
+        float skinDetail = 1.0 - smoothstep(0.0012, 0.004, length(fwidth(vSkull)));
+        vec3 skin = noise3(vSkull * 11.6).rgb - 0.5;
+        float pores = skin.g * skinDetail;
+        float variation = noise3(vSkull * 1.37).r - 0.5;
+        diffuseColor.rgb *= (1.0 - 0.46 * socket - 0.23 * brow) * (1.0 + (0.16 + 0.37 * stubble) * pores);
+        diffuseColor.rgb *= vec3(1.0) + vec3(0.07, 0.17, 0.20) * variation;
         // A narrowed lid and a forward gaze behind the tinted goggles.
         vec2 orbit = vec2(abs(vSkull.z) - 0.036, vSkull.y - 0.027 - 0.002 * uFeatures.x);
         orbit.y -= 0.10 * orbit.x;
@@ -112,29 +119,36 @@ export function createRiderFace(map: THREE.Texture, portrait: number) {
         diffuseColor.rgb *= 0.69 + 0.31 * smoothstep(-0.098, -0.043, vSkull.x);
         // Lower lip under tension and the shadow of the nose. Limit the
         // aperture to the front of the mouth, never to the side of the jaw.
-        float width = 0.032 + uFeatures.x * 0.004 + uFeatures.z * 0.002;
+        float width = 0.029 + uFeatures.x * 0.003 + uFeatures.z * 0.001;
         float arc = (0.5 - uFeatures.z * 2.7) * vSkull.z * vSkull.z;
         float line = vSkull.y + 0.054 - arc - uFeatures.y * (0.0017 + 0.042 * vSkull.z);
         vec2 lip = vec2(vSkull.z, line);
         float corner = smoothstep(0.058, 0.080, vSkull.x);
-        float opening = 0.0015 + 0.0080 * uBreath;
+        float opening = 0.0009 + 0.0059 * uBreath;
         float lips = length(lip / vec2(width, opening));
-        float aperture = (1.0 - smoothstep(0.66, 1.16, lips)) * corner;
+        float aperture = (1.0 - smoothstep(0.55, 1.21, lips)) * corner;
         float lower = (1.0 - smoothstep(0.001, 0.005, abs(lip.y + opening + 0.003)))
           * (1.0 - smoothstep(0.016, 0.030, abs(lip.x))) * corner;
-        float teeth = smoothstep(0.42, 0.72, uBreath) * smoothstep(-0.12, 0.49, line / opening);
-        diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.017, 0.004, 0.004), vec3(0.34, 0.265, 0.211), teeth), aperture);
-        diffuseColor.rgb *= 1.0 + 0.43 * lower;
+        float teeth = smoothstep(0.21, 0.61, uBreath) * smoothstep(-0.04, 0.59, line / opening);
+        diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.029, 0.009, 0.007), vec3(0.38, 0.278, 0.207), teeth), aperture);
+        diffuseColor.rgb *= 1.0 + 0.24 * lower;
         vec2 nare = (vec2(abs(vSkull.z), vSkull.y) - vec2(0.015, -0.022)) / vec2(0.007, 0.004);
         diffuseColor.rgb *= 1.0 - 0.86 * corner * exp(-dot(nare, nare));
         float blush = smoothstep(0.024, 0.067, abs(vSkull.z)) * (1.0 - smoothstep(0.01, 0.054, abs(vSkull.y + 0.014)));
-        diffuseColor.rgb *= mix(vec3(1.0), vec3(1.13, 0.87, 0.79), blush);
+        diffuseColor.rgb *= mix(vec3(1.0), vec3(1.084, 0.925, 0.87), blush);
         float temple = smoothstep(0.057, 0.089, abs(vSkull.z));
         float strap = abs(vSkull.x + 0.016 + (vSkull.y + 0.014) * 0.72);
         diffuseColor.rgb *= 1.0 - 0.46 * temple * (1.0 - smoothstep(0.005, 0.029, strap));
       `).replace("#include <roughnessmap_fragment>", `
         #include <roughnessmap_fragment>
-        roughnessFactor -= 0.19 * blush + 0.27 * lower + 0.13 * pores;
+        roughnessFactor -= 0.135 * blush + 0.23 * lower + 0.087 * pores;
+      `).replace("#include <normal_fragment_maps>", `
+        #include <normal_fragment_maps>
+        vec3 dx = dFdx(-vViewPosition), dy = dFdy(-vViewPosition);
+        vec3 tx = cross(dy, normal), ty = cross(normal, dx);
+        float det = dot(dx, tx);
+        float relief = (0.000075 * skin.r + 0.000099 * skin.b) * skinDetail;
+        normal = normalize(max(abs(det), 1e-12) * normal - sign(det) * (tx * dFdx(relief) + ty * dFdy(relief)));
       `);
   };
   return mat;

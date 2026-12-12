@@ -156,12 +156,12 @@ export class HorseModel {
     );
     this.silkBadge = createSilkBadge(silkTex.image);
     const silkMat = this.track(wovenFabric(new THREE.MeshPhysicalMaterial({
-      map: silkTex, roughness: 0.51, sheen: 0.61, sheenColor: "#c2cad7", sheenRoughness: 0.52,
+      map: silkTex, roughness: 0.665, sheen: 0.23, sheenColor: "#d5cfca", sheenRoughness: 0.74,
     }), "silk"));
     const capMat = this.track(wovenFabric(new THREE.MeshPhysicalMaterial({
-      color: spec.color, roughness: 0.54, sheen: 0.51, sheenRoughness: 0.72, sheenColor: "#c3c2be",
+      color: spec.color, roughness: 0.73, sheen: 0.20, sheenRoughness: 0.83, sheenColor: "#c3c2be",
     }), "cap"));
-    const breechesMat = this.track(wovenFabric(new THREE.MeshStandardMaterial({ color: "#e4e1da", roughness: 0.81 }), "breeches"));
+    const breechesMat = this.track(wovenFabric(new THREE.MeshStandardMaterial({ color: "#e1ded7", roughness: 0.87 }), "breeches"));
     const bootMat = this.track(workedLeather("#221d1b", 0.44));
     const shaftMat = this.track(workedLeather("#ffffff", 0.39));
     shaftMat.vertexColors = true;

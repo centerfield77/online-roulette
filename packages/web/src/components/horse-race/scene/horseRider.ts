@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { contour, oval, piping, sweptForm } from "./horseAnatomy";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
-import { helmetCover, racingGoggle } from "./jockeyHeadgear";
+import { goggleStud, helmetCover, helmetElastic, racingGoggle } from "./jockeyHeadgear";
 import type { createRiderFace } from "./horsePortraits";
 import { BREECHES_SIDES, JACKET_HEM, makeBreeches } from "./jockeyBreeches";
 import { JockeyArticulation, type JockeyPoseInput, type JockeySide } from "./jockeyPose";
@@ -90,7 +90,7 @@ function articulatedCloth(stations: CrossSection[], proximal: number, distal: nu
     const compression = Math.exp(-(((f - hinge) / 0.19) ** 2));
     const wrinkle = Math.sin(t * 2.46 + 1.8 * Math.sin(a + 0.43 * t)) * compression;
     const turnback = Math.cos(t * 3.54 + 1.8 * Math.cos(a - 0.31 * t));
-    const ridge = cut === "sleeve" ? 0.0058 : cut === "breeches" ? 0.0044 : 0.0031;
+    const ridge = cut === "sleeve" ? 0.0039 : cut === "breeches" ? 0.0032 : 0.0031;
     const pleat = (ridge * (wrinkle + 0.45 * turnback * compression)
       + 0.0019 * Math.sin(a * 7 + 1.3 * t)) * Math.sin(f * Math.PI);
     positions.setXYZ(i, positions.getX(i) + normals.getX(i) * pleat,
@@ -141,8 +141,12 @@ function fitClothes(rig: JockeyArticulation, limb: JockeySide, seed: number) {
     pigment.push(dye.r, dye.g, dye.b);
   }
   shaft.setAttribute("color", new THREE.Float32BufferAttribute(pigment, 3));
-  const yoke = section(s, e, -0.145, 0.033, 0.032);
-  yoke.centre.z *= 0.72;
+  // A raglan sleeve comes from the back of the shoulder. Carry the top
+  // seam on the jacket so that it doesn't roll off as the arm reaches.
+  const yoke = (x: number, y: number, z: number, radius: number) => ({
+    centre: new THREE.Vector3(x, y, limb.side * z).applyQuaternion(rig.chest.quaternion).add(rig.chest.position),
+    depth: radius, width: radius * 0.92, distal: 0,
+  });
   // Ease the fabric around the elbow. The inside of a sharp miter would
   // cross over itself as the rider follows the neck down the stretch.
   const turn = new THREE.QuadraticBezierCurve3(e.clone().lerp(s, 0.34), e, e.clone().lerp(wrist, 0.36));
@@ -150,13 +154,22 @@ function fitClothes(rig: JockeyArticulation, limb: JockeySide, seed: number) {
     centre: turn.getPoint(t), depth: radius, width: radius, distal: THREE.MathUtils.smoothstep(t, -0.06, 1.06),
   });
   const arm = articulatedCloth([
-    yoke, section(s, e, -0.065, 0.065, 0.060), section(s, e, 0.08, 0.079, 0.072),
-    section(s, e, 0.24, 0.069, 0.060), section(s, e, 0.59, 0.058, 0.052),
+    yoke(-0.089, 0.439, 0.107, 0.034), yoke(-0.065, 0.464, 0.139, 0.064),
+    yoke(-0.024, 0.475, 0.153, 0.077), section(s, e, 0.094, 0.076, 0.070),
+    section(s, e, 0.29, 0.067, 0.061), section(s, e, 0.59, 0.058, 0.052),
     fold(0, 0.054), fold(0.25, 0.051), fold(0.5, 0.05), fold(0.75, 0.052), fold(1, 0.053),
     section(e, wrist, 0.49, 0.048, 0.046, 1), section(e, wrist, 0.66, 0.044, 0.041, 1),
     section(e, wrist, 0.88, 0.039, 0.037, 1), section(e, wrist, 0.91, 0.034, 0.035, 1),
     section(e, wrist, 1.03, 0.032, 0.033, 1),
   ], rig.bones.indexOf(shoulder), rig.bones.indexOf(elbow), "sleeve");
+  const armIndex = arm.getAttribute("skinIndex"), armWeights = arm.getAttribute("skinWeight");
+  const uv = arm.getAttribute("uv"), chest = rig.bones.indexOf(rig.chest);
+  for (let i = 0; i < uv.count; i++) {
+    const weight = THREE.MathUtils.smootherstep(uv.getY(i), 0.277, 0.387);
+    if (!weight) continue;
+    armIndex.setZ(i, chest);
+    armWeights.setXYZW(i, 1 - weight, 0, weight, 0);
+  }
   return {thigh, shaft, arm};
 }
 
@@ -205,7 +218,7 @@ function makeJacket(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory) 
   const torso = mesh(contour([
     JACKET_HEM, [-0.132, 0.109, -0.077, 0.143], [-0.115, 0.114, -0.082, 0.142],
     [-0.093, 0.112, -0.083, 0.138], [-0.045, 0.134, -0.105, 0.144],
-    [0.065, 0.151, -0.117, 0.163], [0.15, 0.134, -0.111, 0.174], [0.19, 0.108, -0.097, 0.156],
+    [0.065, 0.147, -0.117, 0.160], [0.15, 0.130, -0.111, 0.165], [0.19, 0.105, -0.097, 0.138],
     [0.235, 0.059, -0.068, 0.072],
   ], BREECHES_SIDES).rotateZ(Math.PI / 2), mat.silk);
   torso.position.y = 0.278;
@@ -221,20 +234,42 @@ function makeJacket(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory) 
     const waist = Math.exp(-(((y + 0.096) / 0.063) ** 2));
     const underArm = Math.exp(-(((y - 0.083) / 0.085) ** 2)) * Math.abs(z) * 5.1;
     const scapula = Math.exp(-(((y - 0.044) / 0.139) ** 2)) * THREE.MathUtils.smoothstep(-x, 0, 0.12);
-    const crease = Math.sin(y * 103 + z * 30 + x * 15) * (0.002 + 0.005 * waist)
-      + 0.008 * underArm * Math.sin(115 * y - 37 * x + 1.3 * Math.cos(32 * z))
-      + scapula * (0.006 * Math.cos(35 * y + 44 * Math.abs(z)) - 0.009 * Math.exp(-((z * 27) ** 2)));
+    const crease = Math.sin(y * 103 + z * 30 + x * 15) * (0.001 + 0.004 * waist)
+      + 0.004 * underArm * Math.sin(115 * y - 37 * x + 1.3 * Math.cos(32 * z))
+      + scapula * (0.003 * Math.cos(35 * y + 44 * Math.abs(z)) - 0.009 * Math.exp(-((z * 27) ** 2)));
     pos.setXYZ(i, x + normals.getX(i) * crease, y + normals.getY(i) * crease, z + normals.getZ(i) * crease);
   }
   torso.geometry.computeVertexNormals();
   openPrintSeam(torso.geometry, BREECHES_SIDES);
   const collar = mesh(contour([
-    [-0.038, 0.084, -0.078, 0.084], [0.002, 0.078, -0.076, 0.083],
-    [0.033, 0.074, -0.072, 0.077], [0.040, 0.076, -0.074, 0.079],
-  ], 24).rotateZ(Math.PI / 2), mat.trim);
+    [-0.038, 0.084, -0.078, 0.084], [-0.021, 0.081, -0.074, 0.086],
+    [0.002, 0.078, -0.076, 0.081], [0.029, 0.074, -0.072, 0.077],
+    [0.035, 0.076, -0.074, 0.079], [0.038, 0.073, -0.071, 0.076],
+    [0.036, 0.066, -0.066, 0.069],
+  ], 36).rotateZ(Math.PI / 2), mat.trim);
   collar.position.set(0.014, 0.558, 0); rig.chest.add(collar);
   rig.chest.add(mesh(piping([[0.088, 0.536, 0], [0.112, 0.49, 0], [0.117, 0.441, 0]], 0.0044), mat.trim));
   return torso;
+}
+
+// One piece of cartilage, from the rolled helix into the concha.
+function earShape(side: number, size: number) {
+  const ear = new THREE.SphereGeometry(1, 36, 24);
+  const p = ear.getAttribute("position");
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    const r = Math.hypot(x, y);
+    const helix = Math.exp(-(((r - 0.84) / 0.13) ** 2)) * (0.75 + 0.25 * y);
+    const bowl = Math.exp(-(((x - 0.18) / 0.49) ** 2 + ((y + 0.12) / 0.41) ** 2));
+    const fold = Math.exp(-(((x + 0.34 - 0.68 * y * y) / 0.20) ** 2 + (y / 0.56) ** 2));
+    const tragus = Math.exp(-(((x - 0.58) / 0.19) ** 2 + ((y + 0.23) / 0.22) ** 2));
+    const relief = 0.005 * helix - 0.004 * bowl + 0.0058 * fold + 0.006 * tragus;
+    const out = THREE.MathUtils.smoothstep(z * side, 0, 0.42);
+    p.setXYZ(i, 0.0186 * x * (1 + y * 0.16) - 0.0038 * y, 0.0305 * size * y,
+      0.012 * z + side * out * relief);
+  }
+  ear.computeVertexNormals();
+  return ear;
 }
 
 function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory, seed: number) {
@@ -254,10 +289,10 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory, see
       #include <color_fragment>
       float ear = step(0.3, vNape.y);
       float shade = 0.61 + 0.34 * smoothstep(0.017, 0.081, vNape.y) - 0.25 * smoothstep(0.035, 0.077, vNape.x);
-      float cartilage = 0.56 + 0.33 * smoothstep(0.087, 0.097, abs(vNape.z));
-      vec2 bowl = (vNape.xy - vec2(0.405, 0.534)) / vec2(0.010, 0.016);
-      cartilage *= 1.0 - 0.78 * exp(-dot(bowl, bowl)) * (1.0 - smoothstep(0.094, 0.097, abs(vNape.z)));
-      diffuseColor.rgb *= mix(vec3(1.0), vec3(1.19, 0.84, 0.78), ear);
+      float cartilage = 0.51 + 0.43 * smoothstep(0.087, 0.097, abs(vNape.z));
+      vec2 bowl = (vNape.xy - vec2(0.407, 0.533)) / vec2(0.006, 0.009);
+      cartilage *= 1.0 - 0.40 * exp(-dot(bowl, bowl)) * (1.0 - smoothstep(0.094, 0.097, abs(vNape.z)));
+      diffuseColor.rgb *= mix(vec3(1.0), vec3(1.15, 0.91, 0.85), ear);
       float pores = noise3(vNape * 7.2).g - 0.5;
       diffuseColor.rgb *= mix(shade, cartilage, ear) * (1.0 + 0.23 * pores);
     `);
@@ -282,7 +317,7 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory, see
   }
   mat.lens.transparent = true;
   mat.lens.depthWrite = false;
-  mat.lens.opacity = 0.62 - 0.19 * features.x;
+  mat.lens.opacity = 0.58 - 0.16 * features.x;
   const face = addShape(faceShape(features), mat.face, [0.429, 0.54, 0]);
   face.rotation.z = -0.12;
   const helmetCenter: Point = [0.420, 0.593, 0];
@@ -314,21 +349,19 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory, see
   // Woven panels meet at the covered button. The lining and piping remain
   // visible against light-coloured caps in a head-on camera.
   const fittings: THREE.Object3D[] = [cap, visor,
+    addShape(helmetElastic(), mat.boot, helmetCenter),
     addShape(piping(peak, 0.0022, 5), mat.boot, helmetCenter),
     addShape(oval(0.016, 0.008, 0.015), mat.cap, [0.419, helmetCenter[1] + 0.139 * cap.scale.y, 0]),
     addShape(oval(0.124, 0.036, 0.113), mat.boot, [0.416, 0.590, 0])];
   for (const side of [-1, 1]) {
     const edge: Point[] = [];
-    const band: Point[] = [];
     for (let i = 0; i <= 20; i++) {
       const a = Math.PI * i / 20;
       const x = 0.420 - 0.133 * Math.cos(a), z = side * 0.120 * Math.sin(a);
       const y = 0.583 - 0.013 * Math.cos(a) - 0.005 * Math.sin(a) ** 2;
       edge.push([x, y, z]);
-      band.push([x, y + 0.017, z]);
     }
-    fittings.push(mesh(piping(edge, 0.0037, 6), mat.boot));
-    fittings.push(mesh(piping(band, 0.0062, 6), mat.boot));
+    fittings.push(mesh(piping(edge, 0.0028, 6), mat.boot));
   }
   for (const part of fittings) {
     part.position.add(head.position).sub(helmet.position);
@@ -348,14 +381,11 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory, see
     }
     hair.computeVertexNormals();
     addShape(hair, mat.boot, side(0.357, 0.545 + 0.006 * profile, 0.042)).rotation.z = 0.29;
-    p([side(0.379, 0.574, 0.080), side(0.408, 0.56, 0.085), side(0.430, 0.548, 0.089),
-      side(0.428, 0.532, 0.088)], 0.008, mat.boot);
-    addShape(oval(0.020, 0.029 * earSize, 0.012), mat.skin, side(0.404, 0.537, 0.083)).rotation.z = 0.22;
-    const ear = (x: number, y: number, z: number) => side(x, 0.537 + (y - 0.537) * earSize, z);
-    p([ear(0.415, 0.540, 0.093), ear(0.410, 0.552, 0.095), ear(0.395, 0.557, 0.096),
-      ear(0.386, 0.545, 0.094), ear(0.391, 0.525, 0.094), ear(0.402, 0.515, 0.092)], 0.0033, mat.skin);
-    addShape(oval(0.009, 0.010, 0.006), mat.skin, ear(0.405, 0.516, 0.090));
-    p([side(0.406, 0.529, 0.093), side(0.400, 0.539, 0.096), side(0.410, 0.543, 0.095)], 0.0036, mat.skin);
+    head.add(mesh(sweptForm([
+      [0.379, 0.574, 0.080 * s, 0.009, 0.008], [0.409, 0.561, 0.084 * s, 0.011, 0.008],
+      [0.428, 0.548, 0.085 * s, 0.009, 0.006], [0.427, 0.527, 0.085 * s, 0.003, 0.002],
+    ], 10), mat.boot));
+    addShape(earShape(s, earSize), mat.skin, side(0.404, 0.537, 0.084));
     p([side(0.319, 0.561, 0.051), side(0.345, 0.561, 0.076),
       side(0.379, 0.562, 0.086), side(0.383, 0.535, 0.082)], 0.012, mat.boot);
     const goggle = racingGoggle(s);
@@ -367,15 +397,15 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory, see
     const gasket = addShape(goggle.gasket, mat.boot, side(0.508, 0.558, 0.048));
     gasket.rotation.copy(lens.rotation);
     gasket.scale.copy(lens.scale);
-    addShape(oval(0.008, 0.006, 0.004), mat.trim, side(0.473, 0.565, 0.100));
+    addShape(goggleStud(0.0059), mat.shaft, side(0.473, 0.565, 0.100));
     // Flat elastic, a folded keeper and the two snaps beside each lens.
     head.add(mesh(sweptForm([
       [0.488, 0.563, 0.085 * s, 0.014, 0.006], [0.465, 0.566, 0.099 * s, 0.014, 0.006],
       [0.426, 0.570, 0.102 * s, 0.013, 0.004], [0.374, 0.572, 0.092 * s, 0.013, 0.004],
       [0.335, 0.573, 0.071 * s, 0.013, 0.004],
     ], 10), mat.boot));
-    addShape(oval(0.004, 0.004, 0.003), mat.trim, side(0.459, 0.566, 0.105));
-    p([side(0.441, 0.557, 0.101), side(0.441, 0.568, 0.106), side(0.444, 0.581, 0.102)], 0.0029, mat.trim);
+    addShape(goggleStud(0.0038), mat.shaft, side(0.459, 0.566, 0.105));
+    p([side(0.441, 0.557, 0.101), side(0.441, 0.568, 0.106), side(0.444, 0.581, 0.102)], 0.0022, mat.boot);
     const drop = features.z * 0.006, fit = features.x * 0.006;
     p([side(0.374, 0.577, 0.095), side(0.390, 0.510, 0.090), side(0.438, 0.460, 0.081 + fit),
       side(0.457, 0.438 - drop, 0.052 + fit), side(0.463, 0.430 - drop, 0)], 0.007, mat.boot);
@@ -383,7 +413,7 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory, see
     p([side(0.330, 0.562, 0.079), side(0.347, 0.513, 0.075),
       side(0.389, 0.482, 0.075), side(0.425, 0.474, 0.084)], 0.0058, mat.boot);
     addShape(oval(0.015, 0.010, 0.007), mat.boot, side(0.420, 0.476, 0.086)).rotation.z = -0.75;
-    addShape(oval(0.0045, 0.0045, 0.002), mat.trim, side(0.420, 0.476, 0.093));
+    addShape(goggleStud(0.0046), mat.shaft, side(0.420, 0.476, 0.093));
   }
 }
 
@@ -435,13 +465,13 @@ export function dressJockey(jockey: THREE.Group, mat: Materials, mesh: MeshFacto
  * sockets attached to the skull even when viewed from the other rail. */
 function faceShape(features: THREE.Vector3) {
   const g = contour([
-    [-0.108, -0.016, -0.061, 0.023], [-0.100, 0.039, -0.081, 0.045], [-0.083, 0.069, -0.084, 0.062],
-    [-0.069, 0.086, -0.088, 0.073], [-0.061, 0.09, -0.092, 0.077], [-0.053, 0.095, -0.094, 0.080],
-    [-0.046, 0.099, -0.095, 0.082], [-0.031, 0.101, -0.097, 0.086], [-0.022, 0.102, -0.094, 0.087],
-    [-0.019, 0.103, -0.094, 0.087],
-    [-0.016, 0.104, -0.094, 0.088], [0.001, 0.103, -0.089, 0.091], [0.017, 0.102, -0.088, 0.091],
+    [-0.106, -0.018, -0.061, 0.021], [-0.101, 0.022, -0.078, 0.036], [-0.092, 0.051, -0.084, 0.052],
+    [-0.080, 0.069, -0.085, 0.065], [-0.068, 0.083, -0.086, 0.073], [-0.060, 0.090, -0.089, 0.076],
+    [-0.053, 0.095, -0.091, 0.078], [-0.046, 0.098, -0.092, 0.080], [-0.033, 0.101, -0.093, 0.083],
+    [-0.025, 0.102, -0.093, 0.085], [-0.017, 0.103, -0.092, 0.087],
+    [-0.009, 0.104, -0.091, 0.089], [0.001, 0.103, -0.089, 0.090], [0.017, 0.102, -0.088, 0.091],
     [0.032, 0.106, -0.087, 0.09], [0.05, 0.106, -0.09, 0.086], [0.073, 0.089, -0.088, 0.082], [0.10, 0.071, -0.068, 0.066],
-  ], 58).rotateZ(Math.PI / 2);
+  ], 72).rotateZ(Math.PI / 2);
   const pos = g.getAttribute("position"), colors: number[] = [];
   const color = new THREE.Color(), flesh = new THREE.Color("#c68f7e"), lips = new THREE.Color("#875149"), stubble = new THREE.Color("#997c73");
   const { x: boneWidth, y: mouthSet, z: projection } = features;
@@ -453,17 +483,21 @@ function faceShape(features: THREE.Vector3) {
     const bridge = feature(y, z, 0.011, 0, 0.032, 0.013);
     const wing = feature(y, z, -0.016, 0.016, 0.008, 0.010);
     const socket = feature(y, z, 0.026, 0.045, 0.014, 0.021), cheek = feature(y, z, -0.01, 0.056, 0.026, 0.023);
-    const upperLip = feature(y, z, -0.049, 0.015, 0.005, 0.024), lowerLip = feature(y, z, -0.059, 0, 0.007, 0.035);
-    const mouth = feature(y, z, -0.054 + z * z * 2, 0, 0.0036, 0.037), nostril = feature(y, z, -0.021, 0.015, 0.0035, 0.007);
+    const lipHeight = -0.054 + (0.5 - projection * 2.7) * z * z;
+    const upperLip = feature(y, z, lipHeight + 0.004, 0.008, 0.004, 0.021);
+    const lowerLip = feature(y, z, lipHeight - 0.005, 0, 0.005, 0.026);
+    const mouth = feature(y, z, lipHeight, 0, 0.0029, 0.031), nostril = feature(y, z, -0.021, 0.015, 0.0035, 0.007);
     const smileLine = feature(y, z - 0.32 * (-y - 0.019), -0.04, 0.025, 0.024, 0.006);
     const jaw = feature(y, z, -0.084, 0.017, 0.014, 0.041);
-    const nose = (0.016 + 0.003 * projection) * noseTip + (0.017 + 0.003 * projection) * bridge
-      + 0.010 * wing - 0.005 * nostril;
-    const midFace = -0.009 * socket + (0.011 + 0.005 * boneWidth) * cheek - 0.004 * smileLine;
-    const chin = (0.009 + projection * 0.005) * jaw + 0.007 * upperLip + 0.006 * lowerLip - 0.004 * mouth;
+    const philtrum = feature(y, z, -0.035, 0, 0.010, 0.005);
+    const hollow = feature(y, z, -0.040, 0.061, 0.024, 0.024);
+    const nose = (0.017 + 0.003 * projection) * noseTip + (0.017 + 0.003 * projection) * bridge
+      + 0.010 * wing - 0.004 * nostril - 0.002 * philtrum;
+    const midFace = -0.009 * socket + (0.010 + 0.004 * boneWidth) * cheek - 0.003 * smileLine - 0.004 * hollow;
+    const chin = (0.008 + projection * 0.004) * jaw + 0.006 * upperLip + 0.005 * lowerLip - 0.003 * mouth;
     pos.setX(i, x + front * (nose + midFace + chin));
     const lower = THREE.MathUtils.smoothstep(-y, 0.012, 0.076);
-    pos.setZ(i, pos.getZ(i) * (1 + 0.13 * boneWidth * lower));
+    pos.setZ(i, pos.getZ(i) * (1 + 0.078 * boneWidth * lower - 0.045 * hollow));
     pos.setY(i, y + front * (0.0025 * mouthSet * lower - 0.009 * projection * THREE.MathUtils.smoothstep(-y, 0.064, 0.10)));
     color.copy(flesh).lerp(stubble, front * THREE.MathUtils.smoothstep(-y, 0.042, 0.105) * 0.48);
     color.lerp(lips, front * Math.min(1, upperLip * 0.75 + lowerLip * 0.68 + mouth));
@@ -501,13 +535,35 @@ export function wovenFabric(material: THREE.MeshStandardMaterial, cut: keyof typ
       // Filter the two thread directions in texture space, including
       // the shoulder and the curved cap where a single projected weave aliases.
       vec2 twill = noise3(cp * vec3(6.4, 8.1, 7.7)).rg - 0.5;
-      diffuseColor.rgb *= 0.978 - 0.25 * fold - 0.27 * pinch + 0.13 * threads.r + 0.25 * twill.g;
+      float fibres = 1.0 - smoothstep(0.001, 0.006, length(fwidth(cp)));
+      // Retain some broad folds beneath the tailored sleeve pattern.
+      #if defined(WEAVE_SILK)
+        fold *= 0.30;
+        pinch *= 0.45;
+      #elif defined(WEAVE_BREECHES)
+        fold = 0.0;
+        pinch = 0.0;
+      #elif defined(WEAVE_SADDLECLOTH)
+        fibres = 1.0;
+      #endif
+      diffuseColor.rgb *= 0.978 - 0.25 * fold - 0.27 * pinch + 0.13 * threads.r + 0.25 * twill.g * fibres;
       float ridge = 0.0;
+      float finish = 0.0;
       #ifdef WEAVE_SADDLECLOTH
         // Occlusion from the cantle and skirt on the number cloth.
         float cantle = smoothstep(1.64, 1.80, cp.y) * smoothstep(-0.54, -0.32, cp.x);
         float flap = smoothstep(0.00, 0.13, cp.x) * smoothstep(1.51, 1.68, cp.y);
         diffuseColor.rgb *= 1.0 - 0.44 * max(cantle, flap);
+      #elif defined(WEAVE_CAP)
+        // Rigid batching places the dome in helmet-local coordinates.
+        float shell = smoothstep(-0.151, -0.117, cp.y);
+        float radial = atan(cp.z, cp.x - 0.001);
+        float crown = 1.0 - smoothstep(-0.059, -0.011, cp.y);
+        float join = abs(sin(radial * 3.0));
+        float cord = (1.0 - smoothstep(0.01, 0.084 + fwidth(join), join)) * shell * crown;
+        diffuseColor.rgb *= 1.0 - 0.16 * cord - 0.11 * (1.0 - shell);
+        ridge = 0.27 * cord;
+        finish = 0.065;
       #elif defined(WEAVE_SILK)
         // Tension fans radiate from the sleeve head and the tucked waist.
         // Follow the cut panels, including the cloth attached to the elbow.
@@ -515,31 +571,37 @@ export function wovenFabric(material: THREE.MeshStandardMaterial, cut: keyof typ
         float along = mix((0.39 - vMapUv.y) * 2.591, (vMapUv.y - 0.405) * 1.695, jacket);
         float angle = vMapUv.x * 6.2831853;
         float side = abs(sin(angle));
-        float elbow = 1.0 - smoothstep(0.0, 0.28, abs(along - 0.54));
-        float waist = 1.0 - smoothstep(0.06, 0.58, along);
-        float gathering = mix(0.26 + 0.68 * elbow, 0.18 + 0.62 * waist + 0.33 * side, jacket);
+        float elbow = 1.0 - smoothstep(0.0, 0.25, abs(along - 0.60));
+        float waist = 1.0 - smoothstep(0.10, 0.49, along);
+        float gathering = mix(0.26 + 0.70 * elbow, 0.15 + 0.60 * waist + 0.31 * side, jacket);
         float tensionPull = uStrain.x * (1.0 - 2.0 * jacket);
         // The cuff and collar are sewn shut. Only the loose span responds
         // to the hand returning, so folds cannot scroll over either edge.
         float slack = sin(3.14159265 * along);
-        float arc = along * 53.0 + slack * (1.9 * tensionPull + 0.71 * uStrain.y)
-          + 3.0 * sin(2.0 * angle + along * 6.5) + sin(angle + along * 24.0)
-          + 0.57 * sin(5.0 * angle + along * 16.0);
+        float arc = along * mix(79.0, 62.0, jacket) + slack * (1.16 * tensionPull + 0.47 * uStrain.y)
+          + 4.1 * sin(2.0 * angle + along * 5.5) + 1.35 * sin(angle + along * 21.0)
+          + 0.56 * sin(5.0 * angle + along * 16.0);
         float gate = (1.0 - smoothstep(0.85, 2.8, fwidth(arc))) * gathering;
         float pleat = gate * pow(0.5 + 0.5 * cos(arc), 4.0);
-        ridge = pleat - 0.60 * gate * pow(0.5 + 0.5 * cos(arc - 1.9), 3.0);
-        float shade = jacket * smoothstep(0.03, 0.11, cp.x) * (0.26 + 0.22 * side);
-        float join = along - 0.139 - 0.054 * cos(angle);
+        ridge = pleat - 0.63 * gate * pow(0.5 + 0.5 * cos(arc - 1.65), 3.0);
+        float shade = jacket * smoothstep(0.03, 0.11, cp.x) * (0.27 + 0.20 * side);
+        float axilla = smoothstep(0.50, 0.83, along) * smoothstep(0.45, 0.97, side);
+        shade += jacket * (0.28 * axilla + 0.24 * smoothstep(0.87, 1.0, along));
+        float join = along - 0.178 - 0.057 * cos(angle);
         float aa = max(0.001, fwidth(join));
         float seam = (1.0 - jacket) * (1.0 - smoothstep(0.0, 0.005 + aa, abs(join))) * min(1.0, 0.008 / aa);
-        shade += 0.35 * seam;
-        diffuseColor.rgb *= (1.0 - shade) * (1.0 - 0.34 * pleat + 0.11 * gate * sin(arc));
+        float cuff = (1.0 - jacket) * abs(along - 0.928);
+        float trim = (1.0 - jacket) * (1.0 - smoothstep(0.0, 0.006 + aa, cuff)) * min(1.0, 0.008 / aa);
+        shade += 0.28 * seam + 0.27 * trim;
+        ridge += 0.29 * (seam + trim);
+        finish = 0.01 + 0.082 * gathering + 0.045 * pleat;
+        diffuseColor.rgb *= (1.0 - shade) * (1.0 - 0.37 * pleat + 0.095 * gate * sin(arc));
       #elif defined(WEAVE_BREECHES)
         // Damp cotton at the knee. Filter the paired outseam before it
         // becomes sub-pixel, keeping the white fabric clean in a long shot.
         // White gloves share this cotton but have no flat trouser panel.
         float leg = step(0.45, cp.y);
-        float knee = smoothstep(0.285, 0.411, vPanel.x) * leg;
+        float knee = smoothstep(0.26, 0.419, vPanel.x) * leg;
         float outside = smoothstep(0.105, 0.167, abs(cp.z));
         float panel = leg * outside * (1.0 - knee) * smoothstep(-0.022, 0.054, vPanel.x);
         float seam = vPanel.y + 0.008 * sin(13.5 * vPanel.x) - 0.015;
@@ -548,21 +610,34 @@ export function wovenFabric(material: THREE.MeshStandardMaterial, cut: keyof typ
         float welt = (1.0 - smoothstep(0.0, 0.0018 + aa, edge)) * min(1.0, 0.0028 / aa);
         float tab = (1.0 - smoothstep(0.025, 0.029, abs(vPanel.x - 0.093)))
           * (1.0 - smoothstep(0.006, 0.009, abs(seam - 0.017)));
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.033, 0.045, 0.067), panel * tab);
-        diffuseColor.rgb *= (1.0 - 0.39 * panel * welt)
-          * (1.0 - 0.32 * leg * (1.0 - outside)) * (1.0 - knee * (0.20 + 0.19 * threads.g));
-        ridge = -0.36 * panel * welt;
+        // The stretch panel lies taut along the thigh. Short oblique folds
+        // fan out beside the knee and under the waistband as the leg flexes.
+        float upper = (1.0 - smoothstep(0.022, 0.149, abs(vPanel.x - 0.026)));
+        float pull = 0.86 * knee + 0.66 * upper * leg;
+        float arc = 143.0 * vPanel.x + (42.0 + 105.0 * upper) * vPanel.y
+          + 1.9 * sin(38.0 * vPanel.y + 7.0 * vPanel.x) - 1.6 * sin(31.0 * vPanel.x + 14.0 * cp.z);
+        float resolved = 1.0 - smoothstep(0.74, 3.0, fwidth(arc));
+        float tuck = pull * resolved * pow(0.5 + 0.5 * sin(arc), 5.0);
+        float piping = 1.0 - smoothstep(0.0, 0.004 + aa, abs(seam));
+        float hem = 1.0 - smoothstep(0.0, 0.007 + aa, abs(vPanel.x - 0.119));
+        float badge = panel * tab * (0.46 + 0.42 * (1.0 - hem));
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.033, 0.045, 0.067), badge);
+        diffuseColor.rgb *= (1.0 - 0.34 * panel * welt - 0.24 * tuck)
+          * (1.0 - 0.43 * leg * (1.0 - outside)) * (1.0 - knee * (0.15 + 0.15 * threads.g));
+        diffuseColor.rgb *= mix(vec3(1.0), vec3(0.76, 0.73, 0.69), leg * upper * (1.0 - smoothstep(0.01, 0.08, seam)));
+        ridge = 0.64 * tuck - 0.25 * panel * piping + 0.22 * panel * welt;
+        finish = 0.064;
       #endif
     `).replace('#include <roughnessmap_fragment>', `
       #include <roughnessmap_fragment>
-      roughnessFactor = clamp(roughnessFactor + 0.12 * threads.g + uGather * (0.13 * fold - 0.09 * tension), 0.39, 0.97);
+      roughnessFactor = clamp(roughnessFactor + 0.12 * threads.g + uGather * (0.13 * fold - 0.09 * tension) + finish, 0.39, 0.97);
     `).replace('#include <normal_fragment_maps>', `
       #include <normal_fragment_maps>
       vec3 dx = dFdx(-vViewPosition), dy = dFdy(-vViewPosition);
       vec3 tx = cross(dy, normal), ty = cross(normal, dx);
       float det = dot(dx, tx);
       // Relief varies with the cut of the garment and fades to flat in a long shot.
-      float height = -0.0055 * ridge + 0.0036 * fold - 0.0040 * pinch + 0.00024 * threads.r + 0.00022 * twill.r;
+      float height = -0.0023 * ridge + 0.0036 * fold - 0.0040 * pinch + fibres * (0.00024 * threads.r + 0.00022 * twill.r);
       normal = normalize(max(abs(det), 1e-12) * normal - sign(det) * (tx * dFdx(height) + ty * dFdy(height)));
     `);
   };
