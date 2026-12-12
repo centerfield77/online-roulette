@@ -417,7 +417,7 @@ export function earShell(coat: string) {
   const { smoothstep } = THREE.MathUtils;
   function shell(t: number, u: number, front: boolean) {
     const span = Math.sin(Math.PI * t);
-    const width = 0.031 * span ** 0.79 + (1 - t) * 0.029 + 0.001;
+    const width = 0.029 * span ** 0.71 + (1 - t) * 0.029 + 0.001;
     const bowl = Math.sqrt(Math.max(0, 1 - u * u));
     const roll = Math.exp(-(((Math.abs(u) - 0.78) / 0.17) ** 2));
     const arc = 0.39 * (1 - t) + 0.83 * span ** 0.88;
@@ -433,7 +433,14 @@ export function earShell(coat: string) {
     uv.push(col / cols, t);
     c.copy(base).lerp(shadow, face ? smoothstep(bowl, 0.33, 0.91) * smoothstep(t, 0.23, 0.56) : 0.16);
     c.lerp(shadow, 0.88 * smoothstep(t, 0.55, 0.94));
-    if (face) c.lerp(hair, 0.12 * roll * Math.sin(t * Math.PI));
+    if (face) c.lerp(hair, 0.18 * roll * Math.sin(t * Math.PI));
+    else {
+      // Keep the fine back rim distinct from the dark tip when the cup
+      // faces away from a head-on camera.
+      const rim = smoothstep(Math.abs(u), 0.86, 1);
+      c.lerp(shadow, (1 - roll) * (0.16 + 0.34 * smoothstep(t, 0.32, 0.84)));
+      c.lerp(hair, 0.115 * rim * Math.sin(t * Math.PI));
+    }
     c.multiplyScalar((0.46 + 0.51 * smoothstep(t, 0.19, 0.42)) * (1 + 0.083 * Math.sin(15 * u + 9 * t)));
     colors.push(c.r, c.g, c.b);
     if (r < rows && col < cols) {

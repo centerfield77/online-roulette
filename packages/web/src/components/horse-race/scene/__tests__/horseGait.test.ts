@@ -1,9 +1,26 @@
-import { gallopEarTurn, HorseWalk } from "../horseGait";
+import { Object3D, Vector3 } from "three";
+import { gallopEarTurn, HorseWalk, poseEar } from "../horseGait";
 import { SOLE_CENTER, SOLE_DEPTH, supportHoof } from "../hoofSupport";
 
 const TAU = Math.PI * 2;
 const hipX = [-0.64, -0.64, 0.62, 0.62];
 const hipZ = [-0.23, 0.23, -0.225, 0.225];
+
+it("swivels each ear out from the poll without folding it across the forelock", () => {
+  const ear = new Object3D(), tip = new Vector3();
+  for (const seed of [0, 0xffffffff, 2475652791, 3303216448, 2799717662]) {
+    for (const side of [-1, 1]) {
+      for (const gallop of [0, 0.5, 1]) {
+        for (let i = 0; i <= 10; i++) {
+          poseEar(ear, seed, side, i / 10, gallop);
+          tip.set(-0.017, 0.17, 0.008).applyMatrix4(ear.matrix);
+          expect(tip.z * side).toBeGreaterThan(0.086);
+          expect(tip.z * side).toBeLessThan(0.19);
+        }
+      }
+    }
+  }
+});
 
 it("turns each ear independently before the drive and releases it on run-out", () => {
   const turn = (side: number, effort: number, runOut: number) =>

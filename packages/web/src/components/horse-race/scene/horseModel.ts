@@ -12,7 +12,7 @@ import { HorseTail } from "./horseTail";
 import type { UpperBodyPose } from "./limbMotion";
 import { SOLE_CENTER, SOLE_DEPTH, supportHoof } from "./hoofSupport";
 import { articulateHoof, GallopContacts, GallopLeg, gallopRoll, poseThigh } from "./horseGallop";
-import { gallopCadence, gallopEarTurn, gallopElevation, gallopPhase, gallopPitch, HorseWalk, GallopCarriage, RACE_NECK, RACE_FACE } from "./horseGait";
+import { gallopCadence, gallopEarTurn, gallopElevation, gallopPhase, gallopPitch, HorseWalk, GallopCarriage, poseEar, RACE_NECK, RACE_FACE } from "./horseGait";
 import { createNameLabelTexture, createSilkBadge, createSilkTexture, racingColours } from "./textures";
 import { saddleclothFor, type Saddlecloth } from "./saddlecloth";
 import { createZekkenTexture, printZekken } from "./paddockTextures";
@@ -460,13 +460,7 @@ export class HorseModel {
       const side = i === 0 ? -1 : 1;
       const turn = this.walking.active ? this.walking.ears[i] :
         gallop * gallopEarTurn(this.phase, this.spec.seed, side, this.riderFrame.effort, this.riderFrame.runOut ?? 0);
-      ear.position.set(0.012, 0.132, side * 0.086);
-      // Move the long axis back at the poll before turning the cup.
-      ear.rotation.set(side * 0.42, -side * 0.39, 0.65 + 0.16 * side + 0.75 * gallop * turn);
-      ear.rotateX((0.26 + 0.14 * gallop) * side * turn);
-      ear.rotateZ(0.20 * turn);
-      ear.rotateY(-(1.15 + 0.82 * gallop) * side * turn);
-      ear.updateMatrix();
+      poseEar(ear, this.spec.seed, side, turn, gallop);
       this.ears.setMatrixAt(i, ear.matrix);
     }
     this.ears.instanceMatrix.needsUpdate = true;

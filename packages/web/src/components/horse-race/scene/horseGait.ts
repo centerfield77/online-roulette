@@ -1,4 +1,4 @@
-import { MathUtils } from "three";
+import { MathUtils, type Object3D } from "three";
 import { SOLE_CENTER, SOLE_DEPTH } from "./hoofSupport";
 
 // Express the gallop in horse-local metres and radians. The rider, limbs and
@@ -35,6 +35,22 @@ export function gallopEarTurn(phase: number, seed: number, side: number, effort:
   const listen = MathUtils.smootherstep(Math.cos(phase * (0.115 + 0.013 * side) + offset + side), 0.42, 0.99);
   const pitch = 0.19 + 0.37 * carriage + 0.42 * effort + 0.047 * Math.sin(phase - 0.49);
   return MathUtils.clamp(pitch * (1 - 0.8 * runOut) + listen * (0.24 - 0.38 * effort), 0, 1);
+}
+
+// Set the long axis first, then swivel the cup about it. With a fixed
+// XYZ Euler the ears used to fold towards the midline under drive.
+export function poseEar(ear: Object3D, seed: number, side: number, turn: number, gallop: number) {
+  const spread = ((seed >>> 9) % 71) / 70;
+  const pitch = ((seed >>> 17) % 59) / 58;
+  const length = ((seed >>> 4) % 41) / 40;
+  const bias = ((seed >>> 12) % 23) / 22 - 0.5;
+  const rake = 0.49 + 0.24 * pitch + 0.18 * side * bias + (0.19 + 0.88 * gallop) * turn;
+  const out = 0.128 + 0.084 * spread + turn * (0.215 - 0.125 * gallop);
+  const swivel = 0.19 + 0.22 * spread + turn * (1.48 + 0.74 * gallop);
+  ear.position.set(0.012, 0.132, side * 0.086);
+  ear.scale.set(1, 0.91 + 0.16 * length, 0.89 + 0.15 * pitch);
+  ear.rotation.set(side * out, -side * swivel, rake, "ZXY");
+  ear.updateMatrix();
 }
 
 export class GallopCarriage {
