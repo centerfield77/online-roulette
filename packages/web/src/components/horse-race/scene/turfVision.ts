@@ -2,9 +2,9 @@ import * as THREE from "three";
 import { FullScreenQuad } from "three/examples/jsm/postprocessing/Pass.js";
 import type { MarginLabels } from "../../../utils/raceResult";
 import { numberInk } from "../broadcastGraphics";
-import { createLedModuleDetail } from "./ledTextures";
+import { createLedModuleDetail, LED_MODULE_SIZE } from "./ledTextures";
 import { PHOTO_VIEW_HEIGHT, PHOTO_TAG_BAND } from "./photoFinish";
-import { createLedScreenMaterial, LED_MODULE_GLSL, ledModuleUniforms, type LedModules } from "./props";
+import { createLedScreenMaterial, LED_MODULE_GLSL, LED_VERTEX_GLSL, ledModuleUniforms, type LedModules } from "./props";
 import { BOARD_HEIGHT, BOARD_WIDTH, drawVisionBoard, finishFrameScale, photoTags, VIDEO_WIDTH } from "./visionBoard";
 import { VISION_HEIGHT, VISION_VIDEO_WIDTH, VISION_WIDTH } from "./visionDimensions";
 
@@ -78,8 +78,10 @@ const emptyState = (): VisionState => ({
 });
 
 const VIDEO_VERTEX = /* glsl */ `
+  ${LED_VERTEX_GLSL}
   varying vec2 vUv;
   void main() {
+    ledView();
     vUv = uv;
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
   }
@@ -106,9 +108,9 @@ const VIDEO_FRAGMENT = /* glsl */ `
       color = sRGBTransferEOTF(samples * 0.25).rgb;
     } else {
       color = texture2D(uVideo, st).rgb;
+      vec4 overlay = texture2D(uOverlay, vUv);
+      color = mix(color, overlay.rgb, overlay.a);
     }
-    vec4 overlay = texture2D(uOverlay, vUv);
-    color = mix(color, overlay.rgb, overlay.a);
     gl_FragColor = vec4(applyLedModules(color, vec2(vUv.x * uVideoShare, vUv.y)), 1.0);
     #include <colorspace_fragment>
   }
@@ -157,6 +159,7 @@ export class TurfVision {
   });
   private readonly programQuad = new FullScreenQuad(this.programMaterial);
   private readonly videoTarget = new THREE.WebGLRenderTarget(640, 360, { type: THREE.HalfFloatType, samples: 2 });
+  private readonly screenGeometry: THREE.PlaneGeometry;
   private readonly videoMesh: THREE.Mesh;
   private readonly disposables: Array<{ dispose: () => void }> = [];
   private info: VisionInfo | null = null;
@@ -176,14 +179,17 @@ export class TurfVision {
     const moduleDetail = this.track(createLedModuleDetail());
     const modules: LedModules = {
       texture: moduleDetail.texture,
-      // 0.8 m角の各モジュールに32×32のマトリックス。
-      count: new THREE.Vector2(VISION_WIDTH / 0.8, VISION_HEIGHT / 0.8),
+      count: new THREE.Vector2(VISION_WIDTH / LED_MODULE_SIZE, VISION_HEIGHT / LED_MODULE_SIZE),
       perTile: moduleDetail.modulesPerTile,
     };
-    const screen = new THREE.Mesh(
-      this.track(new THREE.PlaneGeometry(VISION_WIDTH, VISION_HEIGHT)),
-      this.track(createLedScreenMaterial(this.panelTexture, modules))
-    );
+    // 境界を映像の右端に合わせる。映像の下に黒い板を重ねると、遠景で深度が競合する。
+    this.screenGeometry = this.track(new THREE.PlaneGeometry(VISION_WIDTH, VISION_HEIGHT, 2));
+    const { position, uv } = this.screenGeometry.attributes;
+    for (const i of [1, 4]) {
+      position.setX(i, VISION_VIDEO_WIDTH - VISION_WIDTH / 2);
+      uv.setX(i, VIDEO_SHARE);
+    }
+    const screen = new THREE.Mesh(this.screenGeometry, this.track(createLedScreenMaterial(this.panelTexture, modules)));
     this.group.add(screen);
 
     // 中継、写真判定、入線写真は左の 16:9 画面に切り替えて映す。
@@ -201,7 +207,8 @@ export class TurfVision {
       },
     }));
     this.videoMesh = new THREE.Mesh(this.track(new THREE.PlaneGeometry(videoWidth, VISION_HEIGHT)), this.videoMaterial);
-    this.videoMesh.position.set((videoWidth - VISION_WIDTH) / 2, 0, 0.02);
+    this.videoMesh.position.x = (videoWidth - VISION_WIDTH) / 2;
+    this.selectFrame();
     this.group.add(this.videoMesh);
     this.disposables.push(this.videoTarget);
   }
@@ -250,8 +257,11 @@ export class TurfVision {
     const still = mode === "result" ? this.finishFrame : null;
     const source = mode === "photo" ? this.photoTexture : mode === "live" ? this.videoTarget.texture : still;
     this.videoMesh.visible = source !== null;
+    // 左6インデックスは映像がない時のみ使う。右6インデックスは常に着順板。
+    this.screenGeometry.setDrawRange(source ? 6 : 0, source ? 6 : 12);
     const uniforms = this.videoMaterial.uniforms;
     uniforms.uVideo.value = source;
+    uniforms.uOverlay.value = still ? null : this.overlayTexture;
     uniforms.uStill.value = still !== null;
     const scale = still ? finishFrameScale(still.image.width, still.image.height) : { x: 1, y: 1 };
     uniforms.uFrameScale.value.set(scale.x, scale.y);
@@ -325,6 +335,8 @@ export class TurfVision {
     }
     if (this.overlayDirty) {
       this.overlayDirty = false;
+      // 入線写真に重ねる情報はない。空のCanvasのアップロードと合成を省く。
+      if (this.state.mode === "result") return;
       this.drawOverlay();
       this.overlayTexture.needsUpdate = true;
     }
@@ -379,7 +391,6 @@ export class TurfVision {
       return;
     }
     ctx.textBaseline = "middle";
-    if (s.mode === "result") return;
     if (s.clock) {
       ctx.font = `bold 54px ${FONT}`;
       ctx.textAlign = "left";

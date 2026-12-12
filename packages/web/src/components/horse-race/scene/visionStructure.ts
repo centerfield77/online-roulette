@@ -34,33 +34,50 @@ function fitHousing(geometry: THREE.BufferGeometry) {
 // 正面のアルミ外装をパネルごとに分ける。縁の影、通風口、点検台もまとめて 1 回で描く。
 function serviceHardware() {
   const parts: { transform: THREE.Matrix4; color: string }[] = [];
-  const box = (x: number, y: number, z: number, w: number, h: number, d: number, color: string) => {
-    parts.push({ transform: new THREE.Matrix4().makeScale(w, h, d).setPosition(x, y, z), color });
+  const box = (x: number, y: number, z: number, w: number, h: number, d: number, color: string, pitch = 0) => {
+    const transform = new THREE.Matrix4().makeScale(w, h, d);
+    if (pitch) transform.premultiply(new THREE.Matrix4().makeRotationX(pitch));
+    parts.push({ transform: transform.setPosition(x, y, z), color });
   };
   const seal = "#191c20", cap = "#747e81", steel = "#a3a9a9", enamel = "#305c59";
   const span = VISION_WIDTH + rim * 2;
   const pitch = span / 21;
   for (let j = 0; j < 21; j++) {
     const x = -span / 2 + pitch * (j + 0.5);
-    const color = ["#424749", "#3f4347", "#3e4448", "#414548"][j % 4];
+    const color = ["#4d5355", "#484d51", "#484e50", "#4a4f52"][j % 4];
     for (const y of [lintel + rim / 2, sill - rim / 2]) {
       box(x, y, 0.168, pitch - 0.025, 0.43, 0.038, color);
       for (const dx of [-0.89, 0.89]) box(x + dx, y + 0.13, 0.203, 0.035, 0.035, 0.028, cap);
     }
-    box(x, lintel + 0.23, 0.195, 1.32, 0.16, 0.018, seal);
-    for (let k = 0; k < 3; k++) box(x, lintel + 0.18 + 0.054 * k, 0.217, 1.28, 0.022, 0.054, "#51585a");
+    // 雨除けの折り返し、奥の暗い開口、手前に傾けた通風羽根。
+    box(x, lintel + 0.24, 0.195, 1.42, 0.20, 0.018, seal);
+    box(x, lintel + 0.348, 0.244, 1.45, 0.03, 0.14, "#676d70", 0.16);
+    for (let k = 0; k < 3; k++) box(x, lintel + 0.17 + 0.058 * k, 0.224, 1.38, 0.02, 0.066, "#575e60", 0.4);
+    box(x, sill - 0.365, 0.198, 0.36, 0.07, 0.024, seal);
   }
   for (const side of [-1, 1]) {
     const x = side * (half + rim / 2);
     for (let i = 0; i < 8; i++) {
-      box(x, sill + (i + 0.5) * VISION_HEIGHT / 8, 0.17, 0.42, VISION_HEIGHT / 8 - 0.032, 0.05, "#3b4146");
+      const y = sill + (i + 0.5) * VISION_HEIGHT / 8;
+      box(x, y, 0.17, 0.42, VISION_HEIGHT / 8 - 0.032, 0.05, "#42494e");
+      box(x + side * 0.12, y + 0.43, 0.203, 0.102, 0.184, 0.034, seal);
+      box(x + side * 0.12, y + 0.46, 0.233, 0.066, 0.078, 0.034, cap);
     }
     box(side * (half + 0.045), VISION_CENTER_Y, 0.126, 0.089, VISION_HEIGHT, 0.22, seal);
+    box(side * (half + 0.104), VISION_CENTER_Y, 0.216, 0.028, VISION_HEIGHT, 0.074, "#646d72");
     box(side * (half + 0.495), VISION_CENTER_Y, 0.231, 0.044, VISION_HEIGHT + 0.88, 0.078, cap);
   }
   box(0, lintel + 0.04, 0.205, span - 0.09, 0.08, 0.36, seal);
+  box(0, lintel + 0.078, 0.379, span - 0.09, 0.041, 0.042, "#4d5354", 0.22);
   box(0, sill - 0.036, 0.121, span - 0.12, 0.072, 0.26, seal);
   box(0, lintel + rim, 0.17, span + 0.12, 0.081, 0.48, cap);
+  box(0, lintel + rim - 0.052, 0.323, span + 0.06, 0.061, 0.12, seal);
+  // GLBの4本の柱を抱く梁受けと、足場の下に落ちる影。
+  for (const column of [-15, -5, 5, 15]) {
+    const x = column * half / 18;
+    box(x, sill - 0.63, -0.58, 1.52, 0.16, 0.58, "#363f42");
+    box(x, sill - 0.73, -0.65, 1.18, 0.095, 0.44, "#555f63");
+  }
   // 左袖に張り出す保守用の踊り場。手すりは庇の陰と日なたで塗色を分ける。
   const left = -span / 2 - 1.22;
   for (const dx of [-1.03, 1.03]) {

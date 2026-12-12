@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { LEDS_PER_MODULE } from "./ledTextures";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 import { COURSE_UNIFORMS_GLSL, SKY_GLSL, type CourseUniforms } from "./surfaceCommon";
 
@@ -79,51 +80,78 @@ export const createConcreteMaterial = (uniforms: CourseUniforms, options: Concre
   return material;
 };
 
+// スタンド方向に反射する視線が、約115m先の客席の面に当たる位置。
+// 映像と着順の境目をまたぐので、どちらもワールド座標で求める。
+export const LED_VERTEX_GLSL = /* glsl */ `
+  varying vec4 vLedView;
+  void ledView() {
+    vec3 world = (modelMatrix * vec4(position, 1.0)).xyz;
+    vec3 incident = world - cameraPosition;
+    float distanceToPlane = -dot(incident, modelMatrix[2].xyz);
+    vLedView.zw = incident.xy / max(1.0, distanceToPlane);
+    vLedView.xy = world.xy + 115.0 * vLedView.zw;
+  }
+`;
+
 /**
  * LED モジュールの見た目（ledTextures.ts のテクスチャ）。画面の UV と、画面に並ぶモジュールの数から引く。
  *   R: モジュールごとの明るさ  G: 継ぎ目  B: 色味のずれ  A: 輝度の落ちた素子
  */
 export const LED_MODULE_GLSL = /* glsl */ `
+  varying vec4 vLedView;
   uniform sampler2D uLedModules;
   uniform vec2 uModuleCount;
   uniform float uModulesPerTile;
-  // 近景では青赤／赤緑の4素子とマスクの開口、引きでは1画素が覆う範囲の平均輝度。
-  // 斜めから見たときもルーバーの横縞と個々の素子を別々に減衰させ、モアレを抑える。
-  vec3 ledAperture(vec2 led) {
+  // 3in1素子の丸い開口。1灯が2画素以下になる前に平均輝度へ移行し、モアレを防ぐ。
+  float ledAperture(vec2 led) {
     vec2 footprint = fwidth(led);
-    float rows = 1.0 - smoothstep(0.22, 0.52, footprint.y);
-    float dots = 1.0 - smoothstep(0.10, 0.29, max(footprint.x, footprint.y));
-    vec2 delta = fract(led) - 0.5;
-    float radius = length(abs(delta) - 0.25);
-    float dotMask = 1.0 - smoothstep(0.12, 0.24, radius);
-    vec3 emitter = delta.x * delta.y > 0.0 ? vec3(1.85, 0.15, 0.15)
-      : delta.x > 0.0 ? vec3(0.15, 3.55, 0.15) : vec3(0.15, 0.15, 3.55);
-    float stripe = 1.0 + rows * 0.24 * cos(delta.y * 6.2831853);
-    return mix(vec3(stripe), emitter * dotMask * 2.35, dots);
+    float span = max(footprint.x, footprint.y);
+    if (span >= 0.49) return 1.0;
+    float dotMask = 1.0 - smoothstep(0.245, 0.445, length(fract(led) - 0.5));
+    // 半径0.345の発光面は面積の約38%。ズームで明るさが変わらないよう補正。
+    return mix(0.12 + 2.31 * dotMask, 1.0, smoothstep(0.16, 0.49, span));
+  }
+  // 防眩処理した表面には、空・軒下・客席の通路が幅のある弱い反射として残る。
+  // モジュールのごく小さな取り付け角の違いで、映り込みが少しずつずれる。
+  vec3 panelLight(vec2 block, vec4 tile) {
+    vec2 stand = vLedView.xy + (tile.rb - 0.5) * 16.0;
+    float sky = smoothstep(17.0, 32.0, stand.y);
+    float aisle = 1.0 - smoothstep(0.0, 4.5, abs(mod(stand.x - 3.0, 18.0) - 9.0));
+    float fascia = 1.0 - smoothstep(0.0, 3.0, abs(stand.y - 8.5));
+    float field = 1.0 - smoothstep(-1.5, 3.5, stand.y);
+    float light = 0.69 + 2.2 * (tile.r - 0.5) + 0.24 * aisle + 0.45 * fascia;
+    vec3 matte = vec3(0.009, 0.011, 0.015) * light;
+    matte += vec3(0.004, 0.005, 0.003) * field + vec3(0.012, 0.016, 0.022) * sky;
+    vec2 edge = min(block, uModuleCount - block);
+    float shade = smoothstep(0.0, 0.16, min(edge.x, edge.y));
+    float hood = smoothstep(0.02, 0.50, uModuleCount.y - block.y);
+    return matte * (0.50 + 0.50 * shade) * (0.58 + 0.42 * hood);
   }
   vec3 applyLedModules(vec3 color, vec2 screenUv) {
     vec2 block = screenUv * uModuleCount;
     vec4 module = texture2D(uLedModules, block / uModulesPerTile);
     float fine = 1.0 - smoothstep(0.06, 0.16, length(fwidth(block)));
-    // 1モジュールに横8段の遮光板。線の密度が上がったら平均に戻す。
-    float louvre = cos(6.2831853 * block.y * 8.0);
-    float seam = 1.0 - module.g * 0.18 * fine;
-    seam *= 1.0 - 0.071 * louvre * (1.0 - smoothstep(0.18, 0.47, fwidth(block.y) * 8.0));
+    // 8灯ごとに横の遮光板。線の密度が上がったら平均に戻す。
+    vec2 led = block * ${LEDS_PER_MODULE.toFixed(1)};
+    float row = led.y / 8.0;
+    float louvre = cos(6.2831853 * row);
+    float seam = 1.0 - module.g * 0.20 * fine;
+    seam *= 1.0 - 0.081 * louvre * (1.0 - smoothstep(0.18, 0.47, fwidth(row)));
     float shift = (module.b - 0.5) * 0.095;
     vec3 emit = color * vec3(1.0 - shift, 1.0, 1.0 + shift);
-    emit *= (0.82 + 0.36 * module.r) * module.a * ledAperture(block * 32.0);
-    // 消灯した部分にも、外光を受けた黒いルーバーとモジュールごとの色差が残る。
-    float skylight = 0.48 + screenUv.y * 0.3 + module.r * 0.45;
-    vec3 housing = vec3(0.010, 0.012, 0.016) * skylight;
-    return (housing + emit * 1.12) * seam;
+    emit *= (0.82 + 0.36 * module.r) * module.a * ledAperture(led);
+    // 斜めからは発光部が奥のマスクに隠れ、カバーの反射が相対的に強くなる。
+    float facing = smoothstep(0.2, 0.97, inversesqrt(1.0 + dot(vLedView.zw, vLedView.zw)));
+    vec3 housing = panelLight(block, module) * (1.6 - 0.6 * facing);
+    return (housing + emit * (0.58 + 0.55 * facing)) * seam;
   }
 `;
 
 const LED_FRAGMENT = /* glsl */ `
   {
     // 発光部の周囲に出るにじみ。縮小済みのミップを使い、数字の輪郭は保つ。
-    vec3 glow = texture2D(map, vMapUv, 2.8).rgb;
-    diffuseColor.rgb = applyLedModules(diffuseColor.rgb + 0.055 * glow, vMapUv);
+    vec3 glow = texture2D(map, vMapUv, 2.4).rgb;
+    diffuseColor.rgb = applyLedModules(diffuseColor.rgb + 0.072 * glow, vMapUv);
   }
 `;
 
@@ -147,6 +175,8 @@ export const createLedScreenMaterial = (map: THREE.Texture, modules: LedModules)
   const material = new THREE.MeshBasicMaterial({ map, toneMapped: false });
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, ledModuleUniforms(modules));
+    shader.vertexShader = LED_VERTEX_GLSL +
+      shader.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\nledView();");
     shader.fragmentShader =
       LED_MODULE_GLSL +
       shader.fragmentShader.replace("#include <map_fragment>", "#include <map_fragment>\n" + LED_FRAGMENT);
