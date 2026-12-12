@@ -208,16 +208,34 @@ export function createGrandstand(start: number, end: number, front: number, fini
   }
   const apronRail = front + 6.35;
   box(metal, center, apronY + 1.04, apronRail, width + 1, 0.065, 0.065);
-  box(shade, center, apronY + 0.51, apronRail, width + 1, 0.035, 0.05);
+  box(shade, center, apronY + 0.994, apronRail - 0.009, width + 1, 0.038, 0.064);
   box(shade, center, apronY + 0.07, apronRail, width + 1, 0.062, 0.064);
   // A dark drain and a weathered kerb separate the paving from the turf.
   box(shade, center, apronY, apronRail + 0.32, width + 2, 0.018, 0.25);
   box(metal, center, apronY + 0.045, apronRail + 0.54, width + 2, 0.09, 0.14);
+  const pickets: number[] = [], faces: number[] = [];
   for (let x = start; x <= end; x += 2.45) {
     box(metal, x, apronY + 0.54, apronRail, 0.055, 1.08, 0.065);
     box(shade, x, apronY + 0.089, apronRail, 0.105, 0.18, 0.106);
     box(metal, x, apronY + 0.018, apronRail, 0.183, 0.036, 0.173);
+    // A folded strip per upright gives both visible edges a highlight.
+    // Batch the strips directly instead of allocating a box for each bar.
+    for (let i = 1; i < 12; i++) {
+      const u = x + 2.45 * i / 12;
+      if (u >= end) break;
+      const v = pickets.length / 3;
+      for (const y of [apronY + 0.096, apronY + 0.98]) {
+        pickets.push(u-0.011,y,apronRail-0.026, u,y,apronRail-0.01, u+0.011,y,apronRail-0.026);
+      }
+      faces.push(v,v+1,v+3, v+1,v+4,v+3, v+1,v+2,v+4, v+2,v+5,v+4);
+    }
   }
+  const infill = new THREE.BufferGeometry();
+  infill.setAttribute("position", new THREE.Float32BufferAttribute(pickets, 3));
+  infill.setAttribute("uv", new THREE.BufferAttribute(new Float32Array(pickets.length / 3 * 2), 2));
+  infill.setIndex(faces);
+  infill.computeVertexNormals();
+  batches.get(shade)!.push(infill);
   for (const [mat, parts] of batches) {
     const geometry = own(mergeGeometries(parts));
     parts.forEach(g => g.dispose());
@@ -296,8 +314,10 @@ export function createGrandstand(start: number, end: number, front: number, fini
       const off = x - finishX;
       const throws = off > -64 && off < 45 && Math.random() < 0.43;
       const release = -1.15 + Math.random() * 3.45 + Math.abs(off) * 0.004;
-      const px = x + (Math.random() - 0.5) * 0.23;
-      const z = front + 2.6 + line * 1.38 + Math.random() * 0.48;
+      // Stagger the middle row and let groups lean closer to the rail.
+      // Shared offsets maintain shoulder clearance between neighbours.
+      const px = x + (Math.random() - 0.5) * 0.19 + (line === 1 ? 0.32 : 0);
+      const z = front + 2.6 + line * 1.42 + Math.random() * 0.48 + 0.13 * Math.sin(1.8*x + line);
       const previous = foreground.at(-1)?.gesture;
       if (line === 2 && (!throws || previous !== "cheer") && Math.random() < (throws ? 0.52 : 0.83)) {
         let style = Math.floor(Math.random() * gestures.length);
