@@ -56,8 +56,8 @@ export const TURF_COVER_GLSL = MOWING_GLSL + /* glsl */ `
     vec3 patchGrowth = turfPatch(xz);
     float cover = rootCover(patchGrowth);
     vec2 patchiness = patchGrowth.rg;
-    vec3 stubble = noise3(vec3(xz * 0.286 + 0.047 * (patchiness - 0.5),
-      0.74 + dot(xz, vec2(-0.097, 0.134)))).rgb;
+    vec3 stubble = noise3(vec3(xz * 0.53 + 0.047 * (patchiness - 0.5),
+      0.74 + dot(xz, vec2(-0.157, 0.228)))).rgb;
     // Tangle two scales of real blade detail with the local direction
     // of growth. Offset slowly to preserve the fine mip gradients.
     vec2 warp = 0.37 * (growth - 0.5) + 0.058 * (patchiness - 0.5);
@@ -66,10 +66,9 @@ export const TURF_COVER_GLSL = MOWING_GLSL + /* glsl */ `
     vec3 blades = mix(fine, coarse, 0.24 + patchiness.r * 0.20);
     float grain = dot(blades, vec3(0.26, 0.59, 0.15));
     float density = 0.29 * patchiness.r + 0.16 * patchiness.g + 0.55 * growth.r;
-    // A mix of fine and coarse grass produces islands of paler stubble
-    // within the same pass. The blue channel measures the distance to
-    // each growth centre, preserving its outline through mip levels.
-    float crown = smoothstep(0.28, 0.72, dot(stubble, vec3(0.36, 0.25, 0.39)));
+    // Vary the cut inside each patch. The same irregular fine growth
+    // breaks up its edge as on the standing stems above.
+    float crown = smoothstep(0.28, 0.72, dot(stubble, vec3(0.37, 0.49, 0.14)));
     // Sparse roots expose the straw between tufts. Keep the larger,
     // greener stands legible through the mip chain during a fast pan.
     float dry = 1.0 - smoothstep(0.21, 0.62, 0.35 * growth.r + 0.19 * patchiness.r
@@ -84,11 +83,14 @@ export const TURF_COVER_GLSL = MOWING_GLSL + /* glsl */ `
     vec3 roots = mix(vec3(0.055, 0.123, 0.026), vec3(0.161, 0.139, 0.038), dry);
     base = mix(base, roots, 0.09 + 0.18 * broad);
     base *= 1.0 + 0.49 * (density - 0.5) + 0.29 * (cover - 0.5) + 0.26 * (crown - 0.5);
-    base *= mix(vec3(0.75, 0.84, 1.00), vec3(1.15, 1.02, 0.78), dry);
+    // Dense growth reads cooler than the sparse, faded cut ends. Keep
+    // the colour change on the scale of the roots, not individual leaves.
+    float straw = smoothstep(0.08, 0.94, dry * 0.68 + 0.32 * (1.0 - growth.g));
+    base *= mix(vec3(0.63, 0.86, 1.02), vec3(1.18, 1.00, 0.78), straw);
     base *= (0.89 + 0.20 * growth.g) * mowingLight(xz);
     // Short cut fibres catch the sun when viewed against the nap. Scatter
     // light along the local lay of the grass on both sides of the rail.
-    vec2 lay = (stubble.rg - 0.5) + 0.69 * (patchGrowth.gb - 0.5);
+    vec2 lay = (stubble.rg - 0.5) + 0.46 * (patchGrowth.gr - 0.5);
     vec2 eye = normalize(cameraPosition.xz - xz + vec2(0.0001, 0.0));
     float sheen = max(0.0, dot(eye - uSunDir.xz, lay));
     float rim = max(0.0, -dot(eye, uSunDir.xz));

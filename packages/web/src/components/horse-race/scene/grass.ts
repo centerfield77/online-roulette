@@ -15,7 +15,9 @@ const SWARD_GLSL = /* glsl */ `
   vec3 stemGroup(vec2 xz, vec2 growth) {
     vec3 clump = noise3(vec3(xz * 0.77 + (growth - 0.5)*0.046,
       0.17 + dot(xz, vec2(0.24,-0.27)))).rgb;
-    float crown = 1.0 - smoothstep(0.18,0.68,clump.b);
+    // Distance alone produces a field of identical hemispheres. Keep the
+    // growth centres, breaking up their edges with the finer stems.
+    float crown = smoothstep(0.23, 0.72, 0.32 * (1.0 - clump.b) + 0.68 * clump.g);
     return vec3(crown,clump.rg);
   }
 `;
@@ -87,11 +89,15 @@ const TURF_COLOR = /* glsl */ `
   float skylight = 1.0 - 0.73*uCloudCover;
   float tuftDetail = healthy * closeDetail;
   base *= 1.0 + tuftDetail * (0.35*raised + 0.33*(tuft.z-0.5) - 0.68*shade*skylight - 0.092);
-  vec2 fibres = track * vec2(0.31,0.82) + cover.lay * 0.026;
-  float trail = noise3(vec3(fibres,0.76 + dot(track,vec2(0.073,0.128)))).g;
-  float shaft = smoothstep(0.29,0.74,trail) - 0.5;
-  base *= 1.0 + shaft * (0.16 + 0.64*trampled) * closeDetail;
-  base += vec3(0.037,0.046,0.021) * max(0.0,dot(eye-uSunDir.xz,stemLay))
+  // Flattened leaves form ribbons along the running line. The two
+  // frequencies share a sample: resolve the blades up close and carry
+  // the broader, uneven streaks through a telephoto pan.
+  vec2 fibres = track * vec2(0.153, 0.76) + (cover.patchiness - 0.5) * 0.053;
+  vec2 trail = noise3(vec3(fibres, 0.76 + dot(track, vec2(0.051, 0.128)))).rg;
+  float shaft = smoothstep(0.30, 0.72, trail.g) - 0.5;
+  float streak = smoothstep(0.25, 0.74, 0.67 * trail.r + 0.33 * thatch.r) - 0.5;
+  base *= 1.0 + (shaft * 0.31 + streak * 0.62) * (0.68 + trampled) * closeDetail;
+  base += vec3(0.025,0.032,0.014) * max(0.0,dot(eye-uSunDir.xz,stemLay))
     * (0.33 + 0.65*tuft.x + 0.54*shaft) * skylight * closeDetail;
   // Pale cut stems surround the exposed root mat. Avoid an abrupt jump
   // from green to bare soil as the lens resolves the individual tracks.
@@ -123,7 +129,7 @@ export function createTurfMaterial(map: THREE.Texture, uniforms: CourseUniforms,
           // Differentiate the physical heights before fading the smallest
           // detail. Divot and groove colours contain screen derivatives.
           float bladeHeight = cover.height + traffic * (0.013 * cover.crown + 0.011 * cover.rootDensity
-            + 0.024 * raised * healthy + 0.007 * shaft * trampled
+            + 0.014 * raised * healthy + 0.007 * shaft * trampled + 0.009 * streak
             - 0.013 * rubbed - 0.013 * torn - mark.x * 0.016 - mark.y * 0.006 + mark.z * 0.005);
           vec3 n = normalize(cross(dFdx(vTurfWorld), dFdy(vTurfWorld)));
           // Bent stems tilt the average reflecting surface even after fine
