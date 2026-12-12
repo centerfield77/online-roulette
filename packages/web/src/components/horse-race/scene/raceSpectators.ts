@@ -20,13 +20,17 @@ const cheering = [7, 8, 10, 11, 13, 14];
 const longCoat = [1, 4, 6, 8, 14];
 const outerwear = [...coats, "#d1aa65", "#829990", "#638cb7", "#955c44", "#9b7886",
   "#b4c5cf", "#cb7560", "#748774", "#d9d2bc", "#9f9f96", "#afc6c3"];
+// In a wide shot a spectator can cover only one MSAA sample. Evaluating
+// the cheek, fabric or lighting at the pixel centre then extrapolates far
+// outside the triangle, turning a tiny face into a negative HDR highlight.
 const varying = /* glsl */ `
-  varying vec4 vFace;
+  centroid varying vec3 vColor;
+  centroid varying vec4 vFace;
   varying vec4 vPortrait;
   varying vec4 vOutfit;
-  varying vec4 vCloth;
+  centroid varying vec4 vCloth;
   varying vec3 vMood;
-  varying vec3 vLight;
+  centroid varying vec3 vLight;
 `;
 
 function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture) {
@@ -44,6 +48,7 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture) {
       attribute vec4 pose;
       attribute vec4 mood;
     ` + shader.vertexShader
+      .replace("#include <color_pars_vertex>", "")
       .replace("#include <color_vertex>", /* glsl */ `
         float part = surface.w;
         bool lock = part == 13.0;
@@ -210,6 +215,7 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture) {
         return texture2D(uPortraits, vec2(px.x/1254.0, 1.0-px.y/1254.0));
       }
     ` + shader.fragmentShader
+      .replace("#include <color_pars_fragment>", "")
       .replace("#include <color_fragment>", /* glsl */ `
         #include <color_fragment>
         float part = floor(vFace.w + 0.5);
