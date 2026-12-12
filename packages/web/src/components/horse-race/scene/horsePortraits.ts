@@ -4,7 +4,7 @@ import { EYE, maneTexture } from "./horseAnatomy";
 
 /** All runners share the mane and portrait maps. The coat renders while the photographs load. */
 let users = 0;
-let plates: { horse: THREE.Texture; rider: THREE.Texture; hair: THREE.Texture } | undefined;
+let plates: { coat: THREE.Texture; neck: THREE.Texture; horse: THREE.Texture; rider: THREE.Texture; hair: THREE.Texture } | undefined;
 export function acquirePortraits() {
   if (!plates) {
     const loader = new THREE.TextureLoader();
@@ -14,11 +14,14 @@ export function acquirePortraits() {
       map.anisotropy = 8;
       return map;
     };
-    plates = { horse: get("thoroughbred-head"), rider: get("paddock-grooms"), hair: maneTexture() };
+    plates = { coat: get("thoroughbred-coat"), neck: get("thoroughbred-neck"),
+      horse: get("thoroughbred-head"), rider: get("paddock-grooms"), hair: maneTexture() };
   }
   users++;
   return { ...plates, dispose() {
     if (--users === 0) {
+      plates?.coat.dispose();
+      plates?.neck.dispose();
       plates?.horse.dispose();
       plates?.rider.dispose();
       plates?.hair.dispose();

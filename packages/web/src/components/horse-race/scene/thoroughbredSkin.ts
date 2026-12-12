@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { fitCoatUV } from "./coatProjection";
 import { shapeRacehorse } from "./horseMuscles";
 import { loadModel } from "./models";
 import { MarchingCubes } from "three/addons/objects/MarchingCubes.js";
@@ -139,8 +140,8 @@ function loadHorseSkin() {
   pending ??= loadModel("thoroughbred.glb").then(({ scene }) => {
     const high = scene.getObjectByName("Thoroughbred") as THREE.Mesh;
     const low = scene.getObjectByName("ThoroughbredLOD") as THREE.Mesh;
-    detailed = shapeRacehorse(high.geometry);
-    distant = shapeRacehorse(low.geometry);
+    detailed = fitCoatUV(shapeRacehorse(high.geometry));
+    distant = fitCoatUV(shapeRacehorse(low.geometry));
   }).catch(() => {
     // The small procedural skin also works if the authored asset is unavailable.
     pending = undefined;
@@ -151,7 +152,7 @@ export function fitSkin(body: THREE.Group, neck: THREE.Group, legs: { shoulder: 
   loadHorseSkin();
   const usesFallback = !detailed;
   if (usesFallback) {
-    fallback ??= shapeRacehorse(bakeHorseSkin(36));
+    fallback ??= fitCoatUV(shapeRacehorse(bakeHorseSkin(36)));
     horsesUsingFallback++;
   }
   const skin = new THREE.SkinnedMesh(detailed ?? fallback!, material);

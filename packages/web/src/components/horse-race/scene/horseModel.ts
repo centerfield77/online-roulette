@@ -135,17 +135,17 @@ export class HorseModel {
     this.phase = (seed % 628) / 100;
     this.walking = new HorseWalk(seed);
 
+    const portraits = this.track(acquirePortraits());
     const coatOptions = { color: coat.body, roughness: 0.64, metalness: 0, dapple: coatIndex === GREY_COAT };
     // 皮膚全体の毛並みは、関節を曲げる前の立ち姿に固定する。
     const bodyMat = this.track(createCoatMaterial(this.coatUniforms, {
       ...coatOptions, space: "part",
       skin: {
         socks: (seed >>> 4) % 4, darkPoints: coatIndex === 0 || coatIndex === 2,
-        webbing: seed % 4, trim: spec.color,
+        webbing: seed % 4, trim: spec.color, coat: portraits.coat, neck: portraits.neck,
       },
     }));
     // 顔の白斑（なし・星・流星）。流星のときは額の星もつける
-    const portraits = this.track(acquirePortraits());
     const marking = MARKINGS[(seed >>> 9) % MARKINGS.length];
     const faceMat = this.track(createCoatMaterial(this.coatUniforms, { ...coatOptions, space: "part", marking, facePlate: portraits.horse }));
     const hairCards = this.track(groomedMane(coat.mane, coat.body, portraits.hair));

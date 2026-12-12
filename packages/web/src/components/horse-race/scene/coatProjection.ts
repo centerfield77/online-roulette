@@ -1,0 +1,75 @@
+import * as THREE from "three";
+import { NECK_ROOT, NECK_ANGLE, NECK_SECTIONS } from "./horseAnatomy";
+
+// The plate is a 1536 × 1024 right-facing bare thoroughbred. Measurements
+// in the bind pose pair landmarks on the sculpt with points on the plate.
+// Each row: X, source column, topline Y, source row at topline,
+// lowest usable Y, source row at that height.
+const stations = [
+  [-1.05,  87, 1.57, 360, 1.36, 478],
+  [-0.97, 139, 1.70, 247, 1.14, 578],
+  [-0.83, 226, 1.82, 199, 0.70, 914],
+  [-0.65, 338, 1.88, 166, 0.61, 988],
+  [-0.50, 432, 1.86, 167, 0.94, 637],
+  [-0.38, 525, 1.83, 189, 1.13, 559],
+  [-0.22, 643, 1.80, 216, 1.05, 656],
+  [0.035, 820, 1.80, 238, 0.98, 719],
+  [0.249, 976, 1.83, 234, 0.95, 744],
+  [0.413,1095, 1.91, 177, 0.95, 737],
+  [0.520,1176, 1.94, 156, 0.73, 878],
+  [0.635,1253, 1.95, 129, 0.59, 985],
+  [0.740,1329, 2.03,  99, 0.87, 753],
+  [0.855,1395, 2.13,  56, 1.07, 663],
+  [0.975,1440, 2.25,  19, 1.23, 592],
+  [1.150,1524, 2.30,  11, 1.73, 251],
+];
+
+/** Preserve the same landmarks as the skin switches LOD or folds under
+ * the shoulder. The third coordinate fades around the jaw, belly and legs. */
+export function fitCoatUV(geometry: THREE.BufferGeometry) {
+  const p = geometry.getAttribute("position");
+  const projection = new THREE.Float32BufferAttribute(new Float32Array(p.count * 3), 3);
+  const neck = new THREE.Float32BufferAttribute(new Float32Array(p.count * 3), 3);
+  const c = Math.cos(NECK_ANGLE), s = Math.sin(NECK_ANGLE);
+  const { clamp, lerp, smoothstep } = THREE.MathUtils;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i);
+    let j = 1;
+    while (j < stations.length - 1 && stations[j][0] < x) j++;
+    const a = stations[j - 1], b = stations[j];
+    const t = clamp((x - a[0]) / (b[0] - a[0]), 0, 1);
+    // Interpolate around a common line through the great trochanter
+    // and the shoulder. The tucked-up belly cannot pull the ribs down.
+    const row = (s: number[]) => {
+      const pivot = clamp(1.45, s[4] + 0.08, s[2] - 0.07);
+      const mid = clamp(444, s[3] + 52, s[5] - 48);
+      return y > pivot ? lerp(mid, s[3], (y - pivot) / (s[2] - pivot))
+        : lerp(mid, s[5], (pivot - y) / (pivot - s[4]));
+    };
+    const v = clamp(lerp(row(a), row(b), t), 0, 1024);
+    const weight = smoothstep(x, -1.042, -0.955) * (1 - smoothstep(x, 0.94, 1.13))
+      * smoothstep(y - lerp(a[4], b[4], t), 0.006, 0.138)
+      * smoothstep(lerp(a[2], b[2], t) - y, 0.00, 0.114)
+      * smoothstep(Math.abs(p.getZ(i)), 0.060, 0.213);
+    // Project the neck along its own axis. Attach the jugular groove to
+    // the throat so hair follows the flexion even when the head is tucked.
+    const dx = x - NECK_ROOT[0], dy = y - NECK_ROOT[1];
+    const along = dx * c + dy * s, across = dy * c - dx * s;
+    let k = 1;
+    while (k < NECK_SECTIONS.length - 1 && NECK_SECTIONS[k][0] < along) k++;
+    const from = NECK_SECTIONS[k - 1], to = NECK_SECTIONS[k];
+    const f = clamp((along - from[0]) / (to[0] - from[0]), 0, 1);
+    const top = lerp(from[1], to[1], f), bottom = lerp(from[2], to[2], f);
+    const level = clamp((across - bottom) / (top - bottom), 0, 1);
+    const u = clamp(0.196 + 0.765 * along - 0.086 * (level - 0.5), 0.04, 0.94);
+    const crest = 0.63 + 0.35 * u;
+    const throat = 0.035 + 0.47 * smoothstep(u, 0.38, 0.9);
+    const blend = smoothstep(along, -0.076, 0.25) * (1 - smoothstep(along, 0.76, 0.98))
+      * smoothstep(Math.abs(p.getZ(i)), 0.013, 0.114);
+    neck.setXYZ(i, u, lerp(throat, crest, level), blend);
+    projection.setXYZ(i, lerp(a[1], b[1], t) / 1536, 1 - v / 1024, weight * (1 - blend));
+  }
+  geometry.setAttribute("coatProjection", projection);
+  geometry.setAttribute("neckProjection", neck);
+  return geometry;
+}
