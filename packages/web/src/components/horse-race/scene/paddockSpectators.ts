@@ -50,12 +50,36 @@ export function spectatorGeometry(style: Outfit | "cheer" | "clap", detailed = f
       }
     }
     // The trouser cuffs meet the shoes and the waist is under the coat.
-    if (part === 2) return;
+    if (part === 2 || (detailed && (part === 12 || part === 13 || part === 14))) return;
     const last = start + (rings.length - 1) * sides;
     for (let k = 1; k < sides - 1; k++) {
-      if (part !== 7) indices.push(start, start + k, start + k + 1);
+      if (part !== 7 && (!detailed || (part !== 9 && part !== 5))) indices.push(start, start + k, start + k + 1);
       indices.push(last, last + k + 1, last + k);
     }
+  }
+  // Sweep the same rings round the bends of a finger or a lapel. Carry
+  // the transverse direction along the path so it cannot flip at a joint.
+  function sweep(color: string, part: number, sides: number, ...rings: Ring[]) {
+    const start = positions.length;
+    form(color, part, sides, ...rings);
+    const axis = new THREE.Vector3(1, 0, 0), binormal = new THREE.Vector3(), tangent = new THREE.Vector3();
+    rings.forEach(([x, y, z], k) => {
+      const prev = rings[Math.max(0, k-1)], next = rings[Math.min(rings.length-1, k+1)];
+      tangent.set(next[0]-prev[0], next[1]-prev[1], next[2]-prev[2]).normalize();
+      if (Math.abs(tangent.dot(axis)) > 0.98) {
+        if (Math.abs(tangent.y) < 0.7) axis.set(0, 1, 0);
+        else axis.set(1, 0, 0);
+      }
+      binormal.crossVectors(axis, tangent).normalize();
+      axis.crossVectors(tangent, binormal);
+      for (let i = 0; i < sides; i++) {
+        const j = start + (k * sides + i) * 3;
+        const u = positions[j] - x, v = positions[j+2] - z;
+        positions[j] = x + u * axis.x + v * binormal.x;
+        positions[j+1] = y + u * axis.y + v * binormal.y;
+        positions[j+2] = z + u * axis.z + v * binormal.z;
+      }
+    });
   }
   const long = style === "coat", camera = style === "camera";
   const lean = camera ? 0.095 : style === "paper" ? 0.093 : style === "cap" ? 0.068 : 0.025;
@@ -73,7 +97,7 @@ export function spectatorGeometry(style: Outfit | "cheer" | "clap", detailed = f
   form("#ffffff", 1, detailed ? 14 : 8, [0,waist,0,0.215,0.145,0.52], [0,waist+0.03,0,0.216,0.158],
     [0,0.94,lean*0.14,0.211,0.147,0.95], [0,1.055,lean*0.35,fit,0.134,0.87],
     [0,1.246,lean*0.79,0.202,0.155], [0,1.364,lean,0.214,0.117],
-    [0,1.402,lean,0.159,0.095], [0,1.439,lean,0.081,0.087,0.53]);
+    [0,detailed ? 1.386 : 1.402,lean,0.159,0.095], [0,detailed ? 1.399 : 1.439,lean,0.081,0.087,0.53]);
   // Two poses per articulated sleeve. Each cuff is perpendicular to its
   // forearm, even when the newspaper is held almost horizontally.
   const paper = style === "paper";
@@ -86,13 +110,13 @@ export function spectatorGeometry(style: Outfit | "cheer" | "clap", detailed = f
     // Carry a continuous tube round the elbow so a bent sleeve cannot split
     // open. The local lateral axis stays on the same side in both poses.
     const shoulder = new THREE.Vector3(side * 0.19, 1.336, lean);
-    const collar = new THREE.Vector3(side * 0.159, 1.392, lean * 0.91);
+    const collar = new THREE.Vector3(side * 0.159, detailed ? 1.372 : 1.392, lean * 0.91);
     const path = (e: THREE.Vector3, w: THREE.Vector3) =>
       [collar, shoulder, shoulder.clone().lerp(e, 0.8), e, e.clone().lerp(w, 0.29), w];
     const rest = path(elbow, wrist);
     const active = path(elbow.clone().add(elbowMove), wrist.clone().add(handMove));
     const start = positions.length;
-    form("#ffffff", 7, detailed ? 10 : 6, [0,0,0,0.047,0.057], [0,1,0,0.078,0.088],
+    form("#ffffff", 7, detailed ? 9 : 6, [0,0,0,0.047,0.057], [0,1,0,0.078,0.088],
       [0,2,0,0.072,0.084], [0,3,0,0.072,0.076,0.76],
       [0,4,0,0.067,0.075], [0,5,0,0.046,0.05,0.68]);
     const tangent = new THREE.Vector3(), depth = new THREE.Vector3(), width = new THREE.Vector3();
@@ -118,19 +142,36 @@ export function spectatorGeometry(style: Outfit | "cheer" | "clap", detailed = f
       const elbow = new THREE.Vector3(side * 0.236, 1.082, 0.156);
       const elbowMove = clap ? new THREE.Vector3(-side * 0.038, 0.063, 0.019)
         : new THREE.Vector3(0.074, 0.49, 0.045);
-      const handMove = clap ? new THREE.Vector3(-side * 0.123, 0.067, 0.018)
+      const handMove = clap ? new THREE.Vector3(-side * 0.132, 0.067, 0.018)
         : new THREE.Vector3(0.133, 0.529, -0.142);
       sleeve(side, elbow, wrist, elbowMove, handMove);
       const start = positions.length, { x, y, z } = wrist;
-      form("#d49b7e", 9, 8, [x,y-0.032,z,0.032,0.031],
-        [x,y+0.048,z+0.013,clap ? 0.023 : 0.044,0.044], [x,y+0.08,z+0.02,0.022,0.037]);
-      form("#ca946f", 9, 6, [x+side*0.012,y+0.011,z-0.021,0.017,0.014],
-        [x+side*0.018,y+0.053,z-0.032,0.014,0.018],[x+side*0.021,y+0.076,z-0.016,0.012,0.012]);
-      for (let k = -1.5; k < 2; k++) {
-        const depth = z + 0.019 * k + 0.023;
-        const end = y + (clap ? 0.158 : 0.096) - Math.abs(k+0.25) * 0.011;
-        form("#dba480", 9, 5, [x,y+0.061,depth,0.012,0.011], [x-side*0.008,end,depth+0.014,0.008,0.008]);
+      // Flatten the palm across the clap. For a cheer, the four fingers
+      // curl over the knuckles with the thumb crossing their tips.
+      const span = clap ? 0.019 : 0.039;
+      form("#c58d70", 9, 8, [x,y-0.029,z,0.029,0.026,0.48],
+        [x,y+0.003,z+0.004,span*0.72,0.025,0.52], [x,y+0.045,z+0.012,span,clap ? 0.041 : 0.027,0.82],
+        [x,y+0.073,z+0.014,span*0.84,clap ? 0.034 : 0.02,0.75]);
+      for (let i = 0; i < 4; i++) {
+        const offset = 0.019 * (i - 1.5);
+        if (clap) {
+          const d = z + offset + 0.014;
+          const tip = y + [0.148, 0.159, 0.149, 0.128][i];
+          sweep("#dfaa89", 9, 5, [x,y+0.046,d,0.012,0.011,0.72],
+            [x-side*0.006,y+0.097,d+0.005,0.009,0.009], [x-side*0.012,tip-0.007,d+0.01,0.008,0.008],
+            [x-side*0.012,tip,d+0.01,0.004,0.004]);
+        } else {
+          const u = x + side * offset, h = y + 0.091 - 0.002 * i * i;
+          sweep("#d8a181", 9, 5, [u,y+0.047,z+0.008,0.011,0.012,0.74],
+            [u,h-0.006,z+0.018,0.011,0.012], [u,h,z+0.033,0.011,0.012,1.07],
+            [u,h-0.007,z+0.048,0.010,0.010,1.06], [u,h-0.022,z+0.053,0.009,0.009], [u,h-0.041,z+0.044,0.007,0.007,0.58]);
+        }
       }
+      if (clap) sweep("#cf9879", 9, 6, [x,y+0.021,z,0.017,0.014],
+        [x+side*0.006,y+0.046,z-0.031,0.012,0.013], [x,y+0.085,z-0.036,0.008,0.008]);
+      else sweep("#dca388", 9, 6, [x-side*0.017,y+0.014,z+0.023,0.018,0.018],
+        [x-side*0.033,y+0.035,z+0.049,0.014,0.014], [x-side*0.019,y+0.05,z+0.063,0.013,0.012],
+        [x+side*0.007,y+0.056,z+0.062,0.008,0.009]);
       shiftGrip(start, handMove);
       continue;
     }
@@ -149,28 +190,84 @@ export function spectatorGeometry(style: Outfit | "cheer" | "clap", detailed = f
     if (lifting || relaxed) {
       const start = positions.length;
       const {x, y, z} = wrist, base = relaxed ? y - 0.119 : y - 0.031;
-      form("#bf8865", detailed ? 9 : 0, detailed ? 9 : 5, [x,base,z,0.027,0.037], [x,base+0.056,z+0.015,0.039,0.045],
-        [x,base+0.099,z+0.019,0.024,0.032]);
-      if (detailed) {
-        form("#d8a181", 9, 6, [x,base+0.036,z+0.013,0.026,0.027],
-          [x,base+0.086,z+0.017,0.03,0.036], [x,base+0.137,z+0.008,0.027,0.031]);
+      if (!detailed) {
+        form("#bf8865", 0, 5, [x,base,z,0.027,0.037], [x,base+0.056,z+0.015,0.039,0.045],
+          [x,base+0.099,z+0.019,0.024,0.032]);
+      } else {
+        const v = relaxed ? -1 : 1;
+        const palm: Ring[] = [[x,y-0.021*v,z,0.028,0.026,0.46],
+          [x+side*0.006,y+0.014*v,z+0.013,0.029,0.034,0.82],
+          [x+side*0.01,y+0.05*v,z+0.018,0.026,0.038],
+          [x+side*0.008,y+0.066*v,z+0.02,0.017,0.027,0.77]];
+        form("#c99273", 9, 8, ...(relaxed ? palm.reverse() : palm));
         for (let j = 0; j < 4; j++) {
-          const h = base + 0.047 + 0.017 * j;
-          form("#d49b7e", 9, 5, [x,h,z+0.033,0.03,0.013],
-            [x-side*0.009,h+0.009,z+0.05,0.034,0.011]);
+          const h = y + 0.002 + j * 0.018;
+          const d = z + (paper ? 0.046 + j*0.009 : 0.075);
+          const u = x - side * [0.028, 0.041, 0.045, 0.039][j];
+          if (relaxed) {
+            const f = z - 0.018 + 0.019 * j;
+            sweep("#cf9474", 9, 5, [x+side*0.009,y-0.039,f,0.012,0.01],
+              [x,y-0.096,f,0.01,0.009], [x-side*0.017,y-0.129+0.006*j,f,0.007,0.007]);
+          } else {
+            sweep("#d8a081", 9, 5, [x+side*0.021,h,z+0.024,0.012,0.011,0.72],
+              [x+side*0.024,h+0.006,d-0.011,0.011,0.010], [x,h+0.012,d,0.01,0.009,1.06],
+              [u,h+0.011,d-0.008,0.007,0.008], [u-side*0.004,h+0.007,d-0.012,0.004,0.005,0.69]);
+          }
         }
+        sweep("#d8a282", 9, 6, [x,y+0.021*v,z,0.019,0.018],
+          [x-side*0.014,y+0.062*v,z-0.001,0.014,0.012],
+          [x-side*0.03,y+0.089*v,z+0.009,0.009,0.009]);
       }
       if (lifting) shiftGrip(start);
     }
   }
   const scarf = style === "paper" || long;
-  form("#b28265", 0, 6, [0,1.403,lean,0.071,0.076,0.45], [0,1.55,lean+0.037,0.06,0.063,0.73]);
-  const collar = scarf ? 0.114 : 0.091;
   if (detailed) {
-    form(scarf ? "#ddcbb4" : "#54606a", 5, 14, [0,1.371,lean,0.161,0.126,0.38],
-      [-0.018,1.408,lean,0.141,0.139], [0,1.443,lean,0.128,0.122,0.8],
-      [0,scarf ? 1.488 : 1.475,lean,collar,0.101,0.59]);
+    // The neck emerges from the open V of the jacket. Its base stays
+    // with the shoulders as the top rotates with the head.
+    form("#bf8d71", 12, 10, [0,1.364,lean-0.008,0.077,0.065,0.32],
+      [0,1.407,lean+0.009,0.054,0.047,0.52], [0,1.445,lean+0.022,0.041,0.052,0.84],
+      [0,1.493,lean+0.031,0.045,0.049,0.42], [0,1.516,lean+0.036,0.053,0.051,0.35]);
+    // A shallow rolled edge crosses the shirt opening, with the front
+    // fold sitting below the chin and both ends tucked into the lapels.
+    const edge = scarf ? 1.422 : 1.413;
+    sweep(scarf ? "#eadac5" : "#64626a", 5, 6,
+      [-0.075,1.404,lean+0.016,0.019,0.012,0.47],
+      [-0.057,1.425,lean+0.067,0.024,0.018,0.87],
+      [-0.027,edge+0.002,lean+0.089,0.023,0.017],
+      [0.023,edge-0.011,lean+0.097,0.024,0.019],
+      [0.069,1.417,lean+0.067,0.026,0.016,0.84],
+      [0.084,1.418,lean+0.012,0.019,0.018,0.47]);
+    for (const side of [-1, 1]) {
+      const wool = scarf ? "#e6d5bf" : "#c4c2bd";
+      // Independent lapels run behind the ears and fold down at the
+      // clavicle. Offset the scarf ends where one crosses the other.
+      const fall = scarf ? (side < 0 ? 1.277 : 1.325) : 1.331;
+      sweep(wool, scarf ? 5 : 14, 6,
+        [side*0.004,1.428,lean-0.063,0.037,0.021,0.46],
+        [side*0.064,1.426,lean-0.043,0.035,0.023,0.74],
+        [side*0.084,1.411,lean+0.016,0.029,0.031],
+        [side*0.076,1.388,lean+0.081,0.032,0.028,0.85],
+        [side*0.043,1.357,lean+0.126,0.031,0.02],
+        [scarf ? -side*0.025 : side*0.016,fall,lean+0.138-0.014*side,0.021,0.012,0.57]);
+      if (!scarf) {
+        sweep("#ffffff", 1, 5,
+          [side*0.062,1.417,lean-0.053,0.029,0.027],
+          [side*0.098,1.394,lean+0.02,0.032,0.034],
+          [side*0.095,1.368,lean+0.087,0.035,0.021],
+          [side*0.04,1.288,lean+0.137,0.019,0.013,0.73]);
+      }
+    }
+    if (scarf) {
+      sweep("#c6ae92", 5, 6,
+        [0.061,1.018,lean+0.061,0.039,0.011,0.63],
+        [0.049,1.137,lean+0.107,0.048,0.016],
+        [0.038,1.238,lean+0.136,0.044,0.017,0.84],
+        [0.009,1.324,lean+0.16,0.035,0.016]);
+    }
   } else {
+    form("#b28265", 0, 6, [0,1.403,lean,0.071,0.076,0.45], [0,1.55,lean+0.037,0.06,0.063,0.73]);
+    const collar = scarf ? 0.114 : 0.091;
     form(scarf ? "#b79577" : "#353944", 5, 8, [0,1.374,lean,collar,0.106,0.47],
       [-0.011,1.416,lean,collar+0.012,0.119], [0,scarf ? 1.462 : 1.447,lean,0.085,0.087]);
   }
@@ -180,7 +277,7 @@ export function spectatorGeometry(style: Outfit | "cheer" | "clap", detailed = f
   const chin: Ring[] = detailed ? [[0,1.488,head+0.048,0.028,0.03],
     [0,1.499,head+0.032,0.053,0.064], [0,1.516,head+0.019,0.068,0.082]] :
     [[0,1.491,head+0.034,0.043,0.052]];
-  form("#bd8a6a", 3, detailed ? 24 : 12, ...chin,
+  form("#bd8a6a", 3, detailed ? 20 : 12, ...chin,
     [0,1.524,head+0.012,0.071,0.087], [0,1.563,head+0.006,0.087,0.098],
     [0,1.596,head,0.091,0.101], [0,1.638,head-0.004,0.088,0.101],
     [0,1.664,head-0.019,0.063,0.07]);
@@ -189,11 +286,33 @@ export function spectatorGeometry(style: Outfit | "cheer" | "clap", detailed = f
       [0.092*side,1.578,head,0.013,0.024], [0.087*side,1.599,head,0.009,0.018]);
   }
   if (detailed) {
-    form("#ffffff", 4, 22, [0,long ? 1.407 : 1.511,head-0.076,0.081,0.058,0.52],
-      [0,1.548,head-0.054,0.096,0.073,0.84], [0,1.605,head-0.025,0.097,0.087],
+    // The crown narrows into the nape. Separate tapered locks break up
+    // the silhouette over the temples and rest against the shoulders.
+    form("#ffffff", 4, 18, [0,1.484,head-0.108,0.044,0.019,0.34],
+      [0,1.517,head-0.082,0.083,0.057,0.55],
+      [0,1.551,head-0.054,0.096,0.073,0.84], [0,1.605,head-0.025,0.097,0.087],
       [0,1.631,head-0.01,0.099,0.116], [0,1.652,head-0.006,0.098,0.117],
       [0,1.683,head-0.007,0.086,0.099], [0,1.706,head-0.011,0.059,0.067],
       [0,1.718,head-0.018,0.017,0.034]);
+    for (const side of [-1, 1]) {
+      for (let k = 0; k < 3; k++) {
+        const z = head + 0.025 - k * 0.046;
+        const w = side * (0.092 + 0.008 * Math.sin(k * 2.18));
+        sweep("#ffffff", 13, 4,
+          [w*0.77,1.492+0.023*Math.cos(k*1.8+side),z-0.048,0.003,0.005,0.46],
+          [w*0.99,1.531,z-0.017,0.013,0.017,0.63],
+          [w*1.02,1.573,z+0.004,0.017,0.021,0.81],
+          [w*0.92,1.631,z+0.018,0.018,0.023],
+          [w*0.62,1.676,z+0.029,0.019,0.022],
+          [w*0.18,1.704,z+0.043,0.011,0.018,0.92]);
+      }
+      // A few shorter locks cross the forehead with the parting.
+      sweep("#ffffff", 13, 4,
+        [side*0.093,1.606,head+0.059,0.001,0.002,0.5],
+        [side*0.082,1.626,head+0.078,0.007,0.008,0.66],
+        [side*0.044,1.657,head+0.105,0.009,0.009],
+        [side*0.012,1.687,head+0.074,0.012,0.014]);
+    }
   } else form("#ffffff", 4, 10, [0,long ? 1.341 : 1.511,head-0.061,long ? 0.113 : 0.083,0.063,0.62],
     [0,1.581,head-0.046,0.099,0.073], [0,1.629,head-0.013,0.102,0.116],
     [0,1.677,head-0.006,0.094,0.106], [0,1.708,head-0.016,0.052,0.064,1.46]);
@@ -217,7 +336,7 @@ export function spectatorGeometry(style: Outfit | "cheer" | "clap", detailed = f
     // Turn the lens barrel along the line of sight.
     const lens = positions.length;
     if (detailed) {
-      form("#383c42", 11, 16, [0,0.342,0,0.044,0.044], [0,0.404,0,0.042,0.042],
+      form("#383c42", 11, 12, [0,0.342,0,0.044,0.044], [0,0.404,0,0.042,0.042],
         [0,0.442,0,0.052,0.052], [0,0.512,0,0.055,0.055], [0,0.52,0,0.044,0.044,0.24]);
     } else form("#30353c", 0, 8, [0,0.342,0,0.054,0.054], [0,0.451,0,0.058,0.058],
       [0,0.459,0,0.045,0.045,0.34]);
