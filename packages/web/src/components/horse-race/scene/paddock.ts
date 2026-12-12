@@ -362,19 +362,40 @@ export class Paddock {
     // 引き手は馬の左（進む向きの左 = 周回の内側）、肩の横
     const forwardX = Math.cos(heading);
     const forwardZ = -Math.sin(heading);
+    // Allow the handler to move a few centimetres ahead and ease back
+    // alongside the horse. Distance keeps the lead steady at a standstill.
+    const path = walker.state === "entering" ? this.passages.entryS - walker.lane
+      : walker.state === "exiting" ? this.passages.exitS + walker.lane : walker.s;
+    const lapAngle = path * 2 * Math.PI / lapLength(this.shape);
+    const ahead = GROOM_AHEAD + 0.047 * Math.sin(21 * lapAngle + groom.seed * 2.4)
+      + 0.022 * Math.sin(45 * lapAngle + groom.seed * 0.74);
     const prevX = groom.group.position.x, prevZ = groom.group.position.z;
     groom.group.position.set(
-      this.local.x + forwardX * GROOM_AHEAD + forwardZ * GROOM_SIDE,
+      this.local.x + forwardX * ahead + forwardZ * GROOM_SIDE,
       RING_HEIGHT,
-      this.local.z + forwardZ * GROOM_AHEAD - forwardX * GROOM_SIDE
+      this.local.z + forwardZ * ahead - forwardX * GROOM_SIDE
     );
-    groom.group.rotation.y = heading;
+    // The shoulder is ahead of the horse's centre and cuts a different
+    // arc. Turn into that path instead of shuffling sideways on bends.
+    const dx = groom.group.position.x - prevX, dz = groom.group.position.z - prevZ;
+    const travel = Math.hypot(dx, dz);
+    const moving = dt > 0 && travel > 1e-5 && travel < WALK_SPEED * dt * 2;
+    const scale = groom.group.scale.y;
+    if (moving) {
+      const tangent = Math.atan2(dx * forwardZ - dz * forwardX, dx * forwardX + dz * forwardZ);
+      groom.headingOffset = THREE.MathUtils.lerp(groom.headingOffset, tangent, 1 - Math.exp(-dt * 12));
+    } else if (!dt && travel > 1e-5) groom.headingOffset = 0;
+    const yaw = heading + groom.headingOffset;
+    const delta = yaw - groom.group.rotation.y;
+    groom.group.rotation.y = yaw;
     const bridle = horse.bridlePosition(this.w).sub(PADDOCK_CENTER);
-    // The groom takes a shorter arc on the inside. Drive footfall by the
-    // actual distance walked, excluding initial placement and cuts.
-    const travel = Math.hypot(groom.group.position.x - prevX, groom.group.position.z - prevZ);
-    groom.gait.walk(Math.min(travel, WALK_SPEED * dt * 1.5), walker.speed, dt,
-      groom.group.scale.y, groom.seed, bridle.y / groom.group.scale.y);
+    const toBit = this.v.subVectors(bridle, groom.group.position).divideScalar(scale);
+    const alongX = Math.cos(yaw), alongZ = -Math.sin(yaw);
+    groom.motion.forward = (dx * alongX + dz * alongZ) / scale;
+    groom.motion.sideways = (dz * alongX - dx * alongZ) / scale;
+    groom.motion.turn = Math.atan2(Math.sin(delta), Math.cos(delta));
+    groom.gait.walk(moving ? travel : 0, walker.speed, dt, scale, groom.seed, toBit.y,
+      toBit.x * alongX + toBit.z * alongZ, toBit.z * alongX - toBit.x * alongZ, moving || travel <= 1e-5 ? groom.motion : undefined);
     groom.group.updateMatrix();
     for (const { shoe } of [groom.gait.left, groom.gait.right]) {
       // The point of contact rolls from the heel to the ball of the foot.
@@ -382,24 +403,35 @@ export class Paddock {
       const sole = this.v.set(center, -0.078, 0).applyQuaternion(shoe.quaternion).add(shoe.position)
         .applyMatrix4(groom.group.matrix);
       const lift = Math.max(0, sole.y - groom.group.position.y);
-      this.shoeContacts.ellipse(sole.x, RING_HEIGHT + 0.003, sole.z, forwardX, -forwardZ,
+      this.shoeContacts.ellipse(sole.x, RING_HEIGHT + 0.003, sole.z, alongX, -alongZ,
         0.52 + lift, 0.264 + lift, 0.68 * (1 - THREE.MathUtils.smoothstep(lift, 0, 0.13)));
     }
     const hand = this.v.copy(groom.gait.grip).applyMatrix4(groom.group.matrix);
     const slack = ROPE_CENTERS[LOOP_END].copy(groom.gait.slack).applyMatrix4(groom.group.matrix);
     // The left glove holds a folded length of lead. The short working end
     // stays in the right hand as the bit rises and falls with each step.
+    const lag = THREE.MathUtils.clamp(groom.gait.loopOffset, -0.19, 0.19);
+    const drop = Math.sqrt(0.38 ** 2 - lag ** 2);
     for (let i = 0; i < LOOP_END; i++) {
       const a = i / LOOP_END * Math.PI * 2;
-      const d = 0.065 * Math.sin(a);
-      ROPE_CENTERS[i].set(slack.x + d * forwardX, slack.y - 0.19 * (1 - Math.cos(a)), slack.z + d * forwardZ);
+      const depth = 0.5 * (1 - Math.cos(a));
+      const width = 0.066 * Math.sin(a) * (0.6 + depth);
+      const d = width + lag * depth;
+      const out = 0.056 * depth + 0.24 * width;
+      ROPE_CENTERS[i].set(slack.x + d * alongX + out * alongZ,
+        slack.y - drop * depth + width * lag / drop, slack.z + d * alongZ - out * alongX);
     }
+    const fold = THREE.MathUtils.clamp((0.91 - slack.distanceTo(hand)) * 0.65, 0.035, 0.18);
     for (let i = LOOP_END + 1; i <= GRIP; i++) {
       const t = (i - LOOP_END) / (GRIP - LOOP_END);
       const p = ROPE_CENTERS[i].lerpVectors(slack, hand, t);
-      p.y -= 0.139 * Math.sin(t * Math.PI);
+      // Carry the bight across the front of the body, clear of the thigh.
+      const bend = Math.sin(t * Math.PI);
+      p.x += alongX * 0.155 * bend;
+      p.z += alongZ * 0.155 * bend;
+      p.y -= fold * bend;
     }
-    const sag = THREE.MathUtils.clamp((1.04 - hand.distanceTo(bridle)) * 0.33, 0.045, 0.14);
+    const sag = THREE.MathUtils.clamp((1.1 - hand.distanceTo(bridle)) * 0.44, 0.024, 0.15);
     for (let i = GRIP + 1; i < ROPE_POINTS; i++) {
       const t = (i - GRIP) / (ROPE_POINTS - 1 - GRIP);
       const p = ROPE_CENTERS[i].lerpVectors(hand, bridle, t);
@@ -676,7 +708,7 @@ export class Paddock {
 }
 
 /** 綱の点の数（綱に沿った分割）と、断面の角の数・太さ */
-const LOOP_END = 14, GRIP = 23, ROPE_POINTS = 34;
+const LOOP_END = 32, GRIP = LOOP_END + 14, ROPE_POINTS = GRIP + 15;
 const ROPE_SIDES = 7;
 const ROPE_RADIUS = 0.010;
 const ROPE_CENTERS = Array.from({ length: ROPE_POINTS }, () => new THREE.Vector3());
