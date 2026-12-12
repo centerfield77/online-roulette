@@ -1,55 +1,71 @@
 import * as THREE from "three";
 import type { CoursePath } from "../../../utils/trackPath";
+import { HOOF_MARKS_GLSL } from "./hoofMarks";
 import { getNoise3D, NOISE3D_GLSL } from "./noise3d";
-import { COURSE_UNIFORMS_GLSL, SURFACE_GLSL, WIND_GLSL, type CourseUniforms } from "./surfaceCommon";
+import { COURSE_UNIFORMS_GLSL, SKY_GLSL, SURFACE_GLSL, WET_REFLECTION_GLSL, WIND_GLSL, type CourseUniforms } from "./surfaceCommon";
 
 // A common mowing direction and texture scale keep intersecting turf strips
 // continuous. Wear uses lateral coordinates to follow the rails around turns.
-const TURF_COLOR = /* glsl */ `
-  vec2 turfXZ = vTurfWorld.xz;
-  vec2 detailUV = mat2(0.8, 0.6, -0.6, 0.8) * turfXZ / 1.38;
-  vec3 detailA = texture2D(map, detailUV).rgb;
-  vec3 detailB = texture2D(map, turfXZ.yx * vec2(-0.44, 0.44) + vec2(2.13, 3.48)).rgb;
-  float wornPatch = noise3(vec3(turfXZ * 0.088, 0.32)).r;
-  float broad = noise3(vec3(turfXZ * 0.019, 0.14)).g;
-  vec3 turfColor = mix(detailA, detailB, 0.18 + wornPatch * 0.14);
-  vec2 toCamera = normalize(cameraPosition.xz - turfXZ + vec2(0.0001, 0.0));
-  float nap = 1.0 - 2.0 * smoothstep(-0.11, 0.11, sin((turfXZ.x + 0.9 * sin(turfXZ.y * 0.012)) * 0.392699));
-  float sheen = nap * (0.034 + 0.055 * toCamera.x);
-  // Short, irregular divots cluster near the inside of the racing line.
-  vec2 cellSize = vec2(0.85, 0.67);
-  vec2 courseUV = vRaceCoord.xy / cellSize;
-  vec2 cell = floor(courseUV);
-  vec2 offset = vec2(hash21(cell + 12.6), hash21(cell + 55.2)) - 0.5;
-  vec2 divotUV = (fract(courseUV) - 0.5 - offset * 0.64) * vec2(6.5, 10.2);
-  float marked = step(0.958 - 0.058 * smoothstep(-3.0, 9.0, vRaceCoord.y), hash21(cell + 87.3));
-  float divot = (1.0 - smoothstep(0.23, 0.89, length(divotUV))) * marked
-    * (1.0 - smoothstep(0.26, 0.74, length(fwidth(courseUV))));
-  vec3 base = turfColor * vec3(0.82, 1.04, 0.89);
-  float laneWear = smoothstep(3.0, 11.0, vRaceCoord.y) * smoothstep(0.36, 0.74, broad) * (1.0 - verge);
-  base = mix(base, vec3(0.15, 0.13, 0.065), 0.12 * laneWear);
-  base *= 0.86 + 0.19 * broad + 0.1 * wornPatch;
-  base *= 1.0 + sheen * (1.0 - verge);
-  base = mix(base, base * vec3(1.19, 0.93, 0.82), smoothstep(0.49, 0.66, wornPatch) * 0.47);
-  base = mix(base, vec3(0.105, 0.074, 0.033), divot * (1.0 - verge) * 0.78);
-  diffuseColor.rgb = base * mix(vec3(1.0), vec3(0.59, 0.67, 0.62), uWetness)
-    * mix(1.0, 0.83, verge);
+const MOWING_GLSL = /* glsl */ `
+  uniform float uStripePeriod;
+  float mowingLight(vec2 xz) {
+    // A mower leaves a slightly darker overlap at the join between passes.
+    float band = sin((xz.x + 0.9 * sin(xz.y * 0.012)) * 6.283185 / uStripePeriod);
+    float nap = 1.0 - 2.0 * smoothstep(-0.075, 0.075, band);
+    float overlap = 1.0 - smoothstep(0.0, 0.06, abs(band));
+    vec2 eye = normalize(cameraPosition.xz - xz + vec2(0.0001, 0.0));
+    return 1.0 + nap * (0.082 + 0.061 * eye.x) - overlap * 0.035;
+  }
 `;
 
-export function createTurfMaterial(map: THREE.Texture, uniforms: CourseUniforms, verge = false) {
+const TURF_COLOR = /* glsl */ `
+  vec2 xz = vTurfWorld.xz;
+  vec2 track = vRaceCoord.xy;
+  vec3 fine = texture2D(map, mat2(0.8, 0.6, -0.6, 0.8) * xz / 1.38).rgb;
+  vec3 coarse = texture2D(map, xz.yx * vec2(-0.44, 0.44) + vec2(2.13, 3.48)).rgb;
+  vec2 patchiness = noise3(vec3(xz * 0.086, 0.32)).rg;
+  vec2 runs = noise3(vec3(track * vec2(0.010, 0.20), 0.14)).rg;
+  vec2 thatch = noise3(vec3(track * vec2(0.17, 0.45), 0.36)).rg;
+  vec3 turf = mix(fine, coarse, 0.21 + patchiness.r * 0.19);
+  float grain = dot(turf, vec3(0.26, 0.59, 0.15));
+  float grit = 2.3 * (thatch.g - 0.5) + 1.7 * (grain - 0.17);
+
+  // Repeated traffic crushes the grass in narrow, broken lanes. Follow the
+  // inside racing line, leaving the strip directly beneath the rail intact.
+  float line = smoothstep(-3.0, 11.0, track.y) * (1.0 - smoothstep(12.25, 13.48, track.y));
+  float wear = line * smoothstep(0.25, 0.69, 0.65 * runs.r + 0.35 * runs.g);
+  float straw = smoothstep(0.52, 0.81, 0.50 * thatch.r + 0.30 * patchiness.g + 0.20 * runs.r + 0.17 * grit);
+  float torn = smoothstep(0.48, 0.9, thatch.r + grit * 0.22) * wear;
+  float closeDetail = 1.0 - smoothstep(0.06, 0.24, length(fwidth(track)));
+  vec3 mark = hoofMarks(track + (runs - 0.5) * 0.18, 0.026 + 0.27 * wear, grit * 1.38);
+  float divot = min(1.0, mark.x + mark.y * 0.42);
+
+  vec3 base = turf * vec3(0.64, 0.97, 0.97);
+  base *= 0.68 + 0.27 * patchiness.r + 0.19 * patchiness.g + 0.18 * thatch.r;
+  base *= mowingLight(xz);
+  base *= 1.0 + (runs.g - 0.5) * (0.17 + 0.29 * line) + 0.15 * (thatch.g - 0.5);
+  base = mix(base, base * vec3(1.56, 1.03, 0.91), straw * 0.62 + torn * 0.38);
+  base = mix(base, vec3(0.16, 0.092, 0.034), torn * (0.19 + 0.50 * straw));
+  base = mix(base, vec3(0.069, 0.043, 0.019), divot * 0.77 * closeDetail);
+  base += vec3(0.061, 0.036, 0.012) * mark.z * closeDetail;
+  diffuseColor.rgb = base * mix(vec3(1.0), vec3(0.59, 0.67, 0.62), uWetness);
+`;
+
+export function createTurfMaterial(map: THREE.Texture, uniforms: CourseUniforms, stripePeriod: number) {
   const material = new THREE.MeshStandardMaterial({ map, roughness: 0.84 });
   material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, uniforms, { verge: {value: Number(verge)}, uNoise3D: { value: getNoise3D() } });
+    Object.assign(shader.uniforms, uniforms, { uNoise3D: { value: getNoise3D() }, uStripePeriod: { value: stripePeriod } });
     shader.vertexShader = "attribute vec4 raceCoord;\nvarying vec4 vRaceCoord;\nvarying vec3 vTurfWorld;\n" +
       shader.vertexShader.replace("#include <begin_vertex>", `#include <begin_vertex>
         vRaceCoord = raceCoord;
         vTurfWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;`);
-    shader.fragmentShader = "uniform float verge;\nvarying vec4 vRaceCoord;\nvarying vec3 vTurfWorld;\n" +
-      NOISE3D_GLSL + SURFACE_GLSL + shader.fragmentShader
+    shader.fragmentShader = "varying vec4 vRaceCoord;\nvarying vec3 vTurfWorld;\n" +
+      NOISE3D_GLSL + SURFACE_GLSL + HOOF_MARKS_GLSL + MOWING_GLSL + shader.fragmentShader
         .replace("#include <map_fragment>", TURF_COLOR)
         .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
-          float bladeHeight = (dot(turfColor, vec3(0.26, 0.59, 0.15)) * 0.012 - divot * 0.011);
-          vec3 turfNormal = bumpNormal(vTurfWorld, normalize(cross(dFdx(vTurfWorld), dFdy(vTurfWorld))), bladeHeight);
+          float bladeHeight = grain * 0.012 + 0.009 * thatch.g - 0.012 * torn - divot * 0.015 + mark.z * 0.004;
+          vec3 n = normalize(cross(dFdx(vTurfWorld), dFdy(vTurfWorld)));
+          vec3 turfNormal = normalize(mix(n, bumpNormal(vTurfWorld, n, bladeHeight), closeDetail));
           normal = normalize(mat3(viewMatrix) * turfNormal);`)
         .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
           roughnessFactor = mix(roughnessFactor, 0.54, uWetness);`)
@@ -64,6 +80,7 @@ export function createTurfMaterial(map: THREE.Texture, uniforms: CourseUniforms,
 // Interpolate the same centreline and elevation used by the hoof and the ground mesh.
 const TRACK_GLSL = /* glsl */ `
   uniform vec3 uTrackSamples[33];
+  uniform vec2 uTrackTangent[33];
   uniform float uStripStart;
   uniform float uLapLength;
   uniform float uTurfEnd;
@@ -72,7 +89,9 @@ const TRACK_GLSL = /* glsl */ `
     int i = int(u);
     vec3 a = uTrackSamples[i];
     vec3 b = uTrackSamples[i + 1];
-    vec2 forward = normalize(b.xz - a.xz);
+    // Interpolate both endpoints' tangents. Using the chord for a whole four
+    // metres leaves bare wedges in bends and doubles up adjacent tufts.
+    vec2 forward = normalize(mix(uTrackTangent[i], uTrackTangent[i + 1], fract(u)));
     return mix(a, b, fract(u)) + vec3(-forward.y * p.z, p.y, forward.x * p.z);
   }
 `;
@@ -82,10 +101,11 @@ const BLADE_VERTEX = /* glsl */ `
   root.x += uPeriod * floor((uCenter - root.x) / uPeriod + 0.5);
   float fromCenter = abs(root.x - uCenter) / (uPeriod * 0.5);
   // 帯の端へ向かって背を低くして、芝が生えている範囲の境目を見せない
-  float height = uBladeHeight * (0.6 + 0.8 * aBlade.z) * (1.0 - smoothstep(0.35, 1.0, fromCenter));
-  height *= 1.0 - step(uTurfEnd, root.x);
+  float coverage = (1.0 - smoothstep(0.35, 1.0, fromCenter)) * (1.0 - step(uTurfEnd, root.x));
+  float height = uBladeHeight * (0.6 + 0.8 * aBlade.z) * coverage;
   float angle = aBlade.w * 6.28318;
-  vec2 across = vec2(cos(angle), sin(angle)) * uBladeWidth * (0.75 + 0.40 * aBlade.z);
+  vec2 across = mat2(cos(angle), sin(angle), -sin(angle), cos(angle)) * position.xz
+    * uBladeWidth * (0.78 + 0.40 * aBlade.z) * smoothstep(0.0, 0.50, coverage);
   float t = position.y;
   // 濡れた葉は重くてあまりなびかない
   float wind = windStrength(root) * (1.0 - 0.5 * uWetness);
@@ -93,23 +113,21 @@ const BLADE_VERTEX = /* glsl */ `
   vec2 nap = vec2(-sin(angle), cos(angle)) * (0.12 + 0.28 * aBlade.z);
   vec2 lean = (nap + uWindDir * (0.15 + 0.55 * wind) * uWindStrength) * t * t * height;
   vec3 transformed = vec3(
-    root.x + across.x * position.x + lean.x,
+    root.x + across.x + lean.x,
     t * height * (1.0 - 0.2 * wind * t),
-    root.y + across.y * position.x + lean.y
+    root.y + across.y + lean.y
   );
   // 根元は葉の陰で暗く、先端は光を透かして明るく。濡れると全体に暗くなる
-  vBladeShade = mix(0.88, 1.08, t) * (0.93 + 0.14 * fract(aBlade.z * 7.0)) * mix(1.0, 0.68, uWetness);
+  float localShade = mix(0.68, 1.34, t) * (0.87 + 0.26 * fract(aBlade.z * 7.0));
+  vBladeShade = mix(0.97, localShade, coverage) * mix(1.0, 0.64, uWetness);
   // 芝の面と同じ刈り込みの縞（帯ごとの明暗と、見る向きで変わるツヤ）をつけて、葉のある所とない所をなじませる
-  vec2 worldRoot = trackToWorld(vec3(root.x, 0.0, root.y)).xz;
-  float stripe = sign(sin((worldRoot.x + 0.9 * sin(worldRoot.y * 0.012)) * 6.283185 / uStripePeriod));
-  vec2 toCamera = normalize(cameraPosition.xz - worldRoot + vec2(1e-4, 0.0));
-  vBladeShade *= 1.0 + stripe * (0.034 + toCamera.x * 0.055);
+  transformed = trackToWorld(transformed);
+  vBladeWorld = transformed;
+  vBladeShade *= mowingLight(transformed.xz);
   // ゴール線は芝の上から白く塗ってある
   // 周回コースなので、ゴール線との距離は 1 周の長さで折り返して測る
   float fromFinish = abs(mod(root.x - uFinish.x + uLapLength * 0.5, uLapLength) - uLapLength * 0.5);
   vBladePaint = (1.0 - step(0.25, fromFinish)) * (1.0 - step(uFinish.y, abs(root.y)));
-  // ここまではコース上の位置（x = s、z = 横位置）。周回コースの形に曲げてワールドへ写す
-  transformed = trackToWorld(transformed);
 `;
 
 export interface GrassFieldOptions {
@@ -140,31 +158,29 @@ export class GrassField {
   private readonly zone = { value: new THREE.Vector2(0, 1) };
 
   private readonly samples = Array.from({length: 33}, () => new THREE.Vector3());
+  private readonly tangents = Array.from({length: 33}, () => new THREE.Vector2());
   private readonly stripStart = {value: Infinity};
   private readonly turfEnd = {value: 1e8};
   private readonly lapLength = {value: 1667.1};
   private path?: CoursePath;
 
   constructor(uniforms: CourseUniforms, options: GrassFieldOptions) {
-    // 細長い 1 枚の葉（幅 -0.5..0.5、高さ 0..1）
-    const shape = [-0.5, 0, 0.5, 0, -0.23, 0.55, 0.39, 0.55, 0.30, 1];
-    const positions = new Float32Array(15);
-    const normals = new Float32Array(15);
-    for (let i = 0; i < 5; i += 1) {
-      positions[i * 3] = shape[i * 2];
-      positions[i * 3 + 1] = shape[i * 2 + 1];
-      normals[i * 3 + 1] = 1;
-    }
-    this.geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-    this.geometry.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
-    this.geometry.setIndex([0, 1, 2, 2, 1, 3, 2, 3, 4]);
+    // Two leaves share one root. Keep the same five vertices per plant and
+    // use two crossing triangles so a whole tuft can't turn edge-on at once.
+    const shape = [-0.67, 0, 0, 0.63, 0, 0, -1.72, 1, 0.44, 0.63, 0, 1.26, 1.22, 0.78, 1.52];
+    this.geometry.setAttribute("position", new THREE.Float32BufferAttribute(shape, 3));
+    this.geometry.setIndex([0, 1, 2, 1, 3, 4]);
     // x は周期内の位置、y は -1..1（符号で内外どちら側か、絶対値で zone 内の位置）
     const blades = new Float32Array(options.count * 4);
+    // Re-entering the race or constructing a shorter mobile buffer keeps the
+    // same plants in the same positions, independent of the race RNG.
+    let seed = 1729;
+    const random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
     for (let i = 0; i < options.count; i += 1) {
-      blades[i * 4] = Math.random() * options.period;
-      blades[i * 4 + 1] = Math.random() * 2 - 1;
-      blades[i * 4 + 2] = Math.random();
-      blades[i * 4 + 3] = Math.random();
+      blades[i * 4] = random() * options.period;
+      blades[i * 4 + 1] = random() * 2 - 1;
+      blades[i * 4 + 2] = random();
+      blades[i * 4 + 3] = random();
     }
     this.geometry.setAttribute("aBlade", new THREE.InstancedBufferAttribute(blades, 4));
     this.geometry.instanceCount = options.count;
@@ -183,27 +199,35 @@ export class GrassField {
         uFinish: { value: new THREE.Vector2(options.finishX, options.trackHalfWidth) },
         uBladeHeight: { value: options.bladeHeight },
         uBladeWidth: { value: options.bladeWidth },
-        uTurfEnd: this.turfEnd, uTrackSamples: {value: this.samples}, uStripStart: this.stripStart, uLapLength: this.lapLength,
+        uTurfEnd: this.turfEnd, uTrackSamples: {value: this.samples}, uTrackTangent: {value: this.tangents}, uStripStart: this.stripStart, uLapLength: this.lapLength,
       });
+      // Under MSAA a pixel centre can lie far outside a subpixel triangle.
+      // Interpolate at a covered sample to avoid black/white pinpricks.
+      const leafVaryings = "centroid varying float vBladeShade;\ncentroid varying vec3 vBladeWorld;\nvarying float vBladePaint;\n";
       shader.vertexShader =
-        "attribute vec4 aBlade;\nuniform float uCenter;\nuniform vec2 uZone;\nuniform float uPeriod;\nuniform float uStripePeriod;\nuniform vec2 uFinish;\nvarying float vBladePaint;\nuniform float uBladeHeight;\nuniform float uBladeWidth;\nvarying float vBladeShade;\n" +
+        leafVaryings + "attribute vec4 aBlade;\nuniform float uCenter;\nuniform vec2 uZone;\nuniform float uPeriod;\nuniform vec2 uFinish;\nuniform float uBladeHeight;\nuniform float uBladeWidth;\n" +
         // 頂点シェーダーでは風の関数だけ使う（SURFACE_GLSL の凹凸関数はフラグメント専用の dFdx を含む）
         COURSE_UNIFORMS_GLSL +
         WIND_GLSL +
         TRACK_GLSL +
+        MOWING_GLSL +
         shader.vertexShader
           // 葉は細いので向きどおりに陰影をつけるとちらつく。地面と同じ上向きの法線で照らす
           .replace("#include <beginnormal_vertex>", "vec3 objectNormal = vec3(0.0, 1.0, 0.0);")
           .replace("#include <begin_vertex>", BLADE_VERTEX);
       shader.fragmentShader =
-        "varying float vBladeShade;\nvarying float vBladePaint;\n" +
+        leafVaryings + COURSE_UNIFORMS_GLSL + SKY_GLSL + WET_REFLECTION_GLSL +
         shader.fragmentShader
           .replace(
             "#include <color_fragment>",
-            "#include <color_fragment>\n  diffuseColor.rgb = mix(diffuseColor.rgb * vBladeShade, vec3(0.9) * vBladeShade, vBladePaint);"
+            "#include <color_fragment>\n  diffuseColor.rgb = mix(diffuseColor.rgb * vec3(0.76, 1.11, 0.83) * vBladeShade, vec3(0.9) * vBladeShade, vBladePaint);"
           )
           // 裏面でも法線を反転させない（両面とも地面と同じ明るさにする）
-          .replace("#include <normal_fragment_begin>", "#include <normal_fragment_begin>\n  normal = normalize(vNormal);");
+          .replace("#include <normal_fragment_begin>", "#include <normal_fragment_begin>\n  normal = normalize(vNormal);")
+          .replace("#include <opaque_fragment>", `if (uWetness > 0.0) {
+              outgoingLight = wetReflection(outgoingLight, vBladeWorld, vec3(0.0, 1.0, 0.0), uWetness * 0.13);
+            }
+            #include <opaque_fragment>`);
     };
 
     this.mesh = new THREE.Mesh(this.geometry, this.material);
@@ -224,6 +248,7 @@ export class GrassField {
     this.samples.forEach((sample, i) => {
       const p = path.pointAt(start + i * 4);
       sample.set(p.x, p.y, p.z);
+      this.tangents[i].set(p.dirX, p.dirZ);
     });
   }
 

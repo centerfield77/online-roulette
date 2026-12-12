@@ -2,16 +2,17 @@ import * as THREE from "three";
 import type { TrackSurface } from "../../../utils/raceCourse";
 import {
   COURSE_SECTIONS, DIRT_CHUTE, DIRT_1200_TURF_END, DIRT_HALF_WIDTH, FINISH_S, NAKAYAMA_INNER, TURF_HALF_WIDTH, nearestCoursePoint, tracksideOffset,
-  type CoursePath, type CourseSection,
+  type CoursePath,
 } from "../../../utils/trackPath";
 import { createDirtMaterial } from "./dirt";
 import { createTurfMaterial, GrassField } from "./grass";
+import { createTrackRibbon, TURF_STRIPE_PERIOD } from "./trackRibbon";
 import { loadGroundDetail } from "./groundTextures";
 import { createFarGroundMaterial } from "./landscape";
 import { loadModel } from "./models";
 import { createNeighborhood } from "./neighborhood";
 import { createConcreteMaterial } from "./props";
-import { createModelRails } from "./rails";
+import { createModelRails, RAIL_POST_COLOR } from "./rails";
 import { createCourseRails } from "../../../utils/courseRails";
 import { createRustyMetalMaterial } from "./rust";
 import { createGrandstand } from "./grandstand";
@@ -147,35 +148,6 @@ export function placeTrackside(object: THREE.Object3D, path: CoursePath, s: numb
   object.position.y = y + sceneryGroundY(object.position.x, object.position.z);
 }
 
-/**
- * コースに沿った帯（走路・外の帯）の形。横位置 from..to の帯を 1 周分つくり、頂点をコースの形に曲げる。
- * テクスチャの u は 1 周の長さに沿う（芝の刈り込みの縞が走る向きに並ぶ）
- */
-const createTrackRibbon = (section: CourseSection, verge: boolean) => {
-  const {start, end, path, halfWidth} = section;
-  const length = end - start;
-  const width = halfWidth + (verge ? 3 : 0);
-  const geometry = new THREE.PlaneGeometry(length, width * 2, Math.ceil(length / 2), verge ? 4 : 1);
-  geometry.rotateX(-Math.PI / 2);
-  geometry.translate(start + length / 2, 0, 0);
-  const positions = geometry.attributes.position;
-  const uv = geometry.attributes.uv;
-  const racing = new THREE.Float32BufferAttribute(positions.count * 4, 4);
-  for (let i = 0; i < positions.count; i++) {
-    const s = positions.getX(i);
-    let lateral = positions.getZ(i);
-    if (verge && Math.abs(lateral) > 0 && Math.abs(lateral) < width - 1) lateral = Math.sign(lateral) * halfWidth;
-    const p = path.pointAt(s, lateral, trackScratch);
-    const edge = verge && Math.abs(lateral) > halfWidth;
-    positions.setXYZ(i, p.x, edge ? terrainHeightAt(p.x, p.z) - 0.015 : p.y - (verge ? 0.045 : 0), p.z);
-    uv.setX(i, (s - COURSE_START) / TURF_STRIPE_PERIOD);
-    racing.setXYZW(i, s, lateral, p.dirX, p.dirZ);
-  }
-  geometry.setAttribute("raceCoord", racing);
-  geometry.computeVertexNormals();
-  geometry.computeBoundingSphere();
-  return geometry;
-};
 /** スタンドが建つ x の範囲（スタンド側 = -Z） */
 export const STANDS = { start: FINISH_X - 198, end: FINISH_X + 50 };
 /** 内馬場の池（楕円。中心と x・z の半径） */
@@ -184,8 +156,6 @@ export const POND = { x: FINISH_X * 0.45, z: TRACK_HALF_WIDTH + 77, radiusX: 55,
 export const VISION_BASE = { x: FINISH_X - 50, z: TRACK_HALF_WIDTH + 66 };
 /** 正門側のパドック。スタンドを挟んで走路の反対側にある。 */
 export const PADDOCK_AREA = { x: FINISH_X - 74, z: -148, halfX: 80, halfZ: 52 };
-/** 芝の刈り込みの縞 1 周期（明暗 1 組）の長さ */
-const TURF_STRIPE_PERIOD = 16;
 
 export interface Environment {
   group: THREE.Group;
@@ -312,15 +282,19 @@ export const createEnvironment = (sunDirection: THREE.Vector3, options: Environm
   terrain.computeVertexNormals();
   // The 150 × 90 m concrete slab in paddock.py replaces the grass at the same elevation.
   const paddockFloor = { value: new THREE.Vector4(PADDOCK_AREA.x, PADDOCK_AREA.z, 0, 45) };
-  group.add(add(terrain, track(createFarGroundMaterial(turfDetail, paddockFloor)), { receive: true }));
+  // Match the verge to the terrain it meets, including under wet conditions.
+  const verge = track(createFarGroundMaterial(turfDetail, paddockFloor, courseUniforms.uWetness));
+  group.add(add(terrain, verge, { receive: true }));
   const dirtDetail = track(loadGroundDetail("sand"));
-  const turfMat = track(createTurfMaterial(turfDetail, courseUniforms));
+  const turfMat = track(createTurfMaterial(turfDetail, courseUniforms, TURF_STRIPE_PERIOD));
   const dirtMat = track(createDirtMaterial(courseUniforms, { detail: dirtDetail, trackHalfWidth: DIRT_HALF_WIDTH }));
-  const verge = track(createTurfMaterial(turfDetail, courseUniforms, true));
-  for (const section of COURSE_SECTIONS) {
-    add(createTrackRibbon(section, true), verge, { receive: true });
-    add(createTrackRibbon(section, false), section.surface === "turf" ? turfMat : dirtMat, { receive: true });
-  }
+  const ribbons = COURSE_SECTIONS.flatMap(section => {
+    const shoulder = createTrackRibbon(section, true, terrainHeightAt);
+    const course = createTrackRibbon(section, false, terrainHeightAt);
+    add(shoulder.geometry, verge, { receive: true });
+    add(course.geometry, section.surface === "turf" ? turfMat : dirtMat, { receive: true });
+    return [shoulder, course];
+  });
   const grass = track(
     new GrassField(courseUniforms, {
       count: options.grassBlades,
@@ -372,7 +346,8 @@ export const createEnvironment = (sunDirection: THREE.Vector3, options: Environm
     railLayout[inner ? "inner" : "outer"].push(matrix.setPosition(a.x, a.ground, a.z));
   }
   const railCount = railLayout.inner.length + railLayout.outer.length;
-  const posts = new THREE.InstancedMesh(postGeo, railMat, railCount);
+  const postMat = track(new THREE.MeshStandardMaterial({ color: RAIL_POST_COLOR, roughness: 0.55 }));
+  const posts = new THREE.InstancedMesh(postGeo, postMat, railCount);
   const railBars = new THREE.InstancedMesh(track(new THREE.BoxGeometry(3, 0.12, 0.12)), railMat, railCount);
   posts.castShadow = true;
   railBars.castShadow = true;
@@ -393,8 +368,7 @@ export const createEnvironment = (sunDirection: THREE.Vector3, options: Environm
   const { crowdUniforms } = grandstand;
   const concrete = track(createConcreteMaterial(courseUniforms, { color: "#c9c4bb" }));
   const trees = track(createBoundaryTrees(PADDOCK_AREA, courseUniforms, options.detailedTrees));
-  courseOnly.add(trees.perimeter);
-  group.add(trees.grove);
+  group.add(trees.perimeter, trees.grove);
   let disposed = false;
   // 内ラチは内馬場側（+Z。1 番の馬が走る側）、外ラチはスタンド側（-Z）
   loadModel("rails.glb")
@@ -418,13 +392,11 @@ export const createEnvironment = (sunDirection: THREE.Vector3, options: Environm
     })
     .catch((error) => console.warn("Failed to load turf vision model", error));
   const neighborhood = track(createNeighborhood());
-  courseOnly.add(neighborhood.group);
+  group.add(neighborhood.group);
 
-  // 内馬場の池（波・空の映り込み・太陽のきらめき・岸の泡は水面シェーダーで描く）
-  const pond = add(
-    new THREE.CircleGeometry(1, 64),
-    track(createWaterMaterial(courseUniforms, { deep: "#0f3b52", shallow: "#2e6b5c", shore: "#4a3b2a" }))
-  );
+  // 内馬場の池。空と同じ光源を使い、水面にさざ波と岸の影を映す。
+  const water = track(createWaterMaterial(courseUniforms, { deep: "#0f3b52", shallow: "#2e6b5c", shore: "#4a3b2a" }));
+  const pond = add(new THREE.CircleGeometry(1, 128), water);
   pond.rotation.x = -Math.PI / 2;
   pond.scale.set(POND.radiusX, POND.radiusZ, 1);
   pond.position.set(POND.x, 0.02, POND.z);
@@ -455,6 +427,7 @@ export const createEnvironment = (sunDirection: THREE.Vector3, options: Environm
   courseOnly.add(simpleVisionStructure);
 
   const skyPoint = { x: 0, y: 0, z: 0, dirX: 1, dirZ: 0 };
+  let usingDirtStart = false;
   const update = (time: number, excitement: number, grassCenterX: number, path: CoursePath = TRACK) => {
     crowdUniforms.uTime.value = time;
     crowdUniforms.uAmp.value = 0.012 + excitement * 0.1;
@@ -463,7 +436,12 @@ export const createEnvironment = (sunDirection: THREE.Vector3, options: Environm
       sky.position.set(PADDOCK_AREA.x, 0, PADDOCK_AREA.z);
       return;
     }
-    const turfEnd = raceSurface === "dirt" && path === DIRT_CHUTE ? DIRT_1200_TURF_END : Infinity;
+    const dirtStart = raceSurface === "dirt" && path === DIRT_CHUTE;
+    if (usingDirtStart !== dirtStart) {
+      usingDirtStart = dirtStart;
+      for (const ribbon of ribbons) ribbon.setDirtStart(dirtStart);
+    }
+    const turfEnd = dirtStart ? DIRT_1200_TURF_END : Infinity;
     grass.mesh.visible = raceSurface === "turf" || (turfEnd !== Infinity && grassCenterX - 56 < turfEnd);
     if (grass.mesh.visible) grass.setCenter(grassCenterX, path, turfEnd);
     path.pointAt(grassCenterX, 0, skyPoint);
@@ -475,6 +453,8 @@ export const createEnvironment = (sunDirection: THREE.Vector3, options: Environm
     setSkyMap(map) {
       skyMat.uniforms.uSkyMap.value = map;
       skyMat.uniforms.uSkyLoaded.value = true;
+      water.uniforms.uSkyMap.value = map;
+      water.uniforms.uSkyLoaded.value = true;
     },
     setPaddockView(active) {
       paddockFloor.value.z = active ? 75 : 0;

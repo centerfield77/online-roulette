@@ -25,6 +25,8 @@ const WATER_FRAGMENT = /* glsl */ `
   uniform vec3 uDeep;
   uniform vec3 uShallow;
   uniform vec3 uShore;
+  uniform sampler2D uSkyMap;
+  uniform bool uSkyLoaded;
   varying vec3 vWorld;
   varying vec2 vLocal;
 
@@ -65,18 +67,27 @@ const WATER_FRAGMENT = /* glsl */ `
     // 水の中の色: 岸に近いほど浅く緑がかり、中央ほど深い青。太陽が低いほど暗い
     float radius = length(vLocal);
     vec3 body = mix(uDeep, uShallow, smoothstep(0.5, 0.95, radius)) * (0.55 + 0.45 * normalize(uSunDir).y * 2.0);
-    vec3 color = mix(body, skyColor(reflected), fresnel);
+    // Shallow angles see the opposite, tree-lined bank. Above it reflect
+    // the same HDR sky as the dome. The wave normals break up the skyline.
+    vec3 sky = skyColor(reflected);
+    vec2 uv = vec2(atan(reflected.z, reflected.x) / 6.2831853 + 0.5, asin(clamp(reflected.y, 0., 1.)) / 3.14159265 + 0.5);
+    if (uSkyLoaded) {
+      vec3 daylight = min(texture2D(uSkyMap, uv).rgb, vec3(2.6));
+      sky = mix(sky, daylight, 1.0 - smoothstep(0.1, 0.94, uWetness));
+    }
+    float canopy = noise3(vec3(reflected.xz * 0.8, 0.3)).r;
+    float bank = 1.0 - smoothstep(0.014, 0.091, reflected.y - 0.065 * (canopy - 0.5));
+    vec3 reflectedLight = mix(sky, vec3(0.034, 0.079, 0.051) * (0.65 + canopy), bank);
+    vec3 color = mix(body, reflectedLight, fresnel * (0.75 + slope.y));
     // 太陽のきらめき（波の斜面が太陽を鏡のように映す点）
     float glint = pow(max(dot(reflected, normalize(uSunDir)), 0.0), 500.0);
     color += uSkySun * glint * 10.0 * detail;
 
-    // 岸辺: 寄せる波の白い泡と、その外側の濡れた土
-    // 3D ノイズ（z = 時間）で岸の揺らぎを作る
-    float wobble = (noise3(vec3(p * 0.05, uTime * 0.02)).r - 0.5) * 0.05;
-    float edge = radius + wobble;
-    float foam = smoothstep(0.9, 0.97, edge) * (0.55 + 0.45 * sin(uTime * 1.6 - radius * 60.0));
-    color = mix(color, vec3(0.92, 0.95, 0.97), clamp(foam, 0.0, 1.0) * 0.45);
-    color = mix(color, uShore, smoothstep(0.97, 1.0, edge));
+    // 水際には動かない土手を置き、その内側の浅瀬だけを波で揺らす。
+    vec2 soil = noise3(vec3(p * 0.065, 0.43)).rg;
+    float edge = radius + (soil.x - 0.5) * 0.073;
+    color *= 1.0 - smoothstep(0.86, 0.99, edge + slope.x * 0.22) * 0.55;
+    color = mix(color, uShore * (0.54 + soil.y), smoothstep(0.96, 0.98, edge));
     gl_FragColor = vec4(color, 1.0);
   }
 `;
@@ -97,6 +108,8 @@ export const createWaterMaterial = (uniforms: CourseUniforms, options: WaterOpti
     fragmentShader: WATER_FRAGMENT,
     uniforms: {
       ...uniforms,
+      uSkyMap: { value: null },
+      uSkyLoaded: { value: false },
       uNoise3D: { value: getNoise3D() },
       uDeep: { value: new THREE.Color(options.deep) },
       uShallow: { value: new THREE.Color(options.shallow) },

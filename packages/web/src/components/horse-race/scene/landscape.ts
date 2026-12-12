@@ -54,23 +54,32 @@ const GROUND_COLOR = /* glsl */ `
     vec3 p = vLandWorld;
     if (all(lessThan(abs(p.xz - uPaddockFloor.xy), uPaddockFloor.zw))) discard;
     // 草の濃淡の大きな塊と、ところどころ乾いて黄ばんだ場所
-    float patchy = noise3(p * 0.018).r * 0.6 + noise3(p * 0.083).g * 0.4;
-    float dry = smoothstep(0.46, 0.69, noise3(p * 0.013 + 0.5).r);
+    // Project on XZ only so the sloped verge and the lower terrain meet
+    // without a sharp change of colour or a visible strip at their join.
+    vec2 patchiness = noise3(vec3(p.xz * 0.018, 0.37)).rg;
+    vec2 cover = noise3(vec3(p.xz * 0.083, 0.50)).rg;
+    float patchy = dot(patchiness, vec2(0.43, 0.19)) + dot(cover, vec2(0.21, 0.17));
+    float dry = smoothstep(0.47, 0.72, 0.57 * patchiness.r + 0.43 * cover.r);
     vec3 turf = texture2D(map, p.xz / 1.54).rgb;
     vec3 second = texture2D(map, mat2(0.55, 0.835, -0.835, 0.55) * p.xz / 2.9).rgb;
-    diffuseColor.rgb = mix(turf, second, 0.29) * vec3(0.77, 0.83, 0.68) * (0.70 + 0.56 * patchy);
-    diffuseColor.rgb *= mix(vec3(1.0), vec3(1.16, 0.99, 0.84), dry);
+    diffuseColor.rgb = mix(turf, second, 0.29) * vec3(0.57, 0.79, 0.81) * (0.48 + 0.96 * patchy);
+    diffuseColor.rgb *= mix(vec3(1.0), vec3(1.51, 0.95, 0.84), dry);
+    diffuseColor.rgb *= mix(vec3(1.0), vec3(0.65, 0.70, 0.60), uWetness);
   }
 `;
 
 /** コースの外側の地面。芝のタイルテクスチャの繰り返しを大きなムラで隠す */
-export const createFarGroundMaterial = (map: THREE.Texture, paddockFloor: THREE.IUniform<THREE.Vector4>) => {
+export const createFarGroundMaterial = (
+  map: THREE.Texture,
+  paddockFloor: THREE.IUniform<THREE.Vector4>,
+  uWetness: THREE.IUniform<number>,
+) => {
   const material = new THREE.MeshStandardMaterial({ map, roughness: 0.95 });
   material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, noise3DUniform(), { uPaddockFloor: paddockFloor });
+    Object.assign(shader.uniforms, noise3DUniform(), { uPaddockFloor: paddockFloor, uWetness });
     shader.vertexShader = "varying vec3 vLandWorld;\n" + shader.vertexShader.replace("#include <begin_vertex>", WORLD_VERTEX);
     shader.fragmentShader =
-      "varying vec3 vLandWorld;\nuniform vec4 uPaddockFloor;\n" +
+      "varying vec3 vLandWorld;\nuniform vec4 uPaddockFloor;\nuniform float uWetness;\n" +
       NOISE3D_GLSL +
       shader.fragmentShader.replace("#include <map_fragment>", GROUND_COLOR);
   };

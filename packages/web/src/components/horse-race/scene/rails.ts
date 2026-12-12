@@ -10,6 +10,7 @@ import { BUMP_GLSL, COURSE_UNIFORMS_GLSL, type CourseUniforms } from "./surfaceC
 
 /** 柵用の 3D テクスチャ 1 周期のワールド単位 */
 const DETAIL_SCALE = 3;
+export const RAIL_POST_COLOR = new THREE.Color(0.018, 0.258, 0.132);
 
 const RAIL_VERTEX = /* glsl */ `
   #include <begin_vertex>
@@ -19,6 +20,8 @@ const RAIL_VERTEX = /* glsl */ `
     mat4 railModel = modelMatrix;
   #endif
   vRailHeight = position.y;
+  vRailAlong = position.x;
+  vBeam = step(0.001, aTube.y);
   if (aTube.y > 0.0) {
     // Below one pixel a white tube otherwise breaks into a dotted line when
     // the camera pans. Conserve its contrast as the footprint is widened.
@@ -44,7 +47,15 @@ const RAIL_COLOR = /* glsl */ `
   float railGrime = smoothstep(0.12, 0.6, railDetail.r);
   float railScuff = smoothstep(0.3, 0.6, railDetail.b);
   float underside = 0.5 - 0.5 * normalize(vRailNormal).y;
-  vec3 railColor = diffuseColor.rgb * (1.0 - (0.09 + underside * 0.14) * railGrime);
+  // Green uprights, white safety tubes. Let the undersides pick up some
+  // green from below and shade the collars where each tube meets its post.
+  float toClamp = min(abs(vRailAlong), abs(3.0 - vRailAlong));
+  float joint = (1.0 - smoothstep(0.024, 0.12, toClamp)) * vBeam;
+  float foot = (1.0 - smoothstep(0.0, 0.25, vRailHeight)) * (1.0 - vBeam);
+  vec3 paint = mix(uPostColor, diffuseColor.rgb, vBeam);
+  vec3 railColor = paint * (1.0 - (0.09 + underside * 0.14) * railGrime);
+  railColor *= 1.0 - 0.34 * joint - 0.54 * foot;
+  railColor *= mix(vec3(1.0), vec3(0.75, 0.81, 0.70), underside * underside);
   railColor = mix(railColor, vec3(0.22, 0.15, 0.09), clamp(railMud, 0.0, 0.9));
   // 擦れて塗装の下の灰色の地が見える
   railColor = mix(railColor, vec3(0.42, 0.42, 0.43), railScuff * 0.8);
@@ -52,14 +63,16 @@ const RAIL_COLOR = /* glsl */ `
 `;
 
 const RAIL_ROUGHNESS = /* glsl */ `
-  roughnessFactor = clamp(roughnessFactor + 0.12 * railGrime + 0.36 * railMud - 0.11 * uWetness, 0.20, 1.0);
+  roughnessFactor = clamp(roughnessFactor + 0.15 * (1.0 - vBeam) + 0.12 * railGrime + 0.36 * railMud - 0.11 * uWetness, 0.20, 1.0);
 `;
 
 const RAIL_NORMAL = /* glsl */ `
   {
-    // 欠けは 1cm ほど凹む。遠くでは凹凸を平らに寄せてちらつかせない
+    // Keep defects at paint scale. Fade the resulting normal, not its
+    // height, to avoid differentiating the screen-space footprint twice.
     float railFine = 1.0 - clamp(length(fwidth(railCoord)) * 40.0, 0.0, 1.0);
-    vec3 railNormal = bumpNormal(vRailWorld, normalize(vRailNormal) * faceDirection, railDetail.a * 0.02 * railFine);
+    vec3 n = normalize(vRailNormal) * faceDirection;
+    vec3 railNormal = mix(n, bumpNormal(vRailWorld, n, railDetail.a * 0.004), railFine);
     normal = normalize((viewMatrix * vec4(railNormal, 0.0)).xyz);
   }
 `;
@@ -69,14 +82,23 @@ const createRailPaintMaterial = (uniforms: CourseUniforms, detail: THREE.Data3DT
   const height = { value: 720 };
   const viewport = new THREE.Vector4();
   material.onBeforeRender = renderer => { height.value = Math.max(1, renderer.getCurrentViewport(viewport).w); };
-  const varyings = "varying vec3 vRailWorld;\nvarying vec3 vRailNormal;\nvarying float vRailHeight;\nvarying float vRailCoverage;\n";
+  const varyings = /* glsl */ `
+    varying vec3 vRailWorld;
+    varying vec3 vRailNormal;
+    varying float vRailHeight;
+    varying float vRailCoverage;
+    varying float vRailAlong;
+    varying float vBeam;
+  `;
   material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, uniforms, { uRailDetail: { value: detail }, uRailViewport: height });
+    Object.assign(shader.uniforms, uniforms, {
+      uPostColor: { value: RAIL_POST_COLOR }, uRailDetail: { value: detail }, uRailViewport: height,
+    });
     shader.vertexShader =
       varyings + "attribute vec2 aTube;\nuniform float uRailViewport;\n" +
       shader.vertexShader.replace("#include <begin_vertex>", RAIL_VERTEX);
     shader.fragmentShader =
-      varyings + "uniform sampler3D uRailDetail;\n" +
+      varyings + "uniform sampler3D uRailDetail;\nuniform vec3 uPostColor;\n" +
       COURSE_UNIFORMS_GLSL +
       BUMP_GLSL +
       shader.fragmentShader
@@ -123,11 +145,14 @@ export const createModelRails = (gltf: GLTF, uniforms: CourseUniforms, layout: R
         const tube = new THREE.Float32BufferAttribute(positions.count * 2, 2);
         const inner = side.node === "InnerRailSegment";
         for (let i = 0; i < positions.count; i++) {
-          const x = positions.getX(i), y = positions.getY(i);
+          const x = positions.getX(i), y = positions.getY(i), z = positions.getZ(i);
           if (Math.min(Math.abs(x), Math.abs(x - 3)) > 0.001) continue;
+          // The bent uprights also have x=0 vertices near the tube. Only
+          // vertices on the actual elliptical section belong to the beam.
           const top = inner ? 1.037 : 1.045;
-          if (Math.abs(y - top) < 0.066) tube.setXY(i, top, inner ? 0.06 : 0.055);
-          else if (!inner && Math.abs(y - 0.55) < 0.036) tube.setXY(i, 0.55, 0.034);
+          const r = Math.hypot((y - top) / (inner ? 0.063 : 0.055), z / (inner ? 0.057 : 0.055));
+          if (Math.abs(r - 1) < 0.001) tube.setXY(i, top, inner ? 0.06 : 0.055);
+          else if (!inner && Math.abs(Math.hypot(y - 0.55, z) - 0.034) < 0.0001) tube.setXY(i, 0.55, 0.034);
         }
         part.geometry.setAttribute("aTube", tube);
       }

@@ -1,0 +1,68 @@
+import * as THREE from "three";
+import { DIRT_CHUTE, DIRT_HALF_WIDTH, NAKAYAMA_INNER, type CourseSection } from "../../../utils/trackPath";
+
+/** One pair of light and dark mowing passes, in metres. */
+export const TURF_STRIPE_PERIOD = 16;
+
+// The tangent start crosses both grass loops. They are up to 45 cm higher
+// than the path used by the horses, hiding their feet and the start of the
+// sand. Ease the crossing down under the active chute, including its verge.
+function crossingHeight(x: number, y: number, z: number) {
+  const { merge, mergeS, length } = DIRT_CHUTE;
+  const dx = x - merge.x, dz = z - merge.z;
+  const along = dx * merge.dirX + dz * merge.dirZ;
+  const across = Math.abs(-dx * merge.dirZ + dz * merge.dirX);
+  if (along < -length || along > 0 || across >= DIRT_HALF_WIDTH + 7) return y;
+  const level = DIRT_CHUTE.pointAt(mergeS + along).y - 0.055;
+  const shoulder = THREE.MathUtils.smoothstep(across - DIRT_HALF_WIDTH, 3, 7);
+  return THREE.MathUtils.lerp(Math.min(y, level), y, shoulder);
+}
+
+export function createTrackRibbon(
+  section: CourseSection,
+  verge: boolean,
+  terrainHeightAt: (x: number, z: number) => number,
+) {
+  const { start, end, path, halfWidth } = section;
+  const length = end - start;
+  const width = halfWidth + (verge ? 3 : 0);
+  const canCross = section.surface === "turf" && path !== DIRT_CHUTE;
+  // Keep the crossing tessellation fine enough that no triangle spans an
+  // entire lane and pokes through the other track between its vertices.
+  const rows = canCross ? 8 : (verge ? 2 : 1);
+  const segments = Math.ceil(length / 2);
+  const geometry = new THREE.PlaneGeometry(length, width * 2, segments, rows + (verge ? 2 : 0));
+  geometry.rotateX(-Math.PI / 2);
+  geometry.translate(start + length / 2, 0, 0);
+  const positions = geometry.attributes.position;
+  const racing = new THREE.Float32BufferAttribute(positions.count * 4, 4);
+  const scratch = { x: 0, y: 0, z: 0, dirX: 1, dirZ: 0 };
+  const crossing: { index: number; original: number; lowered: number }[] = [];
+  for (let i = 0; i < positions.count; i++) {
+    const s = positions.getX(i);
+    const row = Math.floor(i / (segments + 1)) - (verge ? 1 : 0);
+    const edge = row < 0 || row > rows;
+    const lateral = edge ? (row < 0 ? -width : width) : (2 * row / rows - 1) * halfWidth;
+    const p = path.pointAt(s, lateral, scratch);
+    const y = edge ? terrainHeightAt(p.x, p.z) - 0.015 : p.y - (verge ? 0.045 : 0);
+    positions.setXYZ(i, p.x, y, p.z);
+    geometry.attributes.uv.setX(i, (s - NAKAYAMA_INNER.straightStart) / TURF_STRIPE_PERIOD);
+    racing.setXYZW(i, s, lateral, p.dirX, p.dirZ);
+    if (canCross) {
+      const lowered = crossingHeight(p.x, y, p.z);
+      if (lowered < y) crossing.push({ index: i, original: y, lowered });
+    }
+  }
+  geometry.setAttribute("raceCoord", racing);
+  geometry.computeVertexNormals();
+  geometry.computeBoundingSphere();
+
+  function setDirtStart(active: boolean) {
+    if (!crossing.length) return;
+    for (const p of crossing) positions.setY(p.index, active ? p.lowered : p.original);
+    positions.needsUpdate = true;
+    geometry.computeVertexNormals();
+    geometry.computeBoundingSphere();
+  }
+  return { geometry, setDirtStart };
+}
