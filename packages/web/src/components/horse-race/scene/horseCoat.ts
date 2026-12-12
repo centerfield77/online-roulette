@@ -463,16 +463,31 @@ const COAT_COLOR = /* glsl */ `
       sweatFilm = 0.42 * alarRim + saliva;
       shine = (1.0 - cavity) * (1.0 - 0.52 * muzzle - 0.61 * socket + 0.24 * alarRim + 0.83 * roll + 0.72 * saliva);
     #endif
-    #ifdef COAT_BLAZE
-      float white = abs(vCoatPart.z - 0.007 * sin(12.0 * vCoatPart.x) + 0.006 * (hair - 0.5));
-      float brow = 1.0 - smoothstep(0.011, 0.023, white + 0.021 * (coatGrain.r - 0.5) + 0.012 * (coatCloud.g - 0.5));
-      float bridge = smoothstep(0.034, 0.14, vCoatPart.x) * (1.0 - smoothstep(0.53, 0.65, vCoatPart.x));
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.84, 0.79, 0.70), brow * bridge * smoothstep(0.0, 0.055, vCoatPart.y));
-    #endif
-    #ifdef COAT_STAR
-      float star = 1.0 - smoothstep(0.035, 0.047, length((vCoatPart - vec3(0.19, 0.162, 0.0)) * vec3(0.65, 1.0, 1.1))
-        + (coatGrain.r - 0.5) * 0.029 + (hair - 0.5) * 0.012);
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.84, 0.79, 0.70), star);
+    #if defined(COAT_BLAZE) || defined(COAT_STAR)
+      // Follow the nasal bone in rest space. The star narrows below
+      // the whorl, sometimes trailing into a separate white snip.
+      float alongFace = vCoatPart.x;
+      float poll = alongFace - (0.166 + 0.084 * uGroom.x);
+      float drift = 0.029 * (uGroom.y - 0.5) + 0.046 * poll * (uGroom.x - 0.5);
+      float lateral = vCoatPart.z - drift - 0.006 * sin(29.0 * poll + 7.0 * uGroom.z);
+      float whiteWidth = 0.018 + 0.027 * uGroom.z;
+      float star = length(vec2(poll * (0.47 + 0.29 * uGroom.y), lateral + poll * (uGroom.y - 0.5) * 0.55))
+        + 0.25 * poll - whiteWidth;
+      float mark = star;
+      #ifdef COAT_BLAZE
+        float end = 0.43 + 0.202 * uGroom.y;
+        float stripe = 0.009 + 0.021 * uGroom.x + 0.004 * sin(22.0 * alongFace + 5.0 * uGroom.z);
+        float bridge = max(abs(lateral) - stripe, max(-poll, alongFace - end));
+        float snip = length(vec2(0.46 * (alongFace - 0.60), lateral + (alongFace - 0.61) * 0.21))
+          - (0.004 + 0.028 * uGroom.x);
+        mark = min(star, min(bridge, snip));
+      #endif
+      float fringe = max(0.004, 0.56 * fwidth(mark));
+      mark += 0.019 * (coatGrain.r - 0.5) + 0.012 * (hair - 0.5) + 0.023 * (coatCloud.g - 0.5);
+      float coverage = (1.0 - smoothstep(-fringe, fringe, mark)) * smoothstep(0.025, 0.061, vCoatPart.y);
+      vec3 paleHair = vec3(0.79, 0.75, 0.67) * (0.73 + 0.32 * hair + 0.17 * coatCloud.g);
+      paleHair *= 1.0 - 0.32 * smoothstep(0.52, 0.65, alongFace);
+      diffuseColor.rgb = mix(diffuseColor.rgb, paleHair, coverage);
     #endif
     // Damp locks absorb diffuse light locally. Dry hair between them
     // keeps its colour, even at the end of a long race.
