@@ -4,7 +4,7 @@ import { Pass } from "three/examples/jsm/postprocessing/Pass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { runningStyleFor, winnerTime, type RaceSimulation } from "@tainakanchu/roulette-core";
-import { liveResolution } from "../../../utils/raceResolution";
+import { FINISH_CLIP, liveResolution } from "../../../utils/raceResolution";
 import { RaceField } from "../../../utils/raceField";
 import { racePathFor, runningPathFor, raceSurfaceAt, NAKAYAMA_DIRT, type CoursePath, TURF_HALF_WIDTH, DIRT_HALF_WIDTH } from "../../../utils/trackPath";
 import type { TrackGoing, TrackSurface } from "../../../utils/raceCourse";
@@ -207,7 +207,10 @@ export class RaceScene {
   private daylight = createDaylightProbe(SUN_DIRECTION);
   private readonly camera = new THREE.PerspectiveCamera(42, 16 / 9, 0.45, 3000);
   private readonly composer: EffectComposer;
+  private readonly output = new OutputPass();
   private readonly compact = Math.min(window.innerWidth, window.innerHeight) < 600;
+  private clipTime: number | null = null;
+  private exposureCut: BroadcastCut | null = null;
   private readonly raceImage = new THREE.WebGLRenderTarget(1, 1, {
     type: THREE.HalfFloatType, samples: 4, depthTexture: new THREE.DepthTexture(1, 1),
   });
@@ -479,7 +482,7 @@ export class RaceScene {
     this.composer.addPass(this.cinema);
     // 馬名のラベル（レイヤー 1）は霧・ぶれ・ぼけ・ブルームの後から重ねて、くっきり読めるようにする
     this.composer.addPass(new LayerOverlayPass(this.scene, this.camera, LABEL_LAYER));
-    this.composer.addPass(new OutputPass());
+    this.composer.addPass(this.output);
 
     loadGateModel()
       .then((model) => {
@@ -814,7 +817,7 @@ export class RaceScene {
 
   private updateHorseLabels() {
     // パドックには独自のテロップがある。勝ち馬アップでは勝者だけに馬名を添える。
-    const labels = this.showNames && this.shot !== "board" && !this.isPaddockShot(this.shot);
+    const labels = this.clipTime === null && this.showNames && this.shot !== "board" && !this.isPaddockShot(this.shot);
     this.horses.forEach((horse, i) => {
       horse.label.visible = labels && (this.shot !== "winner" || i === this.race?.winner);
     });
@@ -974,6 +977,97 @@ export class RaceScene {
     return this.studioLoading;
   }
 
+  async supportsFinishClip() {
+    const { width, height, fps, codec, bitrate } = FINISH_CLIP;
+    const gl = this.renderer.getContext();
+    const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
+    if (this.compact || (memory != null && memory < 8) || typeof VideoEncoder === "undefined" ||
+        Math.min(this.renderer.capabilities.maxTextureSize, gl.getParameter(gl.MAX_RENDERBUFFER_SIZE)) < width) return false;
+    try {
+      const config = await VideoEncoder.isConfigSupported({ codec, width, height, framerate: fps, bitrate });
+      return !!config.supported;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Use the same field and finish clock as the news replay. Keep the
+   * results on screen and never trigger live callbacks while rendering. */
+  async exportFinishClip(signal: AbortSignal, progress: (percent: number) => void) {
+    const { ExposurePass, encodeFinishClip } = await import("./finishClip");
+    signal.throwIfAborted();
+    const race = this.race;
+    if (!race || !this.completed || this.disposed || this.news || this.replay || this.clipTime !== null)
+      throw new Error("Finish replay unavailable");
+    const { width, height, seconds, warmup } = FINISH_CLIP;
+    const previous = { time: this.time, grade: this.cinemaAmount, feed: this.lastProgramFeedTime, shot: this.shot };
+    const gl = this.renderer.getContext();
+    this.composer.render();
+    const still = this.snapshot();
+    const exposure = new ExposurePass();
+    still.className = "race-stage-canvas";
+    this.renderer.domElement.replaceWith(still);
+    cancelAnimationFrame(this.rafId);
+    let elapsed = 0;
+    this.clipTime = elapsed;
+    try {
+      this.composer.removePass(this.output);
+      this.composer.addPass(exposure);
+      this.sizeImage(width, height, 1, 0, 4096);
+      if (gl.drawingBufferWidth !== width || gl.drawingBufferHeight !== height)
+        throw new Error("8K drawing buffer unavailable");
+      this.startReplay(seconds, warmup);
+      const render = (time: number, x: number, y: number, sample: number) => {
+        if (this.disposed || !this.replay || this.race !== race || gl.isContextLost())
+          throw new Error("Finish replay interrupted");
+        // A cut can occur inside the 1/120-second exposure. Keep all four
+        // samples on one tripod so two views never blend into a single frame.
+        if (sample === 0) this.exposureCut = null;
+        while (elapsed < time) {
+          const next = Math.min(time, elapsed + 1 / 60);
+          const dt = next - elapsed;
+          this.clipTime = elapsed = next;
+          this.time += dt;
+          this.update(dt);
+        }
+        this.exposureCut ??= cutAt(this.getBroadcastPlan().cuts, this.leaderX());
+        this.camera.setViewOffset(width, height, x, y, width, height);
+        this.syncCoats();
+        exposure.sample = sample;
+        this.blur.setExposureSample(sample);
+        this.composer.render();
+        if (gl.getError() !== gl.NO_ERROR) throw new Error("8K rendering failed");
+      };
+      return await encodeFinishClip(this.renderer.domElement, render, signal, progress);
+    } finally {
+      this.composer.removePass(exposure);
+      exposure.dispose();
+      this.composer.addPass(this.output);
+      this.blur.setExposureSample(null);
+      this.clipTime = null;
+      this.exposureCut = null;
+      if (this.disposed) {
+        still.remove();
+      } else {
+        still.replaceWith(this.renderer.domElement);
+        this.time = previous.time;
+        this.cinemaAmount = previous.grade;
+        this.lastProgramFeedTime = previous.feed;
+        this.camera.clearViewOffset();
+        this.resize();
+        if (this.race === race) {
+          this.stopReplay();
+          this.dust.reset();
+          this.setShot(previous.shot, true, true);
+        } else {
+          this.updateHorseLabels();
+        }
+        this.clock.getDelta();
+        this.loop();
+      }
+    }
+  }
+
   /**
    * レース後のニュースを始める。スタジオに切り替え、segments の順にカットを進め、VTR のカットではゴール前をリプレイする
    */
@@ -1093,6 +1187,7 @@ export class RaceScene {
     this.finishStillTarget.dispose();
     this.studio?.dispose();
     this.paddock?.dispose();
+    this.output.dispose();
     this.composer.dispose();
     this.raceImage.dispose();
     releaseNoise3D();
@@ -1284,6 +1379,7 @@ export class RaceScene {
   }
 
   private resize() {
+    if (this.clipTime !== null) return;
     const width = Math.max(1, this.container.clientWidth);
     const height = Math.max(1, this.container.clientHeight);
     const { pixelRatio, samples } = liveResolution(
@@ -1491,25 +1587,26 @@ export class RaceScene {
   }
 
   /** ライブと同じコース・カメラ・時計で、入線前後の区間を再生する。 */
-  private startReplay(seconds: number) {
+  private startReplay(seconds: number, warmup = 0) {
     const race = this.race;
     if (!race) return;
-    const from = replayStartTime(winnerTime(race), seconds, this.raceRate);
+    const from = Math.max(0, replayStartTime(winnerTime(race), seconds, this.raceRate) - warmup * this.raceRate);
     this.replay = { savedT: this.raceT, from };
     this.jumpHorsesTo(race, from);
     this.setShot(cutAt(this.getBroadcastPlan().cuts, this.leaderX()).shot, true, true);
   }
 
   private updateReplay(race: RaceSimulation, realDt: number) {
-    if (!this.replay || !this.news) return realDt;
-    const next = this.replay.from + this.news.time * this.raceRate;
+    const elapsed = this.clipTime ?? this.news?.time;
+    if (!this.replay || elapsed == null) return realDt;
+    const next = this.replay.from + elapsed * this.raceRate;
     const dt = Math.max(0, (next - this.raceT) / this.raceRate);
     this.raceT = next;
     const progresses = this.horses.map((_, i) => this.horseProgress(i));
     const order = this.currentOrder(progresses);
     const leaderFraction = Math.min(1, (progresses[order[0]] ?? 0) / race.target);
     this.moveHorses(progresses, order, leaderFraction, dt, realDt);
-    this.setShot(cutAt(this.getBroadcastPlan().cuts, this.leaderX()).shot);
+    this.setShot((this.exposureCut ?? cutAt(this.getBroadcastPlan().cuts, this.leaderX())).shot);
     this.showVisionAt(race, order, false);
     return dt;
   }
@@ -1952,7 +2049,7 @@ export class RaceScene {
       }
       const cut = this.shot === "winner" ? plan.winner
         : this.shot === "finish" ? plan.cuts[plan.cuts.length - 1]
-        : cutAt(plan.cuts, this.running || this.replay ? this.leaderX() : this.startX);
+        : this.exposureCut ?? cutAt(plan.cuts, this.running || this.replay ? this.leaderX() : this.startX);
       this.desiredPos.copy(cut.position);
       this.broadcastFov = this.broadcastFrame(cut, this.camera.aspect, this.desiredLook);
       if (this.shot === "winner" && this.completed && this.container.clientWidth >= 700) {

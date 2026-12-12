@@ -553,6 +553,13 @@
   cursor: pointer;
 }
 
+.race-clip-button {
+  margin-inline-start: 8px;
+  color: white;
+  background: rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.52);
+}
+
 /* ニュースの終わりまで録画している間は押せない */
 .race-video-button:disabled {
   cursor: default;

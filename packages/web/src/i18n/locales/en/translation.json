@@ -188,6 +188,9 @@
       "save": "Save video",
       "downloaded": "Race video downloaded!",
       "indexingFailed": "The original recording is available to save. Some players may have limited seeking.",
+      "save8k": "Save 6s finish in 8K",
+      "cancel8k": "8K export {{percent}}% · Cancel",
+      "failed8k": "8K export failed. You can still save the full race video.",
       "recording": "Recording until the news ends…"
     },
     "vision": {

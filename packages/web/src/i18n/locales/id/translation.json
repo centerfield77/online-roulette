@@ -188,6 +188,9 @@
       "save": "Simpan video",
       "downloaded": "Video balapan berhasil diunduh!",
       "indexingFailed": "Rekaman asli dapat disimpan. Beberapa pemutar mungkin tidak mendukung pencarian waktu.",
+      "save8k": "Simpan 6 detik finis dalam 8K",
+      "cancel8k": "Ekspor 8K {{percent}}% · Batalkan",
+      "failed8k": "Ekspor 8K gagal. Video balapan lengkap tetap dapat disimpan.",
       "recording": "Merekam sampai berita selesai…"
     },
     "vision": {

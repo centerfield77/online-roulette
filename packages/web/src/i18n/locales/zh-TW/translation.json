@@ -188,6 +188,9 @@
       "save": "儲存影片",
       "downloaded": "已下載比賽影片！",
       "indexingFailed": "可以儲存原始錄影。部分播放器可能無法跳轉。",
+      "save8k": "以 8K 儲存衝線前後 6 秒",
+      "cancel8k": "正在匯出 8K {{percent}}% · 取消",
+      "failed8k": "8K 匯出失敗。仍可儲存完整賽事影片。",
       "recording": "錄影中（到新聞結束為止）…"
     },
     "vision": {

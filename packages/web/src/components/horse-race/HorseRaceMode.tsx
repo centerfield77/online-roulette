@@ -4,6 +4,7 @@ import { distanceCategory, raceTarget, simulateHorseRace } from "@tainakanchu/ro
 import { useRaceCard, type RaceEntry } from "../../hooks/useRaceCard";
 import { buildFilename, downloadImage, generateHorseRaceResultImage } from "../../utils/imageUtils";
 import { ImageActions } from "../ImageActions";
+import { FinishClipButton } from "./FinishClipButton";
 import { CoursePicker } from "./CoursePicker";
 import { DistancePicker } from "./DistancePicker";
 import { RaceCard } from "./RaceCard";
@@ -788,6 +789,7 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
               🎬 {t("race.video.save")}
             </button>
           )}
+          {video && sceneRef.current && <FinishClipButton scene={sceneRef.current} />}
           {!video && isRecording && (
             <button type="button" className="race-video-button" disabled>
               🎬 {t("race.video.recording")}
