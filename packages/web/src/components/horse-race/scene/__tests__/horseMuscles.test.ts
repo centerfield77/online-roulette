@@ -1,6 +1,28 @@
 import * as THREE from "three";
 import { shapeRacehorse } from "../horseMuscles";
 
+it("tapers the forearm and preserves the tip of the hock on both sides", () => {
+  const skin = new THREE.BufferGeometry();
+  const points: number[] = [], directions: number[] = [];
+  for (const side of [-1, 1]) {
+    points.push(0.70, 0.94, side * 0.225, 0.68, 0.78, side * 0.225, -0.71, 0.675, side * 0.23);
+    directions.push(1, 0, 0, 1, 0, 0, -1, 0, 0);
+  }
+  const positions = new THREE.Float32BufferAttribute(points, 3);
+  const normals = new THREE.Float32BufferAttribute(directions, 3);
+  skin.setAttribute("position", positions).setAttribute("normal", normals)
+    .setAttribute("skinIndex", new THREE.Uint8BufferAttribute(24, 4))
+    .setAttribute("skinWeight", new THREE.Float32BufferAttribute(24, 4));
+  shapeRacehorse(skin);
+  for (const i of [0, 3]) {
+    expect(positions.getX(i)).toBeGreaterThan(0.72);
+    expect(positions.getX(i + 1)).toBeCloseTo(0.68, 2);
+    expect(positions.getX(i + 2)).toBeLessThan(-0.73);
+    expect(new THREE.Vector3().fromBufferAttribute(normals, i + 2).length()).toBeCloseTo(1, 6);
+  }
+  skin.dispose();
+});
+
 it.each(["GLB", "fallback"])("anchors the sternum while each %s shoulder still follows its own leg", format => {
   const geometry = new THREE.BufferGeometry();
   // Chest centre, outer foreleg, neck transition, distal limb, mirrored shoulders.

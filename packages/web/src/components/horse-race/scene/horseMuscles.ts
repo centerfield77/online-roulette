@@ -28,9 +28,9 @@ const contours: Relief[] = [
   [0.681, 1.290, 0.097, 0.182, 0.53, 0.021],
   [0.742, 1.593, 0.065, 0.217, -0.56, -0.015],
   [0.833, 1.361, 0.080, 0.138, -0.32, 0.019],
-  [0.661, 0.959, 0.053, 0.147, 0.03, 0.012],
-  [0.595, 0.934, 0.031, 0.136, -0.12, -0.009],
-  [0.562, 0.972, 0.054, 0.156, -0.22, 0.010],
+  [0.657, 0.973, 0.071, 0.121, 0.03, 0.025],
+  [0.602, 0.945, 0.028, 0.112, -0.12, -0.012],
+  [0.559, 1.006, 0.072, 0.144, -0.23, 0.022],
   [0.772, 1.518, 0.051, 0.231, -0.36, -0.010],
   [0.849, 1.476, 0.083, 0.164, -0.27, 0.016],
   // Splenius and jugular groove, tapering off under the jaw.
@@ -64,10 +64,18 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
       const centreX = x > 0 ? 0.62 : -0.64;
       const centreZ = Math.sign(z) * (x > 0 ? 0.225 : 0.23);
       const knee = (y - 0.629) / 0.064, fetlock = (y - 0.151) / 0.039;
-      const swell = 0.145 * Math.exp(-knee * knee), joint = 0.18 * Math.exp(-fetlock * fetlock);
-      const width = 1 + swell + joint;
-      const gradient = -2 * (knee * swell / 0.064 + fetlock * joint / 0.039);
+      const swell = (x > 0 ? 0.10 : 0.081) * Math.exp(-knee * knee);
+      const joint = 0.112 * Math.exp(-fetlock * fetlock);
+      const shaft = (y - 0.364) / 0.118, waist = 0.071 * Math.exp(-shaft * shaft);
+      const width = 1 + swell + joint - waist;
+      const gradient = -2 * (knee * swell / 0.064 + fetlock * joint / 0.039 - shaft * waist / 0.118);
       const localX = x - centreX, localZ = z - centreZ;
+      // Calcaneal tuber just above the hind hinge, accessory carpal bone
+      // behind the fore knee. Both lie on the caudal edge of the joint.
+      const rear = THREE.MathUtils.clamp(-localX / 0.063, 0, 1);
+      const ridge = (y - (x > 0 ? 0.65 : 0.675)) / 0.039;
+      const depth = (x > 0 ? 0.011 : 0.026) * Math.exp(-ridge * ridge);
+      const offsetX = depth * rear * rear * (3 - 2 * rear);
       // Linear blending collapses the outside of a folded joint by
       // cos(bend/2). Share that contour with the bisector bone. The skin
       // inside the fold must still compress, particularly behind the knee.
@@ -80,10 +88,12 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
         indices.setXYZW(i, 18 + leg, 2 + 3 * leg, 3 + 3 * leg, 0);
         weights.setXYZW(i, cap, upper, Math.max(0, 1 - cap - upper), 0);
       }
-      p.setX(i, centreX + localX * width);
+      p.setX(i, centreX + localX * width - offsetX);
       p.setZ(i, centreZ + localZ * width);
-      const nx = n.getX(i) / width, nz = n.getZ(i) / width;
-      normal.set(nx, n.getY(i) - gradient * (nx * localX + nz * localZ), nz).normalize();
+      const nx = n.getX(i) / (width + 6 * rear * (1 - rear) * depth / 0.063);
+      const nz = n.getZ(i) / width;
+      const slopeX = gradient * localX + 2 * ridge * offsetX / 0.039;
+      normal.set(nx, n.getY(i) - nx * slopeX - nz * gradient * localZ, nz).normalize();
       n.setXYZ(i, normal.x, normal.y, normal.z);
       continue;
     }
@@ -96,14 +106,33 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
       const spread = smoothstep(Math.abs(z), 0.038, 0.222);
       const chest = smoothstep(y, 0.79, 0.94);
       const girth = smoothstep(Math.abs(x), 0.29, 0.465);
-      const limb = pack(weights.getY(i) * THREE.MathUtils.lerp(1, spread * girth, chest));
+      // The semitendinosus runs up the back of the thigh to the pelvis.
+      // Carry its contour with the extending hind limb, tapering the
+      // influence out well below the tail and across the midline.
+      const hamstring = smoothstep(-x, 0.655, 0.866) * (1 - smoothstep(y, 1.04, 1.52));
+      const limb = pack(Math.max(weights.getY(i), hamstring) * THREE.MathUtils.lerp(1, spread * girth, chest));
       const alongNeck = (x - NECK_ROOT[0]) * cos + (y - NECK_ROOT[1]) * sin;
       const neck = pack(smoothstep(alongNeck, -0.04, 0.40) * (1 - limb));
       // The shoulder bones follow scapular glide and pelvis rotation
       // without pulling the whole shoulder around the knee's pivot.
-      const shoulder = pack(limb * smoothstep(y, 0.96, 1.31));
+      const shoulder = pack(limb * smoothstep(y, 0.96 - 0.09 * hamstring, 1.31 - 0.108 * hamstring));
       indices.setXYZW(i, 0, joint, 1, 14 + (joint - 2) / 3);
       weights.setXYZW(i, Math.max(0, 1 - limb - neck), limb - shoulder, neck, shoulder);
+    }
+
+    // Flare the forearm into the elbow. The rear contour reaches under
+    // the triceps while the front extensor narrows towards the carpus.
+    if (x > 0.26 && x < 0.98 && y < 1.29) {
+      const u = (x - 0.62) / 0.135, v = (y - 0.94) / 0.106;
+      const ramp = THREE.MathUtils.clamp((y - 0.81) / 0.092, 0, 1);
+      const profile = 0.067 * Math.exp(-u * u - v * v);
+      const width = profile * ramp * ramp * (3 - 2 * ramp);
+      const dx = width * (1 - 2 * u * u) / 0.135;
+      const dy = u * (6 * profile * ramp * (1 - ramp) / 0.092 - 2 * width * v / 0.106);
+      p.setX(i, x + u * width);
+      const nx = n.getX(i) / (1 + dx);
+      normal.set(nx, n.getY(i) - nx * dy, n.getZ(i)).normalize();
+      n.setXYZ(i, normal.x, normal.y, normal.z);
     }
 
     // Fill the throat up to the masseter. Work below the crest in neck

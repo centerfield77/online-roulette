@@ -1440,6 +1440,7 @@ export class RaceScene {
       const runOut = THREE.MathUtils.smootherstep(x + HORSE_NOSE_REACH - FINISH_X, 0, 65);
       const effort = THREE.MathUtils.lerp(0.2, Math.max(0, 1 - rank / 4), drive) * (1 - runOut);
       horse.groundGrade = gradeAt(this.runningPath, x, z, this.trackAhead);
+      horse.finishAlignment = 1 - THREE.MathUtils.smootherstep(Math.abs(raw - FINISH_X), 0.48, 7.5);
       horse.update(Math.min(dt, 0.12), this.speeds[i], effort, raw > FINISH_X ? undefined : elapsed, turnLean, runOut, x - this.startX);
       if (horse.hoofStrikes && this.speeds[i] > 1.5) {
         // 接地影と同じ蹄底を使う。歩幅と進路が変わっても足跡と砂煙の起点を合わせる。

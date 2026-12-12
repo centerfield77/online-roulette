@@ -1,11 +1,20 @@
 import { Vector3 } from "three";
 import { gallopCadence, gallopElevation, gallopPhase, gallopPitch } from "../horseGait";
-import { articulateHoof, GallopLeg, gallopStance } from "../horseGallop";
-import { SOLE_DEPTH, supportHoof, TOE } from "../hoofSupport";
+import { articulateHoof, GallopContacts, GallopLeg, gallopRoll, gallopStance } from "../horseGallop";
+import { SOLE_CENTER, SOLE_DEPTH, supportHoof, TOE } from "../hoofSupport";
 
 const speed = 17;
 const cadence = gallopCadence(speed / 16, 211);
 const tau = Math.PI * 2;
+
+it("transfers weight across the stride without a lateral bias on a straight", () => {
+  const cycle = Array.from({ length: 200 }, (_, i) => gallopRoll(tau * i / 200));
+  expect(cycle.reduce((sum, value) => sum + value, 0)).toBeCloseTo(0, 10);
+  expect(cycle[21]).toBeLessThan(-0.005);
+  expect(cycle[117]).toBeGreaterThan(0.005);
+  expect(Math.max(...cycle.map(Math.abs))).toBeLessThan(0.014);
+  expect(gallopRoll(tau)).toBeCloseTo(cycle[0], 10);
+});
 
 it("reconstructs the same stride at a replay cut, including a changing pace", () => {
   for (const seed of [1, 78, 12345]) {
@@ -64,4 +73,85 @@ it.each([true, false])("matches ground speed across release and touchdown (front
     expect(v1.x * cadence).toBeCloseTo(-speed, 2);
   }
   for (let i = 0; i < 200; i++) expect(point(i / 200).y).toBeGreaterThanOrEqual(0);
+});
+
+it.each([30, 60, 120])("holds each planted toe on the actual curved path at %d fps", fps => {
+  const prints = new GallopContacts(), gait = new GallopLeg();
+  const track = new Vector3(), toe = new Vector3(), pivot = new Vector3(), up = new Vector3(0, 1, 0);
+  const grade = 0.015;
+  // A lane whose ground distance differs from advancement on the reference line.
+  for (let frame = 0; frame < fps * 0.35; frame++) {
+    const time = frame / fps, yaw = time * 0.16, cycle = time * cadence;
+    track.set(93 * Math.sin(yaw), 0, 93 * (Math.cos(yaw) - 1));
+    prints.advance(track, yaw, frame ? speed / fps : 0);
+    const stance = gait.sample(false, true, cycle, speed, cadence, grade);
+    const x = gait.target.x, legZ = 0.23 + gait.lateral;
+    const dz = prints.correct(0, -0.64, legZ, gait);
+    if (cycle <= stance) {
+      const pitch = gait.target.z + Math.atan(grade);
+      toe.set(-0.64 + gait.target.x + TOE * Math.cos(pitch) + SOLE_DEPTH * Math.sin(pitch), 0, legZ + dz);
+      toe.applyAxisAngle(up, yaw).add(track);
+      if (!frame) pivot.copy(toe);
+      expect(toe.distanceTo(pivot)).toBeLessThan(1e-8);
+    } else if (gait.swing > 0.34) {
+      expect(gait.target.x).toBe(x);
+      expect(Math.abs(dz)).toBe(0);
+    }
+  }
+});
+
+it("discards the previous print on a replay seek into the same stance", () => {
+  const prints = new GallopContacts(), gait = new GallopLeg();
+  const track = new Vector3();
+  for (const cycle of [0, 0.05, 0.10]) {
+    gait.sample(false, true, cycle, speed, cadence, 0);
+    const fresh = gait.target.x;
+    prints.advance(track.set(112 * cycle, 0, 94 * cycle), 0, speed / 60);
+    expect(prints.correct(0, -0.64, 0.23, gait)).toBe(0);
+    expect(gait.target.x).toBe(fresh);
+  }
+});
+
+it("keeps the first push anchored across a stride boundary until the hoof lifts", () => {
+  const prints = new GallopContacts(), gait = new GallopLeg();
+  const track = new Vector3(), key = new Vector3();
+  let pivot = 0;
+  for (let frame = 0; frame <= 16; frame++) {
+    const t = frame / 16;
+    const cycle = (0.82 + 0.48 * t) % 1;
+    const lift = frame > 12 ? (frame - 12) * 0.08 : 0;
+    const pitch = -0.12 * t;
+    gait.sample(false, false, cycle, 4, cadence, 0);
+    gait.blendLaunch(key.set(0.16 - 0.74 * t, lift, pitch), 1, 0);
+    prints.advance(track.set(0.15 * t * t, 0, 0), 0, frame ? 0.01 : 0, true);
+    prints.correct(0, -0.64, -0.23, gait);
+    const toe = track.x - 0.64 + gait.target.x + TOE * Math.cos(pitch) + SOLE_DEPTH * Math.sin(pitch);
+    if (!frame) pivot = toe;
+    if (!lift) expect(toe).toBeCloseTo(pivot, 8);
+    if (lift >= 0.24) expect(gait.target.x).toBeCloseTo(key.x, 8);
+  }
+});
+
+it.each([8, 12, 17, 21])("separates the hind hoof from the folded fore hoof at %d m/s", velocity => {
+  const gait = new GallopLeg(), rate = gallopCadence(velocity / 16, 211);
+  const sole = (front: boolean, cycle: number) => {
+    gait.sample(front, true, cycle, velocity, rate, 0);
+    const { x, y, z } = gait.target;
+    const support = supportHoof(x, y, z, 0, { ankleY: 0, pitch: 0 });
+    return new Vector3(
+      (front ? 0.62 : -0.64) + x + SOLE_CENTER * Math.cos(z) + SOLE_DEPTH * Math.sin(z),
+      support.ankleY + SOLE_CENTER * Math.sin(z) - SOLE_DEPTH * Math.cos(z),
+      (front ? 0.225 : 0.23) + gait.lateral,
+    );
+  };
+  let closest = Infinity;
+  const frontPrint = sole(true, 0), hindPrint = sole(false, 0);
+  expect(frontPrint.z).toBeGreaterThan(0.09);
+  expect(frontPrint.z).toBeLessThan(hindPrint.z);
+  expect(hindPrint.z).toBeLessThan(0.15);
+  for (let i = 0; i < 300; i++) {
+    const phase = i / 300;
+    closest = Math.min(closest, sole(false, phase).distanceTo(sole(true, (phase + 1 - 0.34) % 1)));
+  }
+  expect(closest).toBeGreaterThan(0.132);
 });

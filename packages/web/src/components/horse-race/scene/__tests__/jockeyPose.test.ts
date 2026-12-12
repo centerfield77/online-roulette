@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { gallopElevation, gallopPitch } from "../horseGait";
+import { GallopCarriage, gallopElevation, gallopPitch } from "../horseGait";
 import { JockeyArticulation, SADDLE_SEAT_Y, STIRRUP_TREAD, type JockeyPoseInput } from "../jockeyPose";
 
 const span = (values: number[]) => Math.max(...values) - Math.min(...values);
@@ -111,10 +111,12 @@ describe("騎手の支持とバランス", () => {
     for (const seed of [47, 1442, 3303216448]) {
       const rider = new JockeyArticulation(new THREE.Group(), seed);
       const roll: number[] = [], send: number[] = [];
+      const carriage = new GallopCarriage(seed);
       for (let frame = 0; frame < 48; frame++) {
         const phase = frame * Math.PI / 24;
+        carriage.pose(phase, 1, 1, 0);
         rider.pose({ phase, speed: 17, effort: 1, bodyLift: gallopElevation(phase, 1),
-          bodyPitch: gallopPitch(phase, 1), neckPitch: 0.745 + 0.094 * Math.cos(phase - 0.36), raceElapsed: 60 });
+          bodyPitch: gallopPitch(phase, 1), neckPitch: carriage.neck, raceElapsed: 60 });
         const [l, r] = rider.sides;
         roll.push(l.shoulder.position.y - r.shoulder.position.y);
         send.push(l.grip.position.x - r.grip.position.x);

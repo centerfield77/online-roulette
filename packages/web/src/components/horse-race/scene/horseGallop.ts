@@ -7,26 +7,36 @@ export function gallopStance(front: boolean, speed: number) {
   return (front ? 0.19 : 0.21) + 0.092 * (1 - MathUtils.smoothstep(speed, 5, 17));
 }
 
+// The withers rock slightly even on the straight. Low harmonics of the
+// alternating hind and fore supports keep the trunk quieter than the
+// individual legs. The amplitude is tuned for this model's ground pivot.
+export function gallopRoll(phase: number) {
+  return -0.008 * Math.cos(phase - 0.78) + 0.0036 * Math.sin(2 * phase - 1)
+    + 0.002 * Math.sin(3 * phase + 2.93);
+}
+
 // Fractions of the free swing. Horizontal excursion is in half-stance
 // lengths, vertical clearance in metres. The trailing forefoot folds under
 // the chest while the hind foot sweeps forward in a lower, flatter arc.
 type SwingKey = [time: number, reach: number, velocity: number, height: number, rise: number, angle: number, spin: number];
 const fore: SwingKey[] = [
   [0, -1, 0, 0, 0, -0.34, 0],
-  [0.105, -1.34, 0, 0.145, 2.0, -1.16, -6],
-  [0.31, -0.64, 4.75, 0.516, 1.24, -2.12, 0],
-  [0.46, 0.12, 5.5, 0.615, 0, -1.92, 3.6],
-  [0.67, 1.27, 4.6, 0.49, -0.82, -0.41, 6],
-  [0.816, 1.65, 0, 0.322, -1.68, 0.14, 0],
+  [0.116, -1.39, 0, 0.170, 2.13, -1.33, -7.8],
+  [0.30, -0.78, 4.7, 0.514, 1.72, -2.27, 0],
+  [0.455, 0.01, 5.82, 0.674, 0, -2.12, 2.44],
+  [0.614, 1.036, 6.07, 0.533, -1.23, -0.984, 9.68],
+  [0.752, 1.65, 2.27, 0.418, -0.71, 0.15, 2.1],
+  [0.812, 1.73, 0, 0.364, -1.38, 0.197, 0],
   [1, 1, 0, 0, 0, 0, 0],
 ];
 const hind: SwingKey[] = [
   [0, -1, 0, 0, 0, -0.34, 0],
-  [0.205, -1.65, 0, 0.328, 1.49, -1.01, -1.5],
-  [0.347, -1.38, 4.3, 0.454, 0, -1.02, 2.36],
-  [0.51, -0.37, 7.5, 0.388, -0.67, -0.24, 4.65],
-  [0.658, 0.72, 5.85, 0.285, -0.62, 0.232, 1.61],
-  [0.815, 1.35, 0, 0.173, -0.91, 0.178, -1.16],
+  [0.219, -1.76, 0, 0.268, 0.87, -1.078, -1.42],
+  [0.335, -1.53, 4.05, 0.305, 0, -1.14, 0.64],
+  [0.457, -0.816, 7.5, 0.306, 0.37, -0.93, 3.52],
+  [0.568, 0.03, 7.34, 0.352, -0.07, -0.265, 6.21],
+  [0.675, 0.82, 5.94, 0.317, -0.588, 0.184, 1.61],
+  [0.811, 1.35, 0, 0.183, -1.17, 0.156, -1.10],
   [1, 1, 0, 0, 0, 0, 0],
 ];
 
@@ -38,6 +48,8 @@ function hermite(t: number, dt: number, a: number, b: number, va: number, vb: nu
  * by the current stride, including when a replay starts in mid-suspension. */
 export class GallopLeg {
   readonly target = new Vector3();
+  toeX = 0;
+  lateral = 0;
   flexion = 0;
   load = 0;
   swing = 0;
@@ -70,10 +82,79 @@ export class GallopLeg {
       pitch = hermite(u, dt, a[5], b[5], a[6], b[6]);
     }
     const tilt = Math.atan(grade);
-    const roll = TOE * (Math.cos(tilt) - Math.cos(tilt + pitch)) + SOLE_DEPTH * (Math.sin(tilt) - Math.sin(tilt + pitch));
+    const pivot = TOE * Math.cos(tilt) + SOLE_DEPTH * Math.sin(tilt);
+    const roll = pivot - TOE * Math.cos(tilt + pitch) - SOLE_DEPTH * Math.sin(tilt + pitch);
+    this.toeX = x + bias + pivot;
     this.target.set(x + bias + roll * (1 - MathUtils.smoothstep(t, 0, 0.24)), lift, pitch);
+    // Galloping tracks are narrower than the shoulders. The hind feet
+    // swing round the folded forefeet before coming back under the trunk.
+    const pass = MathUtils.smoothstep(t, 0.18, 0.43) * (1 - MathUtils.smoothstep(t, 0.72, 0.96));
+    this.lateral = (front ? -0.115 + 0.014 * pass : -0.094 + 0.165 * pass) * MathUtils.smoothstep(speed, 2, 7);
     this.flexion = this.load * (front ? 0.77 : 0.67) * (0.6 + 0.4 * effort);
     return stance;
+  }
+
+  blendLaunch(target: Vector3, weight: number, grade: number) {
+    this.target.lerp(target, weight);
+    const pitch = this.target.z + Math.atan(grade);
+    this.toeX = this.target.x + TOE * Math.cos(pitch) + SOLE_DEPTH * Math.sin(pitch);
+  }
+}
+
+/** The course coordinate measures travel on the reference line. On a bend a
+ * horse covers a different arc, and changes direction over even one stance.
+ * Plant the toe in world space, then release the offset during recovery. */
+export class GallopContacts {
+  private readonly prints = Array.from({ length: 4 }, () => ({
+    x: 0, z: 0, dx: 0, dz: 0, planted: false, launch: false, hold: 0,
+  }));
+  private x = 0;
+  private z = 0;
+  private cos = 1;
+  private sin = 0;
+  private continuous = false;
+  private launch = false;
+
+  advance(position: Vector3, yaw: number, travel: number, launch = false) {
+    const delta = Math.hypot(position.x - this.x, position.z - this.z);
+    // The smoothed speed lags the first strides out of the stalls.
+    // Allow acceleration but reject a seek, even into the same stance.
+    this.launch = launch;
+    this.continuous = travel > 0 && (launch ? delta < 0.08 + 2.3 * travel
+      : delta > 0.6 * travel && delta < 1.4 * travel);
+    this.x = position.x;
+    this.z = position.z;
+    this.cos = Math.cos(yaw);
+    this.sin = Math.sin(yaw);
+  }
+
+  correct(index: number, hipX: number, hipZ: number, leg: GallopLeg) {
+    const print = this.prints[index];
+    const grounded = this.launch ? leg.target.y < 0.001 : leg.swing === 0;
+    if (grounded) {
+      const toe = hipX + leg.toeX;
+      print.hold = 1;
+      if (!this.continuous || !print.planted) {
+        print.launch = this.launch;
+        print.dx = print.dz = 0;
+        print.x = this.x + toe * this.cos + hipZ * this.sin;
+        print.z = this.z + hipZ * this.cos - toe * this.sin;
+      } else {
+        const x = print.x - this.x, z = print.z - this.z;
+        const reach = print.launch ? 0.75 : 0.19;
+        print.dx = MathUtils.clamp(x * this.cos - z * this.sin - toe, -reach, reach);
+        print.dz = MathUtils.clamp(x * this.sin + z * this.cos - hipZ, -0.12, 0.12);
+      }
+    } else {
+      // The breakaway has its own keyframes. Release by actual clearance
+      // until it has blended into the repeating swing.
+      const release = print.launch ? MathUtils.smootherstep(leg.target.y, 0, 0.24)
+        : MathUtils.smootherstep(leg.swing, 0, 0.34);
+      print.hold = this.continuous ? Math.min(print.hold, 1 - release) : 0;
+    }
+    print.planted = grounded;
+    leg.target.x += print.dx * print.hold;
+    return print.dz * print.hold;
   }
 }
 

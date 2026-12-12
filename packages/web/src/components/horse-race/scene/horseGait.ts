@@ -22,6 +22,40 @@ export const gallopElevation = (phase: number, speedFraction: number) =>
 export const gallopPitch = (phase: number, speedFraction: number) =>
   Math.cos(phase - 0.93) * 0.069 * speedFraction;
 
+// The poll moves down and forward as the horse reaches. The jaw opens
+// the angle to the neck, so the nose follows rather than diving in an arc.
+export const RACE_NECK = 0.625;
+export const RACE_FACE = -0.735;
+
+export class GallopCarriage {
+  neck = RACE_NECK;
+  head = RACE_FACE - RACE_NECK;
+  private readonly height: number;
+  private readonly poll: number;
+  private readonly delay: number;
+
+  constructor(seed: number) {
+    this.height = ((seed >>> 8) % 113 / 112 - 0.5) * 0.112;
+    this.poll = ((seed >>> 16) % 97 / 96 - 0.5) * 0.092;
+    this.delay = ((seed >>> 5) % 89 / 88 - 0.5) * 0.42;
+  }
+
+  pose(phase: number, fraction: number, effort: number, runOut: number) {
+    const p = phase - this.delay;
+    const race = MathUtils.smootherstep(fraction, 0.22, 1);
+    const extend = effort * race;
+    const settle = MathUtils.lerp(0.88, RACE_NECK + this.height, race);
+    // Peak reach follows the shoulder, with a smaller second pulse as
+    // the leading foot unloads. The trunk rotates under a steadier head.
+    this.neck = settle + runOut * 0.084 - extend * 0.066 + fraction * (
+      (0.073 + 0.025 * extend) * Math.cos(p - 0.91) - 0.021 * Math.cos(p * 2 + 0.09)
+    );
+    const face = RACE_FACE + this.poll + extend * 0.052
+      - fraction * (0.031 * Math.cos(p - 0.41) + 0.045 * Math.sin(p - 0.86));
+    this.head = face - this.neck;
+  }
+}
+
 const TAU = 2 * Math.PI;
 const { clamp, lerp, smoothstep } = MathUtils;
 

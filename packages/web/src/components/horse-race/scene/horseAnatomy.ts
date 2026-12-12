@@ -2,6 +2,18 @@ import * as THREE from "three";
 
 export const NECK_ANGLE = 0.82;
 export const NECK_ROOT = [0.78, 1.58, 0] as const;
+export const NECK_LENGTH = 0.98;
+
+/** Project the lip contour onto the straight, before translating the
+ * body. A photo finish sees the upper rim of the muzzle, not its centre. */
+export function noseProjection(pitch: number, neck: number, head: number) {
+  const face = pitch + neck + head;
+  const c = Math.cos(face), s = Math.sin(face);
+  return NECK_ROOT[0] * Math.cos(pitch) - NECK_ROOT[1] * Math.sin(pitch)
+    + NECK_LENGTH * Math.cos(pitch + neck)
+    + Math.max(0.680 * c - 0.064 * s, 0.689 * c - 0.05758507 * s,
+      0.698 * c - 0.05024521 * s, 0.707 * c - 0.042 * s);
+}
 
 // A section across the horse, running from tail to nose (+X). The two profile
 // curves control the silhouette independently of the width of the rib cage.
