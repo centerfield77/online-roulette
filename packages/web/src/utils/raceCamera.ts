@@ -47,12 +47,19 @@ export function planBroadcast(course: CoursePath, distance: number, fieldSize = 
     const shot = sector(course.pointAt(s, 0), start, s, line);
     if (shot !== sections[sections.length - 1]?.shot) sections.push({ shot, from: s });
   }
-  // The television director returns to the wide camera after a cutaway of the leaders.
-  // A long back straight leaves time for both shots without cutting in mid-turn.
+  // スタンド通過後に直線が数十mだけ残る場合は、同じカメラで見送る。
+  for (let i = sections.length - 2; i > 0; i--) {
+    if (sections[i - 1].shot === "standPass" && sections[i].shot === "main"
+      && sections[i + 1].from - sections[i].from < 60) sections.splice(i, 1);
+  }
+  // 外回りの向正面は緩く曲がり、3コーナー扱いの区間だけで約480mある。
+  // 合流の前で引きに戻すまで、内馬場の望遠から先頭争いを追う。
   for (let i = sections.length - 1; i >= 0; i--) {
     const { shot, from } = sections[i];
     const end = sections[i + 1]?.from ?? FINISH_S;
-    if (shot === "backstretch" && end - from >= 230) {
+    if (shot === "thirdTurn" && end - from >= 400) {
+      sections.splice(i, 1, { shot: "backstretchClose", from }, { shot, from: end - 272 });
+    } else if (shot === "backstretch" && end - from >= 230 && sections[i + 1]?.shot !== "backstretchClose") {
       sections.splice(i + 1, 0, { from: from + (end - from) * 0.48, shot: "backstretchClose" });
     }
   }
@@ -61,16 +68,16 @@ export function planBroadcast(course: CoursePath, distance: number, fieldSize = 
     const stationS = from + (until - from) * 0.72;
     let position: Point3;
     switch (shot) {
-      case "start": position = tripod(course, start + 49, -26, 5.4); break;
-      // 決勝柱の背面と馬群が重ならないよう、手前側の高い台からスタンドを入れる。
-      case "standPass": position = { x: line.x - 63, y: line.y + 14, z: line.z + 23 }; break;
-      case "backstretch": position = tripod(course, stationS, 24, 12); break;
-      case "backstretchClose": position = tripod(course, stationS + 18, 27, 7.2); break;
+      case "start": position = tripod(course, start + 76, -25, 5.1); break;
+      // 芝・ダート共通で、ターフビジョンより手前の撮影台からスタンドを入れる。
+      case "standPass": position = { x: line.x - 70, y: line.y + 9.5, z: 71 }; break;
+      case "backstretch": position = tripod(course, stationS, 57, 10); break;
+      case "backstretchClose": position = tripod(course, (from + until) * 0.5 + 26, 59, 5.6); break;
       case "firstTurn":
-      case "thirdTurn":
-      case "fourthTurn": position = tripod(course, stationS, -24, 9.5); break;
-      case "finish": position = { x: line.x, y: line.y + 11.4, z: -35.5 }; break;
-      default: position = { x: line.x - 65, y: line.y + 28, z: -22 }; break;
+      case "thirdTurn": position = tripod(course, stationS, -28, 9.4); break;
+      case "fourthTurn": position = tripod(course, until - 8, -30, 12.5); break;
+      case "finish": position = { x: line.x, y: line.y + 8.8, z: -35.5 }; break;
+      default: position = { x: line.x - 35, y: line.y + 16, z: -33 }; break;
     }
     return { shot, from, position };
   });
@@ -92,12 +99,17 @@ export function cutAt(cuts: BroadcastCut[], s: number) {
 // 対象馬群の前後幅と、最低限画面内に入れる高さ（m）。
 // 向正面では馬群の広がりを、直線では先頭争いと馬の脚元を見せる。
 const framing: Record<RaceShot, [number, number]> = {
-  start: [70, 6.4], standPass: [52, 13], main: [44, 10], firstTurn: [44, 11], backstretch: [48, 10], backstretchClose: [11, 5.6],
-  thirdTurn: [39, 8.8], fourthTurn: [32, 8.2], home: [24, 7], finish: [15, 6.1], winner: [0, 4.8], pullUp: [Infinity, 6.4],
+  start: [70, 5.7], standPass: [40, 11], main: [44, 10], firstTurn: [44, 11], backstretch: [42, 8.8], backstretchClose: [8, 4.7],
+  thirdTurn: [36, 8.6], fourthTurn: [30, 8], home: [21, 6.2], finish: [8, 4.8], winner: [0, 4.8], pullUp: [Infinity, 6.4],
 };
 
 interface BroadcastSubject {
   root: { position: Point3 };
+}
+
+function ease(t: number) {
+  const x = Math.max(0, Math.min(1, t));
+  return x * x * (3 - 2 * x);
 }
 
 /** 先頭との差で被写体を選び、レンズから見た各馬の幅・高さ・奥行きから縦画角を求める。 */
@@ -110,26 +122,46 @@ export function frameBroadcast(
   winnerIndex: number,
   aim: Point3
 ) {
-  const [span, minHeight] = framing[cut.shot];
+  const [width, minHeight] = framing[cut.shot];
   const leader = distances.reduce((max, s) => Math.max(max, s), -Infinity);
-  const included = (i: number) => cut.shot === "winner" ? i === winnerIndex : distances[i] >= leader - span;
+  const finishZoom = cut.shot === "home" ? ease((leader - FINISH_S + 205) / 125) : 0;
+  const span = width - 12 * finishZoom;
+  const after = cut.shot === "pullUp" || cut.shot === "winner";
+  const gate = cut.shot === "start" ? 1 - ease((leader - cut.from - 2) / 20) : 0;
+  // 画角の境界で最後尾の一頭が出入りしても、パンとズームが同時に跳ねないよう
+  // 対象外に離れていく馬の寄与を、位置と画角の両方で徐々にゼロにする。
+  const weight = (i: number) => cut.shot === "winner" ? Number(i === winnerIndex)
+    : 1 - ease((leader - distances[i] - span) / 5);
+  // 先頭が入れ替わるときは、競り合う馬の中心を基準にする。
+  let frontX = 0, frontZ = 0, frontWeight = 0;
+  for (let i = 0; i < horses.length; i++) {
+    const w = 1 - ease((leader - distances[i]) / 1.5);
+    frontX += horses[i].root.position.x * w;
+    frontZ += horses[i].root.position.z * w;
+    frontWeight += w;
+  }
+  frontX /= Math.max(1, frontWeight);
+  frontZ /= Math.max(1, frontWeight);
   let xMin = Infinity, xMax = -Infinity;
   let zMin = Infinity, zMax = -Infinity;
   let ySum = 0;
   let count = 0;
   for (let i = 0; i < horses.length; i++) {
-    if (!included(i)) continue;
+    const w = weight(i);
+    if (!w) continue;
     const p = horses[i].root.position;
-    xMin = Math.min(xMin, p.x);
-    xMax = Math.max(xMax, p.x);
-    zMin = Math.min(zMin, p.z);
-    zMax = Math.max(zMax, p.z);
-    ySum += p.y;
-    count++;
+    const x = frontX + (p.x - frontX) * w;
+    const z = frontZ + (p.z - frontZ) * w;
+    xMin = Math.min(xMin, x);
+    xMax = Math.max(xMax, x);
+    zMin = Math.min(zMin, z);
+    zMax = Math.max(zMax, z);
+    ySum += p.y * w;
+    count += w;
   }
-  const leadRoom = cut.shot === "start" ? 0.8 : 1.5;
+  const leadRoom = after ? 1.5 : 1.86 - 1.64 * gate;
   aim.x = (count ? (xMin + xMax) * 0.5 : subject.x) + leadRoom * subject.dirX;
-  aim.y = (count ? ySum / count : subject.y) + 1.5;
+  aim.y = (count ? ySum / count : subject.y) + 1.5 + gate * 0.82;
   aim.z = (count ? (zMin + zMax) * 0.5 : subject.z) + leadRoom * subject.dirZ;
 
   const camera = cut.position;
@@ -139,9 +171,12 @@ export function frameBroadcast(
   const flat = Math.max(0.01, Math.hypot(dx, dz));
   const distance = Math.hypot(flat, dy);
   const safeAspect = Math.max(0.1, aspect);
+  // パンの追従遅れを含め、先頭の鼻先より少し先まで映す。
+  const ahead = (subject.dirX * dz - subject.dirZ * dx) / flat;
   let tanHalfFov = minHeight * 0.5 / distance;
   for (let i = 0; i < horses.length; i++) {
-    if (!included(i)) continue;
+    const w = weight(i);
+    if (!w) continue;
     const p = horses[i].root.position;
     const px = p.x - camera.x;
     const py = p.y + 1.5 - camera.y;
@@ -151,8 +186,14 @@ export function frameBroadcast(
     const depth = Math.max(1, (along * flat + py * dy) / distance - 2);
     const side = (px * dz - pz * dx) / flat;
     const up = (py * flat - along * dy) / distance;
-    tanHalfFov = Math.max(tanHalfFov, (Math.abs(side) + 2.2) / (depth * safeAspect), (Math.abs(up) + 2.1) / depth);
+    const room = after ? Math.abs(side) + 2.2
+      : Math.max(Math.abs(side) + 1.82, Math.abs(side + 3.18 * ahead) + 0.32);
+    const horizontal = room / safeAspect;
+    const vertical = Math.abs(up) + (after ? 2.1 : 1.88);
+    tanHalfFov = Math.max(tanHalfFov, w * Math.max(horizontal, vertical) / depth);
   }
-  const fov = Math.max(0.35, 2 * Math.atan(tanHalfFov * 1.17) * 180 / Math.PI);
-  return cut.shot === "pullUp" ? fov : Math.min(88, fov);
+  const fov = Math.max(0.35, 2 * Math.atan(tanHalfFov * (after ? 1.17 : 1.08)) * 180 / Math.PI);
+  // 縦長画面はフルゲートの発走時でも横の画角を確保する。
+  const limit = Math.max(88, 2 * Math.atan(0.64 / safeAspect) * 180 / Math.PI);
+  return cut.shot === "pullUp" ? fov : Math.min(limit, fov);
 }

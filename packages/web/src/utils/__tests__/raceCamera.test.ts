@@ -76,3 +76,64 @@ describe("中山の中継カメラ", () => {
     }
   });
 });
+
+describe("望遠で馬群を追うときの構図", () => {
+  it("芝1200mの外回りは、内馬場から先頭に寄り、合流は引きで映す", () => {
+    const path = racePathFor("turf", 1200);
+    const { cuts } = planBroadcast(path, 1200);
+    const close = cutAt(cuts, FINISH_S - 900);
+    expect(close.shot).toBe("backstretchClose");
+    const p = path.pointAt(FINISH_S - 900);
+    expect((close.position.z - p.z) * p.dirX - (close.position.x - p.x) * p.dirZ).toBeGreaterThan(35);
+    expect(cutAt(cuts, FINISH_S - 740).shot).toBe("thirdTurn");
+  });
+
+  it("1周目のスタンド前を望遠で追い、1コーナー直前に数十mだけ別のカメラに戻さない", () => {
+    const path = racePathFor("turf", 3200);
+    const { cuts } = planBroadcast(path, 3200);
+    const i = cuts.findIndex(cut => cut.shot === "standPass");
+    expect(cuts[i].position.z - path.pointAt(FINISH_S).z).toBeGreaterThan(50);
+    expect(cuts[i + 1].shot).toBe("firstTurn");
+  });
+
+  it("縦長の18頭立てでも、発走直後に内外へ広がる先頭の鼻先を切らない", () => {
+    const path = racePathFor("dirt", 1200);
+    const cut = planBroadcast(path, 1200, 18).cuts[0];
+    const aspect = 390 / 740;
+    const s = cut.from + 65;
+    const distances = Array.from({ length: 18 }, (_, i) => s - i * 1.42);
+    const horses = distances.map((x, i) => ({ root: { position: path.pointAt(x, 10 - i * 1.2) } }));
+    const aim = new Vector3();
+    const fov = frameBroadcast(cut, horses, distances, path.pointAt(s), aspect, -1, aim);
+    const camera = new PerspectiveCamera(fov, aspect, 0.1, 3000);
+    camera.position.copy(cut.position);
+    camera.lookAt(aim);
+    camera.updateMatrixWorld();
+    const nose = path.pointAt(s + 2, 10);
+    expect(Math.abs(new Vector3(nose.x, nose.y + 1.6, nose.z).project(camera).x)).toBeLessThan(0.95);
+  });
+
+  it("後続が寄りの画角から外れるときも、視線とズームが連続している", () => {
+    const path = racePathFor("turf", 1200);
+    const s = FINISH_S - 12;
+    const cut = cutAt(planBroadcast(path, 1200).cuts, s);
+    const frame = (gap: number) => {
+      const distances = [s, s - 0.3, s - gap];
+      const horses = distances.map((x, i) => ({ root: { position: path.pointAt(x, i * 2.2) } }));
+      const aim = new Vector3();
+      const fov = frameBroadcast(cut, horses, distances, path.pointAt(s), 16 / 9, -1, aim);
+      return { aim, fov };
+    };
+    let prev = frame(7);
+    let maxPan = 0, maxZoom = 0;
+    for (let i = 1; i <= 950; i++) {
+      const next = frame(7 + i * 0.01);
+      maxPan = Math.max(maxPan, prev.aim.distanceTo(next.aim));
+      maxZoom = Math.max(maxZoom, Math.abs(prev.fov - next.fov));
+      prev = next;
+    }
+    expect(maxPan).toBeLessThan(0.025);
+    expect(maxZoom).toBeLessThan(0.06);
+    expect(frame(7).fov).toBeGreaterThan(prev.fov);
+  });
+});
