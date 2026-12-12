@@ -87,17 +87,22 @@ export function createLeafTips(source: THREE.BufferGeometry, shrub: boolean, ran
     triangle.b.fromBufferAttribute(position, source.index?.getX(i + 1) ?? i + 1);
     triangle.c.fromBufferAttribute(position, source.index?.getX(i + 2) ?? i + 2);
     triangle.getNormal(normal);
-    triangle.getMidpoint(center);
-    // The flat vertical faces of the jump hedges need shoots too. Keep
-    // the horizontal bottom of the mesh free of leaves.
-    if (normal.y < (shrub ? -0.4 : -0.12) || center.y < 0.24) continue;
+    if (normal.y < (shrub ? -0.4 : -0.12)) continue;
     if (random() > triangle.getArea() * (shrub ? 16 : 3.5)) continue;
-    const width = (shrub ? 0.33 : 0.45) + random() * 0.19;
-    center.addScaledVector(normal, (normal.y < 0.25 ? 0.024 : -0.13) * width);
+    // Vary the attachment within each triangle. Using the face centres
+    // exposes the icosphere grid as evenly spaced tufts at the outline.
+    const u = Math.sqrt(random()), v = random();
+    center.copy(triangle.a).multiplyScalar(1 - u)
+      .addScaledVector(triangle.b, u * (1 - v)).addScaledVector(triangle.c, u * v);
+    if (center.y < 0.24) continue;
+    const width = (shrub ? 0.21 : 0.33) + random() * 0.32;
+    const sky = THREE.MathUtils.smoothstep(normal.y, -0.22, 0.82);
+    center.addScaledVector(normal, (0.012 - 0.18 * sky) * width);
     plants.push({
-      x: center.x, y: center.y - width * 0.31, z: center.z, slot: 7, width,
-      height: width * (0.53 + random() * 0.21), shade: 0.46 + random() * 0.27,
-      phase: Math.atan2(-normal.x, normal.z) + (random() - 0.5) * 0.96,
+      x: center.x, y: center.y - width * 0.28, z: center.z, slot: 7, width,
+      height: width * (0.43 + random() * 0.42),
+      shade: (0.24 + random() * 0.28) * (0.61 + 0.59 * sky),
+      phase: Math.atan2(-normal.x, normal.z) + (random() - 0.5) * (1.16 + sky),
     });
   }
   const lease = acquireFlowerMaterial();

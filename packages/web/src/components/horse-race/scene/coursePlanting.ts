@@ -46,6 +46,8 @@ export function softenCanopy(source: THREE.BufferGeometry, jump: boolean) {
 function hedgeSprays(source: THREE.BufferGeometry, jump: boolean, tall: boolean, random: () => number) {
   const positions: number[] = [], colors: number[] = [], normals: number[] = [], uv: number[] = [], indices: number[] = [];
   const triangle = new THREE.Triangle(), n = new THREE.Vector3(), p = new THREE.Vector3();
+  // The jump has an 18 cm wide timber on either side at x = ±0.96 m.
+  const insideRail = (x: number) => jump ? THREE.MathUtils.clamp(x, -0.86, 0.86) : x;
   const pos = source.getAttribute("position"), index = source.index;
   const count = index?.count ?? pos.count;
   for (let i = 0; i < count; i += 3) {
@@ -63,16 +65,16 @@ function hedgeSprays(source: THREE.BufferGeometry, jump: boolean, tall: boolean,
         .addScaledVector(triangle.b, u * (1 - v)).addScaledVector(triangle.c, u * v);
       // Let the lowest branches fan out over the foot of the clipped face.
       // The taller verge modules are sunk another 20 cm into the terrain.
-      const skirt = !jump && p.y < 0.24;
+      const skirt = p.y < (tall ? 0.24 : 0.16);
       const phase = Math.atan2(-n.x, n.z) + (random() - 0.5) * (crown ? Math.PI : 1.56);
       const dx = Math.cos(phase), dz = Math.sin(phase);
-      const width = (0.17 + random() * 0.30) * (skirt ? 1.65 : tall ? 1.14 : 1);
-      const height = width * (0.52 + random() * 0.56) * (tall ? 0.51 : 1);
+      const width = (0.22 + random() * 0.29) * (skirt ? 1.51 : tall ? 1.14 : 1);
+      const height = width * (0.46 + random() * 0.41) * (tall ? 0.51 : 1);
       const lean = (random() - 0.5) * width * 0.85;
       const roll = (random() - 0.5) * height * (skirt ? 0.29 : 0.96);
       const lift = 0.28 + random() * 0.47;
       const warmth = random();
-      const light = (crown ? 0.41 : 0.25) * (0.63 + random() * 0.64) * Math.min(1, 0.43 + p.y * 0.65);
+      const light = (crown ? 0.47 : 0.32) * (0.58 + random() * 0.76) * Math.min(1, 0.43 + p.y * 0.65);
       const start = positions.length / 3;
       const flip = random() < 0.5;
       // Pick a spray from the top edge of the evergreen, keeping its cut
@@ -85,9 +87,9 @@ function hedgeSprays(source: THREE.BufferGeometry, jump: boolean, tall: boolean,
       for (const h of [0, 1]) {
         for (const s of [-1, 1]) {
           const along = width * s * (h ? 0.50 : 0.23) + h * lean;
-          const out = width * (h ? (skirt ? 0.56 : 0.21) : -0.10);
+          const out = width * (h ? (skirt ? 0.49 : 0.14 + 0.19 * warmth) : -0.10);
           const rise = skirt ? (h - 0.65) * height * 0.43 : (h - 0.54) * height;
-          positions.push(p.x + along * dx + n.x * out, p.y + rise + roll * s * 0.5,
+          positions.push(insideRail(p.x + along * dx + n.x * out), p.y + rise + roll * s * 0.5,
             p.z + along * dz + n.z * out);
           normals.push(n.x * 0.71 + dx * s * 0.29, lift + n.y * 0.6, n.z * 0.71 + dz * s * 0.29);
           const shade = light * (h ? 1 : 0.36);
@@ -105,7 +107,7 @@ function hedgeSprays(source: THREE.BufferGeometry, jump: boolean, tall: boolean,
         const tip = side === 0;
         const along = tip ? lean * 0.8 : side * 0.005 - lean * 0.56;
         const out = tip ? width * 0.15 : -0.013;
-        positions.push(p.x + dx * along + n.x * out, p.y + (tip ? 0.15 : -0.66) * height, p.z + dz * along + n.z * out);
+        positions.push(insideRail(p.x + dx * along + n.x * out), p.y + (tip ? 0.15 : -0.66) * height, p.z + dz * along + n.z * out);
         normals.push(n.x, 0.43 + n.y, n.z);
         colors.push(0.47, 0.18, 0.16);
         uv.push(0.875, 0.24);

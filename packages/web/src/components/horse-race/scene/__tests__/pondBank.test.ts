@@ -47,3 +47,25 @@ it("keeps the vehicle entrances clear and shades the clipped shrubs at their act
     for (const spur of serviceSpurs) expect(Math.abs(p.x - spur)).toBeGreaterThan(3.5);
   }
 });
+
+it("beds the spreading crowns into both sides of a sloping bank", () => {
+  const pond = { x: 117, z: 90.5, radiusX: 55, radiusZ: 16 };
+  const ground = (x: number, z: number) => 4 + 0.02 * (x - 117) - 0.055 * (z - 70);
+  const bank = createPondBank(pond, ground, createCourseUniforms(new THREE.Vector3(1, 1, 0)));
+  const pos = bank.geometry.attributes.position;
+  for (const { x, z, radius, height } of chaseShrubs) {
+    const roots = new Set<number>();
+    let top = 0;
+    for (let i = 0; i < pos.count; i++) {
+      const dx = pos.getX(i) - x, dz = pos.getZ(i) - z;
+      if (dx * dx + dz * dz > radius * radius) continue;
+      const rise = pos.getY(i) - ground(pos.getX(i), pos.getZ(i));
+      if (rise < 0) roots.add((dx < 0 ? 1 : 0) + (dz < 0 ? 2 : 0));
+      top = Math.max(top, rise);
+    }
+    expect(roots.size).toBe(4);
+    expect(top).toBeGreaterThan(0.9 * height);
+  }
+  bank.geometry.dispose();
+  bank.material.dispose();
+});

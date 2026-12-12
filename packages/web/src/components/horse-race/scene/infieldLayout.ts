@@ -20,12 +20,16 @@ export const serviceSpurs = [50, 288] as const;
 // are used for the 3D bushes and the shade baked into the infield plan.
 export const chaseShrubs = [[82, 9], [116, 13], [159, 5]].flatMap(([start, count]) =>
   Array.from({ length: count }, (_, i) => {
-    const x = start + 2.98 * i;
+    const station = start + 2.98 * i;
+    // Older plants spread sideways. Keep the ends of the rows clear of
+    // the gates while breaking up the regular gaps in the middle.
+    const spread = Math.sin(station * 1.39 + Math.cos(station * 2.38));
+    const inset = i === 0 || i === count - 1 ? 0 : 0.41 * Math.cos(station * 0.86);
     return {
-      x,
-      z: 70.5 + 0.14 * Math.sin(x * 0.65),
-      radius: 0.79 + 0.13 * Math.cos(x * 1.84),
-      height: 1.17 + 0.14 * Math.sin(x * 1.43),
+      x: station + inset,
+      z: 70.5 + 0.33 * Math.sin(station * 0.65),
+      radius: 0.92 + 0.16 * spread + 0.08 * Math.cos(station * 1.84),
+      height: 1.09 - 0.13 * spread + 0.19 * Math.sin(station * 1.43),
     };
   })
 );

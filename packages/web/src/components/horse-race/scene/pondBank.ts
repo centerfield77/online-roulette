@@ -55,42 +55,53 @@ export function createPondBank(
   }
   // Pruned evergreen crowns have a short flat skirt, broad shoulders and
   // small protruding sprays. Avoid a line of identical ellipsoids.
-  const skirt = [[-0.21, 0.48, 0.21], [0.085, 0.75, 0.37], [0.26, 0.94, 0.64],
-    [0.53, 1, 0.94], [0.77, 0.86, 1.07], [0.93, 0.52, 1.22], [0.98, 0.23, 1.16]];
+  const skirt = [[-0.21, 0.54, 0.21], [0.055, 0.82, 0.43], [0.25, 0.96, 0.74],
+    [0.53, 1, 0.94], [0.78, 0.86, 1.11], [0.92, 0.61, 1.29], [0.98, 0.33, 1.22]];
   const sides = 18;
   function shrub(x: number, z: number, radius: number, h: number, ground: number) {
     const base = positions.length / 3;
-    const green = Math.sin(x * 1.61) > 0.31 ? 0x43512a : 0x364827;
+    const maturity = Math.sin(x * 1.61 + z);
+    const green = maturity > 0.45 ? 0x53612b : maturity < -0.53 ? 0x324d33 : 0x40572c;
+    // A main stem and two or three spreading limbs. Keep the same lobes
+    // through successive rings so the recesses read as gaps between limbs.
+    const lean = 0.23 * Math.sin(1.41 * x - z);
+    const reach = 0.12 + 0.10 * Math.cos(0.73 * x);
     for (let j = 0; j < skirt.length; j++) {
       const [up, width, light] = skirt[j];
       for (let i = 0; i < sides; i++) {
         const a = i * 2 * Math.PI / sides;
-        const lobes = Math.sin(5 * a + x + j * 0.81) * Math.cos(3 * a - z + j * 2.08);
-        const r = radius * width * (1 + 0.12 * lobes + 0.058 * Math.cos(a * 3 - x));
-        vertex(x + r * Math.cos(a), ground + h * (up + 0.047 * lobes), z + 0.93 * r * Math.sin(a),
-          green, light * (1 + 0.36 * lobes));
+        const limb = 0.66 * Math.sin(3 * a + x + up) + 0.34 * Math.cos(2 * a - z);
+        const shoot = Math.sin(7 * a + x + j * 1.35);
+        const r = radius * width * (1 + 0.17 * limb + 0.055 * shoot);
+        const lift = up + 0.04 * shoot + (0.04 + 0.065 * up) * limb;
+        vertex(x + r * Math.cos(a) * (1 + reach) + radius * lean * up,
+          ground + h * lift, z + 0.92 * r * Math.sin(a),
+          green, light * (1 + 0.42 * limb + 0.19 * shoot));
         const k = base + j * sides + i, l = base + j * sides + (i + 1) % sides;
         if (j + 1 < skirt.length) indices.push(k, k + sides, l, l, k + sides, l + sides);
         else indices.push(k, base + skirt.length * sides, l);
       }
     }
-    vertex(x, ground + h, z, green, 1.13);
+    vertex(x + radius * lean, ground + h, z, green, 1.13);
     // Small groups of leaf tips protrude at different angles from the
     // same nodes as the canopy. Keep the silhouette in world space.
-    for (let j = 2; j < skirt.length; j++) {
+    for (let j = 1; j < skirt.length; j++) {
       for (let i = 0; i < sides; i++) {
+        // Move some of the tips to the base without adding triangles.
+        if ((i + 5 * j) % 6 === 0) continue;
         const k = 3 * (base + j * sides + i);
         const px = positions[k], py = positions[k + 1], pz = positions[k + 2];
         const a = 2 * Math.PI * i / sides + 0.43 * Math.sin(k * 2.31);
-        const spread = 0.089 + 0.039 * Math.sin(k * 2.31);
-        const rise = 0.067 + 0.041 * Math.cos(k * 1.87);
+        const spread = 0.11 + 0.058 * Math.sin(k * 2.31);
+        const rise = 0.073 + 0.061 * Math.cos(k * 1.87);
+        const out = j < 3 ? 0.18 : 0.095;
         const rx = Math.cos(a), rz = Math.sin(a);
         const first = positions.length / 3;
         const light = (0.86 + 0.38 * Math.cos(x + k)) * skirt[j][2];
         sprays.push(k / 3, first);
         vertex(px - rx*0.054, py - 0.072, pz - rz*0.054, green, 0.52);
         vertex(px + rx*0.035 + rz*spread, py, pz + rz*0.035 - rx*spread, green, light);
-        vertex(px + rx*0.083, py + rise, pz + rz*0.083, 0x677c32, light);
+        vertex(px + rx*out, py + rise, pz + rz*out, 0x798a37, light);
         vertex(px + rx*0.021 - rz*spread, py + 0.04, pz + rz*0.021 + rx*spread, green, 0.88);
         indices.push(first, first+1, first+2, first, first+2, first+3);
       }
@@ -128,10 +139,17 @@ export function createPondBank(
         #include <color_fragment>
         // Keep leaf clumps visible through the lens, but average the
         // smaller shoots within a pixel when the camera pulls back.
-        vec2 growth = noise3(vBank * 0.87).rg - 0.5;
+        // Cross the planted row obliquely. A single axis-aligned slice
+        // repeats every metre along the bank in the tracking shot.
+        vec2 row = mat2(0.83, 0.56, -0.56, 0.83) * vBank.xz;
+        vec3 growth = noise3(vec3(row * vec2(0.53, 0.71), vBank.y * 1.14)).rgb - 0.5;
         float detail = 1.0 - smoothstep(0.018, 0.11, length(fwidth(vBank)));
-        diffuseColor.rgb *= max(0.28, 1.0 + 1.91 * growth.x + 0.62 * growth.y * detail)
-          * (1.0 - 0.31 * uWetness);
+        float exposed = smoothstep(-0.21, 0.34, growth.x - 0.51 * growth.z);
+        diffuseColor.rgb *= mix(vec3(0.54, 0.64, 0.82), vec3(1.46, 1.32, 1.13), exposed)
+          * (1.0 + 0.86 * growth.y * detail) * (1.0 - 0.24 * uWetness);
+      `).replace("#include <roughnessmap_fragment>", `
+        #include <roughnessmap_fragment>
+        roughnessFactor -= exposed * (0.12 + 0.27 * uWetness);
       `);
   };
   const mesh = new THREE.Mesh(geometry, material);

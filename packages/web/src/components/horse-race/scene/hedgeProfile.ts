@@ -16,15 +16,18 @@ export function clippedHedge(source: THREE.BufferGeometry, variant: number) {
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
     const section = Math.round((x + 3) / 0.3);
-    const height = (crowns[variant][section] ?? 0) * 0.01;
     const side = THREE.MathUtils.smoothstep(Math.abs(z), 0.24, 0.62);
     const shoulder = THREE.MathUtils.smoothstep(3 - Math.abs(x), 0, 0.74) * side;
+    // Stagger the shoots on opposite faces so each low point does not
+    // turn into a groove all the way across the top of the row.
+    const reach = shoulder * Math.sin(3.2 * x + 4.1 * z + variant * 2.7);
+    const height = (crowns[variant][section] ?? 0) * 0.01 + 0.046 * reach;
     if (y > 0) {
-      pos.setY(i, y + height - 0.16 * shoulder);
-      pos.setZ(i, z * (1 + 0.95 * height + 0.078 * shoulder));
+      pos.setY(i, y + height - 0.11 * shoulder);
+      pos.setZ(i, z * (1 + 0.71 * height + 0.062 * shoulder + 0.063 * reach));
     }
     // The recesses see less sky. Keep a cool fill even at the darkest roots.
-    const light = 1 + Math.min(0, height) * 3.7 + Math.max(0, height) * 1.6;
+    const light = 1 + Math.min(0, height) * 2.8 + Math.max(0, height) * 1.3;
     tint.setXYZ(i, light * (1 + height), light, 0.33 + light * 0.67);
   }
   bush.setAttribute("color", tint);

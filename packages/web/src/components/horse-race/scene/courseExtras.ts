@@ -170,16 +170,18 @@ const FOLIAGE = {
     row.xz = mat2(0.87, 0.49, -0.49, 0.87) * row.xz;
     vec4 canopy = texture(uDetail, row / vec3(47.3, 28.4, 41.0));
     vec4 branch = texture(uDetail, row / 13.9 + 0.18);
-    vec4 leafBroad = texture(uDetail, vExtraWorld / 4.8 + 0.065 * canopy.brg);
-    vec4 leafFine = texture(uDetail, row / 1.1 + 0.21 * branch.rgb);
-    float leafClump = mix(leafBroad.r, leafFine.r, 0.63);
+    // Shoots spread out from the branches in horizontal fans. Limit the
+    // distortion to less than one leaf so their edges stay readable.
+    vec4 leafBroad = texture(uDetail, vExtraWorld / vec3(4.6, 2.45, 4.6) + 0.048 * canopy.brg);
+    vec4 leafFine = texture(uDetail, row / vec3(1.24, 0.77, 1.24) + 0.060 * branch.rgb);
+    float leafClump = mix(leafBroad.r, leafFine.r, 0.55);
     float leafDepth = mix(leafBroad.b, leafFine.b, 0.65);
     float crown = smoothstep(0.04, 1.65, vExtraHeight);
     // Reuse the opaque centre of the last atlas tile on every face. Mirrored
     // repeats keep the edges continuous as the projection turns around a shrub.
     // Cross the primary projection with a second oblique layer. Vary the
     // blend instead of warping the leaves into streaks at telephoto range.
-    vec3 f = vExtraWorld * 1.37 + 0.18 * branch.rgb + 0.36 * canopy.brg;
+    vec3 f = vExtraWorld * vec3(1.18, 1.72, 1.18) + 0.10 * branch.rgb + 0.29 * canopy.brg;
     mat2 turn = mat2(0.8, -0.6, 0.6, 0.8);
     vec2 sideX = abs(fract(turn * f.zy) * 2.0 - 1.0);
     vec2 top = abs(fract(turn * f.xz) * 2.0 - 1.0);
@@ -198,33 +200,30 @@ const FOLIAGE = {
     // interior, avoiding a repeating diagonal stripe during a pan.
     float leafSize = length(fwidth(vExtraWorld));
     float fine = 1.0 - smoothstep(0.008, 0.11, leafSize);
-    vec3 leafColor = mix(vec3(0.033, 0.085, 0.030), min(foliage, vec3(0.25)), 0.16 + 0.64 * fine);
-    leafColor *= 0.24 + 0.83 * leafClump + 0.58 * branch.r;
-    leafColor *= mix(vec3(0.31, 0.46, 0.58), vec3(0.69, 0.98, 1.04), crown);
-    leafColor *= mix(vec3(1.0), vec3(1.11, 1.13, 0.83), leafBroad.g);
-    // 茂みの奥の隙間は光が届かず暗い
-    leafColor *= mix(0.83, 1.10, smoothstep(0.15, 0.75, leafDepth));
-    leafColor = mix(leafColor, vec3(0.26, 0.23, 0.065), leafFine.a * 0.24);
-    // 濡れた葉は暗く、艶が出る
-    leafColor *= 1.0 - 0.2 * uWetness;
-    // In a tracking shot, the clipped side facing the rail receives much
-    // less sky than the top. Keep variation at the scale of several bushes.
-    float vertical = 1.0 - smoothstep(0.04, 0.75, vExtraNormal.y);
-    float screened = smoothstep(0.23, 0.87, 0.67 * canopy.r + 0.33 * branch.b);
-    float warmth = smoothstep(0.32, 0.67, 0.64 * canopy.g + 0.36 * branch.g);
-    leafColor *= mix(vec3(0.64, 0.70, 0.88), vec3(1.25, 1.04, 0.77), warmth);
-    leafColor *= 1.0 - vertical * (0.10 + 0.43 * screened);
-    float young = smoothstep(0.47, 0.87, 0.52 * leafFine.g + 0.32 * leafClump + 0.24 * canopy.g);
-    leafColor += vec3(0.036, 0.036, 0.009) * young * crown;
-    float foot = smoothstep(0.02, 0.62, vExtraHeight + 0.28 * (leafBroad.r - 0.5));
-    leafColor *= mix(vec3(0.56, 0.42, 0.37), vec3(1.0), foot);
+    vec3 leafColor = mix(vec3(0.039, 0.077, 0.027), min(foliage, vec3(0.25)), 0.12 + 0.72 * fine);
+    // Separate the shaded wood, mature leaves and new flush. Hue follows
+    // the coarse canopy, while the light changes within each spray.
+    float warmth = smoothstep(0.18, 0.69, 0.64 * canopy.g + 0.36 * branch.g);
+    float openSky = smoothstep(0.03, 0.76, vExtraNormal.y);
+    float exposed = smoothstep(0.26, 0.74, 0.55 * branch.r + 0.45 * leafClump);
+    float young = smoothstep(0.26, 0.78, 0.37 * leafFine.g + 0.63 * leafBroad.g) * exposed;
+    leafColor *= mix(vec3(0.55, 0.77, 0.98), vec3(1.19, 0.98, 0.65), warmth);
+    leafColor *= 0.56 + 0.57 * exposed + 0.33 * smoothstep(0.04, 0.34, leafDepth);
+    leafColor *= mix(vec3(0.46, 0.45, 0.53), vec3(0.76, 0.81, 0.85), crown);
+    leafColor += vec3(0.057, 0.055, 0.011) * young * (0.36 + 0.64 * crown);
+    leafColor = mix(leafColor, vec3(0.20, 0.134, 0.045), leafFine.a * 0.19);
+    float foot = smoothstep(0.03, 0.52, vExtraHeight + 0.31 * (leafBroad.r - 0.5));
+    leafColor *= mix(vec3(0.62, 0.41, 0.37), vec3(1.0), foot);
+    leafColor *= (0.86 + 0.30 * openSky) * (1.0 - 0.21 * uWetness);
     // Preserve the vertex shading baked into the clipped hedge.
     diffuseColor.rgb *= leafColor;
-    float detailHeight = leafDepth * 0.007 + foliage.g * 0.004;
+    float detailHeight = leafDepth * 0.010 + foliage.g * 0.007 + leafBroad.r * 0.012;
     float detailPeriod = 1.1;
   `,
   roughness: /* glsl */ `
-    roughnessFactor = mix(0.9, 0.55, uWetness);
+    // Isolated wet tips catch the sky. A whole glossy face reads as plastic.
+    float gloss = (0.6 * exposed + 0.4 * young) * (0.28 + 0.72 * fine);
+    roughnessFactor = mix(0.93, 0.76, uWetness) - (0.17 + 0.17 * uWetness) * gloss;
   `,
 };
 
@@ -593,8 +592,10 @@ export class CourseExtras {
     const random = seededRandom(17);
     const shrub = (x: number, z: number, size = 1) => {
       const angle = random() * Math.PI * 2, scale = (0.8 + random() * 0.5) * size;
-      // Sink the curved base into the lawn so the whole clump meets the ground.
-      placements.push({ node: "ShrubCluster", x, z, angle, scale, y: -0.35 * scale });
+      // Keep the curved base buried by the same fraction on squat and
+      // upright plants. Use the existing heading so the layout seed holds.
+      const heightScale = 0.87 + 0.18 * Math.sin(angle + x);
+      placements.push({ node: "ShrubCluster", x, z, angle, scale, heightScale, y: -0.35 * scale * heightScale });
     };
     for (let i = 0; i < 10; i += 1) {
       const a = (i / 10) * Math.PI * 2 + 0.35 + (random() - 0.5) * 0.3;
@@ -661,6 +662,7 @@ export class CourseExtras {
       if (Math.sin(placement.x * 2.37) > 0) matrix.multiply(HEDGE_HALF_TURN);
     }
     if (placement.node === "FlowerBed") seatPlanting(matrix, 4, 1.5, sceneryGroundY);
+    if (placement.node === "ShrubCluster") seatPlanting(matrix, 1.9, 1.45, sceneryGroundY);
     if (placement.node === "SteepleHedge" || placement.node === "SteepleFence") seatPlanting(matrix, 1, 3, sceneryGroundY);
     if (placement.node === "HorseAmbulance") seatHorseTransport(matrix, sceneryGroundY);
     return matrix;
