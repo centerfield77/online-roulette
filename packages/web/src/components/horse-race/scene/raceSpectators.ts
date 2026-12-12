@@ -18,6 +18,8 @@ const faces = [
 const quiet = [0, 1, 2, 3, 4, 5, 6, 8, 9, 12, 13, 15];
 const cheering = [7, 8, 10, 11, 13, 14];
 const longCoat = [1, 4, 6, 8, 14];
+const outerwear = [...coats, "#d1aa65", "#829990", "#638cb7", "#955c44", "#9b7886",
+  "#b4c5cf", "#cb7560", "#748774", "#d9d2bc", "#9f9f96", "#afc6c3"];
 const varying = /* glsl */ `
   varying vec4 vFace;
   varying vec4 vPortrait;
@@ -48,6 +50,10 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture) {
         bool hair = part == 4.0 || lock;
         bool face = part == 3.0;
         bool jacket = part == 1.0 || part == 7.0;
+        // The integer selects the accessory, the fractional part stores
+        // how far the shoulders turn with the head.
+        bool cap = floor(style.w) == 1.0;
+        bool fist = floor(style.w) == 2.0;
         float id = portrait.w;
         bool grey = id == 0.0 || id == 5.0 || id == 12.0;
         bool longHair = id == 1.0 || id == 4.0 || id == 6.0 || id == 8.0 || id == 11.0 || id == 14.0;
@@ -70,6 +76,20 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture) {
         // Keep hands, paper, lens and cuff on the same motion path. Do not
         // turn them about the neck even when a fist is above the forehead.
         transformed += lift * pose.z;
+        // Bettors interrupt a clap to toss their tickets. Bend the right
+        // sleeve at the elbow and carry the palm and fingers together.
+        if (mood.w > 0.0 && position.x > 0.0 && (part == 7.0 || part == 9.0)) {
+          float elbow = smoothstep(0.054, 0.16, position.z);
+          float palm = smoothstep(0.17, 0.32, position.z);
+          transformed += mood.w * mix(vec3(0.05,0.441,0.046) * elbow, vec3(0.16,0.557,-0.139), palm);
+        }
+        // Rotate about the shoulder so lowered fists don't all rest at face height.
+        if (fist && position.x > 0.0 && (part == 7.0 || part == 9.0)) {
+          vec2 shoulder = vec2(1.336,0.025);
+          float pitch = (0.17 + 0.89 * style.y) * (1.0 - pose.z);
+          mat2 swing = mat2(cos(pitch),sin(pitch),-sin(pitch),cos(pitch));
+          transformed.yz = shoulder + swing * (transformed.yz - shoulder);
+        }
         if (hair) {
           float ends = 1.0 - smoothstep(1.47, 1.63, position.y);
           float lengthBias = sin(style.y * 14.0 + position.z * 51.0 + 19.0 * position.x);
@@ -93,12 +113,23 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture) {
           transformed.x += (style.y - 0.5) * smoothstep(1.64, 1.708, position.y) * 0.041;
           transformed.z += ends * (longHair ? 0.023 : -0.022) + 0.005 * lockWave;
           transformed.z -= parting * 0.013;
+          // Keep the hair inside the crown of a baseball cap.
+          if (cap) {
+            float crown = smoothstep(1.603,1.662,position.y);
+            transformed.x *= 1.0 - 0.17 * crown;
+            transformed.z = mix(transformed.z, 0.114, 0.17 * crown);
+            transformed.y -= 0.023 * crown;
+          }
         }
         if (face) {
           // The jaw opens about the ears. Keep the cheekbone at eye level.
           float jaw = (1.0 - smoothstep(1.49, 1.558, position.y)) * mood.y;
-          transformed.y -= 0.016 * jaw;
-          transformed.z -= 0.005 * jaw;
+          float hinge = smoothstep(-0.83,0.84,surface.z);
+          transformed.y -= 0.019 * jaw * hinge;
+          transformed.z -= 0.006 * jaw;
+          float cheek = smoothstep(0.29,0.7,abs(surface.x)) * hinge * (1.0 - smoothstep(0.01,0.05,abs(position.y-1.563)));
+          transformed.y += 0.005 * cheek * mood.z;
+          transformed.z += 0.003 * cheek * mood.z;
           transformed.x *= 0.96 + 0.11 * style.x;
         }
         float upper = part == 7.0 || part == 9.0 ? 1.0 : smoothstep(0.39, 1.12, position.y);
@@ -113,7 +144,7 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture) {
         float follow = head ? 1.0 : 0.0;
         if (part == 12.0) follow = smoothstep(1.409, 1.528, position.y);
         if (hair) follow *= smoothstep(1.31, 1.53, transformed.y);
-        float turn = pose.x * mix(upper * style.w, 1.0, follow);
+        float turn = pose.x * mix(upper * fract(style.w), 1.0, follow);
         float tilt = pose.y * follow;
         mat2 nod = mat2(cos(tilt), sin(tilt), -sin(tilt), cos(tilt));
         mat2 pan = mat2(cos(turn), -sin(turn), sin(turn), cos(turn));
@@ -122,7 +153,8 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture) {
         transformed.xz = pan * (transformed.xz - vec2(0.0, 0.055)) + vec2(0.0, 0.055);
         transformed.z += upper * pose.w;
         transformed.x += upper * (0.039 * pose.x + 0.097 * (style.y - 0.5));
-        transformed.y += upper * (mood.w - 0.48 * pose.w * pose.w);
+        float rise = mood.z * (0.028 + 0.39 * pose.w) + 0.037 * mood.w;
+        transformed.y += upper * (rise - 0.48 * pose.w * pose.w);
         vec3 n = normal;
         n.yz = nod * n.yz;
         n.xz = pan * n.xz;
@@ -155,7 +187,7 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture) {
           bool smiling = id == 7.0 || id == 10.0 || id == 11.0 || id == 14.0;
           float lip = smiling ? 0.663 : 0.648;
           float mouth = 1.0 - smoothstep(0.25, 0.47, abs(p.x));
-          float corner = vMood.z * abs(p.x) * 0.14;
+          float corner = vMood.z * abs(p.x) * (0.17 + 0.08 * p.x);
           float opening = mouth * vMood.y;
           float line = p.y - lip + corner - 0.041 * opening;
           p.y += (corner - 0.067 * opening * smoothstep(-0.02, 0.12, line))
@@ -167,6 +199,10 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture) {
           float eyelid = 1.0 - smoothstep(0.055, 0.125, abs(p.y));
           float eye = 1.0 - smoothstep(0.12, 0.27, abs(abs(p.x) - 0.422));
           float blink = vMood.x * eye * eyelid;
+          // Raised cheeks narrow the lower lid. Between calls the brow
+          // settles independently from the blink.
+          p.y += eye * (0.032 * vMood.z * smoothstep(-0.03,0.08,p.y) * eyelid
+            + 0.043 * vMood.y * (1.0 - smoothstep(0.02,0.15,abs(p.y + 0.20))));
           // Taper the sides towards the temple and sample the cheek
           // around the jaw. This avoids a hard skin-colour seam as a fan
           // turns from the home straight to the post.
@@ -224,10 +260,12 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture) {
           // when a sleeve moves from chest height to a raised hand.
           float raised = smoothstep(0.29, 0.77, folds.x);
           float teeth = 0.5 + 0.5 * sin(282.0 * vCloth.y);
-          diffuseColor.rgb *= mix(0.53,1.34,clamp(weave * 0.77,0.0,1.0)) * (1.0 - 0.63 * zip);
+          diffuseColor.rgb *= mix(0.53,1.16,clamp(weave * 0.77,0.0,1.0)) * (1.0 - 0.34 * zip);
           diffuseColor.rgb += vec3(0.038,0.044,0.051) * zip * (0.68 + 0.43 * teeth) * raised;
-          diffuseColor.rgb *= (0.62 + 0.78 * folds.y) * mix(1.0, quilting, smoothstep(1.2,7.0,vCloth.w));
+          diffuseColor.rgb *= (0.62 + 0.78 * folds.y) * mix(1.0, quilting, smoothstep(6.0,20.0,vCloth.w));
           diffuseColor.rgb *= 1.0 - 0.74 * lining;
+          float underArm = smoothstep(0.11,0.21,abs(vCloth.x)) * (1.0 - smoothstep(0.44,0.75,abs(vCloth.y-1.09)));
+          diffuseColor.rgb *= 1.0 - (part == 1.0 ? 0.42 : 0.12) * underArm;
         } else if (part == 12.0) {
           float throat = 1.0 - smoothstep(0.008, 0.054, abs(vCloth.x));
           float underJaw = smoothstep(1.417,1.467,vCloth.y);
@@ -277,25 +315,28 @@ export function createRaceViewers(
   // Pick neighbours before grouping by gesture, so batching cannot put
   // identical faces or the same bright coat side by side at the rail.
   const looks = new Map<RaceViewer, { face: number; coat: number }>();
-  const lastFaces: number[] = [], lastCoats: number[] = [];
-  for (const viewer of viewers) {
+  const neighbours: RaceViewer[] = [];
+  for (const viewer of [...viewers].sort((a, b) => a.x - b.x)) {
+    while (neighbours.length && viewer.x - neighbours[0].x > 2.5) neighbours.shift();
+    const closest = neighbours.filter(v => Math.abs(v.z - viewer.z) < 2.9)
+      .sort((a, b) => Math.hypot(a.x - viewer.x, a.z - viewer.z) - Math.hypot(b.x - viewer.x, b.z - viewer.z))
+      .slice(0, 4).map(v => looks.get(v)!);
+    const vocal = viewer.gesture === "cheer" || viewer.gesture === "clap";
     const candidates = viewer.gesture === "coat" ? longCoat
-      : viewer.gesture === "cheer" || viewer.gesture === "clap" ? cheering : quiet;
-    const unused = candidates.filter(id => !lastFaces.includes(id));
+      : vocal && viewer.energy > 0.54 ? cheering : quiet;
+    const unused = candidates.filter(id => !closest.some(v => v.face === id));
     const face = unused[Math.floor(random() * unused.length)];
-    let coat = Math.floor(random() * coats.length);
-    while (lastCoats.includes(coat)) coat = (coat + 1) % coats.length;
+    let coat = Math.floor(random() * outerwear.length);
+    while (closest.some(v => v.coat === coat)) coat = (coat + 1) % outerwear.length;
     looks.set(viewer, { face, coat });
-    lastFaces.unshift(face);
-    lastCoats.unshift(coat);
-    lastFaces.length = Math.min(lastFaces.length, 4);
-    lastCoats.length = Math.min(lastCoats.length, 3);
+    neighbours.push(viewer);
   }
   // Tight spatial batches let Three skip most of the front row when the
-  // camera pans to one section. More distant rows use the crowd atlas alone.
+  // camera pans to one section. Simpler meshes behind the rail keep the
+  // same animated head and gestures at a lower cost.
   function sector(people: RaceViewer[], style: Gesture) {
     if (!people.length) return;
-    const geometry = spectatorGeometry(style, true);
+    const geometry = spectatorGeometry(style, people[0].terraceY === undefined);
     const mesh = new THREE.InstancedMesh(geometry, material, people.length);
     mesh.name = "Trackside spectators: " + style;
     const attribute = (name: string) => {
@@ -307,22 +348,24 @@ export function createRaceViewers(
     const pose = attribute("pose").setUsage(THREE.DynamicDrawUsage);
     const mood = attribute("mood").setUsage(THREE.DynamicDrawUsage);
     people.forEach((viewer, i) => {
-      const height = 0.91 + 0.16 * random(), width = height * (0.89 + 0.27 * random());
-      shape.position.set(viewer.x, apronY - 0.01 * height, viewer.z);
+      const height = 0.91 + 0.16 * random(), width = height * (0.83 + 0.24 * random());
+      const floor = viewer.terraceY ?? apronY;
+      shape.position.set(viewer.x, floor - 0.01 * height, viewer.z);
       shape.rotation.y = viewer.yaw;
       shape.scale.set(width, height, width);
       shape.updateMatrix();
       mesh.setMatrixAt(i, shape.matrix);
-      shape.matrix.elements[13] = apronY + 0.004;
+      shape.matrix.elements[13] = floor + 0.004;
       shadow.setMatrixAt(count++, shape.matrix);
       const look = looks.get(viewer)!;
-      mesh.setColorAt(i, tint.set(coats[look.coat]));
+      mesh.setColorAt(i, tint.set(outerwear[look.coat]));
       const face = faces[look.face];
       portrait.setXYZW(i, face[0], face[1], face[2], look.face);
       const cloth = jacketPanels[Math.floor(random() * jacketPanels.length)];
       fabric.setXYZW(i, cloth[0], cloth[1], cloth[2], cloth[3]);
-      const pan = style === "camera" ? 0.96 : style === "cap" || style === "coat" ? 0.82 : 0.48;
-      variant.setXYZW(i, random(), random(), cloth[4], pan);
+      const pan = style === "camera" ? 0.96 : style === "cap" || style === "coat" ? 0.82 : 0.35;
+      const accessory = style === "cap" ? 1 : style === "cheer" ? 2 : 0;
+      variant.setXYZW(i, random(), random(), cloth[4], accessory + pan);
     });
     const field = uniforms.uField.value;
     updates.push(() => {
@@ -342,7 +385,7 @@ export function createRaceViewers(
     const sections = new Map<number, RaceViewer[]>();
     for (const viewer of viewers) {
       if (viewer.gesture !== style) continue;
-      const slot = Math.floor(viewer.x / 54);
+      const slot = viewer.terraceY === undefined ? Math.floor(viewer.x / 54) : -1 - Math.floor(viewer.x / 24);
       const section = sections.get(slot);
       if (section) section.push(viewer);
       else sections.set(slot, [viewer]);

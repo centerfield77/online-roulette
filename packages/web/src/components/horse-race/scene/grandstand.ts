@@ -211,23 +211,41 @@ export function createGrandstand(start: number, end: number, front: number, fini
   const crowdMaterial = own(createCrowdMaterial(crowdUniforms, supporters));
   const positions: THREE.Matrix4[] = [], colors: THREE.Color[] = [];
   const variants = createCrowdVariants(true);
-  const phases: number[] = [], energies: number[] = [], throwsAt: number[] = [], throwers: TicketThrow[] = [];
-  const palette = ["#526687","#46474a","#836947","#a74b5c","#cf9c50","#507c9c","#657861","#e9dbc9","#ba664a","#79b0c0","#ebe9dd"];
+  const phases: number[] = [], energies: number[] = [], throwers: TicketThrow[] = [];
+  const palette = ["#526687","#46474a","#917960","#a74b5c","#cf9c50","#507c9c","#77896a","#e9dbc9",
+    "#ba664a","#79b0c0","#ebe9dd","#95a7b3","#b2a99b","#e3b0a6","#c9b689","#dee0d7","#aac4ca"];
   const pose = new THREE.Object3D();
-  function fan(x: number, y: number, z: number, exposure: number, at = 1000) {
+  const nearby: RaceViewer[] = [];
+  function fan(x: number, y: number, z: number, exposure: number, at = 1000, standing = true) {
     const h = 0.98 + Math.random() * 0.20;
     pose.position.set(x, y + h, z);
     pose.rotation.y = (Math.random() - 0.5) * 1.25;
     pose.scale.set(h * (0.84 + Math.random() * 0.3), h, h);
     pose.updateMatrix();
-    positions.push(pose.matrix.clone());
-    colors.push(new THREE.Color(palette[Math.floor(Math.random() * palette.length)]));
+    const coat = palette[Math.floor(Math.random() * palette.length)];
     const seed = Math.random();
+    const energy = Math.random();
+    // The long lens sees through gaps between the rail and the lower
+    // steps. Give those standing spectators real profiles, moving hands
+    // and eyes. Use the existing draws so the rest of the stand stays put.
+    const byFinish = x > finishX - 37 && z > front - 4.5;
+    const inView = z > front + 4 || seed < (z > front ? 0.52 : 0.23);
+    const throws = at < 100;
+    if (throws || (byFinish && standing && inView)) {
+      // The split above must not also synchronise that section's movements.
+      const phase = (seed * 19 % 1) * Math.PI * 2;
+      const gesture = throws ? (seed < 0.61 ? "clap" : "cheer") : gestures[Math.floor(seed * 157) % gestures.length];
+      nearby.push({
+        x, z, terraceY: y, energy, phase, yaw: pose.rotation.y * 1.29, gesture, throwAt: at,
+      });
+      if (throws) throwers.push({ x: x + 0.32, y: y + 1.87, z: z + 0.22, at });
+      return;
+    }
+    positions.push(pose.matrix.clone());
+    colors.push(new THREE.Color(coat));
     variants.add(x, y, z, seed, exposure * (0.89 + 0.22 * seed));
     phases.push(seed * Math.PI * 2);
-    energies.push(0.3 + Math.random());
-    throwsAt.push(at);
-    if (at < 100) throwers.push({ x: x + 0.17, y: y + 1.48 * h, z: z + 0.12, at });
+    energies.push(0.3 + energy);
   }
   for (const deck of terraces) {
     for (let row = 0; row < deck.rows; row++) {
@@ -240,7 +258,8 @@ export function createGrandstand(start: number, end: number, front: number, fini
         const jitter = (Math.random() - 0.5) * 0.19;
         const seated = Math.random() < 0.62 ? 0.24 + 0.20 * Math.random() : 0;
         fan(start + along + jitter + (row % 2) * 0.13, deck.bottom + rowRise * (row + 1) - seated,
-          deck.front - row * rowDepth + (Math.random() - 0.5) * 0.35, (deck.bottom ? 0.49 : 1.07) - row * 0.031);
+          deck.front - row * rowDepth + (Math.random() - 0.5) * 0.35, (deck.bottom ? 0.49 : 1.07) - row * 0.031,
+          1000, seated === 0);
       }
     }
   }
@@ -260,7 +279,7 @@ export function createGrandstand(start: number, end: number, front: number, fini
         if (gestures[style] === previous) style = (style + 1) % gestures.length;
         foreground.push({
           x: px, z, gesture: throws ? "cheer" : gestures[style], throwAt: throws ? release : 1000,
-          phase: Math.random() * Math.PI * 2, energy: Math.random(), yaw: (Math.random() - 0.5) * 0.61,
+          phase: Math.random() * Math.PI * 2, energy: Math.random(), yaw: (Math.random() - 0.5) * 1.48,
         });
         if (throws) throwers.push({x: px + 0.32, y: apronY + 1.87, z: z + 0.22, at: release});
       } else {
@@ -271,12 +290,11 @@ export function createGrandstand(start: number, end: number, front: number, fini
   person.setAttribute("aPhase", new THREE.InstancedBufferAttribute(new Float32Array(phases), 1));
   person.setAttribute("aVariant", variants.attribute());
   person.setAttribute("aEnergy", new THREE.InstancedBufferAttribute(new Float32Array(energies), 1));
-  person.setAttribute("aThrowAt", new THREE.InstancedBufferAttribute(new Float32Array(throwsAt), 1));
   const people = own(new THREE.InstancedMesh(person, crowdMaterial, positions.length));
   positions.forEach((m, i) => { people.setMatrixAt(i, m); people.setColorAt(i, colors[i]); });
   addCrowdShadows(people, apronStart);
   cullStaticBatch(people, 1.1);
-  const frontRow = own(createRaceViewers(foreground, crowdMaterial.map!, crowdUniforms, apronY));
+  const frontRow = own(createRaceViewers([...foreground, ...nearby], crowdMaterial.map!, crowdUniforms, apronY));
   group.add(people, frontRow.group);
 
   // Keep the infield spectators in their own, independently culled batch.
@@ -307,7 +325,6 @@ export function createGrandstand(start: number, end: number, front: number, fini
   terrace.setAttribute("aPhase", new THREE.InstancedBufferAttribute(new Float32Array(times), 1));
   terrace.setAttribute("aVariant", visitors.attribute());
   terrace.setAttribute("aEnergy", new THREE.InstancedBufferAttribute(new Float32Array(motion), 1));
-  terrace.setAttribute("aThrowAt", new THREE.InstancedBufferAttribute(new Float32Array(upstairs.length).fill(1000), 1));
   const audience = own(new THREE.InstancedMesh(terrace, crowdMaterial, upstairs.length));
   upstairs.forEach((m, i) => { audience.setMatrixAt(i,m); audience.setColorAt(i,shades[i]); });
   addCrowdShadows(audience, 0);

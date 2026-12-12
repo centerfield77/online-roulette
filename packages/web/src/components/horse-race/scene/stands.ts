@@ -189,13 +189,14 @@ export const createCrowdMaterial = (uniforms: CrowdUniforms, supporters?: THREE.
     shader.vertexShader = (uniforms.uField ? "#define TRACK_FIELD\n" : "") + /* glsl */ `
       attribute float aPhase;
       attribute float aEnergy;
-      attribute float aThrowAt;
+      #ifndef TRACK_FIELD
+        attribute float aThrowAt;
+      #endif
       attribute vec3 aVariant;
       uniform float uTime;
       uniform float uAmp;
       uniform float uFinishSeconds;
       #ifdef TRACK_FIELD
-        uniform vec2 uField;
         varying float vSupporter;
       #endif
       varying vec3 vClothingTint;
@@ -234,69 +235,35 @@ export const createCrowdMaterial = (uniforms: CrowdUniforms, supporters?: THREE.
         vec2 sight = normalize(cameraPosition.xz - origin.xz + vec2(0.0001, 0.0));
         // Retain some of the spectator's facing direction when the camera pans.
         vec2 facing = normalize(world[2].xz);
-        float scan = sin(uTime * (0.42 + 0.18 * aEnergy) + aPhase * 1.7);
         vec2 across = vec2(facing.y, -facing.x);
+        float top = smoothstep(0.06, 0.82, uv.y);
+        float width = (0.83 + 0.17 * abs(dot(facing, sight))) * length(world[0].xyz);
+        vec3 p = origin;
         #ifdef TRACK_FIELD
-          // Photographers pan early. Other spectators turn from the board
-          // or their form guides as the field reaches their section.
-          float lens = float(id == 5.0 || id == 8.0 || id == 12.0 || id == 20.0 || id == 21.0 || id == 25.0);
-          vec2 field = uField - origin.xz - vec2(8.0 * (1.0 - lens) + 4.0 * scan, 0.0);
-          float arrive = 1.0 - smoothstep(34.0, 146.0 + lens * 40.0, length(field));
-          float attention = mix(0.22 + 0.66 * fract(aPhase * 5.3), 1.0, lens);
-          float follow = dot(across, normalize(field + vec2(0.0, 0.001))) * arrive * attention;
-          facing = normalize(facing + across * follow * (0.43 + aEnergy * 0.47));
-          across = vec2(facing.y, -facing.x);
+          // Seated spectators and the upper gallery retain a stable pose.
+          // Moving heads, gestures and ticket throws belong to the 3D rows.
+          float scan = sin(aPhase * 1.7);
+          width *= photoWidth;
+          vExposure *= 0.91 + 0.26 * fract(5.0 * aEnergy) + 0.15 * dot(facing, vec2(-0.65, -0.58));
+          vClothingTint *= 0.59 + 0.91 * fract(aPhase * 13.7);
+          if (id == 10.0 || id == 3.0) vSupporter = -1.0;
+        #else
+          float scan = sin(uTime * (0.42 + 0.18 * aEnergy) + aPhase * 1.7);
+          float sway = sin(uTime * (0.61 + 0.32 * aEnergy) + aPhase);
+          float release = uFinishSeconds - aThrowAt;
+          float cheer = smoothstep(-0.38, -0.04, release) * (1.0 - smoothstep(0.14, 0.84, release));
+          float arm = smoothstep(0.5, 0.91, photoU) * smoothstep(0.46, 0.7, uv.y);
+          p.xz += across * top * sway * (0.043 + 0.13 * uAmp);
+          p.y += top * (max(sway, 0.0) * uAmp * aEnergy * 0.23 + cheer * (0.075 + arm * 0.22));
         #endif
         vec2 axis = normalize(sight + facing * 0.52 + across * (0.12 * scan));
         vec2 right = vec2(axis.y, -axis.x);
-        float top = smoothstep(0.06, 0.82, uv.y);
-        float sway = sin(uTime * (0.61 + 0.32 * aEnergy) + aPhase);
-        float release = uFinishSeconds - aThrowAt;
-        float cheer = smoothstep(-0.38, -0.04, release) * (1.0 - smoothstep(0.14, 0.84, release));
-        float arm = smoothstep(0.5, 0.91, photoU) * smoothstep(0.46, 0.7, uv.y);
-        vec3 p = origin;
         float lean = top * (0.12 + 0.09 * sin(aPhase * 3.0) + 0.085 * scan);
-        #ifdef TRACK_FIELD
-          float head = smoothstep(0.68, 0.98, uv.y);
-          float pulse = sin((2.9 + aEnergy * 1.9) * uTime + aPhase * 2.0 + 0.47 * scan) * 0.5 + 0.5;
-          float jump = smoothstep(0.53, 0.93, pulse) * smoothstep(0.73, 1.22, aEnergy);
-          float reaction = arrive * (0.27 + 6.0 * uAmp) * (0.52 + 0.48 * attention);
-          float wave = jump * reaction * smoothstep(-0.72,0.57,sin(uTime * 1.46 + aPhase));
-          // The rear rows lean around neighbours. A long lens and an
-          // outstretched ticket project farther than the wearer's torso.
-          float reach = max(lens, float(id == 11.0 || id == 16.0 || id == 23.0));
-          float shoulder = arm * reach * (0.22 + 0.12 * reaction);
-          p.xz += axis * (shoulder + (0.13 * head + 0.26 * top) * uv.x * (1.0 - uv.x));
-          p.xz += right * (0.064 * wave * arm + 0.048 * head * sway);
-          p.y += arm * (0.076 * reaction * reach + 0.036 * pulse * lens);
-          lean += top * (0.08 * reaction + 0.05 * lens);
-          p.xz += across * (head * (0.047 * follow + 0.013 * scan) + top * 0.065 * follow);
-          p.y += (0.048 * reaction + wave * 0.108) * top;
-          p.y += 0.09 * wave * arm - head * (1.0 - arrive) * 0.034 * max(scan, 0.0);
-          vExposure *= 0.85 + 0.31 * fract(5.0 * aEnergy) + 0.15 * dot(facing, vec2(-0.65, -0.58));
-          vClothingTint *= 0.48 + 1.10 * fract(aPhase * 13.7);
-          // A white cap and bright down jackets are recognisable across
-          // several rows. Vary the crown with its owner's outfit.
-          if (id == 10.0 || id == 3.0) vSupporter = -1.0;
-          // Some bettors check their paper between passes. Applause
-          // comes in independent little bursts as the field goes by.
-          float reader = float(id == 0.0 || id == 6.0 || id == 10.0 || id == 17.0);
-          float clap = float(id == 7.0 || id == 14.0 || id == 18.0 || id == 27.0);
-          float nod = reader * (1.0 - arrive) * (0.51 + 0.49 * scan);
-          float beat = sin(uTime * (12.0 + 4.9 * aEnergy) + 4.3 * aPhase + 0.69 * scan);
-          float applause = clap * reaction * (0.4 + 0.6 * pulse) * beat;
-          p.y += 0.032 * arm * applause - head * 0.036 * nod;
-          p.xz += facing * (0.093 * head * nod) + right * (0.034 * applause * arm);
-        #endif
-        float width = (0.83 + 0.17 * abs(dot(facing, sight))) * length(world[0].xyz);
-        #ifdef TRACK_FIELD
-          width *= photoWidth;
-        #endif
         p.xz += right * position.x * width;
-        p.xz += facing * lean + across * top * (sway * (0.043 + 0.13 * uAmp) + 0.027 * scan);
+        p.xz += facing * lean + across * top * 0.027 * scan;
         p.y -= lean * lean * 0.55;
         p.xz += axis * (0.27 * uv.x * (1.0 - uv.x) * top);
-        p.y += position.y * length(world[1].xyz) + top * (max(sway, 0.0) * uAmp * aEnergy * 0.23 + cheer * (0.075 + arm * 0.22));
+        p.y += position.y * length(world[1].xyz);
         vec4 mvPosition = viewMatrix * vec4(p, 1.0);
         gl_Position = projectionMatrix * mvPosition;
       `);
@@ -311,6 +278,9 @@ export const createCrowdMaterial = (uniforms: CrowdUniforms, supporters?: THREE.
           float bright = smoothstep(0.39, 0.64, lightness);
           vec3 textile = max(vec3(0.16), vClothingTint);
           vec3 dye = mix(vec3(1.0), textile, 0.71) * (0.46 + 0.54 * textile);
+          // Lift dyed wool out of shadow without tinting white form guides.
+          float wool = smoothstep(0.003,0.045,lightness) * (1.0 - smoothstep(0.08,0.36,lightness));
+          coat += textile * textile * (0.063 * wool);
           coat = mix(coat, diffuseColor.rgb * dye, bright);
           diffuseColor.rgb *= mix(vec3(1.0), dye * 0.78, cap);
         #endif
