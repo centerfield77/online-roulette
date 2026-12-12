@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { drapedCloth, earShell, HEAD_SIDES, headShape, hoof, maneShape, oval, piping, NECK_ROOT } from "./horseAnatomy";
 import { HorseMane } from "./horseMane";
-import { batchRigidMeshes, fitBridle, fitSaddle, Reins } from "./horseTack";
+import { batchRigidMeshes, fitBridle, fitSaddle, Reins, workedLeather } from "./horseTack";
 import { acquirePortraits, createRiderFace, fitHeadPortrait } from "./horsePortraits";
 import { dressJockey, wovenFabric, type JockeyRig } from "./horseRider";
 import type { JockeyPoseInput } from "./jockeyPose";
@@ -38,16 +38,38 @@ const MARKINGS: CoatMarking[] = ["none", "star", "blaze"];
 
 /** Curved, wet surfaces pick up the sky and a narrow glint even without an
  * environment cubemap. Use the reflected view ray so the lights move in a pan. */
-function polishedGlass(color: string, opacity = 1) {
+function polishedGlass(color: string, surface: "eye" | "goggle") {
   const material = new THREE.MeshPhysicalMaterial({
     color, roughness: 0.16, specularIntensity: 0.76, clearcoat: 1, clearcoatRoughness: 0.08,
-    transparent: opacity < 1, opacity, depthWrite: opacity === 1,
   });
   material.onBeforeCompile = shader => {
-    shader.fragmentShader = shader.fragmentShader.replace("#include <opaque_fragment>", `
+    shader.uniforms.uEye = { value: surface === "eye" };
+    // Both eyes are batched into the head frame. The pupil follows the
+    // eye socket, while reflected light travels across the cornea.
+    shader.vertexShader = "varying vec2 vOrbit;\n" + shader.vertexShader.replace("#include <begin_vertex>",
+      "#include <begin_vertex>\n vOrbit = position.xy - vec2(0.128, 0.057);");
+    shader.fragmentShader = "uniform bool uEye; varying vec2 vOrbit;\n" + shader.fragmentShader.replace("#include <opaque_fragment>", `
       vec3 ray = inverseTransformDirection(reflect(-normalize(vViewPosition), normal), viewMatrix);
       float sky = smoothstep(-0.03, 0.14, ray.y) * (1.0 - 0.8 * smoothstep(0.2, 1.0, ray.y));
-      outgoingLight += vec3(0.067, 0.095, 0.138) * sky;
+      float rail = 1.0 - smoothstep(0.013, 0.062, abs(ray.y + 0.097));
+      float horizon = smoothstep(-0.17, 0.02, ray.y) * (1.0 - smoothstep(0.05, 0.33, ray.y));
+      float edge = pow(clamp(1.0 - abs(dot(normal, normalize(vViewPosition))), 0.0, 1.0), 2.4);
+      if (uEye) {
+        vec2 iris = vec2(vOrbit.x - 0.003, vOrbit.y + 0.19 * vOrbit.x);
+        float rim = 1.0 - smoothstep(0.68, 1.0, length(iris / vec2(0.032, 0.019)));
+        float pupil = 1.0 - smoothstep(0.52, 1.17, length(vec2(0.77 * iris.x + 0.64 * iris.y, -0.64 * iris.x + 0.77 * iris.y) / vec2(0.027, 0.009)));
+        outgoingLight = 0.22 * outgoingLight + vec3(0.025, 0.010, 0.005) * rim * (1.0 - pupil);
+        outgoingLight += vec3(0.024, 0.035, 0.055) * smoothstep(0.05, 0.6, ray.y) + vec3(0.014, 0.012, 0.011) * rail;
+        float windowLight = pow(max(0.0, dot(ray, normalize(vec3(0.41, 0.85, -0.39)))), 47.0);
+        outgoingLight += vec3(0.9, 1.0, 1.11) * windowLight;
+        vec3 pan = normalize(vViewPosition);
+        vec2 catchlight = vec2(-0.004, 0.007) + 0.006 * pan.xy;
+        float glint = length((iris - catchlight) / vec2(0.0044, 0.0032));
+        outgoingLight += vec3(0.41, 0.51, 0.62) * exp(-glint * glint);
+      } else {
+        outgoingLight += vec3(0.064, 0.094, 0.135) * sky + vec3(0.056, 0.051, 0.047) * rail;
+        outgoingLight += vec3(0.068, 0.134, 0.15) * horizon + vec3(0.093, 0.058, 0.028) * edge;
+      }
       #if NUM_DIR_LIGHTS > 0
         vec3 sun = inverseTransformDirection(directionalLights[0].direction, viewMatrix);
         outgoingLight += vec3(0.97, 0.99, 1.0) * pow(max(0.0, dot(ray, sun)), 84.0);
@@ -174,9 +196,9 @@ export class HorseModel {
       side: THREE.DoubleSide,
     }));
     const earMat = this.track(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.78, side: THREE.DoubleSide }));
-    const hoofMat = this.track(new THREE.MeshStandardMaterial({ color: "#40372e", roughness: 0.64 }));
-    const leatherMat = this.track(new THREE.MeshStandardMaterial({ color: "#271b16", roughness: 0.44 }));
-    const eyeMat = this.track(polishedGlass("#201612", 0.48));
+    const hoofMat = this.track(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.56 }));
+    const leatherMat = this.track(workedLeather("#32201a", 0.48));
+    const eyeMat = this.track(polishedGlass("#16100e", "eye"));
     const accent = SILK_ACCENTS[(seed >>> 6) % SILK_ACCENTS.length];
     const silkTex = this.track(
       createSilkTexture(spec.color, seed >>> 3, accent)
@@ -184,14 +206,14 @@ export class HorseModel {
     const silkMat = this.track(
       wovenFabric(new THREE.MeshPhysicalMaterial({ map: silkTex, roughness: 0.59, sheen: 0.53, sheenColor: "#b5c0c8", sheenRoughness: 0.76 }))
     );
-    const capMat = this.track(wovenFabric(new THREE.MeshPhysicalMaterial({ color: spec.color, roughness: 0.61, sheen: 0.42, sheenRoughness: 0.72, sheenColor: "#c3c2be" })));
+    const capMat = this.track(wovenFabric(new THREE.MeshPhysicalMaterial({ color: spec.color, roughness: 0.61, sheen: 0.42, sheenRoughness: 0.72, sheenColor: "#c3c2be" }), 0.47));
     const breechesMat = this.track(wovenFabric(new THREE.MeshStandardMaterial({ color: "#dedbd6", roughness: 0.81 })));
-    const bootMat = this.track(new THREE.MeshStandardMaterial({ color: "#1d1a19", roughness: 0.52 }));
+    const bootMat = this.track(workedLeather("#221d1b", 0.44));
     const skinMat = this.track(new THREE.MeshStandardMaterial({ color: "#bc8371", roughness: 0.79 }));
     // ゼッケン（JRA と同じく馬番と馬名）。パドックでは騎手がいないので、鞍の下の布がよく見える
     const clothTex = this.track(createZekkenTexture(spec.number, spec.name, spec.color));
     const clothMat = this.track(
-      new THREE.MeshStandardMaterial({ map: clothTex, roughness: 0.8, side: THREE.DoubleSide })
+      wovenFabric(new THREE.MeshStandardMaterial({ map: clothTex, roughness: 0.8, side: THREE.DoubleSide }), 0.32)
     );
 
     const mesh = (geometry: THREE.BufferGeometry, material: THREE.Material) => {
@@ -212,16 +234,16 @@ export class HorseModel {
     this.head.rotation.z = -1.6;
     this.neck.add(this.head);
     this.head.add(mesh(fitHeadPortrait(headShape(), HEAD_SIDES), faceMat), this.mane.forelock);
-    const ironMat = this.track(new THREE.MeshStandardMaterial({ color: "#afaea6", metalness: 0.76, roughness: 0.32 }));
+    const ironMat = this.track(new THREE.MeshStandardMaterial({ color: "#ccbea4", metalness: 0.63, roughness: 0.27 }));
     this.ears = this.track(new THREE.InstancedMesh(earShell(coat.body), earMat, 2));
     this.ears.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.ears.castShadow = this.ears.receiveShadow = true;
     this.poseEars();
     this.head.add(this.ears);
     for (const side of [-1, 1]) {
-      const eye = mesh(oval(0.031, 0.016, 0.013), eyeMat);
-      eye.position.set(0.128, 0.057, side * 0.146);
-      eye.rotation.set(-0.12 * side, 0.13 * side, -0.15);
+      const eye = mesh(oval(0.035, 0.019, 0.015), eyeMat);
+      eye.position.set(0.128, 0.057, side * 0.143);
+      eye.rotation.set(-0.12 * side, 0.23 * side, -0.19);
       const lip = mesh(piping([[0.50, -0.072, side * 0.081], [0.594, -0.081, side * 0.096], [0.686, -0.079, side * 0.096], [0.718, -0.063, side * 0.054]], 0.004), leatherMat);
       eye.castShadow = false;
       this.head.add(eye, lip);
@@ -252,7 +274,7 @@ export class HorseModel {
     this.rider = this.track(dressJockey(this.jockey, {
       silk: silkMat, trim: this.track(new THREE.MeshStandardMaterial({ color: accent, roughness: 0.68 })), cap: capMat, breeches: breechesMat, boot: bootMat, skin: skinMat,
       face: this.track(createRiderFace(portraits.rider, (seed >>> 10) % 2)),
-      lens: this.track(polishedGlass("#241e18")),
+      lens: this.track(polishedGlass("#211a15", "goggle")),
     }, mesh, seed));
     this.reins = new Reins(leatherMat);
     this.body.add(this.reins.mesh);
@@ -318,6 +340,11 @@ export class HorseModel {
     const gallopTime = raceElapsed !== undefined && raceElapsed >= 0 ? raceElapsed : undefined;
     const newRacePose = gallopTime !== undefined && (this.lastRaceTime < 0 || gallopTime < this.lastRaceTime);
     this.poseHorse(dt, speed, effort, gallopTime, newRacePose);
+    const gallop = THREE.MathUtils.smoothstep(speed, 2, 15);
+    this.coatUniforms.uFlare.value = THREE.MathUtils.lerp(
+      0.12 + 0.10 * Math.sin(this.idleTime * 2),
+      0.67 + 0.11 * effort + 0.21 * Math.sin(this.phase - 0.76), gallop);
+    if (!this.walking.active) this.poseEars(gallop);
     this.mane.update(dt, speed, this.phase, this.idleTime, newRacePose);
     const frame = this.riderFrame;
     frame.phase = this.phase;
@@ -364,7 +391,6 @@ export class HorseModel {
       this.walking.active = false;
       this.body.position.x = this.neck.rotation.y = this.head.rotation.y = 0;
       this.legs.forEach((leg, i) => { leg.upper.position.z = LIMBS[i].z; });
-      this.poseEars();
     }
 
     if (s < 0.02 && !launch) {
@@ -415,11 +441,12 @@ export class HorseModel {
     this.updateTail(dt, speed, newRacePose && startTime > 0.91);
   }
 
-  private poseEars() {
+  private poseEars(gallop = 0) {
     const ear = this.earPose;
     for (let i = 0; i < 2; i++) {
       const side = i === 0 ? -1 : 1;
-      const turn = this.walking.active ? this.walking.ears[i] : 0;
+      const turn = this.walking.active ? this.walking.ears[i] :
+        gallop * (0.44 + 0.14 * Math.sin(this.phase + 0.45 * side) + 0.26 * Math.sin(this.idleTime * 2.1 + side + this.spec.seed));
       ear.position.set(-0.055, 0.106, side * 0.074);
       ear.rotation.set(side * 0.31, -side * 0.39, 0.71 + 0.16 * side);
       ear.rotateX(0.26 * side * turn);

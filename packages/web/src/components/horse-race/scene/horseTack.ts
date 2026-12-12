@@ -1,10 +1,40 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { barrel, contour, drapedCloth, piping, sweptForm } from "./horseAnatomy";
+import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 import { STIRRUP_TREAD } from "./jockeyPose";
 
 type MeshFactory = (geometry: THREE.BufferGeometry, material: THREE.Material) => THREE.Mesh;
 type Point = [x: number, y: number, z: number];
+
+/** Creases in worked leather follow the material through a stride. */
+export function workedLeather(color: string, roughness: number) {
+  const leather = new THREE.MeshStandardMaterial({ color, roughness });
+  leather.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, noise3DUniform());
+    shader.vertexShader = "varying vec3 vHide;\n" + shader.vertexShader.replace("#include <begin_vertex>",
+      "#include <begin_vertex>\n vHide = position;");
+    shader.fragmentShader = NOISE3D_GLSL + "varying vec3 vHide;\n" + shader.fragmentShader
+      .replace("#include <color_fragment>", `
+        #include <color_fragment>
+        vec2 pores = noise3(vHide * 5.7).rg - 0.5;
+        float wax = noise3(vHide * vec3(1.4, 2.1, 1.6)).r;
+        float detail = 1.0 - smoothstep(0.001, 0.013, length(fwidth(vHide)));
+        diffuseColor.rgb *= 0.73 + 0.58 * wax + 0.42 * pores.g;
+      `).replace("#include <roughnessmap_fragment>", `
+        #include <roughnessmap_fragment>
+        roughnessFactor += 0.16 * (wax - 0.5) + 0.12 * pores.r;
+      `).replace("#include <normal_fragment_maps>", `
+        #include <normal_fragment_maps>
+        vec3 dx = dFdx(-vViewPosition), dy = dFdy(-vViewPosition);
+        vec3 tx = cross(dy, normal), ty = cross(normal, dx);
+        float det = dot(dx, tx);
+        float h = (pores.r + 0.56 * pores.g) * 0.00075 * detail;
+        normal = normalize(max(abs(det), 1e-12) * normal - sign(det) * (tx * dFdx(h) + ty * dFdy(h)));
+      `);
+  };
+  return leather;
+}
 
 /** An oval in section, with a low rolled seam on the exposed face. */
 function headband(brow: boolean, inset: boolean) {
@@ -35,6 +65,14 @@ export function fitBridle(head: THREE.Group, mesh: MeshFactory, leather: THREE.M
       [0.091, 0.001, 0.164], [0.156, -0.019, 0.161], [0.239, -0.028, 0.144],
       [0.344, -0.041, 0.116], [0.43, -0.049, 0.108], [0.497, -0.061, 0.122]];
     head.add(mesh(sweptForm(cheek.map(([x, y, z]) => [x, y, z * side, 0.013, 0.005]), 8), leather));
+    // Slim piping follows the outer face, with a folded keeper at the bit.
+    head.add(mesh(sweptForm(cheek.slice(2).map(([x, y, z]) =>
+      [x, y + 0.002, (z + 0.005) * side, 0.0038, 0.0016]), 5), trim));
+    const tab = mesh(new THREE.TorusGeometry(0.011, 0.0028, 5, 14), iron);
+    tab.position.set(0.425, -0.048, 0.115 * side);
+    tab.scale.set(0.72, 1.34, 1);
+    tab.rotation.z = -0.16;
+    head.add(tab);
     const keeper = mesh(new THREE.TorusGeometry(0.016, 0.003, 5, 14), iron);
     keeper.position.set(0.22, -0.026, 0.152 * side);
     keeper.rotation.z = -0.13;
@@ -64,9 +102,19 @@ function cutSaddle() {
     return hits.length ? hits[0].point.z : 0;
   }
   const seat = contour([
-    [-0.44, 1.843, 1.82, 0.065], [-0.34, 1.915, 1.79, 0.226], [-0.20, 1.91, 1.76, 0.25],
-    [0.055, 1.88, 1.76, 0.19], [0.22, 1.92, 1.785, 0.19], [0.29, 1.88, 1.8, 0.11],
-  ], 18);
+    [-0.442, 1.903, 1.87, 0.042], [-0.393, 1.934, 1.822, 0.170],
+    [-0.33, 1.923, 1.796, 0.221], [-0.22, 1.881, 1.769, 0.238],
+    [-0.055, 1.866, 1.764, 0.208], [0.106, 1.883, 1.77, 0.183],
+    [0.22, 1.927, 1.785, 0.191], [0.29, 1.88, 1.8, 0.11],
+  ], 24);
+  // Raised welt around the cantle. Sample the seat itself so both sides
+  // continue to agree with its rolled rear edge.
+  const seatEdge: Point[] = [];
+  const leather = seat.getAttribute("position");
+  for (let i = 5; i < leather.count; i += 24) {
+    seatEdge.push([leather.getX(i), leather.getY(i) + 0.002, leather.getZ(i) + 0.002]);
+  }
+  const welt = piping(seatEdge, 0.0053, 5);
   // On the inside the flap lies on the number cloth; ahead of the cloth it
   // drapes onto the shoulder. Its head is tucked beneath the saddle skirt.
   const flap = new THREE.PlaneGeometry(1, 1, 14, 10);
@@ -114,7 +162,7 @@ function cutSaddle() {
   ], 16).applyQuaternion(orientation).translate(x, y, z);
   surface.forEach(piece => piece.geometry.dispose());
   material.dispose();
-  return { seat, flap, strap, branches, tread };
+  return { seat, welt, flap, strap, branches, tread };
 }
 let saddlePattern: ReturnType<typeof cutSaddle> | undefined;
 
@@ -133,7 +181,7 @@ export function fitSaddle(body: THREE.Group, mesh: MeshFactory, leather: THREE.M
   const pattern = saddlePattern ??= cutSaddle();
   body.add(mesh(pattern.seat.clone(), leather));
   for (const side of [-1, 1]) {
-    body.add(mesh(cutForSide(pattern.flap, side), leather), mesh(cutForSide(pattern.strap, side), leather),
+    body.add(mesh(cutForSide(pattern.welt, side), leather), mesh(cutForSide(pattern.flap, side), leather), mesh(cutForSide(pattern.strap, side), leather),
       mesh(cutForSide(pattern.branches, side), iron), mesh(cutForSide(pattern.tread, side), iron));
   }
 }

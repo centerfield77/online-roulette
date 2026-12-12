@@ -16,6 +16,11 @@ function makeSwitch(seed: number) {
   const flutterSin: number[] = [], flutterCos: number[] = [];
   const joints: number[] = [], weights: number[] = [], indices: number[] = [];
   const seedAngle = (seed % 617) * 0.01;
+  function bind(along: number) {
+    const joint = along * (JOINTS - 1), a = Math.min(Math.floor(joint), JOINTS - 2);
+    joints.push(a, a + 1, 0, 0);
+    weights.push(1 - (joint - a), joint - a, 0, 0);
+  }
   // The inner hair stays dense behind the transparent ends of the longer
   // outer locks. Both shells attach inside the rump, without an exposed cap.
   for (const outer of [false, true]) {
@@ -25,11 +30,11 @@ function makeSwitch(seed: number) {
       const wave = Math.sin(7 * phi + seedAngle + 0.63 * t) + 0.42 * Math.sin(13 * phi + 2 * t);
       const tip = Math.pow(t, 3);
       const feather = 0.054 + 0.030 * Math.sin(5 * phi + seedAngle) + 0.022 * Math.sin(11 * phi - seedAngle);
-      const along = t * (outer ? 1 : 0.91) - tip * feather;
-      const radius = 0.062 + 0.064 * THREE.MathUtils.smoothstep(t, 0, 0.29)
-        - 0.027 * THREE.MathUtils.smoothstep(t, 0.44, 0.89)
-        - 0.043 * THREE.MathUtils.smoothstep(t, 0.77, 1);
-      const width = radius * (outer ? 1 : 0.70) * (1 + (outer ? 0.052 : 0.025) * wave);
+      const along = t * (outer ? 0.956 : 0.89) - tip * feather;
+      const radius = 0.051 + 0.046 * THREE.MathUtils.smoothstep(t, 0, 0.30)
+        - 0.035 * THREE.MathUtils.smoothstep(t, 0.36, 0.88)
+        - 0.042 * THREE.MathUtils.smoothstep(t, 0.73, 1);
+      const width = radius * (outer ? 1 : 0.70) * (1 + (outer ? 0.078 : 0.030) * wave);
       const angle = phi + 0.11 * Math.sin(3.6 * t + seedAngle) * t;
       positions.push(-along * LENGTH, Math.cos(angle) * width * 0.82, Math.sin(angle) * width);
       // A few neighbouring locks share their motion. Toward the cut ends,
@@ -41,12 +46,47 @@ function makeSwitch(seed: number) {
       uvs.push(u, 1 - (outer ? t * t : t * 0.70));
       const shade = (outer ? 0.99 : 0.72) + 0.10 * wave + 0.13 * t;
       colors.push(shade, shade * (1 - 0.025 * t), shade * (1 - 0.055 * t));
-      const joint = along * (JOINTS - 1), a = Math.min(Math.floor(joint), JOINTS - 2);
-      joints.push(a, a + 1, 0, 0);
-      weights.push(1 - (joint - a), joint - a, 0, 0);
+      bind(along);
       if (row < RINGS && col < SIDES) {
         const v = offset + row * (SIDES + 1) + col, w = v + SIDES + 1;
         indices.push(v, w, v + 1, v + 1, w, w + 1);
+      }
+    }
+  }
+  // Individual switches peel away from the body of the tail. Each shares
+  // the same moving centreline but catches air at a slightly different
+  // phase. Their uneven falling ends are visible against both sky and turf.
+  const random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
+  const locks = 52, steps = 12;
+  for (let k = 0; k < locks; k++) {
+    const first = positions.length / 3, angle = 2 * Math.PI * (k + random() * 0.5) / locks;
+    const start = 0.06 + 0.21 * random(), end = 0.68 + 0.32 * random();
+    const loose = random(), phase = random() * 2 * Math.PI;
+    const tex = random() * 0.93, shade = 0.84 + 0.95 * random();
+    const spread = 0.009 + 0.013 * random();
+    for (let j = 0; j <= steps; j++) {
+      const t = j / steps, tip = t * t;
+      const along = THREE.MathUtils.lerp(start, end, t);
+      const radius = 0.039 + 0.066 * Math.sin(Math.PI * t) + 0.052 * loose * tip;
+      const a = angle + 0.32 * Math.sin(3.6 * t + phase);
+      const lift = 0.028 * Math.sin(7.2 * t + phase) * t;
+      const sway = 0.093 * tip * (0.48 + 0.52 * loose);
+      const flutter = phase - t * 2.8;
+      for (const edge of [-1, 1]) {
+        const w = edge * spread * (1 - 0.983 * tip);
+        // Slight twist keeps the locks visible when the camera turns.
+        const b = a + 0.9 * Math.sin(phase + 3.2 * t);
+        positions.push(-along * LENGTH, radius * Math.cos(a) - w * Math.sin(b) + lift,
+          radius * Math.sin(a) + w * Math.cos(b));
+        uvs.push(tex + (edge + 1) * 0.023, 1 - t);
+        colors.push(shade, shade * 0.974, shade * 0.953);
+        flutterSin.push(0, sway * Math.cos(flutter) - 0.030 * tip, 0.58 * sway * Math.sin(flutter));
+        flutterCos.push(0, sway * Math.sin(flutter), -0.58 * sway * Math.cos(flutter));
+        bind(along);
+      }
+      if (j < steps) {
+        const i = first + 2 * j;
+        indices.push(i, i + 2, i + 1, i + 1, i + 2, i + 3);
       }
     }
   }
@@ -91,7 +131,7 @@ export class HorseTail {
     this.offset = (seed % 503) * 0.043;
     const material = new THREE.MeshPhysicalMaterial({
       color: new THREE.Color(color).lerp(new THREE.Color("#7c6c62"), 0.31),
-      vertexColors: true, map, roughness: 0.74, specularIntensity: 0.21,
+      vertexColors: true, map, roughness: 0.63, specularIntensity: 0.28, side: THREE.DoubleSide,
       sheen: 0.22, sheenRoughness: 0.80,
       sheenColor: new THREE.Color(color).lerp(new THREE.Color("#8b7967"), 0.32),
       alphaTest: 0.32, alphaToCoverage: true,
@@ -192,7 +232,8 @@ export class HorseTail {
       const walkPitch = 0.35 + 1.22 * fall;
       const arch = Math.exp(-(((t - 0.46) / 0.32) ** 2));
       const freeEnd = THREE.MathUtils.smoothstep(t, 0.68, 1);
-      const runPitch = 0.43 - 0.53 * arch + 0.17 * t * t - 0.32 * freeEnd;
+      const runPitch = 0.34 + 0.27 * fall - 0.35 * arch - 0.25 * t - 0.12 * freeEnd
+        + 0.075 * Math.sin(this.offset + t * 4.5);
       const walk = 0.016 * (1 - gallop) * t * Math.sin(phase - 4.2 * t + this.offset);
       const aim = THREE.MathUtils.lerp(walkPitch, runPitch, air) + walk;
       const sway = t * (side + (1 - gallop) * (0.055 * Math.sin(phase * 0.5 - 2.8 * t) + 0.22 * swish));

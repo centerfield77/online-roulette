@@ -1,5 +1,6 @@
 import * as THREE from "three";
 
+export const NECK_ANGLE = 0.82;
 export const NECK_ROOT = [0.78, 1.58, 0] as const;
 
 // A section across the horse, running from tail to nose (+X). The two profile
@@ -78,21 +79,23 @@ export const NECK_SECTIONS: Section[] = [
 export const neckShape = () => contour(NECK_SECTIONS, 30,
   (x, y) => 0.025 * muscle(x, y, 0.3, -0.035, 0.35, 0.05, 0.19));
 
-export const HEAD_SIDES = 44;
+export const HEAD_SIDES = 56;
 export const headShape = () => contour([
   [-0.14, 0.068, -0.057, 0.071], [-0.075, 0.145, -0.16, 0.125], [0.018, 0.164, -0.205, 0.15],
   [0.09, 0.162, -0.205, 0.153], [0.13, 0.158, -0.199, 0.151], [0.18, 0.152, -0.175, 0.139],
   [0.24, 0.14, -0.134, 0.121], [0.39, 0.107, -0.089, 0.095], [0.51, 0.084, -0.098, 0.106],
   [0.57, 0.084, -0.112, 0.121], [0.605, 0.083, -0.12, 0.128], [0.64, 0.079, -0.128, 0.127],
-  [0.68, 0.061, -0.13, 0.116],
-  [0.707, 0.042, -0.115, 0.092], [0.718, 0.010, -0.094, 0.058], [0.722, -0.027, -0.058, 0.017],
+  [0.68, 0.064, -0.122, 0.117],
+  [0.707, 0.042, -0.103, 0.092], [0.718, 0.010, -0.085, 0.058], [0.722, -0.027, -0.058, 0.017],
 ], HEAD_SIDES, (x, y) => {
   // The raised alar fold wraps around the hollow, above a soft upper lip.
-  const nostril = Math.hypot((x - 0.624) / 0.048, (y - 0.006 - (x - 0.624) * 0.31) / 0.026);
+  const nostril = Math.hypot((x - 0.636) / 0.055, (y - 0.016 - (x - 0.636) * 0.39) / 0.035);
   return 0.021 * muscle(x, y, 0.095, -0.107, 0.12, 0.07, 0.42)
-    + 0.011 * Math.exp(-(((nostril - 1.19) / 0.40) ** 2)) - 0.032 * Math.exp(-1.5 * nostril ** 2)
+    + 0.011 * Math.exp(-(((nostril - 1.13) / 0.41) ** 2)) - 0.028 * Math.exp(-1.5 * nostril ** 2)
     - 0.011 * muscle(x, y, 0.633, -0.078, 0.115, 0.014, 0.02)
-    + 0.016 * muscle(x, y, 0.142, 0.080, 0.063, 0.033, -0.18)
+    + 0.022 * muscle(x, y, 0.140, 0.086, 0.067, 0.026, -0.20)
+    + 0.009 * muscle(x, y, 0.132, 0.027, 0.056, 0.013, -0.19)
+    - 0.012 * muscle(x, y, 0.128, 0.057, 0.044, 0.018, -0.19)
     + 0.009 * muscle(x, y, 0.24, -0.019, 0.13, 0.018, -0.24)
     - 0.012 * muscle(x, y, 0.27, 0.02, 0.078, 0.04, -0.3);
 });
@@ -128,10 +131,28 @@ export const pastern = () => contour([
   [0.078, 0.082, -0.032, 0.043], [0.119, 0.098, -0.014, 0.049],
 ], 14).rotateZ(-Math.PI / 2);
 
-export const hoof = () => contour([
-  [0.079, 0.093, 0.001, 0.045], [0.10, 0.11, -0.009, 0.056],
-  [0.145, 0.129, -0.018, 0.064], [0.167, 0.137, -0.017, 0.062], [0.173, 0.126, -0.012, 0.059],
-], 18).rotateZ(-Math.PI / 2);
+// The iron is rolled into the same profile as the horn. Leave the last
+// ring on the measured heel/toe plane used by the foot planting solver.
+export function hoof() {
+  const g = contour([
+    [0.079, 0.093, 0.001, 0.045], [0.091, 0.105, -0.009, 0.054],
+    [0.105, 0.110, -0.012, 0.056], [0.149, 0.130, -0.018, 0.064],
+    [0.163, 0.136, -0.017, 0.063], [0.166, 0.129, -0.015, 0.060],
+    [0.171, 0.129, -0.014, 0.060], [0.173, 0.126, -0.012, 0.059],
+  ], 20).rotateZ(-Math.PI / 2);
+  const p = g.getAttribute("position"), uv = g.getAttribute("uv");
+  const wall = new THREE.Color("#4b4036"), iron = new THREE.Color("#928f87");
+  const shade = new THREE.Color(), colors: number[] = [];
+  for (let i = 0; i < p.count; i++) {
+    const depth = -p.getY(i), angle = 2 * Math.PI * uv.getY(i);
+    const grain = 1 + 0.13 * Math.cos(7 * angle) + 0.09 * Math.cos(4 * angle);
+    shade.copy(wall).multiplyScalar(grain * (0.39 + 0.61 * THREE.MathUtils.smoothstep(depth, 0.085, 0.114)));
+    if (depth > 0.165) shade.copy(iron).multiplyScalar(depth > 0.172 ? 0.3 : 1);
+    colors.push(shade.r, shade.g, shade.b);
+  }
+  g.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+  return g;
+}
 
 export function oval(x: number, y: number, z: number) {
   return new THREE.SphereGeometry(1, 20, 12).scale(x, y, z);
@@ -188,16 +209,19 @@ export function maneTexture() {
 export function earShell(coat: string) {
   const p: number[] = [], colors: number[] = [], uv: number[] = [], index: number[] = [];
   const base = new THREE.Color(coat), inner = new THREE.Color("#211718"), c = new THREE.Color();
-  const rows = 15, cols = 12;
+  const rows = 21, cols = 20;
   for (const face of [0, 1]) for (let r = 0; r <= rows; r++) for (let col = 0; col <= cols; col++) {
     const t = r / rows, u = col / cols * 2 - 1;
     const arc = Math.sin(Math.PI * t) ** 0.9;
     const width = 0.034 * arc + (1 - t) * 0.024 + 0.001;
     const rim = 1 - u * u;
-    const x = -0.025 * t * t + arc * (0.024 - (face ? 0.035 * rim * rim : 0.061 * rim));
-    p.push(x, 0.198 * t - 0.012, width * u); uv.push(col / cols, t);
+    const ridge = Math.exp(-(((Math.abs(u) - 0.79) / 0.13) ** 2));
+    const x = -0.025 * t * t + arc * (0.024 - (face ? 0.044 * rim * rim - 0.007 * ridge : 0.066 * rim));
+    p.push(x, 0.220 * t - 0.034, width * u); uv.push(col / cols, t);
     c.copy(base).lerp(inner, face ? Math.min(0.98, 1.52 * rim * arc) : 0);
     c.lerp(inner, 0.88 * THREE.MathUtils.smoothstep(t, 0.54, 1));
+    if (face) c.multiplyScalar(0.86 + 0.64 * ridge + 0.13 * Math.sin(41 * u + 3.7 * t));
+    else c.multiplyScalar(0.68 + 0.30 * arc * rim);
     colors.push(c.r, c.g, c.b);
     if (r < rows && col < cols) {
       const a = (face * (rows + 1) + r) * (cols + 1) + col, b = a + cols + 1;

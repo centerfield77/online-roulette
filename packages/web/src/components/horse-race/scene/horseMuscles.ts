@@ -1,0 +1,96 @@
+import * as THREE from "three";
+import { NECK_ANGLE, NECK_ROOT } from "./horseAnatomy";
+
+// The authored GLB, its low LOD and the temporary skin share one bind pose.
+// Each relief is an oblique elliptical section through a muscle, in metres.
+// Positive values lift the belly of a muscle, negatives separate it from
+// the next. Keep the girth, saddle blanket and mane attachment undisturbed.
+type Relief = [x: number, y: number, width: number, height: number, slope: number, depth: number];
+const contours: Relief[] = [
+  // Gluteus medius, biceps femoris and the channel beside the hamstrings.
+  [-0.734, 1.675, 0.19, 0.123, 0.34, 0.026],
+  [-0.625, 1.434, 0.124, 0.20, 0.41, 0.031],
+  [-0.749, 1.383, 0.066, 0.235, -0.30, -0.022],
+  [-0.852, 1.417, 0.101, 0.237, -0.28, 0.019],
+  [-0.538, 1.168, 0.113, 0.187, -0.46, 0.016],
+  [-0.427, 1.317, 0.086, 0.130, -0.58, -0.013],
+  // Blade of the scapula and the triangular triceps behind the shoulder.
+  [0.605, 1.610, 0.106, 0.229, -0.60, 0.031],
+  [0.503, 1.502, 0.047, 0.183, -0.43, -0.014],
+  [0.503, 1.327, 0.099, 0.175, 0.30, 0.031],
+  [0.681, 1.290, 0.097, 0.182, 0.53, 0.021],
+  [0.742, 1.593, 0.065, 0.217, -0.56, -0.015],
+  [0.833, 1.361, 0.080, 0.138, -0.32, 0.019],
+  // Splenius and jugular groove, tapering off under the jaw.
+  [0.980, 1.960, 0.130, 0.210, 0.81, 0.021],
+  [1.143, 1.876, 0.093, 0.216, 0.92, 0.021],
+  [1.218, 1.839, 0.066, 0.215, 0.94, -0.016],
+  [1.277, 1.851, 0.064, 0.172, 0.85, 0.009],
+];
+
+/** Sculpt once on the shared mesh, preserving its smooth marching-cubes
+ * normals by applying the inverse transpose of each local deformation. */
+export function shapeRacehorse(geometry: THREE.BufferGeometry) {
+  const p = geometry.getAttribute("position"), n = geometry.getAttribute("normal");
+  const indices = geometry.getAttribute("skinIndex"), weights = geometry.getAttribute("skinWeight");
+  const normal = new THREE.Vector3();
+  const cos = Math.cos(NECK_ANGLE), sin = Math.sin(NECK_ANGLE);
+  // The GLB has UNORM8 weights, the procedural LOD uses Float32.
+  const pack = (v: number) => weights.normalized ? Math.round(v * 255) / 255 : v;
+  const { smoothstep } = THREE.MathUtils;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    if (y < 0.76) continue;
+
+    // Across the sternum the left and right upper leg originally changed
+    // over a single edge. Anchor the underside to the barrel, gradually
+    // handing off to the swinging limb on each side and to the neck above.
+    const joint = indices.getY(i);
+    if (joint >= 2) {
+      const spread = smoothstep(Math.abs(z), 0.038, 0.222);
+      const chest = smoothstep(y, 0.79, 0.94);
+      const girth = smoothstep(Math.abs(x), 0.29, 0.465);
+      const limb = pack(weights.getY(i) * THREE.MathUtils.lerp(1, spread * girth, chest));
+      const alongNeck = (x - NECK_ROOT[0]) * cos + (y - NECK_ROOT[1]) * sin;
+      const neck = pack(smoothstep(alongNeck, -0.04, 0.40) * (1 - limb));
+      indices.setXYZW(i, 0, joint, 1, 0);
+      weights.setXYZW(i, Math.max(0, 1 - limb - neck), limb, neck, 0);
+    }
+
+    // Paired pectorals flank a shallow groove on the front of the chest.
+    if (x > 0.73 && y < 1.88) {
+      const front = THREE.MathUtils.clamp((x - 0.73) / 0.19, 0, 1);
+      const fade = front * front * (3 - 2 * front);
+      const h = (y - 1.27) / 0.19, side = (Math.abs(z) - 0.15) / 0.094;
+      const pec = 0.029 * Math.exp(-side * side - h * h);
+      const groove = -0.023 * Math.exp(-((z / 0.054) ** 2) - h * h);
+      const lift = pec + groove;
+      const dy = -2 * h * lift / 0.19;
+      const dz = -2 * (Math.sign(z) * side * pec / 0.094 + z * groove / (0.054 ** 2));
+      p.setX(i, x + fade * lift);
+      const nx = n.getX(i) / (1 + 6 * front * (1 - front) * lift / 0.19);
+      normal.set(nx, n.getY(i) - nx * fade * dy, n.getZ(i) - nx * fade * dz).normalize();
+      n.setXYZ(i, normal.x, normal.y, normal.z);
+    }
+    if (Math.abs(z) < 0.04 || Math.abs(x) < 0.29) continue;
+    let lift = 0, dx = 0, dy = 0;
+    for (const [cx, cy, width, height, slope, depth] of contours) {
+      const v = (y - cy) / height;
+      if (Math.abs(v) > 3) continue;
+      const u = (x - cx - slope * (y - cy)) / width;
+      if (Math.abs(u) > 3) continue;
+      const value = depth * Math.exp(-u * u - v * v);
+      lift += value;
+      dx -= 2 * value * u / width;
+      dy -= 2 * value * (v / height - slope * u / width);
+    }
+    const t = THREE.MathUtils.clamp((Math.abs(z) - 0.04) / 0.174, 0, 1);
+    const side = t * t * (3 - 2 * t) * Math.sign(z);
+    const scaleZ = 1 + 6 * t * (1 - t) * lift / 0.174;
+    p.setZ(i, z + lift * side);
+    const nz = n.getZ(i) / scaleZ;
+    normal.set(n.getX(i) - nz * side * dx, n.getY(i) - nz * side * dy, nz).normalize();
+    n.setXYZ(i, normal.x, normal.y, normal.z);
+  }
+  return geometry;
+}

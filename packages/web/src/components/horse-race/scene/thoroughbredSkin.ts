@@ -1,11 +1,12 @@
 import * as THREE from "three";
+import { shapeRacehorse } from "./horseMuscles";
 import { loadModel } from "./models";
 import { MarchingCubes } from "three/addons/objects/MarchingCubes.js";
 import { mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
-import { barrel, neckShape, cannon, pastern, upperLeg, NECK_ROOT } from "./horseAnatomy";
+import { barrel, neckShape, cannon, pastern, upperLeg, NECK_ANGLE, NECK_ROOT } from "./horseAnatomy";
 
 // Rest-pose anatomy, shared by the geometry bake and the animated joints.
-export const NECK_ANGLE = 0.82;
+export { NECK_ANGLE };
 export const HIP_HEIGHT = 1.265;
 export const UPPER_LENGTH = 0.64;
 export const CANNON_LENGTH = 0.485;
@@ -115,7 +116,7 @@ export function bakeHorseSkin(resolution: number) {
     const upper = upperInfluence * (1 - THREE.MathUtils.smoothstep(Math.abs(x - LIMBS[limb].x), 0.21, 0.46));
     const lowerInfluence = 1 - THREE.MathUtils.smoothstep(y, 0.54, 0.73);
     const foot = 1 - THREE.MathUtils.smoothstep(y, 0.09, 0.19);
-    const neckWeight = THREE.MathUtils.smoothstep((x - 0.78) * cos + (y - 1.58) * sin, -0.04, 0.40);
+    const neckWeight = THREE.MathUtils.smoothstep((x - NECK_ROOT[0]) * cos + (y - NECK_ROOT[1]) * sin, -0.04, 0.40);
     if (upper > 0) {
       ids.push(0, leg, leg + 1, leg + 2);
       weights.push(1 - upper, upper * (1 - lowerInfluence), upper * lowerInfluence * (1 - foot), upper * lowerInfluence * foot);
@@ -138,8 +139,8 @@ function loadHorseSkin() {
   pending ??= loadModel("thoroughbred.glb").then(({ scene }) => {
     const high = scene.getObjectByName("Thoroughbred") as THREE.Mesh;
     const low = scene.getObjectByName("ThoroughbredLOD") as THREE.Mesh;
-    detailed = high.geometry;
-    distant = low.geometry;
+    detailed = shapeRacehorse(high.geometry);
+    distant = shapeRacehorse(low.geometry);
   }).catch(() => {
     // The small procedural skin also works if the authored asset is unavailable.
     pending = undefined;
@@ -150,7 +151,7 @@ export function fitSkin(body: THREE.Group, neck: THREE.Group, legs: { upper: THR
   loadHorseSkin();
   const usesFallback = !detailed;
   if (usesFallback) {
-    fallback ??= bakeHorseSkin(36);
+    fallback ??= shapeRacehorse(bakeHorseSkin(36));
     horsesUsingFallback++;
   }
   const skin = new THREE.SkinnedMesh(detailed ?? fallback!, material);
