@@ -3,7 +3,7 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { contour, oval, piping, sweptForm } from "./horseAnatomy";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 import { racingGlove } from "./jockeyGlove";
-import { goggleStud, helmetCover, helmetElastic, racingGoggle } from "./jockeyHeadgear";
+import { fitRiderContact, goggleStud, helmetCover, helmetElastic, poseRiderFace, racingGoggle } from "./jockeyHeadgear";
 import type { createRiderFace } from "./horsePortraits";
 import { BREECHES_SIDES, JACKET_HEM, makeBreeches } from "./jockeyBreeches";
 import { JockeyArticulation, type JockeyPoseInput, type JockeySide } from "./jockeyPose";
@@ -276,10 +276,10 @@ function earShape(side: number, size: number) {
     const bowl = Math.exp(-(((x - 0.18) / 0.49) ** 2 + ((y + 0.12) / 0.41) ** 2));
     const fold = Math.exp(-(((x + 0.34 - 0.68 * y * y) / 0.20) ** 2 + (y / 0.56) ** 2));
     const tragus = Math.exp(-(((x - 0.58) / 0.19) ** 2 + ((y + 0.23) / 0.22) ** 2));
-    const relief = 0.005 * helix - 0.004 * bowl + 0.0058 * fold + 0.006 * tragus;
+    const relief = 0.0048 * helix - 0.0055 * bowl + 0.0046 * fold + 0.0056 * tragus;
     const out = THREE.MathUtils.smoothstep(z * side, 0, 0.42);
-    p.setXYZ(i, 0.0186 * x * (1 + y * 0.16) - 0.0038 * y, 0.0305 * size * y,
-      0.012 * z + side * out * relief);
+    p.setXYZ(i, 0.0178 * x * (1 + y * 0.24) - 0.0038 * y, 0.0295 * size * y,
+      0.011 * z + side * out * (relief - 0.0025 * x + 0.0015 * y) - side * 0.003 * Math.max(0, -y));
   }
   ear.computeVertexNormals();
   return ear;
@@ -296,18 +296,27 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory, see
   // into the head, so their rest coordinates are well above the neck.
   mat.skin.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, noise3DUniform());
-    shader.vertexShader = "varying vec3 vNape;\n" + shader.vertexShader.replace("#include <begin_vertex>",
-      "#include <begin_vertex>\n vNape = position;");
-    shader.fragmentShader = NOISE3D_GLSL + "varying vec3 vNape;\n" + shader.fragmentShader.replace("#include <color_fragment>", `
+    const surface = "varying vec3 vNape; varying float vHair;\n";
+    shader.vertexShader = surface + shader.vertexShader.replace("#include <begin_vertex>",
+      "#include <begin_vertex>\n vNape = position; vHair = step(1.5, uv.x);");
+    shader.fragmentShader = NOISE3D_GLSL + surface + shader.fragmentShader.replace("#include <color_fragment>", `
       #include <color_fragment>
       float ear = step(0.3, vNape.y);
       float shade = 0.61 + 0.34 * smoothstep(0.017, 0.081, vNape.y) - 0.25 * smoothstep(0.035, 0.077, vNape.x);
-      float cartilage = 0.51 + 0.43 * smoothstep(0.087, 0.097, abs(vNape.z));
+      float cartilage = 0.47 + 0.37 * smoothstep(0.087, 0.097, abs(vNape.z));
       vec2 bowl = (vNape.xy - vec2(0.407, 0.533)) / vec2(0.006, 0.009);
       cartilage *= 1.0 - 0.40 * exp(-dot(bowl, bowl)) * (1.0 - smoothstep(0.094, 0.097, abs(vNape.z)));
-      diffuseColor.rgb *= mix(vec3(1.0), vec3(1.15, 0.91, 0.85), ear);
+      cartilage *= 1.0 - 0.39 * smoothstep(0.542, 0.563, vNape.y);
+      diffuseColor.rgb *= mix(vec3(1.0), vec3(1.13, 0.88, 0.79), ear);
       float pores = noise3(vNape * 7.2).g - 0.5;
       diffuseColor.rgb *= mix(shade, cartilage, ear) * (1.0 + 0.23 * pores);
+      if (vHair > 0.5) {
+        vec3 comb = vec3(vNape.x - 0.33 * vNape.y, vNape.y, vNape.z);
+        vec2 locks = noise3(comb * vec3(8.6, 1.2, 7.2)).rg;
+        float fringe = 1.0 - smoothstep(0.525, 0.562, vNape.y);
+        diffuseColor.rgb = vec3(0.023, 0.015, 0.011) * (0.18 + 0.96 * locks.x + 0.64 * locks.y)
+          * (0.38 + 0.62 * fringe);
+      }
     `);
   };
   rig.nape.add(mesh(sweptForm([
@@ -318,6 +327,12 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory, see
   function addShape(g: THREE.BufferGeometry, m: THREE.Material, position: Point) {
     const part = mesh(g, m); part.position.set(...position); head.add(part); return part;
   }
+  // A separate UV tile lets the hair share the ear draw call and shadow.
+  function hairSurface(g: THREE.BufferGeometry) {
+    const uv = g.getAttribute("uv");
+    for (let i = 0; i < uv.count; i++) uv.setX(i, uv.getX(i) + 2);
+    return mesh(g, mat.skin);
+  }
   // The relief and shader share the same jaw width, lip tension and chin
   // projection. The texture underneath can vary without moving the features.
   const features = mat.face.features.value;
@@ -325,21 +340,22 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory, see
   // Skull depth and the fit of the cap vary separately from the colour of the silks.
   const profile = features.z;
   const earSize = 1 + 0.12 * profile;
-  if (mat.skin instanceof THREE.MeshStandardMaterial) {
-    mat.skin.color.multiply(new THREE.Color(1 + profile * 0.13, 1 + profile * 0.09, 1 + profile * 0.04));
-  }
+  const complexion = ((seed >>> 13) % 127 - 63) / 63;
+  mat.face.color.setRGB(1 + complexion * 0.30, 1 + complexion * 0.37, 1 + complexion * 0.40);
+  if (mat.skin instanceof THREE.MeshStandardMaterial) mat.skin.color.multiply(mat.face.color);
   mat.lens.transparent = true;
   mat.lens.depthWrite = false;
-  mat.lens.opacity = 0.58 - 0.16 * features.x;
+  mat.lens.opacity = 0.50 - 0.17 * features.x;
   const face = addShape(faceShape(features), mat.face, [0.429, 0.54, 0]);
   face.rotation.z = -0.12;
   const helmetCenter: Point = [0.420, 0.593, 0];
   const cap = addShape(helmetCover(), mat.cap, helmetCenter);
+  const brimSides = 24;
   const visor = addShape(contour([
     [0.034, 0.015, 0.002, 0.102], [0.084, 0.016, 0.001, 0.112],
-    [0.133, 0.010, -0.002, 0.099], [0.166, 0.001, -0.008, 0.060],
-    [0.177, -0.004, -0.010, 0.012],
-  ], 24), mat.cap, helmetCenter);
+    [0.133, 0.010, -0.002, 0.099], [0.166, 0.003, -0.005, 0.060],
+    [0.175, 0.000, -0.006, 0.034], [0.178, -0.002, -0.005, 0.002],
+  ], brimSides), mat.cap, helmetCenter);
   const brim = visor.geometry.getAttribute("position");
   for (let i = 0; i < brim.count; i++) {
     brim.setY(i, brim.getY(i) + 0.004 - 0.016 * (brim.getZ(i) / 0.112) ** 2);
@@ -349,21 +365,23 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory, see
   cap.rotation.z = -0.015;
   cap.scale.y = 0.96 + 0.062 * profile;
   helmet.scale.x = 1.0 + 0.042 * profile;
-  // The dark piping and returned cloth follow the projecting lip, rather
-  // than drawing a black line straight across the field of view.
+  // Trace the actual widest point on either side of every brim section.
+  // An independently fitted arc leaves daylight under the binding in profile.
   const peak: Point[] = [];
-  for (let i = -16; i <= 16; i++) {
-    const a = i * Math.PI / 32;
-    const x = 0.083 + 0.094 * Math.cos(a);
-    const z = 0.110 * Math.sin(a);
-    const y = 0.005 - 0.008 * Math.cos(a) - 0.016 * (z / 0.112) ** 2 + visor.rotation.z * x;
-    peak.push([x, y, z]);
+  for (let row = 0; row < brim.count; row += brimSides) {
+    const i = row + brimSides / 4;
+    peak.push([brim.getX(i), brim.getY(i), brim.getZ(i)]);
   }
+  for (let i = peak.length - 1; i >= 0; i--) {
+    const [x, y, z] = peak[i];
+    peak.push([x, y, -z]);
+  }
+  const binding = addShape(piping(peak, 0.002, 6), mat.boot, helmetCenter);
+  binding.rotation.copy(visor.rotation);
   // Woven panels meet at the covered button. The lining and piping remain
   // visible against light-coloured caps in a head-on camera.
-  const fittings: THREE.Object3D[] = [cap, visor,
+  const fittings: THREE.Object3D[] = [cap, visor, binding,
     addShape(helmetElastic(), mat.boot, helmetCenter),
-    addShape(piping(peak, 0.0022, 5), mat.boot, helmetCenter),
     addShape(oval(0.016, 0.008, 0.015), mat.cap, [0.419, helmetCenter[1] + 0.139 * cap.scale.y, 0]),
     addShape(oval(0.124, 0.036, 0.113), mat.boot, [0.416, 0.590, 0])];
   for (const side of [-1, 1]) {
@@ -393,12 +411,14 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory, see
       fringe.setXYZ(i, x + 0.002 * lock, y + 0.004 * lock, z);
     }
     hair.computeVertexNormals();
-    addShape(hair, mat.boot, side(0.357, 0.545 + 0.006 * profile, 0.042)).rotation.z = 0.29;
-    head.add(mesh(sweptForm([
+    const locks = hairSurface(hair);
+    locks.position.set(...side(0.357, 0.545 + 0.006 * profile, 0.042));
+    locks.rotation.z = 0.29;
+    head.add(locks, hairSurface(sweptForm([
       [0.379, 0.574, 0.080 * s, 0.009, 0.008], [0.409, 0.561, 0.084 * s, 0.011, 0.008],
-      [0.428, 0.548, 0.085 * s, 0.009, 0.006], [0.427, 0.527, 0.085 * s, 0.003, 0.002],
-    ], 10), mat.boot));
-    addShape(earShape(s, earSize), mat.skin, side(0.404, 0.537, 0.084));
+      [0.428, 0.548, 0.085 * s, 0.009, 0.006], [0.427, 0.528 + 0.007 * profile, 0.085 * s, 0.003, 0.002],
+    ], 10)));
+    const ear = addShape(earShape(s, earSize), mat.skin, side(0.404, 0.537, 0.084));
     p([side(0.319, 0.561, 0.051), side(0.345, 0.561, 0.076),
       side(0.379, 0.562, 0.086), side(0.383, 0.535, 0.082)], 0.012, mat.boot);
     const goggle = racingGoggle(s);
@@ -420,13 +440,22 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory, see
     addShape(goggleStud(0.0038), mat.shaft, side(0.459, 0.566, 0.105));
     p([side(0.441, 0.557, 0.101), side(0.441, 0.568, 0.106), side(0.444, 0.581, 0.102)], 0.0022, mat.boot);
     const drop = features.z * 0.006, fit = features.x * 0.006;
-    p([side(0.374, 0.577, 0.095), side(0.390, 0.510, 0.090), side(0.438, 0.460, 0.081 + fit),
-      side(0.457, 0.438 - drop, 0.052 + fit), side(0.463, 0.430 - drop, 0)], 0.007, mat.boot);
+    // Wide webbing under tension lies flat along the jaw and turns under
+    // the chin. Keep it clear of the earlobe on the way to the keeper.
+    const strap = mesh(sweptForm([
+      [0.374, 0.577, 0.093 * s, 0.008, 0.003], [0.387, 0.510, 0.087 * s, 0.008, 0.003],
+      [0.420, 0.478, (0.084 + fit) * s, 0.008, 0.003], [0.441, 0.460, (0.073 + fit) * s, 0.008, 0.003],
+      [0.457, 0.441 - drop, (0.048 + fit) * s, 0.009, 0.003], [0.463, 0.431 - drop, 0, 0.009, 0.003],
+    ], 10), mat.boot);
     // A short second strap stabilises the helmet behind the ear.
-    p([side(0.330, 0.562, 0.079), side(0.347, 0.513, 0.075),
-      side(0.389, 0.482, 0.075), side(0.425, 0.474, 0.084)], 0.0058, mat.boot);
-    addShape(oval(0.015, 0.010, 0.007), mat.boot, side(0.420, 0.476, 0.086)).rotation.z = -0.75;
-    addShape(goggleStud(0.0046), mat.shaft, side(0.420, 0.476, 0.093));
+    const rear = mesh(sweptForm([
+      [0.330, 0.562, 0.079 * s, 0.007, 0.003], [0.347, 0.513, 0.075 * s, 0.007, 0.003],
+      [0.389, 0.482, 0.075 * s, 0.007, 0.003], [0.420, 0.477, (0.083 + fit) * s, 0.007, 0.003],
+    ], 10), mat.boot);
+    head.add(strap, rear);
+    if (s > 0) fitRiderContact(face, [gasket, strap, rear, ear]);
+    addShape(oval(0.013, 0.010, 0.005), mat.boot, side(0.420, 0.477, 0.085 + fit)).rotation.z = -0.75;
+    addShape(goggleStud(0.0046), mat.shaft, side(0.420, 0.477, 0.090 + fit));
   }
 }
 
@@ -468,8 +497,7 @@ export function dressJockey(jockey: THREE.Group, mat: Materials, mesh: MeshFacto
     // sleeve. Evaluate from the stride itself to make replays deterministic.
     const flexion = Math.sin(input.phase - 0.43 + rig.sides[0].elbow.position.y * 0.13);
     mat.silk.strain.value.set(exertion * (0.45 + 0.55 * input.effort) * flexion, exertion * draw);
-    const parting = 0.5 + 0.27 * mat.face.features.value.y + 0.23 * mat.face.features.value.z;
-    mat.face.breath.value = exertion * (0.04 + 0.34 * parting + 0.23 * input.effort + draw * (0.12 + 0.27 * parting));
+    poseRiderFace(mat.face.expression.value, seed, input);
   }
   return {torso, hips: rig.hips.position, head: rig.head, hands: rig.hands, sides: rig.sides, pose, dispose: () => skeleton.dispose()};
 }
@@ -492,11 +520,11 @@ function faceShape(features: THREE.Vector3) {
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), y = pos.getY(i), z = Math.abs(pos.getZ(i));
     const front = THREE.MathUtils.smoothstep(x, 0.02, 0.083);
-    const noseTip = feature(y, z, -0.012 - 0.002 * projection, 0, 0.014, 0.018 + boneWidth * 0.003);
-    const bridge = feature(y, z, 0.011, 0, 0.032, 0.013);
-    const wing = feature(y, z, -0.016, 0.016, 0.008, 0.010);
+    const noseTip = feature(y, z, -0.012 - 0.003 * projection, 0, 0.015, 0.020 + boneWidth * 0.004);
+    const bridge = feature(y, z, 0.011, 0, 0.031, 0.013 + 0.003 * boneWidth);
+    const wing = feature(y, z, -0.017, 0.016 + 0.002 * boneWidth, 0.009, 0.010);
     const socket = feature(y, z, 0.026, 0.045, 0.014, 0.021), cheek = feature(y, z, -0.01, 0.056, 0.026, 0.023);
-    const lipHeight = -0.054 + (0.5 - projection * 2.7) * z * z;
+    const lipHeight = -0.054 + (0.5 - projection * 2.7) * z * z + mouthSet * 0.042 * pos.getZ(i);
     const upperLip = feature(y, z, lipHeight + 0.004, 0.008, 0.004, 0.021);
     const lowerLip = feature(y, z, lipHeight - 0.005, 0, 0.005, 0.026);
     const mouth = feature(y, z, lipHeight, 0, 0.0029, 0.031), nostril = feature(y, z, -0.021, 0.015, 0.0035, 0.007);
@@ -504,13 +532,15 @@ function faceShape(features: THREE.Vector3) {
     const jaw = feature(y, z, -0.084, 0.017, 0.014, 0.041);
     const philtrum = feature(y, z, -0.035, 0, 0.010, 0.005);
     const hollow = feature(y, z, -0.040, 0.061, 0.024, 0.024);
-    const nose = (0.017 + 0.003 * projection) * noseTip + (0.017 + 0.003 * projection) * bridge
-      + 0.010 * wing - 0.004 * nostril - 0.002 * philtrum;
-    const midFace = -0.009 * socket + (0.010 + 0.004 * boneWidth) * cheek - 0.003 * smileLine - 0.004 * hollow;
-    const chin = (0.008 + projection * 0.004) * jaw + 0.006 * upperLip + 0.005 * lowerLip - 0.003 * mouth;
+    const nose = (0.015 + 0.003 * projection) * noseTip + (0.016 + 0.003 * projection) * bridge
+      + 0.011 * wing - 0.003 * nostril - 0.002 * philtrum;
+    const midFace = -0.009 * socket + (0.010 + 0.004 * boneWidth) * cheek - 0.003 * smileLine
+      - (0.005 + 0.003 * mouthSet) * hollow;
+    const chin = (0.010 + projection * 0.004) * jaw + (0.0045 - 0.0015 * mouthSet) * upperLip
+      + (0.004 + 0.0015 * mouthSet) * lowerLip - 0.002 * mouth;
     pos.setX(i, x + front * (nose + midFace + chin));
     const lower = THREE.MathUtils.smoothstep(-y, 0.012, 0.076);
-    pos.setZ(i, pos.getZ(i) * (1 + 0.078 * boneWidth * lower - 0.045 * hollow));
+    pos.setZ(i, pos.getZ(i) * (1 + 0.083 * boneWidth * lower - (0.050 + 0.032 * mouthSet) * hollow));
     pos.setY(i, y + front * (0.0025 * mouthSet * lower - 0.009 * projection * THREE.MathUtils.smoothstep(-y, 0.064, 0.10)));
     color.copy(flesh).lerp(stubble, front * THREE.MathUtils.smoothstep(-y, 0.042, 0.105) * 0.48);
     color.lerp(lips, front * Math.min(1, upperLip * 0.75 + lowerLip * 0.68 + mouth));
@@ -573,9 +603,16 @@ export function wovenFabric(material: THREE.MeshStandardMaterial, cut: keyof typ
         float radial = atan(cp.z, cp.x - 0.001);
         float crown = 1.0 - smoothstep(-0.059, -0.011, cp.y);
         float join = abs(sin(radial * 3.0));
-        float cord = (1.0 - smoothstep(0.01, 0.084 + fwidth(join), join)) * shell * crown;
-        diffuseColor.rgb *= 1.0 - 0.16 * cord - 0.11 * (1.0 - shell);
-        ridge = 0.27 * cord;
+        float aa = fwidth(join);
+        float cord = (1.0 - smoothstep(0.01, 0.084 + aa, join)) * shell * crown;
+        // Paired stitching beside each seam and short, irregular gathers
+        // in the cloth where it tucks under the helmet elastic.
+        float thread = (1.0 - smoothstep(0.0, 0.028 + aa, abs(join - 0.112))) * shell * crown;
+        thread *= 1.0 - smoothstep(0.014, 0.095, aa);
+        float pucker = 29.0 * radial + 0.73 * sin(17.0 * radial + 69.0 * cp.y);
+        float gathers = pow(0.5 + 0.5 * sin(pucker), 4.0) * shell * (1.0 - smoothstep(-0.13, -0.085, cp.y));
+        diffuseColor.rgb *= 1.0 - 0.21 * cord - 0.13 * (1.0 - shell) - 0.11 * gathers - 0.09 * thread;
+        ridge = 0.27 * cord - 0.12 * thread + 0.31 * gathers;
         finish = 0.065;
       #elif defined(WEAVE_SILK)
         // Tension fans radiate from the sleeve head and the tucked waist.

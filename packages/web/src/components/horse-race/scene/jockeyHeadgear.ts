@@ -1,4 +1,60 @@
 import * as THREE from "three";
+import type { JockeyPoseInput } from "./jockeyPose";
+
+/** Jaw opening, cheek tension, lid closure and gaze. The race clock can seek
+ * backwards in a replay so no part of the expression depends on the last frame. */
+export function poseRiderFace(out: THREE.Vector4, seed: number, input: JockeyPoseInput) {
+  const { phase, raceElapsed, speed, effort, turnLean = 0, runOut = 0 } = input;
+  const { clamp, smoothstep } = THREE.MathUtils;
+  const drive = smoothstep(speed, 2.5, 15);
+  const push = drive * clamp(effort, 0, 1) * (1 - runOut);
+  const offset = (seed >>> 11) % 193 / 193;
+  const habit = (seed >>> 3) % 103 / 102;
+  const time = raceElapsed ?? phase * 0.077;
+  // A longer exhale on the drive, followed by a shorter intake. Some
+  // riders clench their jaw, others breathe through parted lips.
+  const cycle = time * (3.57 + 1.46 * offset) + 6.28 * habit;
+  const exhale = smoothstep(Math.sin(cycle + 0.32 * Math.sin(cycle)), -0.81, 0.98);
+  const opening = drive * (0.22 + 0.57 * habit) * exhale + push * (0.08 + 0.13 * habit);
+  const strain = drive * (0.13 + 0.13 * (1 - habit)) + push * (0.58 + 0.14 * Math.sin(phase));
+  // Fast upper-lid descent, slower return. The eyes lead the head
+  // slightly into the bend.
+  const period = 3.8 + habit * 2.24;
+  const blink = THREE.MathUtils.euclideanModulo(time + offset * period, period);
+  const closure = smoothstep(blink, 0, 0.074) * (1 - smoothstep(blink, 0.092, 0.204));
+  const gaze = clamp(5 * turnLean + 0.18 * Math.sin(cycle * 0.49), -1, 1);
+  return out.set(opening, strain, closure, gaze);
+}
+
+/** The seal, chinstrap and ear sit within millimetres of the skin. Bake
+ * contact from their actual fitted shapes, independent of shadow-map size.
+ * Both sides have the same fit, even for a wider or lower-set jaw. */
+export function fitRiderContact(face: THREE.Mesh, fittings: THREE.Mesh[]) {
+  face.updateMatrix();
+  const positions = face.geometry.getAttribute("position");
+  const contact = new THREE.Float32BufferAttribute(positions.count, 1);
+  const point = new THREE.Vector3();
+  const radius = 0.023;
+  for (const fitting of fittings) {
+    fitting.updateMatrix();
+    const surface = fitting.geometry.getAttribute("position");
+    const samples: THREE.Vector3[] = [];
+    for (let i = 0; i < surface.count; i++) {
+      samples.push(new THREE.Vector3().fromBufferAttribute(surface, i).applyMatrix4(fitting.matrix));
+    }
+    const bounds = new THREE.Box3().setFromPoints(samples).expandByScalar(radius);
+    for (let i = 0; i < positions.count; i++) {
+      point.fromBufferAttribute(positions, i).applyMatrix4(face.matrix);
+      point.z = Math.abs(point.z);
+      if (!bounds.containsPoint(point)) continue;
+      let d2 = radius * radius;
+      for (const sample of samples) d2 = Math.min(d2, sample.distanceToSquared(point));
+      const shadow = 1 - THREE.MathUtils.smoothstep(Math.sqrt(d2), 0.002, radius);
+      contact.setX(i, Math.max(contact.getX(i), shadow));
+    }
+  }
+  face.geometry.setAttribute("contact", contact);
+}
 
 /** Six fabric panels meet at the top button. The seam runs along a
  * longitude of the shell so it stays flush as the sides curve in. */
