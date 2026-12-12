@@ -71,15 +71,20 @@ export function createSandRelief() {
     heights[i] = random() * 0.28;
     data[i * 4 + 3] = 92 + 72 * random();
   }
-  for (let i = 0; i < 32000; i++) {
+  for (let i = 0; i < 30000; i++) {
     const x0 = random() * SIZE, y0 = random() * SIZE;
-    const rx = 0.86 + 4.9 * random() ** 5, ry = rx * (0.44 + random() * 0.79);
-    const shade = 63 + random() * 138;
-    const h = 0.34 + 0.36 * rx;
+    // A few centimetre-scale clumps survive the harrow. Their broken
+    // crust and darker fines remain visible between the finer grains.
+    const clump = i < 260;
+    const rx = clump ? 5 + random() * 6 : 0.86 + 4.9 * random() ** 5;
+    const ry = rx * (0.44 + random() * 0.79);
+    const shade = clump ? 53 + random() * 89 : 63 + random() * 138;
+    const h = clump ? 1.6 + random() * 0.9 : 0.34 + 0.36 * rx;
     for (let y = Math.ceil(y0 - ry); y <= y0 + ry; y++) {
       for (let x = Math.ceil(x0 - rx); x <= x0 + rx; x++) {
         const idx = at(x, y);
-        const rise = h * (1 - ((x - x0) / rx) ** 2 - ((y - y0) / ry) ** 2);
+        const crust = clump ? (random() - 0.5) * 0.49 : 0;
+        const rise = h * (1 + crust - ((x - x0) / rx) ** 2 - ((y - y0) / ry) ** 2);
         if (rise <= heights[idx]) continue;
         heights[idx] = rise * (0.85 + 0.19 * random());
         data[idx * 4 + 3] = shade;
