@@ -1,5 +1,6 @@
 import * as THREE from "three";
-import { drapedCloth, earShell, EYE, faceFringe, HEAD_SIDES, headShape, headSurface, hoof, oval, NECK_ROOT, NECK_LENGTH, noseProjection } from "./horseAnatomy";
+import { drapedCloth, earShell, EYE, faceFringe, HEAD_SIDES, headShape, headSurface, oval, NECK_ROOT, NECK_LENGTH, noseProjection } from "./horseAnatomy";
+import { hoof, hoofMaterial } from "./horseHoof";
 import { HorseMane, groomedMane, ManeContact } from "./horseMane";
 import { batchRigidMeshes, BIT_RING, fitBridle, fitSaddle, Reins, workedLeather } from "./horseTack";
 import { acquirePortraits, createRiderFace, fitHeadPortrait, polishedGlass } from "./horsePortraits";
@@ -133,12 +134,13 @@ export class HorseModel {
     this.carriage = new GallopCarriage(seed);
 
     const portraits = this.track(acquirePortraits());
+    const socks = (seed >>> 4) % 4;
     const coatOptions = { color: coat.body, roughness: 0.64, metalness: 0, dapple: coat.dapple };
     // 皮膚全体の毛並みは、関節を曲げる前の立ち姿に固定する。
     const bodyMat = this.track(createCoatMaterial(this.coatUniforms, {
       ...coatOptions, space: "part",
       skin: {
-        socks: (seed >>> 4) % 4, darkPoints: coat.darkPoints,
+        socks, darkPoints: coat.darkPoints,
         webbing: seed % 4, trim: spec.color, coat: portraits.coat, neck: portraits.neck,
       },
     }));
@@ -147,7 +149,7 @@ export class HorseModel {
     const faceMat = this.track(createCoatMaterial(this.coatUniforms, { ...coatOptions, space: "part", marking, facePlate: portraits.horse }));
     const hairCards = this.track(groomedMane(coat.mane, coat.body, portraits.hair, this.maneContact));
     const earMat = this.track(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.78, side: THREE.DoubleSide }));
-    const hoofMat = this.track(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.56 }));
+    const hoofMat = this.track(hoofMaterial(socks));
     const leatherMat = this.track(workedLeather("#332018", 0.53));
     const eyeMat = this.track(polishedGlass("#16100e", "eye", this.coatUniforms.uLid, this.coatUniforms.uFlare));
     const { cloth, trim: accent } = racingColours(spec.color, SILK_ACCENTS[(seed >>> 6) % SILK_ACCENTS.length]);

@@ -1,9 +1,8 @@
 import * as THREE from "three";
 import type { CoursePath, TrackPoint } from "../../../utils/trackPath";
 
-// The last ring of hoof() in horseAnatomy.ts, after its -90° rotation.
-// Relative to the ankle, the flat sole runs from the heel to the toe.
-const HEEL = -0.012;
+// Extremes of the bearing surface of the shoe, relative to the fetlock.
+export const HEEL = -0.012;
 export const TOE = 0.126;
 export const SOLE_CENTER = (HEEL + TOE) / 2;
 export const SOLE_DEPTH = 0.173;

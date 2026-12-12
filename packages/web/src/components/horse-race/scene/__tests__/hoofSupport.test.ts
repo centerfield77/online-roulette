@@ -1,6 +1,24 @@
 import { DIRT_CHUTE, FINISH_S } from "../../../../utils/trackPath";
-import { hoof } from "../horseAnatomy";
-import { gradeAt, supportHoof } from "../hoofSupport";
+import { hoof } from "../horseHoof";
+import { gradeAt, HEEL, SOLE_DEPTH, supportHoof, TOE } from "../hoofSupport";
+
+it("bears on the open shoe, leaving the frog and sole clear of the ground", () => {
+  const model = hoof();
+  const p = model.getAttribute("position"), plate = model.getAttribute("plate");
+  const bearing: number[] = [];
+  let tissueDepth = 0, heelGap = Infinity;
+  for (let i = 0; i < p.count; i++) {
+    if (!plate.getX(i)) tissueDepth = Math.max(tissueDepth, -p.getY(i));
+    else if (p.getX(i) < 0) heelGap = Math.min(heelGap, Math.abs(p.getZ(i)));
+    if (Math.abs(p.getY(i) + SOLE_DEPTH) < 1e-6) bearing.push(p.getX(i));
+  }
+  expect(Math.min(...bearing)).toBeCloseTo(HEEL, 6);
+  expect(Math.max(...bearing)).toBeCloseTo(TOE, 6);
+  expect(tissueDepth).toBeLessThan(SOLE_DEPTH - 0.002);
+  expect(heelGap).toBeGreaterThan(0.018);
+  expect(model.getAttribute("normal").array.every(Number.isFinite)).toBe(true);
+  model.dispose();
+});
 
 it("plants the actual hoof rim instead of rotating the toe into the ground at push-off", () => {
   const model = hoof();

@@ -333,29 +333,6 @@ export const pastern = () => contour([
   [0.078, 0.082, -0.032, 0.043], [0.119, 0.098, -0.014, 0.049],
 ], 14).rotateZ(-Math.PI / 2);
 
-// The iron is rolled into the same profile as the horn. Leave the last
-// ring on the measured heel/toe plane used by the foot planting solver.
-export function hoof() {
-  const g = contour([
-    [0.070, 0.086, -0.004, 0.043], [0.081, 0.094, -0.009, 0.050], [0.091, 0.100, -0.011, 0.055],
-    [0.105, 0.108, -0.012, 0.055], [0.149, 0.129, -0.018, 0.064],
-    [0.163, 0.136, -0.017, 0.063], [0.166, 0.129, -0.015, 0.060],
-    [0.171, 0.129, -0.014, 0.060], [0.173, 0.126, -0.012, 0.059],
-  ], 20).rotateZ(-Math.PI / 2);
-  const p = g.getAttribute("position"), uv = g.getAttribute("uv");
-  const wall = new THREE.Color("#4b4036"), iron = new THREE.Color("#928f87");
-  const shade = new THREE.Color(), colors: number[] = [];
-  for (let i = 0; i < p.count; i++) {
-    const depth = -p.getY(i), angle = 2 * Math.PI * uv.getY(i);
-    const grain = 1 + 0.18 * Math.cos(7 * angle) + 0.13 * Math.cos(4 * angle) + 0.069 * Math.cos(depth * 310);
-    shade.copy(wall).multiplyScalar(grain * (0.39 + 0.61 * THREE.MathUtils.smoothstep(depth, 0.085, 0.114)));
-    if (depth > 0.165) shade.copy(iron).multiplyScalar(depth > 0.172 ? 0.18 : 0.62);
-    colors.push(shade.r, shade.g, shade.b);
-  }
-  g.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
-  return g;
-}
-
 export function oval(x: number, y: number, z: number) {
   return new THREE.SphereGeometry(1, 20, 12).scale(x, y, z);
 }
