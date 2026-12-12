@@ -128,13 +128,14 @@ export class HorseModel {
   private bank = 0;
   private readonly launchTarget = new THREE.Vector3();
   private idleTime = 0;
-  private readonly coatUniforms = createCoatUniforms(this.track(acquireHorseFur()).texture);
+  private readonly coatUniforms: ReturnType<typeof createCoatUniforms>;
   /** 汗のツヤ 0..1。走るほど増え、止まると引いていく */
   private sweat = 0;
   private disposed = false;
 
   constructor(readonly spec: HorseSpec) {
     const seed = spec.seed >>> 0;
+    this.coatUniforms = createCoatUniforms(this.track(acquireHorseFur()).texture, seed);
     const coatIndex = seed % COATS.length;
     const coat = COATS[coatIndex];
     this.phase = (seed % 628) / 100;

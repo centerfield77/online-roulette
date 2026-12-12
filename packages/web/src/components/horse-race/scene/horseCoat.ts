@@ -9,6 +9,8 @@ import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 /** 1 頭ぶんの毛並みで共有するユニフォーム */
 export interface CoatUniforms {
   uHorseFur: { value: THREE.DataTexture };
+  /** Per-horse origin in the shared periodic coat volume. */
+  uGroom: { value: THREE.Vector3 };
   /** Nasal dilation resumes at the current stride after a replay cut. */
   uFlare: { value: number };
   uLid: { value: number };
@@ -22,8 +24,9 @@ export interface CoatUniforms {
   uAccent: { value: number };
 }
 
-export const createCoatUniforms = (fur: THREE.DataTexture): CoatUniforms => ({
+export const createCoatUniforms = (fur: THREE.DataTexture, seed: number): CoatUniforms => ({
   uHorseFur: { value: fur },
+  uGroom: { value: new THREE.Vector3((seed >>> 0) % 173 / 173, (seed >>> 7) % 109 / 109, (seed >>> 12) % 157 / 157) },
   uFlare: { value: 0 },
   uLid: { value: 0 },
   uSweat: { value: 0 },
@@ -129,6 +132,7 @@ const COAT_VERTEX = /* glsl */ `
 // taken before skinning, so the contours stretch with the shoulder and thigh.
 const COAT_RELIEF = /* glsl */ `
   uniform sampler2D uHorseFur;
+  uniform vec3 uGroom;
   #ifdef COAT_SKIN
     float ridge(vec2 p, vec2 radii, float slope) {
       p.x -= slope * p.y;
@@ -165,7 +169,8 @@ const COAT_RELIEF = /* glsl */ `
         vec2(0.012, 0.155), 0.54);
       float neck = 0.0013 * ridge(p - vec2(1.18 + 0.013 * sin(31.0 * p.y), 1.87),
         vec2(0.015, 0.163), 0.93);
-      float upper = (scapula + haunch + throat + vein + neck) * smoothstep(0.07, 0.20, abs(rest.z));
+      float upper = (0.68 * scapula + 0.74 * haunch + 0.54 * throat + vein + neck)
+        * smoothstep(0.07, 0.20, abs(rest.z));
       return mix(tendon, upper, smoothstep(0.84, 1.0, p.y));
     }
   #endif
@@ -187,9 +192,9 @@ const COAT_COLOR = /* glsl */ `
   #else
     across -= 0.018 * sin(16.0 * pelt.x - pelt.y);
   #endif
-  vec4 coatCloud = noise3(vCoatPos * vec3(0.84, 0.97, 1.07) + 0.37);
-  vec4 coatGrain = noise3(vec3(along * 2.1, across * 6.8, pelt.z * 4.2));
-  vec2 fibreUV = vec2(along, across) * vec2(3.8, 4.7) + 0.065 * coatCloud.rg;
+  vec4 coatCloud = noise3(vCoatPos * vec3(0.84, 0.97, 1.07) + uGroom);
+  vec4 coatGrain = noise3(vec3(along * 2.1, across * 6.8, pelt.z * 4.2) + uGroom.zxy);
+  vec2 fibreUV = vec2(along, across) * vec2(3.8, 4.7) + 0.065 * coatCloud.rg + uGroom.xy;
   vec2 fibres = texture2D(uHorseFur, fibreUV).rg - 0.5;
   float hair = clamp(0.53 * coatGrain.g + 0.47 * coatGrain.r + 0.60 * fibres.g, 0.0, 1.0);
   float shine = 1.0;
@@ -213,7 +218,7 @@ const COAT_COLOR = /* glsl */ `
     diffuseColor.rgb *= mix(0.55, 1.0, smoothstep(-0.82, 0.55, vCoatUp));
     #ifdef COAT_DAPPLE
       // 芦毛のまだら: セル（Worley）の中心は明るく、縁は暗い輪になる
-      vec4 cells = noise3(vCoatPos * vec3(1.28, 1.57, 1.40) + 0.06 * coatCloud.rgb);
+      vec4 cells = noise3(vCoatPos * vec3(1.28, 1.57, 1.40) + 0.06 * coatCloud.rgb + uGroom);
       float dapple = 1.0 - smoothstep(0.17, 0.56, cells.b + 0.30 * (coatGrain.r - 0.5));
       diffuseColor.rgb *= vec3(0.93, 0.97, 1.02) * (0.90 + dapple * 0.23 + 0.08 * cells.a);
       #ifdef COAT_SKIN
@@ -261,7 +266,9 @@ const COAT_COLOR = /* glsl */ `
         coatRelief += mask * (0.73 * fine + muscle);
         raisedEdge += (0.00118 * fine + 0.0049 * muscle) * mask;
       }
-      diffuseColor.rgb *= 1.0 + coatRelief;
+      // Dark creases occlude skylight. Avoid baking the light streaks
+      // on the source shoulder and rump into every runner's pigment.
+      diffuseColor.rgb *= 1.0 + 0.86 * min(coatRelief, 0.0) + 0.32 * max(coatRelief, 0.0);
       // The saddle and mane occlude the short hair beneath them.
       float withers = smoothstep(1.68, 1.83, vCoatPart.y) * (1.0 - smoothstep(0.29, 0.51, abs(vCoatPart.x + 0.10)));
       float crest = smoothstep(0.79, 1.24, vCoatPart.x) * (1.0 - smoothstep(0.02, 0.20, abs(vCoatPart.z)));
@@ -436,9 +443,9 @@ const COAT_COLOR = /* glsl */ `
 `;
 
 const COAT_ROUGHNESS = /* glsl */ `
-  roughnessFactor -= 0.085 * coatRelief * shine;
+  roughnessFactor += (0.052 * (uGroom.y - 0.5) - 0.032 * coatRelief) * shine;
   roughnessFactor += (coatCloud.r - 0.5) * 0.11 + (hair - 0.5) * 0.14;
-  roughnessFactor = clamp(roughnessFactor - shine * (0.073 + 0.042 * max(vCoatUp, 0.0) + 0.035 * uSweat + 0.117 * sweatFilm), 0.407, 0.84);
+  roughnessFactor = clamp(roughnessFactor - shine * (0.058 + 0.027 * max(vCoatUp, 0.0) + 0.028 * uSweat + 0.098 * sweatFilm), 0.44, 0.84);
 `;
 
 // Directional reflection on the short fibre tips. Normals and tangent share
@@ -449,19 +456,21 @@ const COAT_LIGHT = /* glsl */ `
     vec3 flow = projected / max(length(projected), 0.001);
     vec3 sunDir = directionalLights[0].direction;
     vec3 halfDir = normalize(sunDir + normalize(vViewPosition));
-    float pitch = dot(flow, halfDir) - 0.086;
-    float strand = pow(clamp(1.0 - pitch * pitch, 0.0, 1.0), 32.0);
+    float lay = 0.052 + 0.072 * uGroom.x + 0.12 * (coatCloud.r - 0.5);
+    float pitch = dot(flow, halfDir) - lay;
+    float gloss = 20.0 + 17.0 * uGroom.z + 14.0 * sweatFilm;
+    float strand = pow(clamp(1.0 - pitch * pitch, 0.0, 1.0), gloss);
     float grazing = pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 2.5);
     // The broad reflected sky breaks over the muscles while the narrower
     // lobe follows the lie of the hair as the neck and shoulder rotate.
     vec3 skyRay = inverseTransformDirection(reflect(-normalize(vViewPosition), normal), viewMatrix);
-    float skyBand = smoothstep(0.02, 0.37, skyRay.y) * (1.0 - 0.74 * smoothstep(0.42, 0.96, skyRay.y));
+    float skyBand = smoothstep(-0.14, 0.52, skyRay.y) * (1.0 - 0.46 * smoothstep(0.53, 1.0, skyRay.y));
     // Only the lit tips catch a narrow reflection. Attenuating it across
     // the grain avoids a stripe down the entire length of the neck.
     float facing = max(0.0, dot(halfDir, normal));
-    float sunSheen = (0.023 + 0.045 * grazing) * strand * smoothstep(0.28, 0.97, facing)
+    float sunSheen = (0.016 + 0.038 * grazing) * strand * smoothstep(0.28, 0.97, facing)
       * smoothstep(0.01, 0.72, dot(sunDir, normal));
-    float skySheen = (0.011 + 0.047 * grazing) * skyBand + 0.006 * max(0.0, vCoatUp);
+    float skySheen = (0.009 + 0.037 * grazing) * skyBand + 0.005 * max(0.0, vCoatUp);
 
     // Recover sun visibility from the already shadowed Lambert term. The
     // saddle and rider should block direct highlights as well as diffuse light.
@@ -469,8 +478,8 @@ const COAT_LIGHT = /* glsl */ `
     float lit = smoothstep(0.01, 0.17, key);
     vec3 lustre = directionalLights[0].color * sunSheen * lit + vec3(0.78, 0.88, 1.0) * skySheen;
     float wetStreak = smoothstep(0.32, 0.84, 0.50 * coatGrain.r + 0.50 * hair);
-    outgoingLight += lustre * shine * (1.0 + coatRelief * 0.92) * (0.33 + 0.34 * coatCloud.r + hair * 0.96 + 0.46 * fibres.r)
-      * (0.65 + 0.27 * uSweat + (0.34 + 0.94 * wetStreak) * sweatFilm);
+    outgoingLight += lustre * shine * (1.0 + coatRelief * 0.26) * (0.33 + 0.34 * coatCloud.r + hair * 0.96 + 0.46 * fibres.r)
+      * (0.71 + 0.21 * uSweat + (0.21 + 0.74 * wetStreak) * sweatFilm);
   #endif
   #ifdef COAT_MUZZLE
     outgoingLight = mix(outgoingLight, vec3(0.0022, 0.0015, 0.0016) + 0.046 * outgoingLight
