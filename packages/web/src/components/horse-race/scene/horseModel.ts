@@ -348,7 +348,7 @@ export class HorseModel {
 
   private poseMountedRider() {
     this.rider.pose(this.riderFrame);
-    this.reins.pose(this.neck, this.head, this.rider.hands);
+    this.reins.pose(this.neck, this.head, this.rider.hands, this.riderFrame);
   }
 
   private poseHorse(dt: number, speed: number, effort: number, raceElapsed: number | undefined, newRacePose: boolean, distance?: number) {

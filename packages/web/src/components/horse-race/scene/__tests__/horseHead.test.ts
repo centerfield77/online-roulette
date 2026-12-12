@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { EYE, HEAD_SIDES, headShape, headSurface, NECK_ANGLE, NECK_ROOT, neckShape } from "../horseAnatomy";
 import { shapeRacehorse } from "../horseMuscles";
-import { BIT_RING, Reins } from "../horseTack";
+import { BIT_RING, fitBridle, Reins } from "../horseTack";
 
 jest.mock("three/examples/jsm/utils/BufferGeometryUtils.js", () => ({}));
 
@@ -89,6 +89,33 @@ it("gives the throat a continuous line into the cheek without moving the mane", 
   geometry.dispose();
 });
 
+it("wraps both cheekpieces through the upper bit rings even with the reins removed", () => {
+  const head = new THREE.Group(), shape = headShape(), surface = headSurface(shape);
+  const materials = [new THREE.MeshBasicMaterial(), new THREE.MeshBasicMaterial(), new THREE.MeshBasicMaterial()] as const;
+  fitBridle(head, surface, (g, m) => new THREE.Mesh(g, m), ...materials);
+  const point = new THREE.Vector3(), inset = BIT_RING.radius * Math.SQRT1_2;
+  for (const side of [-1, 1]) {
+    const upper = new THREE.Vector3(BIT_RING.x - inset, BIT_RING.y + inset, BIT_RING.z * side);
+    let inside = Infinity, outside = Infinity;
+    for (const part of head.children) {
+      if (!(part instanceof THREE.Mesh) || part.material !== materials[0]) continue;
+      part.updateMatrix();
+      const p = part.geometry.getAttribute("position");
+      for (let i = 0; i < p.count; i++) {
+        point.fromBufferAttribute(p, i).applyMatrix4(part.matrix);
+        const gap = point.distanceTo(upper);
+        if (side * point.z < BIT_RING.z) inside = Math.min(gap, inside);
+        else outside = Math.min(gap, outside);
+      }
+    }
+    expect(inside).toBeLessThan(0.009);
+    expect(outside).toBeLessThan(0.009);
+  }
+  for (const part of head.children) if (part instanceof THREE.Mesh) part.geometry.dispose();
+  for (const material of materials) material.dispose();
+  shape.dispose();
+});
+
 it("wraps both reins around the moving bit rings throughout head flexion", () => {
   const leather = new THREE.MeshBasicMaterial(), reins = new Reins(leather);
   const neck = new THREE.Group(), head = new THREE.Group();
@@ -112,5 +139,47 @@ it("wraps both reins around the moving bit rings throughout head flexion", () =>
     }
   }
   reins.mesh.geometry.dispose();
+  leather.dispose();
+});
+
+it("keeps the grips in the rider's hands as the flat reins give, twist and regain contact", () => {
+  const leather = new THREE.MeshBasicMaterial(), reins = new Reins(leather);
+  const neck = new THREE.Group(), head = new THREE.Group();
+  neck.position.set(...NECK_ROOT);
+  neck.rotation.z = 0.62;
+  head.position.x = 0.98;
+  head.rotation.z = -1.42;
+  const hands = [new THREE.Vector3(0.81, 2, -0.124), new THREE.Vector3(0.81, 2, 0.124)] as const;
+  const g = reins.mesh.geometry;
+  const p = g.getAttribute("position"), normal = g.getAttribute("normal"), uv = g.getAttribute("uv");
+  const v = new THREE.Vector3();
+  const centre = (side: number, u: number) => {
+    const points = new THREE.Box3();
+    for (let i = 0; i < p.count; i++) {
+      if (Math.abs(uv.getX(i) - u) < 0.0001 && Math.sign(p.getZ(i)) === side) {
+        points.expandByPoint(v.fromBufferAttribute(p, i));
+      }
+    }
+    return points.getCenter(new THREE.Vector3());
+  };
+  const pose = (phase: number, runOut = 0) => {
+    reins.pose(neck, head, hands, { phase, runOut, speed: 16 });
+    expect(centre(-1, 3.22).distanceTo(hands[0])).toBeLessThan(0.0001);
+    expect(centre(1, 3.22).distanceTo(hands[1])).toBeLessThan(0.0001);
+    return centre(1, 2.61);
+  };
+  const contact = pose(0);
+  const normals = normal.array.slice();
+  expect(pose(Math.PI).distanceTo(contact)).toBeGreaterThan(0.005);
+  expect(normal.array).not.toEqual(normals);
+  expect(pose(0, 1).y).toBeLessThan(contact.y - 0.02);
+  expect(pose(0)).toEqual(contact);
+  expect(normal.array).toEqual(normals);
+  let normalError = 0;
+  for (let i = 0; i < normal.count; i++) {
+    normalError = Math.max(normalError, Math.abs(v.fromBufferAttribute(normal, i).length() - 1));
+  }
+  expect(normalError).toBeLessThan(0.001);
+  g.dispose();
   leather.dispose();
 });
