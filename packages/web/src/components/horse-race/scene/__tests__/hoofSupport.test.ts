@@ -1,6 +1,26 @@
 import { DIRT_CHUTE, FINISH_S } from "../../../../utils/trackPath";
 import { hoof } from "../horseHoof";
-import { gradeAt, HEEL, SOLE_DEPTH, supportHoof, TOE } from "../hoofSupport";
+import { fitCoronet, gradeAt, HEEL, SOLE_DEPTH, supportHoof, TOE } from "../hoofSupport";
+
+it("keeps the tip of the pastern inside the hoof as the fetlock takes weight", () => {
+  const model = hoof();
+  const p = model.getAttribute("position");
+  // Front tip of the final pastern section, relative to the coronet pivot.
+  const dx = 0.098 * fitCoronet(0.14 - 0.119, 0.098) - 0.041;
+  const dy = 0.119 - 0.087;
+  for (const angle of [0, 0.35, 0.67, 0.77]) {
+    const x = 0.041 + dx * Math.cos(angle) + dy * Math.sin(angle);
+    const depth = 0.087 + dy * Math.cos(angle) - dx * Math.sin(angle);
+    let front = -Infinity;
+    for (let i = 0; i < p.count; i++) {
+      if (-p.getY(i) <= depth) front = Math.max(front, p.getX(i));
+    }
+    expect(x).toBeLessThan(front);
+  }
+  expect(fitCoronet(0.021, -0.014)).toBe(1);
+  expect(fitCoronet(0.09, 0.086)).toBe(1);
+  model.dispose();
+});
 
 it("bears on the open shoe, leaving the frog and sole clear of the ground", () => {
   const model = hoof();

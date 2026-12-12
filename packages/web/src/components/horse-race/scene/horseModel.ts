@@ -154,7 +154,7 @@ export class HorseModel {
     const faceMat = this.track(createCoatMaterial(this.coatUniforms, { ...coatOptions, space: "part", marking, facePlate: portraits.horse }));
     const hairCards = this.track(groomedMane(coat.mane, coat.body, portraits.hair, this.maneContact));
     const earMat = this.track(earMaterial(this.coatUniforms.uHorseFur));
-    const hoofMat = this.track(hoofMaterial(socks, this.coatUniforms.uSand));
+    const hoofMat = this.track(hoofMaterial(socks, this.coatUniforms.uSand, seed));
     const leatherMat = this.track(workedLeather("#332018", 0.53));
     const eyeMat = this.track(polishedGlass("#16100e", "eye", this.coatUniforms.uLid, this.coatUniforms.uFlare));
     const { cloth, trim: accent } = racingColours(spec.color, SILK_ACCENTS[(seed >>> 6) % SILK_ACCENTS.length]);
@@ -651,13 +651,14 @@ export class HorseModel {
     for (const point of pose.points) point.applyQuaternion(this.body.quaternion).add(this.body.position);
   }
 
-  /** 蹄底と、必要なら前膝または飛節の中心。行列更新前でも root のローカル座標で返す。 */
-  getHoofPosition(index: number, target: THREE.Vector3, joint?: THREE.Vector3): THREE.Vector3 {
+  /** 蹄底、前膝または飛節の中心、蹄先の向きを root のローカル座標で返す。 */
+  getHoofPosition(index: number, target: THREE.Vector3, joint?: THREE.Vector3, axis?: THREE.Vector3): THREE.Vector3 {
     const { lower, upper } = this.legs[index];
     joint?.copy(lower.position)
       .applyQuaternion(upper.quaternion).add(upper.position)
       .applyQuaternion(this.body.quaternion).add(this.body.position);
     this.hooves.getMatrixAt(index, this.shoeFrame);
+    axis?.set(1, 0, 0).transformDirection(this.shoeFrame).applyQuaternion(this.body.quaternion);
     return target.set(SOLE_CENTER, -SOLE_DEPTH, 0).applyMatrix4(this.shoeFrame)
       .applyQuaternion(this.body.quaternion).add(this.body.position);
   }

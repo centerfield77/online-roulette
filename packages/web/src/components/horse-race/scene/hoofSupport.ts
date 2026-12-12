@@ -6,6 +6,14 @@ export const HEEL = -0.012;
 export const TOE = 0.126;
 export const SOLE_CENTER = (HEEL + TOE) / 2;
 export const SOLE_DEPTH = 0.173;
+
+// Taper the front of the skin into the rigid hoof. The last few millimetres
+// of the baked pastern otherwise rotate out through the toe under load.
+export function fitCoronet(height: number, forward: number) {
+  return 1 - 0.24 * (1 - THREE.MathUtils.smoothstep(height, 0.018, 0.068))
+    * THREE.MathUtils.smoothstep(forward, 0, 0.066);
+}
+
 export interface HoofSupport {
   ankleY: number;
   pitch: number;

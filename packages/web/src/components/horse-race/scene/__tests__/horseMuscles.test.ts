@@ -1,5 +1,46 @@
 import * as THREE from "three";
-import { glideThigh, muscleTension, rollUpperLeg, shapeRacehorse } from "../horseMuscles";
+import { glideShoulder, glideThigh, muscleTension, refineLimbJoints, rollUpperLeg, shapeRacehorse } from "../horseMuscles";
+
+it("keeps a single curved surface across neighbouring triangles when a fetlock turns", () => {
+  const skin = new THREE.BufferGeometry().setIndex([0, 1, 2, 2, 1, 3])
+    .setAttribute("position", new THREE.Float32BufferAttribute([
+      0.60, 0.12, 0.27, 0.64, 0.12, 0.27, 0.60, 0.17, 0.27, 0.64, 0.17, 0.27,
+    ], 3))
+    .setAttribute("normal", new THREE.Float32BufferAttribute([
+      0, -0.6, 0.8, 0, -0.6, 0.8, 0, 0.6, 0.8, 0, 0.6, 0.8,
+    ], 3))
+    .setAttribute("skinIndex", new THREE.Uint8BufferAttribute(16, 4))
+    .setAttribute("skinWeight", new THREE.Uint8BufferAttribute(16, 4, true));
+  refineLimbJoints(skin);
+  const p = skin.getAttribute("position"), index = skin.index!;
+  // Three edges cross the turning axis. The diagonal is shared.
+  expect(p.count).toBe(7);
+  expect(index.count).toBe(18);
+  const sample = (i: number) => new THREE.Vector3().fromBufferAttribute(p, index.getX(i));
+  for (let i = 0; i < index.count; i += 3) {
+    const a = sample(i);
+    expect(sample(i + 1).sub(a).cross(sample(i + 2).sub(a)).z).toBeGreaterThan(0);
+  }
+  shapeRacehorse(skin);
+  for (let i = 4; i < p.count; i++) {
+    expect(p.getZ(i)).toBeGreaterThan(0.27);
+    expect(skin.getAttribute("skinIndex").getX(i)).toBe(25);
+    expect(skin.getAttribute("skinWeight").getX(i)).toBeGreaterThan(0.6);
+  }
+  skin.dispose();
+});
+
+it("slides the shoulder skin on protraction and resets it on the very next walking frame", () => {
+  const skin = new THREE.Bone();
+  glideShoulder(skin, 1.2, 1);
+  const upper = skin.localToWorld(new THREE.Vector3());
+  const elbow = skin.localToWorld(new THREE.Vector3(0, -0.36, 0));
+  expect(upper.x).toBeLessThan(elbow.x);
+  expect(elbow.x).toBeLessThan(0);
+  glideShoulder(skin, 1.2, 0);
+  skin.updateMatrix();
+  expect(skin.matrix.equals(new THREE.Matrix4())).toBe(true);
+});
 
 it("keeps the hamstring under the pelvis as the hind limb trails and releases it on recovery", () => {
   const femur = new THREE.Group(), skin = new THREE.Bone();

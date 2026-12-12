@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { fitCoatUV } from "./coatProjection";
-import { glideThigh, muscleTension, rollUpperLeg, shapeRacehorse } from "./horseMuscles";
+import { glideShoulder, glideThigh, muscleTension, refineLimbJoints, rollUpperLeg, shapeRacehorse } from "./horseMuscles";
 import { loadModel } from "./models";
 import { MarchingCubes } from "three/addons/objects/MarchingCubes.js";
 import { mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
@@ -140,6 +140,7 @@ function loadHorseSkin() {
   pending ??= loadModel("thoroughbred.glb").then(({ scene }) => {
     const high = scene.getObjectByName("Thoroughbred") as THREE.Mesh;
     const low = scene.getObjectByName("ThoroughbredLOD") as THREE.Mesh;
+    refineLimbJoints(high.geometry);
     detailed = fitCoatUV(shapeRacehorse(high.geometry));
     distant = fitCoatUV(shapeRacehorse(low.geometry));
   }).catch(() => {
@@ -192,7 +193,8 @@ export function fitSkin(body: THREE.Group, neck: THREE.Group, legs: { shoulder: 
     poseJoints(gallop: number) {
       for (let i = 0; i < caps.length; i++) {
         const { upper, lower, load, foot, shoulder } = legs[i];
-        if (!LIMBS[i].front) glideThigh(bones[14 + i], shoulder.rotation.z, gallop);
+        if (LIMBS[i].front) glideShoulder(bones[14 + i], upper.rotation.z, gallop);
+        else glideThigh(bones[14 + i], shoulder.rotation.z, gallop);
         const roll = rollUpperLeg(bones[2 + 3 * i], UPPER_LENGTH, LIMBS[i].front, upper.rotation.z, gallop, lower.rotation.z);
         const half = (lower.rotation.z + roll) * 0.5;
         const cap = caps[i];

@@ -2,18 +2,21 @@ import { MAX_HORSES } from "@tainakanchu/roulette-core";
 import * as THREE from "three";
 import type { CoursePath } from "../../../utils/trackPath";
 import type { HorseModel } from "./horseModel";
-import { gradeAt } from "./hoofSupport";
+import { gradeAt, HEEL, TOE } from "./hoofSupport";
 
 type ContactSource = Pick<HorseModel, "root" | "getHoofPosition">;
 
 // Skylight occlusion is independent of the direction of the sun. Project one
 // broad lobe below the barrel and a smaller, height-dependent one per hoof.
 const CAPACITY = MAX_HORSES * 5;
+// Leave one sixth of the bearing length between the shadow core and the rim.
+const ROLL_TRAVEL = (TOE - HEEL) / 3;
 
 export class GroundContact {
   private readonly strength = new THREE.InstancedBufferAttribute(new Float32Array(CAPACITY), 1)
     .setUsage(THREE.DynamicDrawUsage);
   private readonly hoof = new THREE.Vector3();
+  private readonly axis = new THREE.Vector3();
   private readonly matrix = new THREE.Matrix4();
   private readonly sample = { x: 0, y: 0, z: 0, dirX: 1, dirZ: 0 };
   readonly mesh = new THREE.InstancedMesh(
@@ -84,17 +87,24 @@ export class GroundContact {
       const y = position.y + (paddock ? 0.003 : 0.008);
       for (let j = -1; j < 4; j++) {
         const barrel = j === -1;
-        const p = barrel ? this.hoof.set(0.04, 0, 0) : horse.getHoofPosition(j, this.hoof);
-        const lift = Math.max(0, p.y - grade * p.x);
+        this.axis.set(1, 0, 0);
+        const p = barrel ? this.hoof.set(0.04, 0, 0) : horse.getHoofPosition(j, this.hoof, undefined, this.axis);
+        // The heel rises first at breakover. Follow the part of the shoe
+        // nearest the turf, allowing the pressure patch to recede with lift.
+        const tilt = grade * this.axis.x - this.axis.y;
+        const roll = barrel ? 0 : Math.sign(tilt) * THREE.MathUtils.smoothstep(Math.abs(tilt), 0.03, 0.26)
+          * (1 - THREE.MathUtils.smoothstep(p.y - grade * p.x, 0.02, 0.10));
+        const center = p.x + ROLL_TRAVEL * roll * this.axis.x;
+        const lift = Math.max(0, p.y - grade * p.x - ROLL_TRAVEL * roll * tilt);
         const reach = paddock ? 0.38 : 0.58;
         if (lift >= reach) continue;
-        const length = barrel ? (paddock ? 3.62 : 3.96) : (paddock ? 0.42 : 0.53) + lift * 1.7;
-        const width = barrel ? 1.85 : (paddock ? 0.32 : 0.42) + lift * 1.54;
+        const length = barrel ? (paddock ? 3.62 : 3.96) : 0.435 - 0.10 * Math.abs(roll) + lift * 1.85;
+        const width = barrel ? 1.85 : 0.35 + lift * 1.65;
         // The belly blocks more light than a single foot in open shade.
         // Give a lifting hoof a wider penumbra all the way to toe-off.
         const occlusion = barrel ? (paddock ? 0.31 : 0.48)
-          : (paddock ? 0.72 : 0.94) * (1 - lift / reach) ** (paddock ? 3 : 2);
-        this.ellipse(position.x + c * p.x + s * p.z, y + grade * p.x, position.z - s * p.x + c * p.z,
+          : (paddock ? 0.72 : 0.94) * (1 - lift / reach) ** 2 / (1 + 15 * lift);
+        this.ellipse(position.x + c * center + s * p.z, y + grade * center, position.z - s * center + c * p.z,
           c, s, length, width, occlusion, grade);
       }
     }
