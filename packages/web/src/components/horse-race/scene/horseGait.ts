@@ -27,6 +27,16 @@ export const gallopPitch = (phase: number, speedFraction: number) =>
 export const RACE_NECK = 0.625;
 export const RACE_FACE = -0.735;
 
+/** Both ears sweep back under drive. One occasionally swivels out,
+ * independently of the stride. Use the unwrapped phase for replay cuts. */
+export function gallopEarTurn(phase: number, seed: number, side: number, effort: number, runOut: number) {
+  const carriage = (seed >>> 4) % 131 / 130;
+  const offset = (seed % 937) * 0.069;
+  const listen = MathUtils.smootherstep(Math.cos(phase * (0.115 + 0.013 * side) + offset + side), 0.42, 0.99);
+  const pitch = 0.19 + 0.37 * carriage + 0.42 * effort + 0.047 * Math.sin(phase - 0.49);
+  return MathUtils.clamp(pitch * (1 - 0.8 * runOut) + listen * (0.24 - 0.38 * effort), 0, 1);
+}
+
 export class GallopCarriage {
   neck = RACE_NECK;
   head = RACE_FACE - RACE_NECK;

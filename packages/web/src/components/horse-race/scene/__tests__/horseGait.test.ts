@@ -1,9 +1,19 @@
-import { HorseWalk } from "../horseGait";
+import { gallopEarTurn, HorseWalk } from "../horseGait";
 import { SOLE_CENTER, SOLE_DEPTH, supportHoof } from "../hoofSupport";
 
 const TAU = Math.PI * 2;
 const hipX = [-0.64, -0.64, 0.62, 0.62];
 const hipZ = [-0.23, 0.23, -0.225, 0.225];
+
+it("turns each ear independently before the drive and releases it on run-out", () => {
+  const turn = (side: number, effort: number, runOut: number) =>
+    Array.from({ length: 240 }, (_, i) => gallopEarTurn(i * TAU / 16, 213, side, effort, runOut));
+  const left = turn(-1, 0.2, 0), right = turn(1, 0.2, 0);
+  const drive = turn(-1, 1, 0), rest = turn(-1, 0, 1);
+  expect(left.some((x, i) => Math.abs(x - right[i]) > 0.1)).toBe(true);
+  expect(drive.every((x, i) => x > left[i] && x > rest[i])).toBe(true);
+  expect(turn(-1, 0.2, 0)).toEqual(left);
+});
 
 it("walks in four beats with two or three supports and clears the same-side hind foot", () => {
   const contacts: number[] = [];
