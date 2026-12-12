@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { FullScreenQuad } from "three/examples/jsm/postprocessing/Pass.js";
 import type { MarginLabels } from "../../../utils/raceResult";
 import { numberInk } from "../broadcastGraphics";
-import { createLedModuleDetail, LED_MODULE_SIZE } from "./ledTextures";
+import { createLedModuleDetail, LED_MODULE_SIZE, LEDS_PER_MODULE } from "./ledTextures";
 import { PHOTO_VIEW_HEIGHT, PHOTO_TAG_BAND } from "./photoFinish";
 import { createLedScreenMaterial, LED_MODULE_GLSL, LED_VERTEX_GLSL, ledModuleUniforms, type LedModules } from "./props";
 import { BOARD_HEIGHT, BOARD_WIDTH, drawVisionBoard, finishFrameScale, photoTags, VIDEO_WIDTH } from "./visionBoard";
@@ -10,6 +10,10 @@ import { VISION_HEIGHT, VISION_VIDEO_WIDTH, VISION_WIDTH } from "./visionDimensi
 
 const FONT = `Arial, "Hiragino Sans", "Noto Sans JP", "Noto Sans TC", sans-serif`;
 const VIDEO_SHARE = VIDEO_WIDTH / BOARD_WIDTH;
+// Match the LED pitch on the portion carrying names, numbers and margins.
+// The live image on the left already has its own texture.
+const PANEL_HEIGHT = Math.round(VISION_HEIGHT / LED_MODULE_SIZE * LEDS_PER_MODULE);
+const PANEL_WIDTH = Math.round((VISION_WIDTH - VISION_VIDEO_WIDTH) / LED_MODULE_SIZE * LEDS_PER_MODULE);
 
 export interface VisionLabels extends MarginLabels {
   /** 「第」「レース」のように、レース番号の前後に付ける言葉 */
@@ -142,7 +146,7 @@ export class TurfVision {
   readonly group = new THREE.Group();
   /** 中継映像を撮るカメラ（動かすのはシーン側） */
   readonly camera = new THREE.PerspectiveCamera(16, VIDEO_WIDTH / BOARD_HEIGHT, 0.5, 1500);
-  private readonly panel = makeCanvas(BOARD_WIDTH, BOARD_HEIGHT);
+  private readonly panel = makeCanvas(PANEL_WIDTH, PANEL_HEIGHT);
   private readonly panelTexture: THREE.CanvasTexture;
   private readonly overlay = makeCanvas(VIDEO_WIDTH, BOARD_HEIGHT);
   private readonly overlayTexture: THREE.CanvasTexture;
@@ -175,6 +179,8 @@ export class TurfVision {
 
   constructor() {
     this.panelTexture = this.track(canvasTexture(this.panel.canvas));
+    this.panelTexture.repeat.x = 1 / (1 - VIDEO_SHARE);
+    this.panelTexture.offset.x = -VIDEO_SHARE * this.panelTexture.repeat.x;
     this.overlayTexture = this.track(canvasTexture(this.overlay.canvas));
     const moduleDetail = this.track(createLedModuleDetail());
     const modules: LedModules = {
@@ -330,7 +336,9 @@ export class TurfVision {
   update() {
     if (this.panelDirty) {
       this.panelDirty = false;
-      drawVisionBoard(this.panel.ctx, this.info, this.state);
+      const { ctx } = this.panel;
+      ctx.setTransform(PANEL_WIDTH / (BOARD_WIDTH - VIDEO_WIDTH), 0, 0, PANEL_HEIGHT / BOARD_HEIGHT, 0, 0);
+      drawVisionBoard(ctx, this.info, this.state);
       this.panelTexture.needsUpdate = true;
     }
     if (this.overlayDirty) {

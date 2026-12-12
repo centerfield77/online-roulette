@@ -25,6 +25,14 @@ it("keeps the panel out of the picture during live, photo and result, including 
   still.image = { width: 1920, height: 1080 };
   const boundary = -VISION_WIDTH / 2 + VISION_VIDEO_WIDTH;
   try {
+    const panelMap = (panel.material as THREE.MeshBasicMaterial).map!;
+    expect(panelMap.image.width).toBe(2373);
+    expect(panelMap.image.height).toBe(960);
+    panelMap.updateMatrix();
+    const u = (x: number) => new THREE.Vector2(x, 0).applyMatrix3(panelMap.matrix).x;
+    expect(u(0)).toBeLessThan(0);
+    expect(u(VISION_VIDEO_WIDTH / VISION_WIDTH)).toBeCloseTo(0, 7);
+    expect(u(1)).toBeCloseTo(1, 7);
     expect(leftEdge(panel)).toBeCloseTo(boundary);
     expect(leftEdge(video)).toBeCloseTo(-VISION_WIDTH / 2);
     board.setPhoto(still, [], 0);

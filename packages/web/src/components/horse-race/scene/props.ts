@@ -151,7 +151,10 @@ const LED_FRAGMENT = /* glsl */ `
   {
     // 発光部の周囲に出るにじみ。縮小済みのミップを使い、数字の輪郭は保つ。
     vec3 glow = texture2D(map, vMapUv, 2.4).rgb;
-    diffuseColor.rgb = applyLedModules(diffuseColor.rgb + 0.072 * glow, vMapUv);
+    // The video may not yet be available. Keep unlit glass across that
+    // part of the screen instead of stretching the first column into it.
+    vec3 printed = (diffuseColor.rgb + 0.066 * glow) * step(0.0, vMapUv.x);
+    diffuseColor.rgb = applyLedModules(printed, vScreenUv);
   }
 `;
 
@@ -175,10 +178,13 @@ export const createLedScreenMaterial = (map: THREE.Texture, modules: LedModules)
   const material = new THREE.MeshBasicMaterial({ map, toneMapped: false });
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, ledModuleUniforms(modules));
-    shader.vertexShader = LED_VERTEX_GLSL +
-      shader.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\nledView();");
+    // The panel map covers only the right-hand area. Keep physical LEDs
+    // and their reflections in full-screen coordinates across the join.
+    const screenUv = "varying vec2 vScreenUv;\n";
+    shader.vertexShader = screenUv + LED_VERTEX_GLSL +
+      shader.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\nledView(); vScreenUv = uv;");
     shader.fragmentShader =
-      LED_MODULE_GLSL +
+      screenUv + LED_MODULE_GLSL +
       shader.fragmentShader.replace("#include <map_fragment>", "#include <map_fragment>\n" + LED_FRAGMENT);
   };
   return material;

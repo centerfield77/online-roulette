@@ -46,7 +46,7 @@ export function finishFrameScale(width: number, height: number) {
 
 export function drawVisionBoard(ctx: CanvasRenderingContext2D, info: VisionInfo | null, state: VisionState) {
   ctx.fillStyle = BLACK;
-  ctx.fillRect(0, 0, BOARD_WIDTH, BOARD_HEIGHT);
+  ctx.fillRect(0, 0, BOARD_WIDTH - VIDEO_WIDTH, BOARD_HEIGHT);
   if (!info) return;
   const { labels } = info;
   const rows = visionRows(info, state);
@@ -63,7 +63,6 @@ export function drawVisionBoard(ctx: CanvasRenderingContext2D, info: VisionInfo 
     ctx.fillText(value, x, y, width);
   };
   ctx.save();
-  ctx.translate(VIDEO_WIDTH, 0);
   ctx.textBaseline = "middle";
 
   // 中央の出馬表は最大 18 頭。ゴール後は右の着順と馬名が横一列に並ぶ。
