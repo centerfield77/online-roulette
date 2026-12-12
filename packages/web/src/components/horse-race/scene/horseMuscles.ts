@@ -17,6 +17,8 @@ const contours: Relief[] = [
   [-0.562, 1.041, 0.071, 0.143, 0.45, 0.014],
   [-0.711, 0.961, 0.057, 0.155, 0.06, 0.016],
   [-0.655, 0.953, 0.044, 0.148, -0.08, -0.012],
+  [-0.571, 0.965, 0.043, 0.146, 0.38, 0.009],
+  [-0.618, 0.916, 0.034, 0.133, 0.26, -0.007],
   // Serratus meeting the last ribs, above the abdominal tuck.
   [-0.402, 1.205, 0.065, 0.114, -0.30, 0.018],
   [-0.343, 1.226, 0.033, 0.087, -0.44, -0.008],
@@ -81,15 +83,26 @@ export function muscleTension(front: boolean, sweep: number, bend: number, load:
 /** The upper IK link spans two anatomical segments. Pivot the surface
  * about the carpus or hock to let the elbow or stifle slide separately
  * under the trunk. This child bone carries skin only. */
-export function rollUpperLeg(bone: THREE.Bone, length: number, front: boolean, sweep: number, gallop: number) {
+export function rollUpperLeg(bone: THREE.Bone, length: number, front: boolean, sweep: number, gallop: number, bend = 0) {
   const { smoothstep } = THREE.MathUtils;
+  // The stifle folds with the hock as the trailing limb starts recovery.
+  // Release the extra lift as the hock passes under the body.
+  const recovery = front ? 0 : smoothstep(bend, 0.35, 1.24) * smoothstep(-sweep, 0.22, 0.91);
   const roll = gallop * (front
     ? 0.235 * smoothstep(sweep, 0.32, 1.19) - 0.096 * smoothstep(-sweep, 0.05, 0.36)
-    : 0.147 * smoothstep(sweep, 0.09, 0.54) - 0.116 * smoothstep(-sweep, 0.08, 0.73));
+    : 0.147 * smoothstep(sweep, 0.09, 0.54) - 0.116 * smoothstep(-sweep, 0.08, 0.73) + 0.079 * recovery);
   bone.rotation.z = roll;
   // T(0,-length) R(roll) T(0,length) keeps the joint centre fixed.
   bone.position.set(-length * Math.sin(roll), length * (Math.cos(roll) - 1), 0);
   return roll;
+}
+
+/** As the tibia trails the body, the skin over the hamstrings glides
+ * towards the pelvis instead of rolling backwards with the femur. */
+export function glideThigh(bone: THREE.Bone, sweep: number, gallop: number) {
+  const extension = gallop * THREE.MathUtils.smoothstep(-sweep, 0.07, 0.725);
+  bone.rotation.z = 0.225 * extension;
+  bone.position.set(0.042 * extension, 0.018 * extension, 0);
 }
 
 /** Sculpt once on the shared mesh, preserving its smooth marching-cubes
@@ -108,9 +121,46 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
   // both axes, including the gradients used to transform the normals.
   const taperHeight = 0.15;
   for (let i = 0; i < p.count; i++) {
-    const x = p.getX(i), y = p.getY(i);
+    let x = p.getX(i);
+    const y = p.getY(i);
     const restZ = p.getZ(i);
     let z = restZ;
+    // Taper the gaskin towards the reciprocal tendons above the hock.
+    // Keep the stifle, midline and point of the hock out of the taper.
+    if (x < -0.22 && x > -1.06 && y > 0.68 && y < 1.24) {
+      const u = (x + 0.64) / 0.42, v = (y - 0.96) / 0.28;
+      const a = 1 - u * u, b = 1 - v * v;
+      const t = THREE.MathUtils.clamp((Math.abs(z) - 0.02) / 0.15, 0, 1);
+      const side = t * t * (3 - 2 * t), strength = 0.193;
+      const shrink = strength * a * a * b * b * side;
+      const dx = -4 * strength * a * u * b * b * side / 0.42;
+      const dy = -4 * strength * a * a * b * v * side / 0.28;
+      const dz = 6 * strength * a * a * b * b * Math.sign(z) * t * (1 - t) / 0.15;
+      const ax = x + 0.665, az = z - Math.sign(z) * 0.23;
+      x -= ax * shrink;
+      z -= az * shrink;
+      p.setX(i, x);
+      p.setZ(i, z);
+      // Inverse transpose of the radial squeeze, including its gradient.
+      const nx = n.getX(i), nz = n.getZ(i);
+      const slope = (nx * ax + nz * az) / (1 - shrink - dx * ax - dz * az);
+      normal.set(nx + dx * slope, (n.getY(i) + dy * slope) * (1 - shrink), nz + dz * slope).normalize();
+      n.setXYZ(i, normal.x, normal.y, normal.z);
+    }
+    // The common calcaneal tendon continues up the rear edge of the
+    // gaskin. Carry it past the narrowing above the point of the hock.
+    if (x < -0.64 && x > -0.90 && y > 0.675 && y < 1.065) {
+      const u = (x + 0.77) / 0.13, v = (y - 0.87) / 0.195;
+      const a = 1 - u * u, b = 1 - v * v;
+      const depth = 0.012 * a * a * b * b;
+      const dx = -4 * 0.012 * a * u * b * b / 0.13;
+      const dy = -4 * 0.012 * a * a * b * v / 0.195;
+      x -= depth;
+      p.setX(i, x);
+      const nx = n.getX(i) / (1 - dx);
+      normal.set(nx, n.getY(i) + nx * dy, n.getZ(i)).normalize();
+      n.setXYZ(i, normal.x, normal.y, normal.z);
+    }
     // The extensor and flexor masses taper from the elbow to the carpus.
     // Widen both faces of each forearm, preserving the midline and leaving
     // the narrow section above the fetlock clear of this deformation.
@@ -131,11 +181,11 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
     // Lift the shallow arch between the forelimbs. The two bellies of
     // the descending pectorals continue down either side of the sternum.
     if (x > 0.2 && x < 1.18 && y > 0.53 && y < 1.38) {
-      const u = (x - 0.64) / 0.202, v = (y - 0.959) / 0.153, w = z / 0.126;
+      const u = (x - 0.716) / 0.224, v = (y - 0.959) / 0.176, w = z / 0.147;
       const rise = 0.074 * Math.exp(-u * u - v * v - w * w);
       p.setY(i, y + rise);
-      const ny = n.getY(i) / (1 - 2 * rise * v / 0.153);
-      normal.set(n.getX(i) + ny * 2 * rise * u / 0.202, ny, n.getZ(i) + ny * 2 * rise * w / 0.126).normalize();
+      const ny = n.getY(i) / (1 - 2 * rise * v / 0.176);
+      normal.set(n.getX(i) + ny * 2 * rise * u / 0.224, ny, n.getZ(i) + ny * 2 * rise * w / 0.147).normalize();
       n.setXYZ(i, normal.x, normal.y, normal.z);
     }
     if (y < 0.81) {
@@ -178,7 +228,8 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
         // In deep flexion the inner carpal skin also rolls a little.
         // With a pure two-bone blend the inner surface turns inside out.
         const tuck = fore ? 0.34 * smoothstep(-face, 0.014, 0.058) : 0;
-        const cap = pack((0.96 * outside + tuck) * (1 - smoothstep(Math.abs(offset), 0, 0.152)));
+        const span = !fore && offset > 0 ? 0.10 : 0.152;
+        const cap = pack((0.96 * outside + tuck) * (1 - smoothstep(Math.abs(offset), 0, span)));
         const fold = smoothstep(-face, 0, 0.036);
         const share = THREE.MathUtils.lerp(weights.getY(i), smoothstep(offset, -0.15, 0.15), fold);
         const upper = pack((1 - cap) * share);
@@ -264,24 +315,24 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
       // The shoulder bones follow scapular glide and pelvis rotation
       // without pulling the whole shoulder around the knee's pivot.
       const pectoral = THREE.MathUtils.lerp(1, smoothstep(x, 0.57, 0.88), smoothstep(Math.abs(restZ), 0.02, 0.24));
+      // The distal skin ends at 0.81 m. Start the thigh at zero weight
+      // there so the Achilles contour stays continuous in full flexion.
       const proximal = x < 0
-        ? smoothstep(y, 0.808 - 0.045 * hamstring, 1.22 - 0.09 * hamstring)
+        ? smoothstep(y, 0.81, 1.22 - 0.064 * hamstring)
         : smoothstep(y, 0.961 - 0.225 * pectoral, 1.265 - 0.22 * pectoral);
       const shoulder = pack(limb * proximal);
       indices.setXYZW(i, 0, joint, 1, 14 + (joint - 2) / 3);
       weights.setXYZW(i, Math.max(0, 1 - limb - neck), limb - shoulder, neck, shoulder);
     }
 
-    // Flare the forearm into the elbow and the gaskin into the thigh.
+    // Flare the forearm into the elbow.
     // Ease out above the tendon so the shaft stays narrow under load.
-    if (Math.abs(x) > 0.26 && Math.abs(x) < 0.98 && y < 1.29) {
-      const fore = x > 0;
-      const width = fore ? 0.154 : 0.165;
-      const height = fore ? 0.164 : 0.146;
-      const u = (x - (fore ? 0.62 : -0.64)) / width;
-      const v = (y - (fore ? 0.941 : 0.988)) / height;
+    if (x > 0.26 && x < 0.98 && y < 1.29) {
+      const width = 0.154, height = 0.164;
+      const u = (x - 0.62) / width;
+      const v = (y - 0.941) / height;
       const t = THREE.MathUtils.clamp((y - 0.81) / taperHeight, 0, 1);
-      const volume = (fore ? 0.057 : 0.047) * Math.exp(-u * u - v * v);
+      const volume = 0.057 * Math.exp(-u * u - v * v);
       const amount = volume * t * t * (3 - 2 * t);
       const dx = amount * (1 - 2 * u * u) / width;
       const dy = u * (6 * volume * t * (1 - t) / taperHeight - 2 * amount * v / height);
@@ -295,7 +346,7 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
     if (x < -0.52 && y < 1.58) {
       const u = (x + 0.866) / 0.142, v = (y - 1.16) / 0.158;
       const w = (Math.abs(z) - 0.206) / 0.126;
-      const bulk = 0.045 * Math.exp(-u * u - v * v - w * w);
+      const bulk = 0.024 * Math.exp(-u * u - v * v - w * w);
       p.setX(i, p.getX(i) - bulk);
       const nx = n.getX(i) / (1 + 2 * u * bulk / 0.142);
       normal.set(nx, n.getY(i) - nx * 2 * v * bulk / 0.158,
@@ -331,8 +382,8 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
       const fade = front * front * (3 - 2 * front);
       const h = (y - 1.265) / 0.184;
       const side = (Math.abs(z) - 0.15 + 0.285 * (y - 1.265)) / 0.102;
-      const pec = 0.046 * Math.exp(-side * side - h * h);
-      const groove = -0.031 * Math.exp(-((z / 0.064) ** 2) - h * h);
+      const pec = 0.032 * Math.exp(-side * side - h * h);
+      const groove = -0.019 * Math.exp(-((z / 0.064) ** 2) - h * h);
       const lift = pec + groove;
       const dy = -2 * (h * lift / 0.184 + 0.285 * side * pec / 0.102);
       const dz = -2 * (Math.sign(z) * side * pec / 0.102 + z * groove / (0.064 ** 2));

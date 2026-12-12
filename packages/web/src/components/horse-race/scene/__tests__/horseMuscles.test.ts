@@ -1,5 +1,70 @@
 import * as THREE from "three";
-import { muscleTension, rollUpperLeg, shapeRacehorse } from "../horseMuscles";
+import { glideThigh, muscleTension, rollUpperLeg, shapeRacehorse } from "../horseMuscles";
+
+it("keeps the hamstring under the pelvis as the hind limb trails and releases it on recovery", () => {
+  const femur = new THREE.Group(), skin = new THREE.Bone();
+  femur.add(skin);
+  femur.rotation.z = -0.75;
+  const rear = new THREE.Vector3(-0.20, -0.16, 0);
+  const rigid = femur.localToWorld(rear.clone());
+  glideThigh(skin, femur.rotation.z, 1);
+  const trailing = skin.localToWorld(rear.clone());
+  expect(trailing.x - rigid.x).toBeGreaterThan(0.032);
+  expect(trailing.y).toBeLessThan(rigid.y);
+  expect(trailing.distanceTo(rigid)).toBeLessThan(0.10);
+  expect(femur.rotation.z).toBe(-0.75);
+  glideThigh(skin, femur.rotation.z, 0);
+  expect(skin.localToWorld(rear.clone()).distanceTo(rigid)).toBeLessThan(1e-8);
+  glideThigh(skin, 0.56, 1);
+  expect(skin.rotation.z).toBe(0);
+});
+
+it("couples stifle recovery to hock flexion only while the tibia trails the horse", () => {
+  const bone = new THREE.Bone();
+  const hinge = new THREE.Vector3(0, -0.64, 0);
+  const extended = rollUpperLeg(bone, 0.64, false, -0.96, 1, 0.18);
+  const folded = rollUpperLeg(bone, 0.64, false, -0.96, 1, 1.42);
+  expect(folded - extended).toBeGreaterThan(0.06);
+  expect(bone.localToWorld(hinge.clone()).distanceTo(hinge)).toBeLessThan(1e-8);
+  expect(rollUpperLeg(bone, 0.64, false, 0.23, 1, 1.42))
+    .toBeCloseTo(rollUpperLeg(bone, 0.64, false, 0.23, 1, 0.18));
+});
+
+it("hands the rear tendon to the thigh without jumping across a vertex row", () => {
+  const p = new THREE.Float32BufferAttribute([-0.76, 0.809, 0.23, -0.76, 0.811, 0.23], 3);
+  const w = new THREE.Float32BufferAttribute([0, 1, 0, 0, 0, 1, 0, 0], 4);
+  const skin = new THREE.BufferGeometry().setAttribute("position", p)
+    .setAttribute("normal", new THREE.Float32BufferAttribute([-1, 0, 0, -1, 0, 0], 3))
+    .setAttribute("skinIndex", new THREE.Uint8BufferAttribute([0, 5, 6, 7, 0, 5, 6, 7], 4))
+    .setAttribute("skinWeight", w);
+  shapeRacehorse(skin);
+  expect(Math.abs(w.getY(0) - w.getY(1))).toBeLessThan(0.001);
+  expect(Math.abs(p.getX(0) - p.getX(1))).toBeLessThan(0.001);
+  skin.dispose();
+});
+
+it.each([-1, 1])("tapers the gaskin above the hock and preserves tendon surface normals on side %i", side => {
+  const points = [-0.78, 0.94, side * 0.23, -0.50, 0.94, side * 0.23, -0.64, 0.96, 0];
+  const step = 0.0002;
+  for (const [dx, dy] of [[0, 0], [-step, 0], [step, 0], [0, -step], [0, step]]) {
+    points.push(-0.731 + dx, 0.778 + dy, side * 0.274);
+  }
+  const p = new THREE.Float32BufferAttribute(points, 3);
+  const n = new THREE.Float32BufferAttribute(points.length, 3);
+  for (let i = 0; i < p.count; i++) n.setZ(i, side);
+  const skin = new THREE.BufferGeometry().setAttribute("position", p).setAttribute("normal", n)
+    .setAttribute("skinIndex", new THREE.Uint8BufferAttribute(p.count * 4, 4))
+    .setAttribute("skinWeight", new THREE.Float32BufferAttribute(p.count * 4, 4));
+  shapeRacehorse(skin);
+  const width = p.getX(1) - p.getX(0);
+  expect(width).toBeGreaterThan(0.21);
+  expect(width).toBeLessThan(0.26);
+  expect(p.getZ(2)).toBe(0);
+  const at = (i: number) => new THREE.Vector3().fromBufferAttribute(p, i);
+  const geometric = at(5).sub(at(4)).cross(at(7).sub(at(6))).normalize().multiplyScalar(side);
+  expect(geometric.distanceTo(new THREE.Vector3().fromBufferAttribute(n, 3))).toBeLessThan(0.001);
+  skin.dispose();
+});
 
 it.each([true, false])("slides the elbow or stifle around a fixed hinge and releases it at a walk (front = %s)", front => {
   const bone = new THREE.Bone();

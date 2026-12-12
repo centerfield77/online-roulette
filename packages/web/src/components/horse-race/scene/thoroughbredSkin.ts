@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { fitCoatUV } from "./coatProjection";
-import { muscleTension, rollUpperLeg, shapeRacehorse } from "./horseMuscles";
+import { glideThigh, muscleTension, rollUpperLeg, shapeRacehorse } from "./horseMuscles";
 import { loadModel } from "./models";
 import { MarchingCubes } from "three/addons/objects/MarchingCubes.js";
 import { mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
@@ -191,8 +191,9 @@ export function fitSkin(body: THREE.Group, neck: THREE.Group, legs: { shoulder: 
     skin,
     poseJoints(gallop: number) {
       for (let i = 0; i < caps.length; i++) {
-        const { upper, lower, load, foot } = legs[i];
-        const roll = rollUpperLeg(bones[2 + 3 * i], UPPER_LENGTH, LIMBS[i].front, upper.rotation.z, gallop);
+        const { upper, lower, load, foot, shoulder } = legs[i];
+        if (!LIMBS[i].front) glideThigh(bones[14 + i], shoulder.rotation.z, gallop);
+        const roll = rollUpperLeg(bones[2 + 3 * i], UPPER_LENGTH, LIMBS[i].front, upper.rotation.z, gallop, lower.rotation.z);
         const half = (lower.rotation.z + roll) * 0.5;
         const cap = caps[i];
         cap.rotation.z = half;
