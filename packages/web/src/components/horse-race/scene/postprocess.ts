@@ -1,5 +1,4 @@
 import * as THREE from "three";
-import { FINISH_CLIP } from "../../../utils/raceResolution";
 import type { HorseModel } from "./horseModel";
 import { MAX_HORSES } from "@tainakanchu/roulette-core";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
@@ -240,7 +239,7 @@ const FLARE_VERTEX = /* glsl */ `
     float visible = 0.0;
     for (int i = 0; i < ${FLARE_SAMPLES}; i++) {
       float fi = float(i);
-      float angle = fi * 2.39996 + uPupilAngle; // 黄金角で円盤内に均等に散らす
+      float angle = fi * 2.39996; // 黄金角で円盤内に均等に散らす
       float radius = sqrt((fi + 0.5) / ${FLARE_SAMPLES}.0) * 0.022;
       vec2 offset = vec2(cos(angle), sin(angle)) * radius / vec2(uAspect, 1.0);
       // 画面外の太陽は、画面の縁で一番近い場所の空の見え具合で代用する
@@ -441,7 +440,6 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
   uniform vec4 uDelta[${MAX_HORSES}];
   uniform vec3 uSole[${MAX_HORSES * 4}];
   uniform vec3 uSoleDelta[${MAX_HORSES * 4}];
-  uniform float uPupilAngle;
   uniform float uShutter;
   uniform float uMaxMotion;
   uniform float uFocusDistance;
@@ -539,7 +537,7 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
       // Decouple pupil radius from shutter time: a growing spiral along a
       // pan smears one side of the highlight and leaves the other sharp.
       float along = (mod(fi * 7.0, ${samples}.0) + 0.5) / ${samples}.0 - 0.5;
-      float angle = fi * 2.39996 + uPupilAngle;
+      float angle = fi * 2.39996;
       float radius = sqrt((fi + 0.5) / ${samples}.0) * coc;
       vec2 offset = velocity * along + vec2(cos(angle), sin(angle)) * radius / vec2(uAspect, 1.0);
       vec2 sampleUv = clamp(vUv + offset, vec2(0.001), vec2(0.999));
@@ -592,12 +590,6 @@ export class CinematicBlurPass extends Pass {
   private readonly soleTravel = this.soles.map(() => new THREE.Vector3());
   private elapsed = 0;
   private shutter = 0;
-  private subframe = false;
-
-  setExposureSample(index: number | null) {
-    this.subframe = index !== null;
-    this.material.uniforms.uPupilAngle.value = (index ?? 0) * 2 * Math.PI / FINISH_CLIP.samples;
-  }
 
   constructor(
     private readonly camera: THREE.PerspectiveCamera,
@@ -624,7 +616,6 @@ export class CinematicBlurPass extends Pass {
         uDelta: { value: this.travel },
         uSole: { value: this.soles },
         uSoleDelta: { value: this.soleTravel },
-        uPupilAngle: { value: 0 },
         uShutter: { value: 0.5 },
         uMaxMotion: { value: 0.024 },
         uFocusDistance: { value: 20 },
@@ -699,12 +690,7 @@ export class CinematicBlurPass extends Pass {
       this.soleTravel[i].subVectors(sole, prev);
       prev.copy(sole);
     }
-    // During offline integration each pose covers just its own quarter
-    // of the shutter interval. Do not blur the full exposure four times.
-    const interval = FINISH_CLIP.exposure / FINISH_CLIP.samples;
-    u.uShutter.value = this.subframe
-      ? interval / Math.max(interval, this.elapsed)
-      : this.shutter / Math.max(0.5, this.elapsed * 60);
+    u.uShutter.value = this.shutter / Math.max(0.5, this.elapsed * 60);
     this.elapsed = 0;
     u.tColor.value = readBuffer.texture;
     u.tDepth.value = this.depth;
