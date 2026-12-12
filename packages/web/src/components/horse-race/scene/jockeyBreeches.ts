@@ -7,7 +7,7 @@ export const BREECHES_SIDES = 28;
 
 // The waistband sits above the hip on the spine. The pelvis must keep
 // its own volume under the tucked jacket even at full forward flexion.
-export const JACKET_HEM: [number, number, number, number] = [-0.142, 0.103, -0.073, 0.139];
+export const JACKET_HEM: [number, number, number, number] = [-0.142, 0.112, -0.078, 0.150];
 
 /** A single indexed trouser shell. The lower rim of the pelvis opens into
  * two legs at one shared crotch seam, much like the gusset in riding breeches. */
@@ -55,8 +55,10 @@ export function makeBreeches(
 
   const seatProfile = (i: number) => {
     const a = 2 * Math.PI * i / sides, rear = Math.cos(a), lateral = Math.sin(a);
-    return new THREE.Vector3(hip.x + 0.001 - 0.116 * rear + 0.018 * lateral * lateral,
-      hip.y - 0.043 - 0.058 * rear + 0.019 * lateral * lateral, hip.z + 0.181 * lateral);
+    // The outseam runs high over the greater trochanter. Turn the panel
+    // into the thigh here, well before the lower fold under the seat.
+    return new THREE.Vector3(hip.x + 0.003 - 0.115 * rear + 0.037 * lateral * lateral,
+      hip.y - 0.046 - 0.063 * rear + 0.063 * lateral * lateral, hip.z + 0.216 * lateral);
   };
   // Just below the hem, follow the torso axis before rounding over the hips.
   // Otherwise the outer thigh can double back across the side of the jacket
@@ -80,9 +82,9 @@ export function makeBreeches(
       // leaves a visible ridge directly above the outseam.
       const rear = 0.48 * (c + Math.sqrt(c * c + 0.16));
       v.lerpVectors(at(welt[i]), seatProfile(i), t);
-      v.x -= curve * (0.019 + 0.094 * rear) * (1.23 - 0.46 * t);
-      v.y += curve * (0.007 + (0.084 - 0.046 * t) * rear);
-      v.z += curve * 0.024 * Math.sin(a);
+      v.x -= curve * (0.021 + 0.094 * rear) * (1.23 - 0.46 * t);
+      v.y += curve * (0.021 + (0.094 - 0.031 * t) * rear);
+      v.z += curve * (0.026 - 0.017 * c) * Math.sin(a);
       // Only the waistband follows lumbar rotation. The broad seat panels
       // remain on the pelvis when the jockey rises after the finish.
       const pelvicWeight = 1 - (1 - t) ** 2.4;
@@ -115,7 +117,15 @@ export function makeBreeches(
     });
     const starts = opening.map(at);
     const ends = starts.map((_, i) => new THREE.Vector3().fromBufferAttribute(pos, i));
-    const controls = ends.map(end => end.clone().addScaledVector(thighAxis, -0.060));
+    const controls = ends.map((end, i) => {
+      const a = 2 * Math.PI * i / sides;
+      const outer = Math.max(0, limb.side * Math.sin(a));
+      const point = end.clone().addScaledVector(thighAxis, -0.070);
+      // Ease forward over the hip bone. In the fold the outside panel
+      // spans the two masses instead of pinching back into the groin.
+      point.z += limb.side * (0.024 + 0.021 * Math.cos(a)) * outer;
+      return point;
+    });
     for (let row = 1; row < 6; row++) {
       const t = row / 6, u = 1 - t;
       const next = ring(i => {

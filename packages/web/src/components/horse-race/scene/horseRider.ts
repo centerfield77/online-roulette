@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { contour, oval, piping, sweptForm } from "./horseAnatomy";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
+import { racingGlove } from "./jockeyGlove";
 import { goggleStud, helmetCover, helmetElastic, racingGoggle } from "./jockeyHeadgear";
 import type { createRiderFace } from "./horsePortraits";
 import { BREECHES_SIDES, JACKET_HEM, makeBreeches } from "./jockeyBreeches";
@@ -67,7 +68,7 @@ const LIMB_SIDES = 20;
  * so the two segments stay joined even in the tightest part of the stride. */
 function articulatedCloth(stations: CrossSection[], proximal: number, distal: number, cut: "sleeve" | "breeches" | "boot") {
   const sides = cut === "breeches" ? BREECHES_SIDES : LIMB_SIDES;
-  const hinge = cut === "sleeve" ? 0.49 : cut === "breeches" ? 0.53 : 0.77;
+  const hinge = cut === "sleeve" ? 0.49 : cut === "breeches" ? 0.61 : 0.77;
   const g = sweptForm(stations.map(({centre, depth, width}) => [centre.x, centre.y, centre.z, depth, width]), sides);
   const indices: number[] = [], weights: number[] = [];
   const uv = g.getAttribute("uv");
@@ -91,9 +92,11 @@ function articulatedCloth(stations: CrossSection[], proximal: number, distal: nu
     const compression = Math.exp(-(((f - hinge) / 0.19) ** 2));
     const wrinkle = Math.sin(t * 2.46 + 1.8 * Math.sin(a + 0.43 * t)) * compression;
     const turnback = Math.cos(t * 3.54 + 1.8 * Math.cos(a - 0.31 * t));
-    const ridge = cut === "sleeve" ? 0.0039 : cut === "breeches" ? 0.0032 : 0.0031;
+    const ridge = cut === "sleeve" ? 0.0042 : cut === "breeches" ? 0.0031 : 0.0049;
+    const calf = cut === "boot" ? Math.exp(-(((f - 0.38) / 0.15) ** 2)) : 0;
     const pleat = (ridge * (wrinkle + 0.45 * turnback * compression)
-      + 0.0019 * Math.sin(a * 7 + 1.3 * t)) * Math.sin(f * Math.PI);
+      + 0.0019 * Math.sin(a * 7 + 1.3 * t)) * Math.sin(f * Math.PI)
+      - 0.0081 * calf * Math.cos(a);
     positions.setXYZ(i, positions.getX(i) + normals.getX(i) * pleat,
       positions.getY(i) + normals.getY(i) * pleat, positions.getZ(i) + normals.getZ(i) * pleat);
     if (cut === "sleeve") {
@@ -113,22 +116,26 @@ function fitClothes(rig: JockeyArticulation, limb: JockeySide, seed: number) {
   const h = hip.position, k = knee.position, a = ankle.position;
   const s = shoulder.position, e = elbow.position;
   const thigh = articulatedCloth([
-    section(h, k, 0.34, 0.104, 0.092), section(h, k, 0.53, 0.092, 0.080),
-    section(h, k, 0.79, 0.073, 0.067, 0.04), section(h, k, 0.91, 0.072, 0.066, 0.18),
-    section(h, k, 0.99, 0.069, 0.064, 0.47), section(k, a, 0.075, 0.062, 0.062, 0.81),
+    section(h, k, 0.34, 0.112, 0.097), section(h, k, 0.48, 0.102, 0.088),
+    section(h, k, 0.67, 0.087, 0.076), section(h, k, 0.80, 0.076, 0.070, 0.04),
+    section(h, k, 0.91, 0.071, 0.065, 0.18), section(h, k, 0.99, 0.068, 0.064, 0.47),
+    section(k, a, 0.075, 0.062, 0.062, 0.81),
     section(k, a, 0.17, 0.055, 0.057, 1), section(k, a, 0.24, 0.051, 0.050, 1),
   ], rig.bones.indexOf(hip), rig.bones.indexOf(knee), "breeches");
   const shaft = articulatedCloth([
-    section(k, a, 0.151, 0.063, 0.062), section(k, a, 0.165, 0.068, 0.066),
+    section(k, a, 0.151, 0.052, 0.051), section(k, a, 0.165, 0.068, 0.066),
     section(k, a, 0.180, 0.067, 0.065), section(k, a, 0.206, 0.063, 0.062),
     section(k, a, 0.335, 0.066, 0.062), section(k, a, 0.348, 0.067, 0.063),
-    section(k, a, 0.365, 0.065, 0.061), section(k, a, 0.443, 0.065, 0.059),
-    section(k, a, 0.56, 0.058, 0.052), section(k, a, 0.685, 0.05, 0.047),
-    section(k, a, 0.78, 0.044, 0.042), section(k, a, 0.91, 0.042, 0.041, 0.10),
-    section(k, a, 1, 0.042, 0.044, 0.75), section(k, a, 1.07, 0.037, 0.040, 1),
+    section(k, a, 0.365, 0.065, 0.061), section(k, a, 0.443, 0.064, 0.057),
+    section(k, a, 0.56, 0.059, 0.052), section(k, a, 0.665, 0.051, 0.047),
+    section(k, a, 0.735, 0.046, 0.043), section(k, a, 0.776, 0.047, 0.044),
+    section(k, a, 0.805, 0.043, 0.040), section(k, a, 0.834, 0.046, 0.043),
+    section(k, a, 0.872, 0.044, 0.042), section(k, a, 0.898, 0.048, 0.045, 0.08),
+    section(k, a, 0.921, 0.046, 0.042, 0.18), section(k, a, 0.963, 0.051, 0.045, 0.44),
+    section(k, a, 1, 0.047, 0.045, 0.75), section(k, a, 1.07, 0.037, 0.040, 1),
   ], rig.bones.indexOf(knee), rig.bones.indexOf(ankle), "boot");
-  // Smooth box calf below a heavier turnover of grained leather. The
-  // coloured top, the welt and the back seam all deform with this one skin.
+  // Stiffer cuff above the calf, then softer leather drawn into short
+  // transverse folds at the ankle. The back seam follows the same skin.
   const shaftUv = shaft.getAttribute("uv");
   const shaftDye = new THREE.Color("#1b181a");
   const turnover = new THREE.Color(["#272224", "#562629", "#291e1e", "#151e31"][(seed >>> 9) & 3]);
@@ -139,6 +146,9 @@ function fitClothes(rig: JockeyArticulation, limb: JockeySide, seed: number) {
     dye.copy(ring < 16 ? turnover : shaftDye);
     if (ring === 3 || ring === 15) dye.lerp(welt, 0.27);
     if (ring === 5 || ring === 17 || meridian === 0.5) dye.multiplyScalar(0.49);
+    if (ring === 36 || ring === 42 || ring === 48) dye.multiplyScalar(0.53);
+    if (ring === 34 || ring === 39 || ring === 45) dye.lerp(welt, 0.042);
+    if (ring > 16 && Math.abs(meridian - 0.5) < 0.06) dye.lerp(welt, 0.032);
     pigment.push(dye.r, dye.g, dye.b);
   }
   shaft.setAttribute("color", new THREE.Float32BufferAttribute(pigment, 3));
@@ -157,11 +167,13 @@ function fitClothes(rig: JockeyArticulation, limb: JockeySide, seed: number) {
   const arm = articulatedCloth([
     yoke(-0.089, 0.439, 0.107, 0.034), yoke(-0.065, 0.464, 0.139, 0.064),
     yoke(-0.024, 0.475, 0.153, 0.077), section(s, e, 0.094, 0.076, 0.070),
-    section(s, e, 0.29, 0.067, 0.061), section(s, e, 0.59, 0.058, 0.052),
+    section(s, e, 0.29, 0.065, 0.061), section(s, e, 0.46, 0.062, 0.058),
+    section(s, e, 0.59, 0.056, 0.052),
     fold(0, 0.054), fold(0.25, 0.051), fold(0.5, 0.05), fold(0.75, 0.052), fold(1, 0.053),
-    section(e, wrist, 0.49, 0.048, 0.046, 1), section(e, wrist, 0.66, 0.044, 0.041, 1),
-    section(e, wrist, 0.88, 0.039, 0.037, 1), section(e, wrist, 0.91, 0.034, 0.035, 1),
-    section(e, wrist, 1.03, 0.032, 0.033, 1),
+    section(e, wrist, 0.49, 0.049, 0.047, 1), section(e, wrist, 0.66, 0.044, 0.041, 1),
+    section(e, wrist, 0.80, 0.040, 0.040, 1), section(e, wrist, 0.86, 0.043, 0.042, 1),
+    section(e, wrist, 0.89, 0.036, 0.035, 1), section(e, wrist, 0.92, 0.037, 0.036, 1),
+    section(e, wrist, 1.01, 0.035, 0.035, 1), section(e, wrist, 1.03, 0.033, 0.033, 1),
   ], rig.bones.indexOf(shoulder), rig.bones.indexOf(elbow), "sleeve");
   const armIndex = arm.getAttribute("skinIndex"), armWeights = arm.getAttribute("skinWeight");
   const uv = arm.getAttribute("uv"), chest = rig.bones.indexOf(rig.chest);
@@ -179,46 +191,46 @@ function fitBootAndGlove(limb: JockeySide, mat: Materials, mesh: MeshFactory, se
   // The ball of the foot is (0,0,0). The sole is tangent to the top of the
   // iron there; flexion takes place about this point, including at the break.
   const boot = contour([
-    [-0.185, 0.080, 0.012, 0.029], [-0.173, 0.098, 0.002, 0.041],
-    [-0.139, 0.110, 0.002, 0.046], [-0.099, 0.097, 0.017, 0.043],
-    [-0.062, 0.067, 0.013, 0.046], [-0.023, 0.056, 0.001, 0.0475],
-    [0, 0.048, 0, 0.045], [0.045, 0.039, 0.005, 0.039],
-    [0.073, 0.030, 0.010, 0.026], [0.085, 0.022, 0.013, 0.011],
-  ], 20);
-  tread.add(mesh(boot, mat.boot));
-  tread.add(mesh(contour([
-    [-0.183, 0.027, 0.006, 0.032], [-0.170, 0.021, 0.000, 0.042],
-    [-0.13, 0.020, 0.000, 0.047], [-0.105, 0.027, 0.016, 0.044],
-    [-0.065, 0.022, 0.010, 0.046], [0, 0.016, 0, 0.047],
-    [0.057, 0.020, 0.006, 0.037], [0.084, 0.023, 0.014, 0.018],
-  ], 12), mat.boot));
-  const s = (x: number, y: number, z: number): Point => [x, y, z * side];
-  const glove = sweptForm([
-    [-0.079, 0.014, 0, 0.033, 0.035], [-0.055, 0.011, 0, 0.032, 0.032],
-    [-0.028, 0.016, 0, 0.032, 0.040], [0.003, 0.017, 0, 0.026, 0.039],
-    [0.018, 0.006, 0, 0.020, 0.036],
-  ]);
-  const gloveLeather = seed & 0x1000 ? mat.breeches : mat.boot;
-  grip.add(mesh(glove, gloveLeather));
-  // Raised metacarpals catch the sky when the fist turns into the neck.
-  for (let i = 0; i < 3; i++) {
-    const z = (i - 1) * 0.015;
-    grip.add(mesh(piping([s(-0.057, 0.042, z), s(-0.032, 0.048, z), s(-0.010, 0.045, z)], 0.0025, 5), gloveLeather));
+    [-0.184, 0.071, 0.030, 0.019], [-0.173, 0.088, 0.021, 0.039],
+    [-0.139, 0.113, 0.017, 0.047], [-0.107, 0.109, 0.018, 0.047],
+    [-0.081, 0.087, 0.017, 0.044], [-0.061, 0.066, 0.014, 0.044],
+    [-0.034, 0.058, 0.008, 0.048], [0, 0.051, 0.005, 0.048],
+    [0.033, 0.047, 0.009, 0.044], [0.068, 0.045, 0.013, 0.036],
+    [0.080, 0.039, 0.016, 0.025], [0.086, 0.031, 0.019, 0.013],
+  ], 24);
+  // Separate heel stack, welt and toe box. A fine roll above the outsole
+  // catches light without lifting the sole off the iron.
+  const sole = contour([
+    [-0.185, 0.029, 0.020, 0.017], [-0.174, 0.032, 0.017, 0.040],
+    [-0.129, 0.030, 0.016, 0.047], [-0.098, 0.031, 0.017, 0.044],
+    [-0.062, 0.025, 0.010, 0.046], [-0.022, 0.018, 0.002, 0.050],
+    [0, 0.016, 0, 0.050], [0.057, 0.023, 0.007, 0.041],
+    [0.080, 0.027, 0.012, 0.027], [0.087, 0.026, 0.016, 0.012],
+  ], 16);
+  const heel = contour([
+    [-0.182, 0.024, 0.005, 0.018], [-0.177, 0.026, 0.002, 0.036],
+    [-0.155, 0.028, 0.001, 0.044], [-0.121, 0.029, 0.001, 0.046],
+    [-0.117, 0.028, 0.002, 0.041], [-0.114, 0.024, 0.005, 0.019],
+  ], 12);
+  for (const g of [boot, sole, heel]) {
+    const pos = g.getAttribute("position"), colors: number[] = [];
+    const leather = new THREE.Color(g === boot ? "#1d1917" : "#161312");
+    const edge = new THREE.Color("#5b493e");
+    for (let i = 0; i < pos.count; i++) {
+      const rolled = g === sole && (i % 8 === 4);
+      const dye = rolled ? edge : leather;
+      colors.push(dye.r, dye.g, dye.b);
+    }
+    g.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+    tread.add(mesh(g, mat.shaft));
   }
-  grip.add(mesh(sweptForm([[-0.080, 0.015, 0, 0.035, 0.035], [-0.063, 0.013, 0, 0.036, 0.036]]), mat.trim));
-  for (let i = 0; i < 4; i++) {
-    const z = -0.025 + 0.014 * i;
-    grip.add(mesh(piping([s(0.002, 0.020, z), s(0.022, 0.011, z), s(0.023, -0.006, z),
-      s(0.012, -0.016, z), s(-0.006, -0.011, z)], 0.0075), gloveLeather));
-  }
-  grip.add(mesh(piping([s(-0.037, 0.023, -0.027), s(-0.014, 0.030, -0.042),
-    s(0.004, 0.017, -0.031), s(0.009, 0.008, -0.023)], 0.010), gloveLeather));
+  for (const part of racingGlove(side, !!(seed & 0x1000))) grip.add(mesh(part, mat.shaft));
 }
 
 function makeJacket(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory) {
   const torso = mesh(contour([
-    JACKET_HEM, [-0.132, 0.109, -0.077, 0.143], [-0.115, 0.114, -0.082, 0.142],
-    [-0.093, 0.112, -0.083, 0.138], [-0.045, 0.134, -0.105, 0.144],
+    JACKET_HEM, [-0.132, 0.116, -0.081, 0.153], [-0.115, 0.117, -0.084, 0.148],
+    [-0.093, 0.116, -0.084, 0.143], [-0.045, 0.134, -0.105, 0.144],
     [0.065, 0.147, -0.117, 0.160], [0.15, 0.130, -0.111, 0.165], [0.19, 0.105, -0.097, 0.138],
     [0.235, 0.059, -0.068, 0.072],
   ], BREECHES_SIDES).rotateZ(Math.PI / 2), mat.silk);
@@ -574,7 +586,7 @@ export function wovenFabric(material: THREE.MeshStandardMaterial, cut: keyof typ
         float side = abs(sin(angle));
         float elbow = 1.0 - smoothstep(0.0, 0.25, abs(along - 0.60));
         float waist = 1.0 - smoothstep(0.10, 0.49, along);
-        float gathering = mix(0.26 + 0.70 * elbow, 0.15 + 0.60 * waist + 0.31 * side, jacket);
+        float gathering = mix(0.29 + 0.70 * elbow, 0.17 + 0.60 * waist + 0.34 * side, jacket);
         float tensionPull = uStrain.x * (1.0 - 2.0 * jacket);
         // The cuff and collar are sewn shut. Only the loose span responds
         // to the hand returning, so folds cannot scroll over either edge.
@@ -595,38 +607,49 @@ export function wovenFabric(material: THREE.MeshStandardMaterial, cut: keyof typ
         float trim = (1.0 - jacket) * (1.0 - smoothstep(0.0, 0.006 + aa, cuff)) * min(1.0, 0.008 / aa);
         shade += 0.28 * seam + 0.27 * trim;
         ridge += 0.29 * (seam + trim);
+        // Bias-cut sleeves taper from the upper arm to a gathered cuff.
+        // Stitching runs along the inside edge of the flattened seam.
+        float under = cos(angle) + 0.49 - 0.16 * sin(5.7 * along - 1.4);
+        float roll = max(fwidth(under), 0.001);
+        float tape = (1.0 - jacket) * smoothstep(0.18, 0.25, along) * (1.0 - smoothstep(0.90, 0.93, along));
+        float facing = tape * (1.0 - smoothstep(0.02, 0.105 + roll, abs(under))) * min(1.0, 0.15 / roll);
+        float stitch = tape * (1.0 - smoothstep(0.0, 0.023 + roll, abs(under - 0.068))) * min(1.0, 0.04 / roll);
+        float thread = smoothstep(-0.53, 0.2, cos(798.0 * along)) * (1.0 - smoothstep(0.001, 0.003, aa));
+        float cuffRib = (1.0 - jacket) * smoothstep(0.929, 0.946, along) *
+          (0.5 + 0.5 * cos(42.0 * angle)) * (1.0 - smoothstep(0.015, 0.09, fwidth(angle)));
+        shade += 0.23 * facing + 0.20 * cuffRib - 0.31 * stitch * thread;
+        ridge += 0.39 * facing + 0.12 * cuffRib - 0.11 * stitch;
         finish = 0.01 + 0.082 * gathering + 0.045 * pleat;
         diffuseColor.rgb *= (1.0 - shade) * (1.0 - 0.37 * pleat + 0.095 * gate * sin(arc));
       #elif defined(WEAVE_BREECHES)
         // Damp cotton at the knee. Filter the paired outseam before it
         // becomes sub-pixel, keeping the white fabric clean in a long shot.
-        // White gloves share this cotton but have no flat trouser panel.
-        float leg = step(0.45, cp.y);
-        float knee = smoothstep(0.26, 0.419, vPanel.x) * leg;
+        float knee = smoothstep(0.26, 0.419, vPanel.x);
         float outside = smoothstep(0.105, 0.167, abs(cp.z));
-        float panel = leg * outside * (1.0 - knee) * smoothstep(-0.022, 0.054, vPanel.x);
+        float panel = outside * (1.0 - knee) * smoothstep(-0.075, 0.024, vPanel.x);
         float seam = vPanel.y + 0.008 * sin(13.5 * vPanel.x) - 0.015;
         float edge = abs(abs(seam) - 0.004);
         float aa = max(0.00025, fwidth(seam));
         float welt = (1.0 - smoothstep(0.0, 0.0018 + aa, edge)) * min(1.0, 0.0028 / aa);
-        float tab = (1.0 - smoothstep(0.025, 0.029, abs(vPanel.x - 0.093)))
-          * (1.0 - smoothstep(0.006, 0.009, abs(seam - 0.017)));
         // The stretch panel lies taut along the thigh. Short oblique folds
         // fan out beside the knee and under the waistband as the leg flexes.
         float upper = (1.0 - smoothstep(0.022, 0.149, abs(vPanel.x - 0.026)));
-        float pull = 0.86 * knee + 0.66 * upper * leg;
+        float pull = 0.86 * knee + 0.66 * upper;
         float arc = 143.0 * vPanel.x + (42.0 + 105.0 * upper) * vPanel.y
           + 1.9 * sin(38.0 * vPanel.y + 7.0 * vPanel.x) - 1.6 * sin(31.0 * vPanel.x + 14.0 * cp.z);
         float resolved = 1.0 - smoothstep(0.74, 3.0, fwidth(arc));
         float tuck = pull * resolved * pow(0.5 + 0.5 * sin(arc), 5.0);
+        // Longer folds run along the quadriceps and break up at the
+        // outseam. The inside of the bent knee gathers into finer darts.
+        float diagonal = 69.0 * vPanel.x - 112.0 * vPanel.y + 1.8 * sin(28.0 * vPanel.x + 7.0 * vPanel.y);
+        float crease = (1.0 - smoothstep(0.54, 2.7, fwidth(diagonal))) *
+          (0.44 + 0.44 * sin(14.0 * vPanel.y + 12.0 * vPanel.x)) * outside;
+        float dart = crease * pow(0.5 + 0.5 * cos(diagonal), 5.0);
         float piping = 1.0 - smoothstep(0.0, 0.004 + aa, abs(seam));
-        float hem = 1.0 - smoothstep(0.0, 0.007 + aa, abs(vPanel.x - 0.119));
-        float badge = panel * tab * (0.46 + 0.42 * (1.0 - hem));
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.033, 0.045, 0.067), badge);
-        diffuseColor.rgb *= (1.0 - 0.34 * panel * welt - 0.24 * tuck)
-          * (1.0 - 0.43 * leg * (1.0 - outside)) * (1.0 - knee * (0.15 + 0.15 * threads.g));
-        diffuseColor.rgb *= mix(vec3(1.0), vec3(0.76, 0.73, 0.69), leg * upper * (1.0 - smoothstep(0.01, 0.08, seam)));
-        ridge = 0.64 * tuck - 0.25 * panel * piping + 0.22 * panel * welt;
+        diffuseColor.rgb *= (1.0 - 0.32 * panel * welt - 0.26 * tuck - 0.15 * dart)
+          * (1.0 - 0.43 * (1.0 - outside)) * (1.0 - knee * (0.15 + 0.15 * threads.g));
+        diffuseColor.rgb *= mix(vec3(1.0), vec3(0.76, 0.73, 0.69), upper * (1.0 - smoothstep(0.01, 0.08, seam)));
+        ridge = 0.64 * tuck - 0.25 * panel * piping + 0.22 * panel * welt + 0.54 * dart;
         finish = 0.064;
       #endif
     `).replace('#include <roughnessmap_fragment>', `

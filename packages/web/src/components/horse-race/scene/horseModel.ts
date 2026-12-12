@@ -164,8 +164,8 @@ export class HorseModel {
       color: spec.color, roughness: 0.73, sheen: 0.20, sheenRoughness: 0.83, sheenColor: "#c3c2be",
     }), "cap"));
     const breechesMat = this.track(wovenFabric(new THREE.MeshStandardMaterial({ color: "#e1ded7", roughness: 0.87 }), "breeches"));
-    const bootMat = this.track(workedLeather("#221d1b", 0.44));
-    const shaftMat = this.track(workedLeather("#ffffff", 0.39));
+    const bootMat = this.track(workedLeather("#221d1b", 0.50));
+    const shaftMat = this.track(workedLeather("#ffffff", 0.50));
     shaftMat.vertexColors = true;
     const skinMat = this.track(new THREE.MeshStandardMaterial({ color: "#bc8371", roughness: 0.79 }));
     // ゼッケン（JRA と同じく馬番と馬名）。パドックでは騎手がいないので、鞍の下の布がよく見える

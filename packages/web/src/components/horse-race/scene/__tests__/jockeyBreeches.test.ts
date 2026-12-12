@@ -89,6 +89,7 @@ const gallop: JockeyPoseInput = { phase: 2, speed: 17, effort: 0.85, bodyLift: 0
 const poses: [string, JockeyPoseInput][] = [
   ["直線の前傾", gallop],
   ["コーナー", { ...gallop, phase: 4, turnLean: 0.15 }],
+  ["入線後に鐙に立つ姿勢", { ...gallop, phase: 1.1, speed: 12, effort: 0, raceElapsed: undefined, runOut: 0.95 }],
   ["入線後の減速", { ...gallop, speed: 6, runOut: 0.8 }],
   ["パドックの常歩", { ...gallop, speed: 0, effort: 0, raceElapsed: undefined }],
 ];
@@ -134,5 +135,19 @@ describe("騎手の上着とキュロットの縫い目", () => {
     expect(seat.min.x).toBeLessThan(-0.11);
     expect(seat.max.y - seat.min.y).toBeGreaterThan(0.155);
     expect(seat.max.z - seat.min.z).toBeGreaterThan(0.24);
+  });
+
+  it.each(poses)("%sでも腿の付け根で外側の布がくびれない", (_, input) => {
+    rig.pose(input);
+    rider.updateMatrixWorld(true);
+    const point = new THREE.Vector3(), hip = new THREE.Box3();
+    for (let i = 0; i < trousers.geometry.getAttribute("position").count; i++) {
+      trousers.getVertexPosition(i, point).sub(rig.hips.position);
+      if (Math.abs(point.x) < 0.046 && Math.abs(point.y) < 0.046) hip.expandByPoint(point);
+    }
+    // The leg centres are 115 mm either side of the pelvis. Preserve at
+    // least 80 mm of material and soft tissue over both thigh roots.
+    expect(hip.max.z).toBeGreaterThan(0.195);
+    expect(hip.min.z).toBeLessThan(-0.195);
   });
 });
