@@ -193,7 +193,7 @@ const BOARD_CENTER = new THREE.Vector3(VISION_BASE.x, VISION_CENTER_Y, VISION_BA
 /** 先頭が発馬機からこれだけ離れたら、発馬機を片付ける（m） */
 const GATE_CLEAR_DISTANCE = 250;
 /** 午後の斜光。馬体の筋肉と芝の起伏に影が出るようスタンド側から照らす。 */
-const SUN_DIRECTION = new THREE.Vector3(-0.64, 0.49, -0.58).normalize();
+const SUN_DIRECTION = new THREE.Vector3(-0.53, 0.704, -0.47).normalize();
 const SHADOW_RIGHT = new THREE.Vector3(0, 1, 0).cross(SUN_DIRECTION).normalize();
 const SHADOW_UP = SUN_DIRECTION.clone().cross(SHADOW_RIGHT);
 
@@ -687,9 +687,9 @@ export class RaceScene {
     const cloudy = overcastAmount(GOING_WETNESS[this.going]);
     const lerp = THREE.MathUtils.lerp;
     // 開けた走路では、曇天でも空全体から反射光が回り込む。
-    this.sun.intensity = paddock ? lerp(3.35, 0.65, cloudy) : lerp(3.62, 0.95, cloudy);
-    this.hemisphere.intensity = paddock ? lerp(0.76, 1.12, cloudy) : lerp(1.15, 1.61, cloudy);
-    this.scene.environmentIntensity = paddock ? lerp(0.32, 0.25, cloudy) : lerp(0.47, 0.41, cloudy);
+    this.sun.intensity = paddock ? lerp(3.35, 0.65, cloudy) : lerp(4.34, 0.95, cloudy);
+    this.hemisphere.intensity = paddock ? lerp(0.76, 1.12, cloudy) : lerp(0.78, 1.61, cloudy);
+    this.scene.environmentIntensity = paddock ? lerp(0.32, 0.25, cloudy) : lerp(0.32, 0.41, cloudy);
   }
 
   /** 会場の風（向きと強さ）。旗のなびき方・尻尾の流れ・芝と木の揺れが変わる */
@@ -1732,7 +1732,7 @@ export class RaceScene {
     this.blur.temporalSampling = !this.compact && moving && this.shot !== "board" && this.shot !== "pullUp";
     this.blur.setRunners(moving ? this.horses : [], dt);
     const focusDistance = this.camera.position.distanceTo(this.lookAt);
-    this.fog.setClearDistance(paddock ? 50 : THREE.MathUtils.clamp(focusDistance * 0.86, 50, 215));
+    this.fog.setClearDistance(paddock ? 50 : THREE.MathUtils.clamp(focusDistance * 0.81, 16, 215));
     if (this.isOperatedShot(this.shot)) {
       this.updatePaddockFocus();
       return;

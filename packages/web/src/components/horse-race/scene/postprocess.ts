@@ -461,7 +461,9 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
     float invZ = uProjectionInverse[2][3] * (2.0 * depth - 1.0) + uProjectionInverse[3][3];
     float defocus = abs(1.0 - uFocusDistance * invZ);
     float outside = max(0.0, defocus - uFocusRange * invZ);
-    return uMaxCoc * smoothstep(0.0, 0.62, outside);
+    // A defocused point grows approximately linearly with the difference
+    // in reciprocal depth. Ease only at the edges of the focus band.
+    return uMaxCoc * min(1.0, 1.72 * outside) * smoothstep(0.0, 0.078, outside);
   }
 
   // 馬ごとの向きに沿って軌跡を戻す。間を透かして見える芝やラチは
@@ -511,22 +513,31 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
     vec3 center = texture2D(tColor, vUv).rgb;
     // ぶれもぼけもほとんどない所は、そのまま出す（大半のピクセルはここで終わるので軽い）
     float pixel = 1.0 / float(textureSize(tColor, 0).y);
-    if (motion < 0.82 * pixel && coc < 0.58 * pixel) {
+    float footprint = max(motion * 0.5, coc) / pixel;
+    if (footprint < 0.46) {
       gl_FragColor = resolveExposure(center, viewZ, prevUv, prevClip.w, motion);
       return;
     }
 
     // 動きの線に沿った点と、ぼけの円の中の点を一緒に拾って平均する（黄金角で円の中に均等に散らす）
-    vec3 sum = center;
-    float weightSum = 1.0;
+    // With the same pupil at every pixel, a moving white rail leaves a
+    // row of equally spaced copies. Interleave the pupil and shutter
+    // samples across neighbours. Keep the pattern fixed in sensor space
+    // so paused backgrounds and locked off shots never shimmer.
+    float noise = fract(52.982 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    float rotation = 6.2831853 * noise;
+    vec2 rot = vec2(cos(rotation), sin(rotation));
+    mat2 pupil = mat2(rot, vec2(-rot.y, rot.x));
+    float weightSum = mix(1.0, 0.14, smoothstep(0.65, 3.2, footprint));
+    vec3 sum = center * weightSum;
     for (int i = 0; i < ${samples}; i++) {
       float fi = float(i);
       // Decouple pupil radius from shutter time: a growing spiral along a
       // pan smears one side of the highlight and leaves the other sharp.
-      float along = (mod(fi * 7.0, ${samples}.0) + 0.5) / ${samples}.0 - 0.5;
+      float along = (mod(fi * 7.0, ${samples}.0) + 0.06 + 0.88 * noise) / ${samples}.0 - 0.5;
       float angle = fi * 2.39996;
       float radius = sqrt((fi + 0.5) / ${samples}.0) * coc;
-      vec2 offset = velocity * along + vec2(cos(angle), sin(angle)) * radius / vec2(uAspect, 1.0);
+      vec2 offset = velocity * along + pupil * vec2(cos(angle), sin(angle)) * radius / vec2(uAspect, 1.0);
       vec2 sampleUv = clamp(vUv + offset, vec2(0.001), vec2(0.999));
       float sampleDepth = texture2D(tDepth, sampleUv).x;
       // 手前にあるピントの合ったもの（馬など）が、奥のぼけた背景へにじみ出さないようにする
@@ -543,7 +554,8 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
       sum += texture2D(tColor, sampleUv).rgb * weight;
       weightSum += weight;
     }
-    gl_FragColor = resolveExposure(sum / weightSum, viewZ, prevUv, prevClip.w, motion);
+    vec3 exposed = mix(center, sum / weightSum, smoothstep(0.46, 0.97, footprint));
+    gl_FragColor = resolveExposure(exposed, viewZ, prevUv, prevClip.w, motion);
   }
 `;
 

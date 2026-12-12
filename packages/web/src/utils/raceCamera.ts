@@ -80,6 +80,7 @@ export function planBroadcast(course: CoursePath, distance: number, fieldSize = 
       case "fourthTurn": position = tripod(course, until - 8, -30, 12.5); break;
       case "headOn": position = tripod(course, FINISH_S - 128, -19.5, 4.9); break;
       case "finish": position = { x: line.x, y: line.y + 8.8, z: -35.5 }; break;
+      case "home": position = { x: line.x - 23, y: line.y + 11.5, z: -31 }; break;
       default: position = { x: line.x - 35, y: line.y + 16, z: -33 }; break;
     }
     return { shot, from, position };
@@ -165,6 +166,13 @@ export function frameBroadcast(
       spread = Math.max(spread, Math.abs(lateral) * near);
     }
     span -= 5.6 * ease((aspect - 0.9) / 0.62) * (1 - ease((spread - 4) / 5));
+  }
+  // A portrait frame can otherwise spend most of its height on the
+  // infield. In pursuit shots protect the first challenge and let the
+  // wider cameras on the bends carry the rest of the field.
+  if (cut.shot === "home") {
+    const narrow = 1 - ease((aspect - 0.48) / 0.58);
+    span = Math.max(8, span * (1 - 0.53 * narrow));
   }
   // 画角の境界で最後尾の一頭が出入りしても、パンとズームが同時に跳ねないよう
   // 対象外に離れていく馬の寄与を、位置と画角の両方で徐々にゼロにする。

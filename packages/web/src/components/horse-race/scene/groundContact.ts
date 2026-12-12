@@ -86,13 +86,14 @@ export class GroundContact {
         const barrel = j === -1;
         const p = barrel ? this.hoof.set(0.04, 0, 0) : horse.getHoofPosition(j, this.hoof);
         const lift = Math.max(0, p.y - grade * p.x);
-        if (lift >= 0.38) continue;
-        const length = barrel ? 3.62 : (paddock ? 0.42 : 0.57) + lift * 1.55;
-        const width = barrel ? 1.85 : (paddock ? 0.32 : 0.48) + lift * 1.42;
+        const reach = paddock ? 0.38 : 0.58;
+        if (lift >= reach) continue;
+        const length = barrel ? (paddock ? 3.62 : 3.96) : (paddock ? 0.42 : 0.53) + lift * 1.7;
+        const width = barrel ? 1.85 : (paddock ? 0.32 : 0.42) + lift * 1.54;
         // The belly blocks more light than a single foot in open shade.
         // Give a lifting hoof a wider penumbra all the way to toe-off.
         const occlusion = barrel ? (paddock ? 0.31 : 0.48)
-          : (paddock ? 0.72 : 0.94) * (1 - lift / 0.38) ** (paddock ? 3 : 2);
+          : (paddock ? 0.72 : 0.94) * (1 - lift / reach) ** (paddock ? 3 : 2);
         this.ellipse(position.x + c * p.x + s * p.z, y + grade * p.x, position.z - s * p.x + c * p.z,
           c, s, length, width, occlusion, grade);
       }
