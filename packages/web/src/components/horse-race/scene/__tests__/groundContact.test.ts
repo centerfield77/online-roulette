@@ -40,6 +40,9 @@ it("handles a full paddock without course coordinates and clears hidden runners"
   const horses = Array.from({ length: MAX_HORSES }, () => runner(0));
   contact.update(horses, slope, [], [], true);
   expect(contact.mesh.count).toBe(MAX_HORSES * 5);
+  const foot = new THREE.Matrix4();
+  contact.mesh.getMatrixAt(1, foot);
+  expect(foot.elements[13]).toBeCloseTo(horses[0].root.position.y + 0.003, 4);
   expect(contact.mesh.instanceMatrix.array.every(Number.isFinite)).toBe(true);
   horses.forEach(horse => { horse.root.visible = false; });
   contact.update(horses, slope, [], [], true);

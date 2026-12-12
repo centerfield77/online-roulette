@@ -2,6 +2,7 @@ import { MAX_HORSES } from "@tainakanchu/roulette-core";
 import * as THREE from "three";
 import type { CoursePath } from "../../../utils/trackPath";
 import type { HorseModel } from "./horseModel";
+import { gradeAt } from "./hoofSupport";
 
 type ContactSource = Pick<HorseModel, "root" | "getHoofPosition">;
 
@@ -47,18 +48,40 @@ export class GroundContact {
     this.mesh.count = 0;
   }
 
-  update(horses: readonly ContactSource[], path: CoursePath, along: readonly number[], lateral: readonly number[], paddock: boolean) {
+  begin() {
     this.mesh.count = 0;
+  }
+
+  /** The orientation is shared by every contact on the same runner. */
+  ellipse(x: number, y: number, z: number, c: number, s: number, length: number, width: number, opacity: number, grade = 0) {
+    if (this.mesh.count >= CAPACITY) return;
+    this.matrix.set(
+      c * length, 0, s * width, x,
+      grade * length, 1, 0, y,
+      -s * length, 0, c * width, z,
+      0, 0, 0, 1,
+    );
+    const index = this.mesh.count++;
+    this.mesh.setMatrixAt(index, this.matrix);
+    this.strength.setX(index, opacity);
+  }
+
+  end() {
+    this.mesh.instanceMatrix.needsUpdate = true;
+    this.strength.needsUpdate = true;
+  }
+
+  update(horses: readonly ContactSource[], path: CoursePath, along: readonly number[], lateral: readonly number[], paddock: boolean) {
+    this.begin();
     for (let i = 0; i < horses.length; i++) {
       const horse = horses[i];
       if (!horse.root.visible) continue;
       const { position, rotation } = horse.root;
       const x = along[i], z = lateral[i];
       // Match the local tangent of the slope instead of clipping through hills.
-      const grade = paddock ? 0 : (path.pointAt(x + 1, z, this.sample).y - path.pointAt(x - 1, z, this.sample).y) * 0.5;
+      const grade = paddock ? 0 : gradeAt(path, x, z, this.sample);
       const c = Math.cos(rotation.y), s = Math.sin(rotation.y);
-      // The rubber walking ring is 2 cm above the plaza.
-      const y = position.y + (paddock ? 0.023 : 0.008);
+      const y = position.y + (paddock ? 0.003 : 0.008);
       for (let j = -1; j < 4; j++) {
         const barrel = j === -1;
         const p = barrel ? this.hoof.set(0.04, 0, 0) : horse.getHoofPosition(j, this.hoof);
@@ -66,19 +89,11 @@ export class GroundContact {
         if (lift >= 0.38) continue;
         const length = barrel ? 3.62 : 0.42 + lift * 1.55;
         const width = barrel ? 1.85 : 0.32 + lift * 1.42;
-        this.matrix.set(
-          c * length, 0, s * width, position.x + c * p.x + s * p.z,
-          grade * length, 1, 0, y + grade * p.x,
-          -s * length, 0, c * width, position.z - s * p.x + c * p.z,
-          0, 0, 0, 1,
-        );
-        const index = this.mesh.count++;
-        this.mesh.setMatrixAt(index, this.matrix);
-        this.strength.setX(index, barrel ? 0.31 : 0.72 * (1 - lift / 0.38) ** 3);
+        this.ellipse(position.x + c * p.x + s * p.z, y + grade * p.x, position.z - s * p.x + c * p.z,
+          c, s, length, width, barrel ? 0.31 : 0.72 * (1 - lift / 0.38) ** 3, grade);
       }
     }
-    this.mesh.instanceMatrix.needsUpdate = true;
-    this.strength.needsUpdate = true;
+    this.end();
   }
 
   dispose() {

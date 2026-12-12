@@ -21,7 +21,9 @@ import { loadModel, takeNode, type ModelPart } from "./models";
 import { createRustyMetalMaterial } from "./rust";
 import { addDetail } from "./newsMaterials";
 import { createLeadRopeDetail } from "./paddockGroomTextures";
-import { createGroomMesh, createGroomMaterial } from "./paddockGroom";
+import { createGroomGeometry, createGroomMaterial } from "./paddockGroom";
+import { Groom } from "./paddockGait";
+import { GroundContact } from "./groundContact";
 import {
   createBuildingWallDetail,
   createCurbStoneDetail,
@@ -75,8 +77,7 @@ export interface PaddockBoardLabels {
 
 /** 引かれて歩く速さ（ワールド単位/秒。人の歩く速さ 1.5m/s ほど） */
 const WALK_SPEED = 1.52;
-/** 人の 1 歩（ワールド単位） */
-const GROOM_STEP = 0.73;
+const RING_HEIGHT = 0.02; // paddock.py の周回路と入退場路の舗装面
 /** 引き手が歩く所。馬の中心から左（周回の内側）へ、少し前（肩の横） */
 const GROOM_SIDE = 0.87;
 const GROOM_AHEAD = 0.75;
@@ -93,67 +94,10 @@ const WAIT_LANE = 4.5;
 
 type WalkerState = "entering" | "circling" | "leaving" | "stopped";
 
-/** 引き手（厩務員）。体・左右の脚・振る腕を部品ごとに動かす */
-class Groom {
-  readonly group = new THREE.Group();
-  readonly legL = new THREE.Group();
-  readonly legR = new THREE.Group();
-  readonly arm = new THREE.Group();
-  /** 綱を握る手（group の中の位置） */
-  readonly hand = new THREE.Vector3();
-  private stride = 0;
-  private amount = 0;
-
-  constructor(parts: GroomParts) {
-    // The authored grooms use 1.5 scene units per metre. Match the new horse's withers.
-    this.group.scale.setScalar(0.77);
-    for (const mesh of parts.body) this.group.add(mesh.clone());
-    for (const [pivot, part] of [
-      [this.legL, parts.legL],
-      [this.legR, parts.legR],
-      [this.arm, parts.arm],
-    ] as const) {
-      if (!part) continue;
-      pivot.position.copy(part.origin);
-      for (const mesh of part.meshes) pivot.add(mesh.clone());
-      this.group.add(pivot);
-    }
-    this.hand.copy(parts.hand);
-  }
-
-  /** 歩いた距離だけ脚と腕を振る（止まっていれば揃える） */
-  walk(distance: number, moving: boolean, dt: number) {
-    this.stride += distance / GROOM_STEP;
-    const target = moving ? 1 : 0;
-    const swing = Math.sin(this.stride * Math.PI);
-    this.amount += (target - this.amount) * (1 - Math.exp(-dt * 6));
-    const amount = this.amount;
-    this.legL.rotation.z = swing * 0.42 * amount;
-    this.legR.rotation.z = -swing * 0.42 * amount;
-    this.arm.rotation.z = -swing * 0.29 * amount;
-    const bend = Math.cos(this.stride * Math.PI);
-    for (const [leg, sign] of [[this.legL, 1], [this.legR, -1]] as const) {
-      const flex = Math.pow(Math.max(0, bend * sign), 1.15) * amount;
-      for (const child of leg.children) {
-        const influences = (child as THREE.Mesh).morphTargetInfluences;
-        if (influences) influences[0] = flex;
-      }
-    }
-    this.group.position.y = Math.abs(Math.cos(this.stride * Math.PI)) * 0.03 * amount;
-  }
-}
-
-interface GroomPartNode {
-  meshes: THREE.Mesh[];
-  origin: THREE.Vector3;
-}
-
 interface GroomParts {
-  body: THREE.Mesh[];
-  legL: GroomPartNode | null;
-  legR: GroomPartNode | null;
-  arm: GroomPartNode | null;
-  hand: THREE.Vector3;
+  geometry: THREE.BufferGeometry;
+  materials: THREE.Material[];
+  female: boolean;
 }
 
 interface Walker {
@@ -173,6 +117,7 @@ export class Paddock {
   readonly group = new THREE.Group();
   /** 歩く馬以外（引き手・綱）。レース中は隠す */
   private readonly walkersGroup = new THREE.Group();
+  private readonly shoeContacts = new GroundContact();
   private readonly shape: StadiumShape = { straightHalf: 27, radius: 18 };
   private entranceX = 22;
   private readonly materials = new Map<string, THREE.Material>();
@@ -204,6 +149,7 @@ export class Paddock {
     this.buildCrowd();
     this.readGrooms(models.groom);
     this.group.add(this.walkersGroup);
+    this.walkersGroup.add(this.shoeContacts.mesh);
   }
 
   /** 周回路の形（直線の半分・半径） */
@@ -319,6 +265,9 @@ export class Paddock {
   }
 
   dispose() {
+    this.walkers.forEach(walker => walker.groom.dispose());
+    this.walkersGroup.remove(this.shoeContacts.mesh);
+    this.shoeContacts.dispose();
     this.group.traverse((object) => {
       if (object instanceof THREE.Mesh) object.geometry.dispose();
     });
@@ -350,8 +299,8 @@ export class Paddock {
   }
 
   private createWalker(horse: HorseModel, index: number): Walker {
-    const parts = this.grooms[index % Math.max(1, this.grooms.length)];
-    const groom = parts ? new Groom(parts) : new Groom({ body: [], legL: null, legR: null, arm: null, hand: new THREE.Vector3() });
+    const parts = this.grooms[index % this.grooms.length];
+    const groom = new Groom(parts.geometry, parts.materials[index % parts.materials.length], parts.female, horse.spec.number);
     this.walkersGroup.add(groom.group);
     // 引き手綱（手から頭絡へ、少したるませる）
     const rope = new THREE.Mesh(createRopeGeometry(), this.ropeMaterial());
@@ -384,6 +333,7 @@ export class Paddock {
    * - 出ていく馬は、周回路の −X の端（地下馬道の出口）まで回ってから出ていく（入ってくる馬とすれ違わない）
    */
   private placeAll(dt: number) {
+    this.shoeContacts.begin();
     const lap = lapLength(this.shape);
     const entryS = sOnUpperStraight(this.shape, this.entranceX);
     const exitS = 3 * this.shape.straightHalf + 1.5 * Math.PI * this.shape.radius;
@@ -464,9 +414,11 @@ export class Paddock {
       this.placeWalker(walker, THREE.MathUtils.lerp(Math.PI, Math.PI * 1.5, turn), dt);
       if (walker.lane >= EXIT_LENGTH) finished.push(walker);
     }
+    this.shoeContacts.end();
     for (const walker of finished) {
       this.walkers = this.walkers.filter((w) => w !== walker);
       this.walkersGroup.remove(walker.groom.group, walker.rope);
+      walker.groom.dispose();
       walker.rope.geometry.dispose();
       walker.onLeft?.();
     }
@@ -476,29 +428,54 @@ export class Paddock {
   private placeWalker(walker: Walker, heading: number, dt: number) {
     const { horse, groom, rope } = walker;
     horse.root.position.copy(this.local).add(PADDOCK_CENTER);
+    horse.root.position.y += RING_HEIGHT;
     horse.root.rotation.y = heading;
     horse.update(dt, walker.speed);
     // 引き手は馬の左（進む向きの左 = 周回の内側）、肩の横
     const forwardX = Math.cos(heading);
     const forwardZ = -Math.sin(heading);
+    const prevX = groom.group.position.x, prevZ = groom.group.position.z;
     groom.group.position.set(
       this.local.x + forwardX * GROOM_AHEAD + forwardZ * GROOM_SIDE,
-      groom.group.position.y,
+      RING_HEIGHT,
       this.local.z + forwardZ * GROOM_AHEAD - forwardX * GROOM_SIDE
     );
     groom.group.rotation.y = heading;
-    groom.walk(walker.speed * dt, walker.speed > 0.3, dt);
-    // 綱: 手から頭絡へ、真ん中を少したるませる
-    groom.group.updateMatrix();
-    const hand = this.v.copy(groom.hand).applyMatrix4(groom.group.matrix);
     const bridle = horse.bridlePosition(this.w).sub(PADDOCK_CENTER);
-    for (let i = 0; i < ROPE_POINTS; i += 1) {
-      const t = i / (ROPE_POINTS - 1);
-      ROPE_CENTERS[i].set(
-        hand.x + (bridle.x - hand.x) * t,
-        hand.y + (bridle.y - hand.y) * t - Math.sin(t * Math.PI) * 0.18,
-        hand.z + (bridle.z - hand.z) * t
-      );
+    // The groom takes a shorter arc on the inside. Drive footfall by the
+    // actual distance walked, excluding initial placement and cuts.
+    const travel = Math.hypot(groom.group.position.x - prevX, groom.group.position.z - prevZ);
+    groom.gait.walk(Math.min(travel, WALK_SPEED * dt * 1.5), walker.speed, dt,
+      groom.group.scale.y, groom.seed, bridle.y / groom.group.scale.y);
+    groom.group.updateMatrix();
+    for (const { shoe } of [groom.gait.left, groom.gait.right]) {
+      // The point of contact rolls from the heel to the ball of the foot.
+      const center = THREE.MathUtils.clamp(0.058 - 0.36 * shoe.rotation.z, -0.038, 0.146);
+      const sole = this.v.set(center, -0.078, 0).applyQuaternion(shoe.quaternion).add(shoe.position)
+        .applyMatrix4(groom.group.matrix);
+      const lift = Math.max(0, sole.y - groom.group.position.y);
+      this.shoeContacts.ellipse(sole.x, RING_HEIGHT + 0.003, sole.z, forwardX, -forwardZ,
+        0.52 + lift, 0.264 + lift, 0.68 * (1 - THREE.MathUtils.smoothstep(lift, 0, 0.13)));
+    }
+    const hand = this.v.copy(groom.gait.grip).applyMatrix4(groom.group.matrix);
+    const slack = ROPE_CENTERS[LOOP_END].copy(groom.gait.slack).applyMatrix4(groom.group.matrix);
+    // The left glove holds a folded length of lead. The short working end
+    // stays in the right hand as the bit rises and falls with each step.
+    for (let i = 0; i < LOOP_END; i++) {
+      const a = i / LOOP_END * Math.PI * 2;
+      const d = 0.065 * Math.sin(a);
+      ROPE_CENTERS[i].set(slack.x + d * forwardX, slack.y - 0.19 * (1 - Math.cos(a)), slack.z + d * forwardZ);
+    }
+    for (let i = LOOP_END + 1; i <= GRIP; i++) {
+      const t = (i - LOOP_END) / (GRIP - LOOP_END);
+      const p = ROPE_CENTERS[i].lerpVectors(slack, hand, t);
+      p.y -= 0.139 * Math.sin(t * Math.PI);
+    }
+    const sag = THREE.MathUtils.clamp((1.04 - hand.distanceTo(bridle)) * 0.33, 0.045, 0.14);
+    for (let i = GRIP + 1; i < ROPE_POINTS; i++) {
+      const t = (i - GRIP) / (ROPE_POINTS - 1 - GRIP);
+      const p = ROPE_CENTERS[i].lerpVectors(hand, bridle, t);
+      p.y -= sag * 4 * t * (1 - t);
     }
     updateRopeGeometry(rope.geometry, ROPE_CENTERS);
   }
@@ -771,42 +748,22 @@ export class Paddock {
 
   /** 厩務員の 2 種類（GroomA・GroomB）の部品を読む。ジオメトリと材質は全員で使い回す */
   private readGrooms(gltf: GLTF) {
-    // 服と装具は、アセットごとの 3D テクスチャ（paddockGroomTextures.ts）をモデルの座標で貼る（歩いても体に貼りついたまま）
     const faces = this.track(new THREE.TextureLoader().load(`${import.meta.env.BASE_URL}textures/race/paddock-grooms.webp`));
     faces.colorSpace = THREE.SRGBColorSpace;
     faces.anisotropy = 4;
-    const material = this.track(createGroomMaterial(faces));
-    const meshesOf = (name: string) => {
-      const node = takeNode(gltf, name);
-      if (!node) return null;
-      const mesh = createGroomMesh(node, name, material);
-      this.track(mesh.geometry);
-      return { meshes: [mesh], origin: node.origin };
-    };
+    const materials = [0xffffff, 0x63819c, 0x975654].map(color => this.track(createGroomMaterial(faces, color)));
     for (const prefix of ["GroomA_", "GroomB_"]) {
-      const body = meshesOf(`${prefix}Body`);
-      if (!body) continue;
-      const bodyNode = gltf.scene.getObjectByName(`${prefix}Body`);
-      const hand = bodyNode?.userData?.lead_hand as number[] | undefined;
-      const relative = (part: GroomPartNode | null) =>
-        part ? { meshes: part.meshes, origin: part.origin.clone().sub(body.origin) } : null;
-      // 部品のジオメトリは自分の原点が基準。体の原点（足元）からの位置に置き直す
-      body.meshes.forEach((mesh) => mesh.position.copy(body.origin));
-      this.grooms.push({
-        body: body.meshes,
-        legL: relative(meshesOf(`${prefix}LegL`)),
-        legR: relative(meshesOf(`${prefix}LegR`)),
-        arm: relative(meshesOf(`${prefix}ArmL`) ?? meshesOf(`${prefix}ArmR`)),
-        hand: Array.isArray(hand) && hand.length === 3 ? new THREE.Vector3(hand[0], hand[1], hand[2]) : new THREE.Vector3(0.3, 1.5, 0.3),
-      });
+      const female = prefix === "GroomB_";
+      const node = takeNode(gltf, prefix + "Body");
+      if (node) this.grooms.push({ geometry: this.track(createGroomGeometry(node, female)), materials, female });
     }
   }
 }
 
 /** 綱の点の数（綱に沿った分割）と、断面の角の数・太さ */
-const ROPE_POINTS = 9;
-const ROPE_SIDES = 5;
-const ROPE_RADIUS = 0.014;
+const LOOP_END = 14, GRIP = 23, ROPE_POINTS = 34;
+const ROPE_SIDES = 7;
+const ROPE_RADIUS = 0.010;
 const ROPE_CENTERS = Array.from({ length: ROPE_POINTS }, () => new THREE.Vector3());
 const ropeTangent = new THREE.Vector3();
 const ropeNormal = new THREE.Vector3();
@@ -843,7 +800,11 @@ const updateRopeGeometry = (geometry: THREE.BufferGeometry, centers: THREE.Vecto
     const before = centers[Math.max(0, i - 1)];
     const after = centers[Math.min(centers.length - 1, i + 1)];
     ropeTangent.subVectors(after, before).normalize();
-    ropeNormal.crossVectors(ropeTangent, ropeUp);
+    // Transport the section along the folded loop. Rebuilding it from up on
+    // every segment flips the winding when a hanging section turns vertical.
+    if (i === 0) ropeNormal.crossVectors(ropeTangent, ropeUp);
+    else ropeNormal.addScaledVector(ropeTangent, -ropeNormal.dot(ropeTangent));
+    if (ropeNormal.lengthSq() < 1e-6) ropeNormal.crossVectors(ropeTangent, ropeUp);
     if (ropeNormal.lengthSq() < 1e-6) ropeNormal.set(1, 0, 0);
     ropeNormal.normalize();
     ropeBinormal.crossVectors(ropeTangent, ropeNormal);
