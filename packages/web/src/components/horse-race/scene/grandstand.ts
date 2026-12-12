@@ -26,11 +26,25 @@ export function createGrandstand(start: number, end: number, front: number, fini
   const roof = own(createRoofMaterial());
   const width = end - start;
   const center = (end + start) / 2;
+  const back = front - 25;
 
   // Batch fixed pieces by finish so mullions, columns and handrails cost one draw per material.
   const batches = new Map<THREE.Material, THREE.BufferGeometry[]>();
-  function box(mat: THREE.Material, x: number, y: number, z: number, w: number, h: number, d: number, pitch = 0) {
-    const geometry = new THREE.BoxGeometry(w, h, d).rotateX(pitch).translate(x, y, z);
+  function box(mat: THREE.Material, x: number, y: number, z: number, w: number, h: number, d: number, pitch = 0, canopy = false) {
+    const geometry = new THREE.BoxGeometry(w, h, d, canopy ? Math.ceil(w / 5) : 1).rotateX(pitch).translate(x, y, z);
+    // The lip of the cantilever sweeps forwards at the middle. Deform the
+    // entire assembly, including the soffit lights and the webs, as one.
+    if (canopy) {
+      const positions = geometry.getAttribute("position");
+      for (let i = 0; i < positions.count; i++) {
+        const u = (positions.getX(i) - center) / (width / 2 + 1.5);
+        const v = Math.max(0, (positions.getZ(i) - back) / 23);
+        const arc = (1 - u * u) * v;
+        positions.setY(i, positions.getY(i) + 4.1 + 1.7 * arc);
+        positions.setZ(i, positions.getZ(i) + 4.6 * arc);
+      }
+      geometry.computeVertexNormals();
+    }
     const batch = batches.get(mat);
     if (batch) batch.push(geometry);
     else batches.set(mat, [geometry]);
@@ -64,38 +78,86 @@ export function createGrandstand(start: number, end: number, front: number, fini
       box(metal, x, deck.bottom + 0.74, deck.front + 0.6, 0.055, 1.06, 0.065);
     }
   }
-  const back = front - 25;
-  box(glass, center, 12.7, back - 7.3, width, 25.4, 14.6);
-  for (const y of [7.7, 13.6, 18.2, 22.6]) {
+  // The deep, stepped corporate boxes turn the corners around stair cores.
+  // Separate the inset floors with shadow gaps under the balcony slabs.
+  box(glass, center, 13.45, back - 9.4, width, 26.9, 18.8);
+  for (const y of [7.7, 13.6, 18.2, 22.6, 26.8]) {
     box(fascia, center, y, back + 0.6, width + 1.1, 0.52, 2.4);
     box(shade, center, y - 0.36, back + 0.75, width, 0.18, 1.7);
   }
-  box(glass, center, 21.05, back + 1.2, width - 9, 2.7, 3, -0.12);
+  box(glass, center, 20.55, back + 1.2, width - 9, 3.9, 3, 0.12);
+  box(glass, center, 24.75, back + 0.6, width - 14, 3.85, 2.4, 0.12);
+  box(shade, center, 22.18, back + 2.42, width - 8, 0.36, 1.8);
+  box(fascia, center, 22.65, back + 2.67, width - 8, 0.63, 2.1);
+  box(fascia, center, 18.04, back + 3.42, width - 7, 0.57, 1.62);
+  box(shade, center, 17.46, back + 2.49, width - 7, 0.64, 2.87);
+  box(roof, center, 27.03, back - 9.6, width + 1, 0.43, 19.8);
+  for (const sign of [-1, 1]) {
+    const core = center + sign * (width / 2 - 5.2);
+    box(concrete, core, 14.1, back - 12, 11, 28.2, 15);
+    box(fascia, core, 28.25, back - 12, 11.5, 0.36, 15.5);
+    for (let y = 3.7; y < 28; y += 4.2) {
+      box(shade, core + sign * 5.52, y, back - 10, 0.22, 1.6, 8.3);
+      box(fascia, core + sign * 5.68, y - 0.89, back - 10, 0.55, 0.19, 8.6);
+    }
+    // Lower annexes and their recessed terraces extend past each end.
+    const side = center + sign * (width / 2 + 14);
+    box(glass, side, 7.6, back - 11, 28, 15.2, 23);
+    box(concrete, side - sign * 4.1, 8.55, back - 14, 20, 17.1, 14);
+    for (const y of [4.7, 8.4, 12, 15.2]) {
+      box(shade, side, y - 0.6, back - 10.3, 28.5, 0.41, 23);
+      box(fascia, side, y, back - 10.1, 29.3, 0.84, 24.7);
+    }
+    for (let i = 0; i < 6; i++) {
+      box(fascia, side + i*5.4 - 13.5, 7.54, back + 1.2, 0.56, 15, 0.6);
+    }
+  }
+  // Glazed commentary rooms sit above the roof near the finish line.
+  for (const [offset, span, h] of [[-96, 42, 3.6], [-43, 60, 4.4], [0, 21, 5.5]]) {
+    const x = finishX + offset;
+    box(shade, x, 27.72, back - 6.1, span, 1.2, 10);
+    box(glass, x, 27.9 + h / 2, back - 6.1, span - 0.8, h, 9.6);
+    box(fascia, x, 27.98 + h, back - 5.7, span + 1.3, 0.5, 11.6);
+    if (!offset) {
+      // Camera deck straddling the judge's line, visible above the long eave.
+      box(shade, x, 34.01, back - 3.6, 8.3, 1.37, 5.6);
+      box(fascia, x, 34.85, back - 3.5, 9.1, 0.3, 6.2);
+    }
+    for (let dx = 0.6; dx < span; dx += 5.5)
+      box(metal, x + dx - span/2, 28 + h/2, back - 1.26, 0.25, h, 0.48);
+  }
+  for (const [x, y] of [[start + 5, 28.3], [finishX - 90, 31.65], [finishX - 6, 33.5],
+    [finishX + 7, 33.5], [end - 5, 28.3]]) {
+    box(metal, x, y + 2.9, back - 7, 0.18, 6.2, 0.18);
+    box(fascia, x, y + 4.7, back - 7, 1.1, 0.1, 0.24);
+  }
   // The canopy edge is thin. Tapered trusses can be read against the dark soffit.
-  box(roof, center, 23.6, back + 10, width + 3, 0.54, 26, -0.085);
-  box(fascia, center, 24.63, back + 22.95, width + 3, 0.52, 0.35);
-  box(shade, center, 24.28, back + 22.87, width + 3, 0.19, 0.49);
+  box(roof, center, 23.6, back + 10, width + 3, 0.54, 26, -0.085, true);
+  box(fascia, center, 24.63, back + 22.95, width + 3, 0.78, 0.35, 0, true);
+  box(shade, center, 24.07, back + 22.87, width + 3, 0.32, 0.49, 0, true);
   // Narrow service catwalk outside the press gallery, with a shadow gap
   // behind the fascia and a double rail that runs between the mullions.
   box(shade, center, 18.28, back + 2.25, width - 8, 0.24, 1.55);
   for (const y of [18.93, 19.49]) box(metal, center, y, back + 2.96, width - 8, 0.053, 0.07);
   for (let x = start + 4; x < end - 4; x += 2.25) {
     box(metal, x, 18.9, back + 2.96, 0.066, 1.18, 0.07);
-    box(shade, x, 21, back + 2.73, 0.095, 2.76, 0.17, -0.12);
+    box(shade, x, 20.55, back + 2.73, 0.095, 3.76, 0.17, 0.12);
   }
   for (let x = start + 3; x < end; x += 9) {
-    box(metal, x, 17, back + 0.8, 0.34, 13, 0.5);
-    box(shade, x, 22.72, back + 11, 0.3, 0.46, 22.8, -0.14);
+    const pier = (x - start - 3) % 36 === 0;
+    box(pier ? fascia : metal, x, 18.6, back + 3.08, pier ? 0.56 : 0.29, 15.9, 0.46);
+    if (pier) box(shade, x, 19.63, back + 2.51, 0.96, 11.5, 0.68);
+    box(shade, x, 22.72, back + 11, 0.3, 0.46, 22.8, -0.14, true);
     // Exposed diagonal web in the cantilever and a bank of downlights.
-    box(shade, x, 21.78, back + 11, 0.22, 0.18, 22.8, -0.14);
+    box(shade, x, 21.78, back + 11, 0.22, 0.18, 22.8, -0.14, true);
     for (let k = 0; k < 12; k++) {
       box(metal, x, 20.83 + k * 0.256, back + 1.02 + k * 1.82,
-        0.12, 0.13, 2.09, k % 2 ? 0.33 : -0.58);
+        0.12, 0.13, 2.09, k % 2 ? 0.33 : -0.58, true);
     }
-    box(shade, x, 23.8, back + 21.51, 2.76, 0.48, 0.68, 0.41);
-    for (const dx of [-0.9, 0, 0.9]) box(fascia, x + dx, 23.65, back + 21.84, 0.73, 0.31, 0.11, 0.41);
+    box(shade, x, 23.8, back + 21.51, 2.76, 0.48, 0.68, 0.41, true);
+    for (const dx of [-0.9, 0, 0.9]) box(fascia, x + dx, 23.65, back + 21.84, 0.73, 0.31, 0.11, 0.41, true);
     for (let section = 0; section < 4; section++) {
-      box(metal, x, 22.05 + section * 0.7, back + 3 + section * 5, 0.13, 0.14, 5.3, -0.23);
+      box(metal, x, 22.05 + section * 0.7, back + 3 + section * 5, 0.13, 0.14, 5.3, -0.23, true);
     }
   }
   // Lower-level concourse behind the front seating, with recessed entry bays.

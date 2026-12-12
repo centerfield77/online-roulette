@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { boundaryPoles } from "./courseBoundary";
 import { DIRT_HALF_WIDTH, NAKAYAMA_DIRT } from "../../../utils/trackPath";
-import { pavilion, serviceOffset } from "./infieldLayout";
+import { pavilion, serviceBuildings, serviceOffset } from "./infieldLayout";
 import { createConcreteMaterial } from "./props";
 import type { CourseUniforms } from "./surfaceCommon";
 
@@ -107,14 +107,38 @@ export function createInfield(groundAt: (x: number, z: number) => number, unifor
     }
     box(x + side*46, 5.92, edge-1.42, 0.145, 3.58, 0.145, light);
   }
-  for (const [cx, cz, span] of [[-3, 157, 33], [61, 206, 28], [319, 215, 48], [353, 132, 34]]) {
-    box(cx, 1.48, cz, span, 3.24, 8, "#939d95");
-    box(cx, 2.22, cz, span + 0.09, 1.39, 8.08, glass);
+  for (const [cx, cz, span] of serviceBuildings) {
+    box(cx, 1.44, cz, span, 3.32, 8, "#b3b5a8");
+    box(cx, 0.14, cz, span + 0.12, 0.54, 8.14, "#535653");
+    const bays = Math.round(span/3.9), pitch = span/bays;
     for (const sign of [-1,1]) {
-      box(cx, 3.69, cz+sign*2.35, span+1.63, 0.26, 4.89, sign < 0 ? teal : green, 0, sign*0.235);
+      const lip = cz + sign*4.04;
+      box(cx, 3.65, cz+sign*2.35, span+1.63, 0.26, 4.89, sign < 0 ? "#637574" : "#546867", 0, sign*0.235);
+      box(cx, 2.84, lip, span + 0.31, 0.42, 0.27, shadow);
+      box(cx, 3.02, cz+sign*4.7, span + 1.52, 0.19, 0.2, fascia);
+      for (let i = 0; i < bays; i++) {
+        const bx = cx + (i + 0.5 - bays/2)*pitch;
+        box(bx - pitch/2, 1.52, lip, 0.24, 3.05, 0.35, light);
+        if (i % 5 === 1 || i === bays-1) {
+          // Recessed sliding doors and the rain hoods over the loading bays.
+          box(bx, 1.35, lip, pitch - 0.36, 2.7, 0.13, shadow);
+          box(bx, 1.26, lip+sign*0.09, pitch - 0.73, 2.44, 0.15, i % 2 ? "#748584" : "#667379");
+          box(bx, 2.79, lip+sign*0.73, pitch, 0.14, 1.61, "#717977", 0, sign*0.165);
+        } else {
+          box(bx, 1.9, lip, pitch - 0.48, 1.49, 0.12, glass);
+          box(bx, 1.9, lip+sign*0.07, 0.12, 1.5, 0.12, light);
+          box(bx, 1.12, lip, pitch - 0.31, 0.14, 0.42, fascia);
+        }
+      }
+      // A return wall closes the gable. Narrow the panels to the ridge.
+      for (let i = 0; i < 6; i++)
+        box(cx + sign*(span/2-0.31), 3.18 + i*0.18, cz, 0.62, 0.19, 7.7 - i*1.26, fascia);
+      box(cx + sign*span/2, 1.96, cz, 0.25, 1.53, 4.71, glass);
     }
-    for (let i = -span/2; i <= span/2; i += 3.2) {
-      box(cx+i, 1.63, cz-4.06, 0.21, 3.31, 0.25, light);
+    box(cx, 4.28, cz, span + 1.78, 0.18, 0.36, "#829492");
+    for (let i = 4; i < span; i += 10.5) {
+      box(cx - span/2+i, 4.36, cz, 1.28, 0.86, 1.28, shadow);
+      box(cx - span/2+i, 4.81, cz, 1.47, 0.18, 1.49, fascia);
     }
   }
   flush("Nakayama infield terrace", material);

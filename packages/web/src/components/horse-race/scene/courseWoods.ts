@@ -43,9 +43,11 @@ function foliageMaterial(atlas: THREE.Texture, uniforms: CourseUniforms) {
         vec2 n = right * c.x + dir * mound;
         vec3 normalWS = normalize(vec3(n.x, c.y + 0.2, n.y));
         float light = max(0.0, dot(normalWS, uSunDir));
-        float sky = 0.56 + 0.33 * uv.y;
+        // Lower branches sit in the shade of the outer crown. The soft
+        // falloff keeps separate sprays from reading as flat cutouts.
+        float sky = 0.39 + 0.49 * smoothstep(0.05, 0.92, uv.y);
         float transmission = max(0.0, -dot(dir, uSunDir.xz)) * (1.0 - mound);
-        vec3 tint = mix(vec3(0.54, 0.85, 0.83), vec3(1.31, 1.18, 0.78), spray.z);
+        vec3 tint = mix(vec3(0.47, 0.76, 0.87), vec3(1.31, 1.12, 0.71), spray.z);
         // Limit the number of vivid orange trees. Some foliage is still
         // green even when the neighbouring crown starts turning.
         vTint = tint * spray.w * (sky + (0.48 * light + 0.33 * transmission) * (1.0 - uCloudCover));
@@ -101,13 +103,14 @@ export function createCourseWoods(
     const hue = random(), roll = random();
     if (shrub) {
       // Low, spreading clumps cover the exposed ground between larger trees.
-      spray(x, y - h * 0.19, z, h * (1.14 + random() * 0.65), h * 1.12,
-        roll < 0.73 ? 1 : 3, hue, 0.56 + 0.34 * random());
+      spray(x, y - h * 0.22, z, h * (1.18 + random() * 0.57), h * 1.17,
+        roll < 0.8 ? 1 : 3, hue, 0.44 + 0.36 * random());
       continue;
     }
-    const tile = roadside ? (roll < 0.08 ? 0 : 1) : roll < 0.14 ? 0 : roll < 0.22 ? 2 : roll < 0.67 ? 1 : 3;
+    const tile = roadside ? (roll < 0.045 ? 0 : roll < 0.19 ? 3 : 1) :
+      roll < 0.07 ? 0 : roll < 0.13 ? 2 : roll < 0.71 ? 1 : 3;
     const w = h * (tile === 3 ? 0.49 + random() * 0.41 : 0.78 + random() * 0.35);
-    const base = (roadside ? 0.38 : tile === 3 ? 0.14 : 0.22) + random() * 0.09;
+    const base = (tile === 3 ? 0.1 : roadside ? 0.29 : 0.21) + random() * 0.13;
     const radius = h * (0.016 + random() * 0.018);
     const slope = (random() - 0.5) * h * 0.12;
     root.set(x, y - 0.24, z);

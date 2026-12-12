@@ -4,6 +4,8 @@ import { boundaryHouses } from "./courseBoundary";
 // The public infield lies behind the chase course. Keep the sightlines from
 // the grandstand to the vision board, pond and finishing post clear.
 export const pavilion = { x: 204, z: 139, width: 116, depth: 23 };
+// Centres and ridge lengths shared by the sheds, planting beds and baked shade.
+export const serviceBuildings = [[-3, 157, 33], [61, 206, 28], [319, 215, 48], [353, 132, 34]] as const;
 export const serviceOffset = 25.4;
 export const serviceSpurs = [50, 288] as const;
 
@@ -81,10 +83,38 @@ export function racePlantings() {
       }
     }
   }
+  // Fill the view through the street trees with staggered hedges, leaving
+  // occasional sight lines between houses. Keep the start chute open.
+  for (let s = 734; s < 1690; s += 2.4 + 2.1 * random()) {
+    const p = NAKAYAMA_OUTER.pointAt(s, -42 - 6 * random());
+    if (nearestCoursePoint(p.x, p.z).clearance < 28) continue;
+    const height = 3.3 + 1.65 * Math.sin(s * 0.069) ** 2 + 2.5 * random();
+    trees.push({x: p.x, z: p.z, height, shrub: true});
+  }
+  // Shelter belts at both ends of the public enclosure, clear of the
+  // paddock and the terraces themselves.
+  for (const [from, to] of [[-132, 35], [341, 480]]) {
+    for (let x = from; x < to; x += 4.1 + random() * 5.3) {
+      const z = -54 - random() * 29;
+      plant(x, z, 6 + random() * 10.3, 25);
+      trees.push({x, z: z+3.1, height: 3.8 + random()*3.6, shrub: true});
+    }
+  }
+  for (const [x, z, width] of serviceBuildings) {
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < 4; i++) {
+        const bx = x + side * (width/2 + 2.4 + 1.8*random());
+        const bz = z - 3.8 + 2.4*i;
+        if (nearestCoursePoint(bx, bz).clearance > 40)
+          trees.push({x: bx, z: bz, height: 1.8 + 2.6*random(), shrub: true});
+      }
+    }
+  }
   // Keep the trunks and undergrowth out of the residential plots, with
   // room for the crown to overlap the roofline in projection.
   const plots = boundaryHouses();
-  cached = trees.filter(t => !plots.some(p => (t.x - p.x) ** 2 + (t.z - p.z) ** 2 < (p.radius + 0.8) ** 2));
+  cached = trees.filter(t => !plots.some(p => (t.x - p.x) ** 2 + (t.z - p.z) ** 2 < (p.radius + 0.8) ** 2)
+    && !serviceBuildings.some(([x,z,width]) => Math.abs(t.x - x) < width/2 + 2 && Math.abs(t.z - z) < 5.4));
   return cached;
 }
 
@@ -126,6 +156,18 @@ export function infieldMap(trees: readonly Planting[], sun: { x: number; y: numb
   // Keep the fine contact near the roots. Project overlapping lobes of the
   // crown in the same direction as the real-time shadows near the runners.
   const dx = -sun.x / sun.y, dz = -sun.z / sun.y;
+  for (const [x,z,width] of serviceBuildings) {
+    for (let px = x - width/2; px <= x + width/2; px += 1) {
+      // The access apron and two eaves touch the terrain even on a slope.
+      mark(px, z + 4.9, 3.3, 0, 1, 0.55);
+      mark(px, z, 6.9, 1, 0.93, 0.63);
+      mark(px + dx * 3.1, z + dz * 3.1, 5.5, 1, 0.72, 0.87);
+    }
+  }
+  for (const { x,z,radius,height } of boundaryHouses()) {
+    mark(x, z, radius + 2.4, 1, 0.88, 0.58);
+    mark(x + dx * height, z + dz * height, radius + 1.1, 1, 0.64, 0.72);
+  }
   for (const {x, z, height: h, shrub} of trees) {
     mark(x, z, (shrub ? 0.95 : 0.55) * h, 1, 0.9);
     for (let i = 0; i < (shrub ? 1 : 4); i++) {

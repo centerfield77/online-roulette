@@ -1,6 +1,6 @@
 import { planBroadcast } from "../../../../utils/raceCamera";
 import { FINISH_S, NAKAYAMA_DIRT, nearestCoursePoint, racePathFor } from "../../../../utils/trackPath";
-import { infieldMap, mapArea, racePlantings, serviceOffset } from "../infieldLayout";
+import { infieldMap, mapArea, racePlantings, serviceBuildings, serviceOffset } from "../infieldLayout";
 
 const trees = racePlantings();
 
@@ -30,6 +30,20 @@ it("keeps a root contact while projecting the canopy away from the sun", () => {
   expect(shade(220)).toBeGreaterThan(200);
   expect(shade(212)).toBeGreaterThan(130);
   expect(shade(228)).toBe(0);
+});
+
+it("grounds both eaves of the service buildings and leaves their loading bays clear", () => {
+  const { width, x, z, scale } = mapArea;
+  const pixels = infieldMap([], { x: 1, y: 1, z: 0 });
+  for (const [cx, cz, span] of serviceBuildings) {
+    const blocked = trees.some(tree => Math.abs(tree.x - cx) < span/2 + 1 && Math.abs(tree.z - cz) < 5);
+    expect(blocked).toBe(false);
+    for (const side of [-1, 1]) {
+      const row = Math.floor((cz + side*4 - z) * scale);
+      const col = Math.floor((cx - x) * scale);
+      expect(pixels[(row * width + col) * 2 + 1]).toBeGreaterThan(180);
+    }
+  }
 });
 
 it("keeps trees clear of the low backstretch and bend cameras", () => {

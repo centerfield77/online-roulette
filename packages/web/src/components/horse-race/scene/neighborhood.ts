@@ -8,29 +8,38 @@ function createFacade() {
   canvas.width = 256;
   canvas.height = 128;
   const ctx = canvas.getContext("2d")!;
-  ctx.fillStyle = "#c7c1b3";
+  const wall = ctx.createLinearGradient(0, 0, 0, 128);
+  wall.addColorStop(0, "#655e59");
+  wall.addColorStop(0.19, "#b8b2a8");
+  wall.addColorStop(0.87, "#d6cebe");
+  wall.addColorStop(1, "#938f80");
+  ctx.fillStyle = wall;
   ctx.fillRect(0, 0, 256, 128);
   for (let bay = 0; bay < 4; bay++) {
     const left = bay * 64;
-    ctx.fillStyle = "#969488";
-    ctx.fillRect(left + 4, 12, 57, 86);
+    const inset = [5, 11, 9, 14][bay];
+    ctx.fillStyle = "#655e56";
+    ctx.fillRect(left + inset - 2, 12, 68 - 2*inset, 86);
     const glass = ctx.createLinearGradient(0, 16, 0, 92);
-    glass.addColorStop(0, "#9baeb5");
-    glass.addColorStop(0.58, "#607780");
-    glass.addColorStop(1, "#434e50");
+    glass.addColorStop(0, "#343b40");
+    glass.addColorStop(0.29, "#899798");
+    glass.addColorStop(0.68, "#465556");
+    glass.addColorStop(1, "#24303a");
     ctx.fillStyle = glass;
-    ctx.fillRect(left + 8, 16, 49, 80);
-    ctx.fillStyle = bay % 3 === 0 ? "#c8c3ae" : "#52626a";
-    ctx.fillRect(left + 10, 19, 11 + bay * 3, 69);
+    ctx.fillRect(left + inset, 16, 64 - 2*inset, 80);
+    ctx.fillStyle = ["#948872", "#787f80", "#474a41", "#aea793"][bay];
+    ctx.fillRect(left + inset + 1, 19, 6 + bay * 3, 69);
     ctx.fillStyle = "#b9bab1";
     ctx.fillRect(left + 33, 16, 2, 80);
-    ctx.fillStyle = "#676c66";
+    ctx.fillStyle = "#494f50";
     ctx.fillRect(left, 71, 64, 3);
     for (let k = 3; k < 64; k += 7) ctx.fillRect(left + k, 73, 2, 29);
-    ctx.fillStyle = "#c6c3b9";
-    ctx.fillRect(left, 97, 64, 12);
-    ctx.fillStyle = "#8c8981";
-    ctx.fillRect(left, 108, 64, 5);
+    ctx.fillStyle = bay === 3 ? "#bbb5aa" : "#8f9590";
+    ctx.fillRect(left, 87, 64, 20);
+    ctx.fillStyle = "#dfded1";
+    ctx.fillRect(left, 106, 64, 6);
+    ctx.fillStyle = "#595952";
+    ctx.fillRect(left, 112, 64, 9);
   }
   const map = new THREE.CanvasTexture(canvas);
   map.colorSpace = THREE.SRGBColorSpace;
@@ -48,7 +57,11 @@ export function createNeighborhood() {
       `
       #include <uv_vertex>
       vec3 size = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
-      vMapUv *= vec2(abs(normal.z) > 0.5 ? size.x : size.z, size.y) / vec2(13.0, 3.0);
+      float width = abs(normal.z) > 0.5 ? size.x : size.z;
+      // Always end at a full storey and vary the spacing of the balconies.
+      float block = fract(instanceMatrix[3].x * 0.7253 + instanceMatrix[3].z * 0.4124);
+      vMapUv *= vec2(floor(width / (2.36 + block) + 0.5) * 0.25, floor(size.y / 3.0 + 0.5));
+      vMapUv.x += floor(block * 4.0) * 0.25;
     `,
     );
   };
@@ -71,7 +84,7 @@ export function createNeighborhood() {
   const count = distantCount + plots.length;
   const walls = new THREE.InstancedMesh(box, facade, count);
   const roofs = new THREE.InstancedMesh(roofShape, roofMaterial, count);
-  const penthouses = new THREE.InstancedMesh(box, roofMaterial, distantCount + 8 * plots.length);
+  const penthouses = new THREE.InstancedMesh(box, roofMaterial, 3 * distantCount + 12 * plots.length);
   const transform = new THREE.Object3D();
   const roofColors = ["#585e60", "#666f72", "#7c716b", "#626865", "#6c7782"];
   let roofCount = 0;
@@ -93,14 +106,22 @@ export function createNeighborhood() {
     walls.setMatrixAt(i, transform.matrix);
     walls.setColorAt(
       i,
-      new THREE.Color().setHSL(0.1 + random() * 0.035, 0.04 + random() * 0.08, 0.78 + random() * 0.17),
+      new THREE.Color().setHSL(0.085 + random() * 0.047, 0.04 + random() * 0.09, 0.48 + random() * 0.45),
     );
     if (apartment) {
-      transform.position.set(x + width * 0.18, height + 1.1, z);
+      const yaw = transform.rotation.y;
+      transform.position.set(x + Math.cos(yaw)*width*0.18, height + 1.1, z - Math.sin(yaw)*width*0.18);
       transform.scale.set(width * 0.26, 2.2, depth * 0.38);
       transform.updateMatrix();
       penthouses.setMatrixAt(penthouseCount, transform.matrix);
       penthouses.setColorAt(penthouseCount++, new THREE.Color("#a4a39c"));
+      for (const [dy, color] of [[-0.61, "#535755"], [-0.12, "#d6d4c7"]] as const) {
+        transform.position.set(x, height + dy, z);
+        transform.scale.set(width + 0.68, 0.47, depth + 0.71);
+        transform.updateMatrix();
+        penthouses.setMatrixAt(penthouseCount, transform.matrix);
+        penthouses.setColorAt(penthouseCount++, new THREE.Color(color));
+      }
     } else {
       transform.position.set(x, height, z);
       transform.scale.set(width + 0.8, 1.9 + random(), depth + 1.0);
@@ -114,7 +135,7 @@ export function createNeighborhood() {
   plots.forEach(({ x, z, width, depth, angle, height, shade, rise }, i) => {
     const sin = Math.sin(angle), cos = Math.cos(angle);
     const roofColor = new THREE.Color(roofColors[Math.floor(shade * roofColors.length)]);
-    const paint = new THREE.Color("#e7e0ce").lerp(new THREE.Color("#a6adac"), random());
+    const paint = new THREE.Color("#e7e0ce").lerp(new THREE.Color("#9b9e9d"), random());
     transform.rotation.y = angle;
     const block = (u: number, y: number, v: number, w: number, h: number, d: number, color: THREE.Color) => {
       transform.position.set(x + u * cos + v * sin, y, z - u * sin + v * cos);
@@ -139,6 +160,10 @@ export function createNeighborhood() {
     block(0, height + rise, 0, 0.23, 0.22, roofDepth + 0.13, roofColor);
     // Facing the course are a small sliding window under a metal hood and a balcony.
     const porch = width * (shade < 0.5 ? -0.19 : 0.19), face = depth / 2;
+    block(0, 0.18, 0, width + 0.22, 1.14, depth + 0.29, shadeColor);
+    block(0, 1.11, face + 0.51, width * 0.91, 1.92, 0.51, paint);
+    block(0, 2.11, face + 0.51, width * 0.94, 0.13, 0.6, shadeColor);
+    block(0, height - 0.51, 0, width + 0.03, 0.39, depth + 0.04, shadeColor);
     block(porch, height - 1.05, face + 0.24, 3.2, 0.14, 0.65, shadeColor);
     block(porch, height - 2.7, face + 0.48, 3.61, 0.23, 1.19, paint);
     block(porch, height - 2.24, face + 1.00, 3.61, 0.82, 0.15, paint);

@@ -342,8 +342,10 @@ const FACADE_FRAGMENT = /* glsl */ `
   float floorFrac = fract(floorCoord);
   float bayFrac = fract(facadeU / 2.2);
   // 各階の床の帯（スパンドレル）と縦の方立て
-  float slab = 1.0 - smoothstep(0.12, 0.16, floorFrac);
-  float mullion = 1.0 - smoothstep(0.03, 0.06, min(bayFrac, 1.0 - bayFrac));
+  float edgeY = max(0.018, fwidth(floorCoord) * 0.52);
+  float edgeX = max(0.012, fwidth(facadeU / 2.2) * 0.52);
+  float slab = 1.0 - smoothstep(0.080 - edgeY, 0.080 + edgeY, abs(floorFrac - 0.08));
+  float mullion = 1.0 - smoothstep(0.038 - edgeX, 0.038 + edgeX, min(bayFrac, 1.0 - bayFrac));
   float frame = max(slab, mullion) * (1.0 - step(0.5, facadeN.y));
   float facadeGlass = (1.0 - frame) * (1.0 - step(0.5, facadeN.y));
   vec2 facadeCell = vec2(floor(facadeU / 2.2), floor(floorCoord));
@@ -355,7 +357,8 @@ const FACADE_FRAGMENT = /* glsl */ `
     * (0.09 * smoothstep(0.28, 0.86, floorFrac) + fixture * 0.96);
   // 床の帯・方立ての汚れ
   float facadeDirt = noise3(vFacadeWorld * 0.08).r * 0.6 + noise3(vFacadeWorld * 0.6).g * 0.4;
-  diffuseColor.rgb = mix(vec3(0.04, 0.06, 0.08), vec3(0.55, 0.55, 0.53) * (0.75 + 0.35 * facadeDirt), frame);
+  vec3 frameTint = mix(vec3(0.11, 0.14, 0.14), vec3(0.42, 0.43, 0.42), slab);
+  diffuseColor.rgb = mix(vec3(0.04, 0.06, 0.08), frameTint * (0.75 + 0.35 * facadeDirt), frame);
   // 屋上
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.3, 0.3, 0.29), step(0.5, facadeN.y));
 `;
@@ -363,12 +366,15 @@ const FACADE_FRAGMENT = /* glsl */ `
 const FACADE_OUTPUT = /* glsl */ `
   {
     vec3 viewDir = normalize(vFacadeWorld - cameraPosition);
-    float fresnel = 0.11 + 0.89 * pow(1.0 - clamp(dot(-viewDir, facadeN), 0.0, 1.0), 5.0);
+    float fresnel = 0.062 + 0.938 * pow(1.0 - clamp(dot(-viewDir, facadeN), 0.0, 1.0), 5.0);
     // ガラスには空が映り、明かりのついた窓は中が透けて見える。ガラスごとのわずかな歪みで映り込みを揺らす
     vec3 wobble = (noise3(vFacadeWorld * 0.05).rgb - 0.5) * 0.06;
     vec3 ray = reflect(viewDir, normalize(facadeN + wobble));
-    vec3 reflected = skyColor(ray) * fresnel;
-    reflected += vec3(0.034, 0.062, 0.078) * (0.66 + 0.39 * suite + 0.31 * floorFrac);
+    // The projecting roof fills the upper reflection in each sloped pane.
+    // The silvered lower edge catches the sky above the opposite trees.
+    float soffit = smoothstep(0.02, 0.42, ray.y) * smoothstep(16.0, 24.0, vFacadeWorld.y);
+    vec3 reflected = skyColor(ray) * fresnel * (1.0 - 0.79 * soffit);
+    reflected += vec3(0.011, 0.023, 0.024) * (0.66 + 0.39 * suite + 0.31 * floorFrac);
     // A second, recessed layer of blinds shifts behind each pane at oblique
     // angles. Suppress slats once narrower than a pair of screen pixels.
     float blind = (vFacadeWorld.y + 1.4 * viewDir.y) * 8.0;
@@ -376,7 +382,7 @@ const FACADE_OUTPUT = /* glsl */ `
     float drawn = step(0.67, suite) * smoothstep(0.18 + 0.64 * hash21(facadeCell), 0.96, floorFrac);
     vec3 interior = vec3(1.0, 0.81, 0.58) * facadeLit * (1.0 - drawn);
     interior += drawn * vec3(0.091,0.097,0.086) * (1.0 + 0.29 * slat);
-    reflected *= 0.52 + 0.29 * hash21(facadeCell) + 0.24 * (1.0 - floorFrac);
+    reflected *= 0.39 + 0.36 * hash21(facadeCell) + 0.30 * (1.0 - floorFrac);
     outgoingLight = mix(outgoingLight, reflected + interior * (1.0 - fresnel), facadeGlass);
   }
 `;
@@ -414,8 +420,8 @@ const ROOF_FRAGMENT = /* glsl */ `
       // 屋根の裏: 大梁（x 方向に 4 単位ごと）と母屋（z 方向に 1.5 単位ごと）、その間の天井板
       float beam = smoothstep(0.90, 0.96, abs(fract(p.x / 4.0) - 0.5) * 2.0);
       float purlin = smoothstep(0.92, 0.96, abs(fract(p.z / 1.5) - 0.5) * 2.0);
-      color *= 0.75 + 0.25 * noise3(p * 0.15).r;
-      color = mix(color, vec3(0.3, 0.31, 0.33), max(beam, purlin * 0.7));
+      color *= 0.27 + 0.16 * noise3(p * 0.15).r;
+      color = mix(color, vec3(0.075, 0.086, 0.1), max(beam, purlin * 0.7));
     } else if (n.y > 0.5) {
       // 屋根の上: 金属板の継ぎ目と、低い側へ流れる雨だれの汚れ
       float seam = smoothstep(0.94, 0.98, abs(fract(p.x / 0.9) - 0.5) * 2.0);
