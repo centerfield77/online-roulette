@@ -18,13 +18,13 @@ const ATTRIBUTES = /* glsl */ `
 const PRINT_VERTEX = /* glsl */ `
   ${ATTRIBUTES}
   varying vec2 sole;
-  varying vec3 printData;
+  varying vec4 printData;
   void main() {
     float age = max(0.0, clock - launch.w) / velocity.w;
     float fade = 1.0 - smoothstep(0.68, 1.0, age);
     // The shoe leaves a compact stamp and a longer torn edge at the heel.
     sole = position.xy * vec2(2.02, 1.46) - vec2(0.70, 0.0);
-    printData = vec3(particle.x, particle.z, fade);
+    printData = vec4(particle.x, particle.z, fade, velocity.y);
     vec2 along = velocity.xz;
     vec2 offset = mat2(along, vec2(along.y, -along.x)) * (sole * vec2(1.36, 1.0));
     vec3 center = launch.xyz + vec3(offset.x, 0.0, offset.y) * particle.y * step(age, 1.0);
@@ -35,43 +35,63 @@ const PRINT_VERTEX = /* glsl */ `
 const PRINT_FRAGMENT = /* glsl */ `
   ${NOISE_GLSL}
   ${SHOE_GLSL}
+  uniform float wet;
   varying vec2 sole;
-  varying vec3 printData;
+  varying vec4 printData;
   void main() {
     float grain = valueNoise(sole * 6.1 + 91.0 * printData.x) - 0.5;
     vec3 mark = shoeProfile(sole, grain);
     float tear = smoothstep(-2.66, -0.85, sole.x) * (1.0 - smoothstep(-0.98, -0.35, sole.x))
       * (1.0 - smoothstep(0.09, 0.87, abs(sole.y) + 0.47 * grain));
+    // The same impulse that tears the clump lengthens and deepens its scar.
+    tear *= (0.39 + printData.w) * smoothstep(-2.55, -0.84, sole.x + printData.w);
     float ink = mark.x * 0.61 + mark.y * 0.62 + mark.z * 0.19 + tear * (0.53 + 0.48 * grain);
     float opacity = min(0.88, ink) * printData.z * (1.0 - smoothstep(0.64, 2.1, length(fwidth(sole))));
     vec3 soil = mix(vec3(0.092, 0.048, 0.020), vec3(0.035, 0.023, 0.010), printData.y);
     vec3 rim = vec3(0.51, 0.36, 0.20) * (0.72 + grain);
-    gl_FragColor = vec4(mix(soil * (1.0 + grain), rim, mark.z), opacity);
+    vec3 imprint = mix(soil * (1.0 + grain), rim, mark.z);
+    gl_FragColor = vec4(imprint * (1.0 - 0.54 * wet), opacity);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }
 `;
 
-// Keep cut roots attached to a tumbling piece of turf. They use the same
-// instanced draw as the soil, but collapse to a point for sand granules.
+// The compact core, torn blades, hanging roots and loose grains share one
+// instanced draw. The core is indexed so each corner only spins once.
 function fragmentShape() {
-  const solid = new THREE.IcosahedronGeometry(1, 1);
+  const solid = new THREE.SphereGeometry(1, 8, 5);
   const vertices = Array.from(solid.getAttribute("position").array);
   const normals = Array.from(solid.getAttribute("normal").array);
+  const triangles = Array.from(solid.index!.array);
+  // 0 = soil, 1..2 = leaf from base to tip, 3..4 = root, negative = loose grain.
   const root = new Array<number>(vertices.length / 3).fill(0);
-  for (let i = 0; i < 13; i++) {
-    const x = (i - 6) * 0.14, z = Math.sin(i * 2.5) * 0.34;
-    vertices.push(x - 0.055, 0.07, z - 0.066, x + 0.055, 0.07, z + 0.066, x + 0.33 + z, 1.15 + z, z - 0.31);
-    normals.push(0, 1, 0, 0, 1, 0, 0, 1, 0);
-    root.push(1, 1, 1);
+  for (let i = 0; i < 22; i++) {
+    const hair = i >= 15;
+    const angle = i * 2.40;
+    const u = Math.cos(angle), v = Math.sin(angle);
+    const reach = 0.23 + 0.20 * Math.sin(3.9 * i);
+    const top = (hair ? -1 : 1) * (0.80 + 0.33 * Math.sin(2.77 * i) + 0.21 * v);
+    const start = vertices.length / 3;
+    // Each ribbon starts inside the mass. Shredded leaves lie in the
+    // direction of the tear, bending more sharply towards their tips.
+    for (const edge of [-1, 1, -0.68, 0.68, 0]) {
+      const t = edge === 0 ? 1 : Math.abs(edge) === 1 ? 0 : 0.5;
+      const width = edge * (hair ? 0.032 : 0.081);
+      vertices.push(u * (reach + 0.30 * t) + v * width + 0.66 * t * t,
+        (hair ? -0.06 : 0.08) + top * t, v * (reach + 0.30 * t) - u * width);
+      normals.push(u, hair ? -0.26 : 0.38, v);
+      root.push((hair ? 3 : 1) + t);
+    }
+    triangles.push(start, start + 1, start + 2, start + 1, start + 3, start + 2, start + 2, start + 3, start + 4);
   }
-  // Negative IDs identify finer sand grains and leaf fragments. They
-  // separate from this clod in flight without another draw or a CPU pool.
-  for (let i = 1; i <= 6; i++) {
+  for (let i = 1; i <= 10; i++) {
+    const start = vertices.length / 3;
     vertices.push(-1.74, -1, 0, 1.74, -1, 0, 0, 2, 0);
     normals.push(0, 0, 1, 0, 0, 1, 0, 0, 1);
     root.push(-i, -i, -i);
+    triangles.push(start, start + 1, start + 2);
   }
+  solid.setIndex(triangles);
   solid.setAttribute("position", new THREE.Float32BufferAttribute(vertices, 3));
   solid.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
   solid.setAttribute("aRoot", new THREE.Float32BufferAttribute(root, 1));
@@ -90,66 +110,94 @@ const CLOD_VERTEX = /* glsl */ `
   varying float turf;
   centroid varying vec3 materialPoint;
   centroid varying vec3 splinter;
+  // Rotation about a fixed, oblique axis in the plane of the strike.
+  vec3 tumble(vec3 p, vec3 axis, vec2 cs) {
+    return p * cs.x + cross(axis, p) * cs.y + axis * dot(axis, p) * (1.0 - cs.x);
+  }
   void main() {
     float t = max(0.0, clock - launch.w);
-    if (t >= velocity.w) {
+    turf = particle.z;
+    bool ribbon = aRoot > 0.0;
+    if (t >= velocity.w || (ribbon && (turf < 0.5 || particle.y < 0.012))) {
       gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
       return;
     }
-    turf = particle.z;
+    // Scatter across the contact area of the shoe.
+    vec2 scatter = (fract(particle.x * vec2(17.39, 31.16)) - 0.5) * 0.084;
+    float clearance = min(0.025, aRoot < 0.0 ? 0.004 : 0.86 * particle.y);
+    vec3 origin = launch.xyz + vec3(scatter.x, clearance, scatter.y);
     materialPoint = position * 0.33 + particle.x;
     splinter = vec3(position.xy, -aRoot);
     if (aRoot < 0.0) {
-      // A fine shower follows the same initial impulse with more drag,
-      // dispersing sideways as the hoof leaves the surface.
+      // Sand, individual blades and droplets separate into a fan. Their
+      // initial velocities are related to the mass they broke away from.
       vec3 seed = fract((particle.x - aRoot) * vec3(11.716, 19.412, 7.242));
-      float rise = velocity.y * (0.59 + seed.x * 0.62);
+      float rise = velocity.y * (0.54 + seed.x * 0.62);
       float altitude = t * (rise - 4.905 * t);
       if (altitude < 0.0) {
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
         return;
       }
-      vec2 speed = velocity.xz + (seed.yz - 0.5) * (2.14 - wet);
-      vec2 delta = speed * (t / (1.0 + t * (0.56 + 0.68 * seed.x)));
-      float tilt = seed.y * 6.28 + 15.0 * seed.z * t;
-      vec2 facet = position.xy * vec2(1.0, 0.88 + turf * 1.63);
-      vec4 mv = viewMatrix * vec4(launch.xyz + vec3(delta.x, altitude, delta.y), 1.0);
-      float radius = (0.0016 + 0.0039 * seed.z) * (1.0 + 0.26 * wet);
+      float leaf = turf * step(0.42, seed.z);
+      vec2 speed = velocity.xz * (0.76 + seed.z * 0.62) + (seed.yz - 0.5) * (2.28 - wet);
+      vec2 delta = speed * (t / (1.0 + t * (0.56 + 0.68 * seed.x + leaf * t)));
+      float tilt = seed.y * 6.28 + 28.0 * seed.z * t;
+      vec2 facet = position.xy * vec2(1.0, 0.88 + leaf * 1.75 + 0.34 * wet);
+      vec4 mv = viewMatrix * vec4(origin + vec3(delta.x, altitude, delta.y), 1.0);
+      float radius = (0.0014 + 0.0048 * seed.y) * (1.0 + 0.34 * wet);
       mv.xy += mat2(cos(tilt), sin(tilt), -sin(tilt), cos(tilt)) * facet * radius;
-      light = 0.48 + 0.78 * seed.y;
-      crown = turf * seed.z;
+      light = 0.46 + 0.82 * seed.x + 0.18 * leaf * cos(tilt);
+      crown = leaf;
       glint = wet * (1.0 - turf) * 0.27 * seed.x;
       gl_Position = projectionMatrix * mv;
       return;
     }
-    // A loose fragment skips once. Heavy wet clods barely rebound.
+
+    // After impact only a fraction of the horizontal speed is left. For
+    // heavy wet soil the first hop is short and the rotation damps rapidly.
     float hit = 2.0 * velocity.y / 9.81;
     float flight = min(t, hit);
     float afterHit = t - flight;
-    float bounce = velocity.y * (0.21 - 0.16 * wet);
+    float bounce = velocity.y * (0.20 - 0.16 * wet);
     float settle = smoothstep(hit, velocity.w, t);
-    vec3 offset = velocity.xyz * (flight / (1.0 + 0.29 * flight) + 0.29 * afterHit);
+    float drag = 0.52 - 0.30 * smoothstep(0.006, 0.028, particle.y);
+    float skip = afterHit * (0.26 - 0.17 * wet) * (1.0 - 0.42 * settle);
+    vec3 offset = velocity.xyz * (flight / (1.0 + drag * flight) + skip);
     offset.y = flight * (velocity.y - 4.905 * flight)
-      + max(0.0, afterHit * (bounce - 4.905 * afterHit)) - 0.025 * settle;
+      + max(0.0, afterHit * (bounce - 4.905 * afterHit)) - clearance * settle;
     float radius = particle.y * (1.0 - settle);
-    float spin = particle.x * 6.28 + (flight + afterHit * 0.4) * (9.0 + particle.x * 16.0);
-    mat2 rotate = mat2(cos(spin), sin(spin), -sin(spin), cos(spin));
-    // Thin, ragged tufts of sod rather than identical spherical clumps.
-    vec3 local = position * vec3(1.12 + particle.x * 0.67, 0.69 - particle.z * 0.25, 0.79);
-    local *= 0.96 + 0.21 * sin(dot(position, vec3(4.6, 2.9, 3.5)) + 22.0 * particle.x);
-    local.x += 0.18 * sin(dot(position, vec3(3.8, 8.2, 6.1)) + particle.x * 9.0);
-    local = mix(local, position * particle.z, aRoot);
-    local.xy = rotate * local.xy;
-    local.xz = rotate * local.xz;
-    vec3 n = normal;
-    n.xy = rotate * n.xy;
-    n.xz = rotate * n.xz;
-    light = (0.46 + 0.77 * max(dot(n, sun), 0.0)) * (0.52 + particle.x * 0.89);
-    crown = smoothstep(0.09, 0.64, position.y) * particle.z;
-    // The small wet grains catch a short sky highlight in a mud splash.
-    glint = wet * wet * (1.0 - particle.z) * smoothstep(0.66, 0.94, particle.x)
-      * (0.03 + 0.26 * max(n.y, 0.0)) * (1.0 - settle);
-    gl_Position = projectionMatrix * viewMatrix * vec4(launch.xyz + offset + local * radius, 1.0);
+
+    // Launch nearly horizontal with the grass facing up. Spin predominantly
+    // across the trajectory, with a different amount of yaw for each chunk.
+    vec2 along = normalize(velocity.xz + vec2(0.00001));
+    float skew = fract(9.31 * particle.x) - 0.5;
+    vec3 axis = normalize(vec3(-along.y + along.x * skew, 1.18 * skew, along.x + along.y * skew));
+    float spinRate = (13.0 + 26.0 * particle.x) * (1.0 - wet * 0.22 - 5.6 * particle.y);
+    // The hoof drags the upper face backwards. A few chips tumble the
+    // opposite way when the underside catches on the lip of the divot.
+    float spin = skew + (flight + skip) * spinRate * (skew < -0.32 ? 1.0 : -1.0);
+    vec2 cs = vec2(cos(spin), sin(spin));
+    vec3 scale = vec3(1.04 + 0.61 * particle.x, 0.77 - turf * 0.29, 0.82 + 0.26 * skew);
+    float rough = sin(dot(position, vec3(4.6, 2.9, 3.5)) + 22.0 * particle.x);
+    vec3 local = position * scale * (0.93 + 0.28 * rough);
+    local.x += 0.27 * sin(dot(position, vec3(3.8, 8.2, 6.1)) + particle.x * 9.0);
+    if (ribbon) {
+      float tip = aRoot > 2.0 ? aRoot - 3.0 : aRoot - 1.0;
+      local = position * vec3(scale.x, 1.0 + 0.35 * skew, scale.z);
+      local.xz += tip * vec2(0.38 * skew, 0.31 * rough);
+    }
+    mat3 basis = mat3(along.x, 0.0, along.y, 0.0, 1.0, 0.0, -along.y, 0.0, along.x);
+    local = tumble(basis * local, axis, cs);
+    vec3 n = tumble(basis * normalize(normal / scale), axis, cs);
+    float facing = dot(n, sun);
+    float diffuse = ribbon ? 0.52 + 0.74 * abs(facing) : 0.31 + 0.96 * max(facing, 0.0);
+    light = diffuse * (0.64 + particle.x * 0.70) * (0.64 + 0.36 * smoothstep(0.0, 0.13, offset.y));
+    crown = turf * (ribbon ? smoothstep(1.0, 1.63, aRoot) : 0.44 * smoothstep(0.19, 0.93, position.y));
+    if (aRoot > 2.0) crown = -0.60;
+    vec3 world = origin + offset + local * radius;
+    vec3 halfVector = normalize(sun + normalize(cameraPosition - world));
+    glint = wet * wet * (1.0 - turf) * 0.55 * pow(max(0.0, dot(n, halfVector)), 12.0);
+    gl_Position = projectionMatrix * viewMatrix * vec4(world, 1.0);
   }
 `;
 const CLOD_FRAGMENT = /* glsl */ `
@@ -166,12 +214,14 @@ const CLOD_FRAGMENT = /* glsl */ `
   void main() {
     vec4 grain = noise3(materialPoint);
     float mottling = 1.0 + 0.85 * (grain.r - 0.5) + 1.24 * (grain.g - 0.5) - 0.47 * (grain.b - 0.5);
-    vec3 color = mix(mix(sandColor, earthColor, turf), grassColor, crown);
+    vec3 base = mix(sandColor, earthColor, turf);
+    vec3 color = mix(base, grassColor, max(0.0, crown));
+    color = mix(color, vec3(0.45, 0.29, 0.12), max(0.0, -crown));
     float reflection = glint;
     if (splinter.z > 0.0) {
       // Round, shaded droplets on sand. On turf, fragments taper at the tip.
       vec2 p = splinter.xy;
-      p.x *= 1.0 + turf * (0.83 + 0.70 * p.y);
+      p.x *= 1.0 + crown * (1.18 + 0.83 * p.y);
       float r2 = dot(p, p);
       if (r2 > 0.71 + 0.35 * grain.r) discard;
       reflection *= smoothstep(0.10, 0.86, p.y - 0.21 * p.x);
@@ -190,6 +240,7 @@ const CLOUD_VERTEX = /* glsl */ `
   varying float opacity;
   varying float backlight;
   varying float seed;
+  varying float jet;
   void main() {
     float t = max(0.0, clock - launch.w);
     if (t >= velocity.w) {
@@ -197,24 +248,34 @@ const CLOUD_VERTEX = /* glsl */ `
       return;
     }
     float age = clamp(t / velocity.w, 0.0, 1.0);
-    // Fine, long-lived dust lifts through the wake of the horse. Coarser
-    // grit moves quickly backwards, drops and disperses near the ground.
-    float fine = smoothstep(0.72, 1.42, velocity.w);
-    float friction = mix(2.80, 1.72, fine);
-    float drag = (1.0 - exp(-friction * t)) / friction;
-    vec3 center = launch.xyz + velocity.xyz * drag;
-    center.y += mix(-0.34 * age * age, 0.20 * age, fine) - 0.52 * wet * age * age;
-    float size = particle.y * (0.14 + 1.86 * pow(age, 0.72)) * (1.0 - 0.44 * wet);
+    // Dense spray starts as a narrow fan from the heel. Project the axis
+    // into view space so it foreshortens when seen head-on. As it slows the
+    // shape diffuses into the lighter, rising wake.
+    // Moisture shortens both lifetimes. Only the fine haze has a spread
+    // over one metre, even on the boundary between soft and dry conditions.
+    float fine = step(1.0, particle.y);
+    float friction = mix(2.24, 1.72, fine);
+    vec3 travel = velocity.xyz * ((1.0 - exp(-friction * t)) / friction);
+    travel.y += mix(-0.95 * age * age, 0.20 * age, fine) - 0.38 * wet * age * age;
+    float spread = particle.y * (0.17 + 1.97 * pow(age, 0.69)) * (1.0 - 0.50 * wet);
+    vec2 axis = (mat3(viewMatrix) * travel).xy;
+    float lengthInView = length(axis);
     float yaw = particle.x * 6.28 + age * (0.42 + 0.51 * particle.x);
+    float spray = (1.0 - fine) * (1.0 - smoothstep(0.32, 0.97, age));
+    vec2 direction = fine > 0.5 ? vec2(cos(yaw), sin(yaw)) : axis / max(lengthInView, 0.00001);
+    vec3 center = launch.xyz + travel * (1.0 - 0.42 * spray);
     vec4 mv = viewMatrix * vec4(center, 1.0);
-    mv.xy += mat2(cos(yaw), sin(yaw), -sin(yaw), cos(yaw)) * position.xy * size;
+    vec2 shape = position.xy * spread * vec2(1.0, 1.0 - spray * 0.28);
+    shape.x += position.x * lengthInView * 0.64 * spray;
+    mv.xy += mat2(direction.x, direction.y, -direction.y, direction.x) * shape;
     gl_Position = projectionMatrix * mv;
     field = uv * 2.0 - 1.0;
-    seed = particle.x * 37.0 + 0.43 * age;
-    opacity = smoothstep(0.0, 0.08, age) * pow(1.0 - age, 1.52) * particle.z;
-    opacity *= 0.47 + 0.53 * smoothstep(7.0, 27.0, -mv.z);
+    seed = particle.x * 37.0 + 0.26 * age;
+    jet = spray;
+    opacity = smoothstep(0.0, 0.05, age) * pow(1.0 - age, 1.48) * particle.z;
+    opacity *= 0.63 + 0.37 * smoothstep(7.0, 27.0, -mv.z);
     float forward = max(dot(normalize(center - cameraPosition), sun), 0.0);
-    backlight = (0.76 + 0.23 * fine + 0.82 * forward * forward) * (1.0 - 0.18 * wet);
+    backlight = (0.77 + 0.19 * fine + 0.78 * forward * forward) * (1.0 - 0.18 * wet);
   }
 `;
 const CLOUD_FRAGMENT = /* glsl */ `
@@ -224,14 +285,25 @@ const CLOUD_FRAGMENT = /* glsl */ `
   varying float opacity;
   varying float backlight;
   varying float seed;
+  varying float jet;
   void main() {
-    float r = length(field);
+    vec2 p = field;
+    p.y *= 1.0 + jet * (0.35 - 0.74 * field.x);
+    float r = length(p);
     if (r >= 1.0 || opacity <= 0.0) discard;
-    vec3 drift = vec3(field * 0.67, seed);
+    vec3 drift = vec3(field * vec2(0.53 + 0.67 * jet, 0.56), seed);
     vec4 roll = noise3(drift);
-    float wisps = 0.55 * roll.r + 0.16 * roll.g + 0.29 * noise3(drift * 3.2 + roll.rgb * 0.23).r;
-    float density = (1.0 - smoothstep(0.04, 0.62 + wisps * 0.38, r)) * (0.18 + 0.82 * smoothstep(0.12, 0.79, wisps));
-    gl_FragColor = vec4(dustColor * backlight * (0.87 + wisps * 0.23), opacity * density);
+    vec4 grit = noise3(drift * 3.2 + roll.rgb * 0.23);
+    float wisps = 0.58 * roll.r + 0.16 * roll.g + 0.26 * grit.r;
+    float density = (1.0 - smoothstep(0.05, 0.50 + wisps * 0.50, r)) * (0.23 + 0.77 * smoothstep(0.19, 0.66, wisps));
+    // Sub-pixel grit shares the spray instead of adding thousands of meshes.
+    float debris = smoothstep(0.36, 0.76, grit.g) * jet;
+    vec3 color = dustColor * backlight * (0.94 + wisps * 0.44);
+    // The dense, damp grains leave the hoof dark against the loose surface.
+    // The sunlit powder around that core catches the light as it disperses.
+    color *= mix(vec3(1.0), vec3(0.24, 0.19, 0.13), jet * (1.0 - smoothstep(0.15, 0.83, r)));
+    color *= 1.0 - 0.64 * debris;
+    gl_FragColor = vec4(color, min(1.0, opacity * density * (1.0 + 0.87 * debris)));
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }
@@ -244,6 +316,7 @@ class StampPool {
   private readonly particle: THREE.InstancedBufferAttribute;
   private cursor = 0;
   private expiresAt = 0;
+  private nextSweep = 0;
 
   constructor(shape: THREE.BufferGeometry, material: THREE.ShaderMaterial, private readonly capacity: number) {
     const geometry = new THREE.InstancedBufferGeometry();
@@ -276,11 +349,33 @@ class StampPool {
   }
 
   update(time: number) {
-    if (this.mesh.visible && time > this.expiresAt) this.reset();
+    if (!this.mesh.visible) return;
+    if (time > this.expiresAt) return this.reset();
+    // Even invisible instances pay the vertex cost for each blade and root.
+    // Repack the opaque fragment pool periodically, leaving transparent
+    // prints and dust in their original blend order.
+    if (this.mesh.material.transparent || time < this.nextSweep) return;
+    this.nextSweep = time + 0.25;
+    const count = this.mesh.geometry.instanceCount;
+    let write = 0;
+    for (let i = 0; i < count; i++) {
+      if (this.launch.getW(i) + this.velocity.getW(i) < time) continue;
+      if (write < i) {
+        this.launch.copyAt(write, this.launch, i);
+        this.velocity.copyAt(write, this.velocity, i);
+        this.particle.copyAt(write, this.particle, i);
+      }
+      write++;
+    }
+    if (write < count) {
+      this.mesh.geometry.instanceCount = this.cursor = write;
+      this.launch.needsUpdate = this.velocity.needsUpdate = this.particle.needsUpdate = true;
+    }
   }
 
   reset() {
     this.expiresAt = 0;
+    this.nextSweep = 0;
     this.cursor = 0;
     this.mesh.geometry.instanceCount = 0;
     this.mesh.visible = false;
@@ -310,7 +405,7 @@ export class HoofKickback {
     const shared = { clock: this.clock, sun: { value: sun.clone().normalize() }, ...noise3DUniform() };
     this.clods = new StampPool(fragmentShape(), new THREE.ShaderMaterial({
       vertexShader: CLOD_VERTEX, fragmentShader: CLOD_FRAGMENT, side: THREE.DoubleSide,
-      uniforms: { ...shared, wet: this.wet, earthColor: { value: this.earthColor }, sandColor: { value: this.sandColor }, grassColor: { value: new THREE.Color("#738244") } },
+      uniforms: { ...shared, wet: this.wet, earthColor: { value: this.earthColor }, sandColor: { value: this.sandColor }, grassColor: { value: new THREE.Color("#7a9339") } },
     }), 1152);
     this.cloud = new StampPool(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
       vertexShader: CLOUD_VERTEX, fragmentShader: CLOUD_FRAGMENT, transparent: true, depthWrite: false,
@@ -318,7 +413,7 @@ export class HoofKickback {
     }), 384);
     this.prints = new StampPool(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
       vertexShader: PRINT_VERTEX, fragmentShader: PRINT_FRAGMENT, transparent: true, depthWrite: false,
-      polygonOffset: true, polygonOffsetUnits: -2, uniforms: shared,
+      polygonOffset: true, polygonOffsetUnits: -2, uniforms: { ...shared, wet: this.wet },
     }), 384);
     this.prints.mesh.name = "hoof-impressions";
     this.clods.mesh.name = "hoof-fragments";
@@ -343,32 +438,39 @@ export class HoofKickback {
     const wet = this.wet.value;
     const t = this.clock.value;
     const impulse = THREE.MathUtils.smoothstep(speed, 1.5, 15);
-    const side = (Math.random() - 0.5) * 0.07;
-    const atX = x - dirZ * side, atZ = z + dirX * side;
-    this.prints.emit(t, atX, groundY + 0.007, atZ, dirX, 0, dirZ, 3.4, 0.077 + Math.random() * 0.018, onGrass ? 1 : 0);
+    // A strike can tear one substantial slice of sod and several chips.
+    const tear = Math.random();
+    const sod = onGrass && tear > 0.29 - wet * 0.19;
+    const energy = (0.29 + 0.71 * impulse) * (0.82 + 0.18 * tear);
+    this.prints.emit(t, x, groundY + 0.007, z, dirX, tear * impulse, dirZ, 3.4, 0.077 + Math.random() * 0.018, onGrass ? 1 : 0);
     const pieces = onGrass ? 8 : 14;
     for (let i = 0; i < pieces; i++) {
-      const throwback = speed * (0.09 + 0.31 * Math.random());
-      const spread = (Math.random() - 0.5) * (onGrass ? 1.84 : 2.35);
-      const lift = (0.83 + Math.random() * (onGrass ? 2.81 : 3.48)) * (0.39 + 0.61 * impulse);
-      const radius = (onGrass ? 0.007 : 0.004) + Math.pow(Math.random(), 2) * (onGrass ? 0.023 : 0.015) * (1 + wet * 0.54);
-      this.clods.emit(t, atX, groundY + 0.025, atZ, -dirX * throwback - dirZ * spread, lift,
+      const tuft = sod && i === 0;
+      const speedFraction = Math.random();
+      const spread = (Math.random() - 0.5) * (onGrass ? 2.10 : 2.83) * energy;
+      const throwback = speed * (0.11 + 0.37 * speedFraction) * (tuft ? 0.78 : 1) * (1 - 0.19 * wet);
+      const lift = (tuft ? 2.87 + Math.random() * 1.38
+        : 0.68 + speedFraction * 0.86 + Math.random() * (onGrass ? 2.38 : 2.76)) * energy;
+      const scale = Math.random() ** 2;
+      const radius = (tuft ? 0.028 + scale * 0.019
+        : onGrass ? 0.005 + scale * 0.017 : 0.003 + scale * 0.012) * (0.58 + 0.42 * impulse) * (1 + wet * 0.32);
+      this.clods.emit(t, x, groundY, z, -dirX * throwback - dirZ * spread, lift,
         -dirZ * throwback + dirX * spread, 2 * lift / 9.81 + 0.19, radius, onGrass ? 1 : 0);
     }
     if (!onGrass) {
       // Dry sand hangs in the air. Wet grit produces a shorter splash
       // that settles close to the point of impact.
-      const kick = speed * (0.16 + Math.random() * 0.13);
+      const kick = speed * (0.33 + Math.random() * 0.14) * (1 - 0.17 * wet);
       const life = (0.57 + Math.random() * 0.21) * (1.0 - 0.46 * wet);
-      this.cloud.emit(t, atX, groundY + 0.06, atZ, -dirX * kick, 0.89 + Math.random() * 0.86,
-        -dirZ * kick, life, 0.56 + Math.random() * 0.38, (0.67 - 0.26 * wet) * (0.52 + 0.48 * impulse));
+      this.cloud.emit(t, x, groundY + 0.035, z, -dirX * kick, (1.97 + Math.random() * 1.22) * energy,
+        -dirZ * kick, life, 0.42 + Math.random() * 0.22, (0.84 - 0.28 * wet) * (0.52 + 0.48 * impulse));
       const suspension = (1 - wet) * (1 - wet) * impulse;
       if (suspension > 0.04) {
         const drift = (Math.random() - 0.5) * 1.65;
         const lift = (1.39 + Math.random() * 1.32) * (1 - 0.5 * wet);
-        this.cloud.emit(t, atX, groundY + 0.11, atZ, -dirX * kick * 0.64 - dirZ * drift, lift,
-          -dirZ * kick * 0.64 + dirX * drift, (1.55 + Math.random() * 0.40) * (1 - 0.53 * wet),
-          1.19 + Math.random() * 0.63, 0.49 * suspension);
+        this.cloud.emit(t, x, groundY + 0.073, z, -dirX * kick * 0.31 - dirZ * drift, lift,
+          -dirZ * kick * 0.31 + dirX * drift, (1.55 + Math.random() * 0.40) * (1 - 0.53 * wet),
+          1.04 + Math.random() * 0.69, 0.48 * suspension);
       }
     }
   }

@@ -85,3 +85,67 @@ it("uses one pool for turf and sand fragments and leaves time for each fragment 
   expect(debris.visible).toBe(false);
   fx.dispose();
 });
+
+it("anchors the grit and plume at the print and throws them behind the horse on bends", () => {
+  const fx = kickback();
+  fx.setStyle("dirt", 0);
+  fx.update(0.125);
+  fx.emit(1.25, 0.7, -0.375, 17, -0.6, 0.8);
+  for (const child of fx.points.children) {
+    const { geometry } = child as THREE.Mesh<THREE.InstancedBufferGeometry>;
+    const origin = geometry.getAttribute("launch");
+    const velocity = geometry.getAttribute("velocity");
+    for (let i = 0; i < geometry.instanceCount; i++) {
+      expect(origin.getX(i)).toBe(1.25);
+      expect(origin.getZ(i)).toBe(-0.375);
+      expect(origin.getW(i)).toBe(0.125);
+      if (child.name !== "hoof-impressions") {
+        expect(-0.6 * velocity.getX(i) + 0.8 * velocity.getZ(i)).toBeLessThan(0);
+      }
+    }
+  }
+  fx.dispose();
+});
+
+it("tears a single large divot under load and throws smaller pieces at low speed", () => {
+  const fx = kickback();
+  const { geometry } = fx.points.getObjectByName("hoof-fragments") as THREE.Mesh<THREE.InstancedBufferGeometry>;
+  const size = geometry.getAttribute("particle");
+  const velocity = geometry.getAttribute("velocity");
+  const random = jest.spyOn(Math, "random").mockReturnValue(0.78);
+  try {
+    fx.emit(0, 0, 0, 17, 1, 0);
+    const count = geometry.instanceCount;
+    const sizes = Array.from({ length: count }, (_, i) => size.getY(i));
+    expect(sizes.filter(radius => radius > 0.025)).toHaveLength(1);
+    fx.emit(0, 0, 0, 3, 1, 0);
+    for (let i = 0; i < count; i++) {
+      expect(size.getY(i + count)).toBeLessThan(sizes[i]);
+      expect(velocity.getY(i + count)).toBeLessThan(velocity.getY(i));
+    }
+  } finally {
+    random.mockRestore();
+    fx.dispose();
+  }
+});
+
+it("recycles expired pieces during a continuous gallop without losing the next kick", () => {
+  const fx = kickback();
+  const { geometry } = fx.points.getObjectByName("hoof-fragments") as THREE.Mesh<THREE.InstancedBufferGeometry>;
+  fx.emit(10, 0, 0, 17, 1, 0);
+  const burst = geometry.instanceCount;
+  fx.update(0.9);
+  fx.emit(20, 0, 0, 17, 1, 0);
+  fx.update(0.26);
+  const survivors = geometry.instanceCount;
+  expect(survivors).toBeGreaterThan(0);
+  expect(survivors).toBeLessThanOrEqual(burst);
+  fx.emit(30, 0, 0, 17, 1, 0);
+  expect(geometry.instanceCount).toBe(survivors + burst);
+  const origins = geometry.getAttribute("launch");
+  for (let i = 0; i < geometry.instanceCount; i++) {
+    expect(origins.getX(i)).toBe(i < survivors ? 20 : 30);
+    expect(origins.getW(i)).toBeCloseTo(i < survivors ? 0.9 : 1.16);
+  }
+  fx.dispose();
+});
