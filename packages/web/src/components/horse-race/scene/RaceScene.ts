@@ -25,6 +25,7 @@ import { ClothFlags } from "./clothFlag";
 import { SoftBodyWorld } from "./softBodyPhysics";
 import { createDaylightProbe, loadPhotographicDaylight } from "./daylight";
 import { HoofKickback } from "./hoofKickback";
+import { GroundContact } from "./groundContact";
 import { TicketShower } from "./ticketShower";
 import { CourseWind } from "./wind";
 import { FINISH_RUNNER_LAYER, PHOTO_WIDTH, PhotoFinish } from "./photoFinish";
@@ -202,7 +203,7 @@ export class RaceScene {
   private readonly scene = new THREE.Scene();
   private readonly courseEquipment = new THREE.Group();
   private daylight = createDaylightProbe(SUN_DIRECTION);
-  private readonly camera = new THREE.PerspectiveCamera(42, 16 / 9, 0.1, 3000);
+  private readonly camera = new THREE.PerspectiveCamera(42, 16 / 9, 0.45, 3000);
   private readonly composer: EffectComposer;
   private readonly bloom: UnrealBloomPass;
   private readonly fog: DepthFogPass;
@@ -215,8 +216,9 @@ export class RaceScene {
   private readonly fieldDelta = new THREE.Vector3();
   private readonly flare: LensFlarePass;
   private readonly sun: THREE.DirectionalLight;
-  private readonly hemisphere = new THREE.HemisphereLight("#cfe6ff", "#4c6b2c", 0.9);
+  private readonly hemisphere = new THREE.HemisphereLight("#c9e1ff", "#807059", 0.76);
   private readonly environment: Environment;
+  private readonly contact = new GroundContact();
   private readonly dust = new HoofKickback(SUN_DIRECTION);
   private readonly clock = new THREE.Clock();
   private readonly resizeObserver: ResizeObserver;
@@ -391,10 +393,9 @@ export class RaceScene {
 
     const sunDir = SUN_DIRECTION;
     this.scene.environment = this.daylight;
-    this.scene.environmentIntensity = 0.38;
+    this.scene.environmentIntensity = 0.32;
     this.scene.add(this.hemisphere);
-    // 太陽が低いぶん地面への入射が浅くなるので少し強め、色は夕方寄り
-    this.sun = new THREE.DirectionalLight("#ffe6c4", 3);
+    this.sun = new THREE.DirectionalLight("#fff0d7", 3.35);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);
     this.sun.shadow.camera.left = -36;
@@ -403,9 +404,7 @@ export class RaceScene {
     this.sun.shadow.camera.bottom = -36;
     this.sun.shadow.camera.near = 1;
     this.sun.shadow.camera.far = 260;
-    this.sun.shadow.bias = -0.0004;
-    this.sun.shadow.normalBias = 0.03;
-    this.scene.add(this.sun, this.sun.target);
+    this.scene.add(this.sun, this.sun.target, this.contact.mesh);
 
     // 地面・スタンド・木・馬などのシェーダーが共有する 3D ノイズテクスチャ。マテリアルを作る前に用意する
     acquireNoise3D();
@@ -656,9 +655,9 @@ export class RaceScene {
     // 天気は馬場状態に合わせる。渋るほど雲が厚く、日差しが弱く、空からの光が増え、湿った空気で霞む
     const lerp = THREE.MathUtils.lerp;
     const overcast = overcastAmount(wetness);
-    this.sun.intensity = lerp(3, 0.85, overcast);
-    this.hemisphere.intensity = lerp(0.82, 1.22, overcast);
-    this.scene.environmentIntensity = lerp(0.38, 0.23, overcast);
+    this.sun.intensity = lerp(3.35, 0.65, overcast);
+    this.hemisphere.intensity = lerp(0.76, 1.12, overcast);
+    this.scene.environmentIntensity = lerp(0.32, 0.25, overcast);
     this.fog.setDensityScale(1 + wetness * 0.6);
     this.fog.setColors(
       new THREE.Color(CLEAR_SKY.horizon).lerp(new THREE.Color(OVERCAST_SKY.horizon), overcast),
@@ -1058,7 +1057,10 @@ export class RaceScene {
     this.environment.dispose();
     this.daylight.dispose();
     this.dust.dispose();
+    this.contact.dispose();
+    this.sun.shadow.dispose();
     this.tickets.dispose();
+    this.bloom.dispose();
     this.fog.dispose();
     this.blur.dispose();
     this.flare.dispose();
@@ -1234,7 +1236,7 @@ export class RaceScene {
   private rebuildGate(keepState = false) {
     if (this.lanes.length === 0) return;
     const previous = this.gate;
-    this.gate = new StartingGate(this.lanes, this.laneWidth, this.gateModel);
+    this.gate = new StartingGate(this.lanes, this.laneWidth, this.gateModel, this.horses.map(horse => horse.spec.number));
     placeOnTrack(this.gate.group, this.startX, 0, 0, this.path);
     this.courseEquipment.add(this.gate.group);
     if (previous) {
@@ -1615,6 +1617,7 @@ export class RaceScene {
     }
 
     this.paddock?.update(dt, this.time);
+    this.contact.update(this.horses, this.path, this.trackX, this.trackZ, this.isInPaddock());
     if (this.time >= this.mountAt) {
       this.mountAt = Infinity;
       for (const horse of this.horses) horse.setJockeyVisible(true);
@@ -1637,8 +1640,7 @@ export class RaceScene {
     this.updateCamera(realDt);
     this.updateVideoCamera(realDt);
     this.updateBlur();
-    // 中継は自然な色と鮮明な輪郭を保ち、リプレイのみ色調を少し強める。
-    const cinemaTarget = 0.06;
+    const cinemaTarget = this.replay ? 0.42 : 0.32;
     this.cinemaAmount += (cinemaTarget - this.cinemaAmount) * (1 - Math.exp(-realDt * 1.5));
     this.cinema.setAmount(this.cinemaAmount);
   }
@@ -1685,12 +1687,13 @@ export class RaceScene {
     }
     const focusDistance = this.camera.position.distanceTo(this.lookAt);
     const closeUp = this.shot === "winner" || this.shot === "gate" || this.shot === "idle" || this.shot === "board";
-    // 画面がかすんで見えないよう、ぶれは速く流れる手前の地面や柵に出る程度、ぼけは寄りのカットの遠景に出る程度に抑える
+    // 望遠でも馬群の厚みをピントの範囲内に残し、遠くの建物や手前の柵だけをぼかす。
+    const telephoto = 1 - THREE.MathUtils.smoothstep(this.camera.fov, 5, 26);
     this.blur.setSettings({
-      shutter: this.running ? 0.055 : 0.12,
+      shutter: this.running ? 0.11 : 0.06,
       focusDistance,
-      focusRange: focusDistance * (closeUp ? 0.45 : 1.2),
-      maxCoc: this.shot === "board" ? 0.002 : closeUp ? 0.0035 : 0.001,
+      focusRange: Math.max(closeUp ? 1.8 : 5, focusDistance * (closeUp ? 0.1 : 0.16)),
+      maxCoc: this.shot === "board" ? 0.001 : closeUp ? 0.004 : 0.001 + 0.0026 * telephoto,
     });
   }
 
@@ -1706,8 +1709,8 @@ export class RaceScene {
     this.blur.setSettings({
       shutter: 0.06 + 0.10 * this.paddockPanAmount,
       focusDistance: this.paddockOperator.focusDistance,
-      focusRange: distance * 0.26,
-      maxCoc: 0.0017,
+      focusRange: Math.max(1.9, distance * 0.055),
+      maxCoc: 0.0045,
     });
   }
 
@@ -2061,10 +2064,21 @@ export class RaceScene {
     this.camera.lookAt(this.lookAt);
     this.camera.rotateZ(this.cameraRoll);
 
-    // 影はカメラの注視点付近だけ高解像度で落とす
-    // Anchor the shadow samples to the course while the television camera pans.
+    // Keep the shadow footprint constant within each cut. A continuously
+    // zooming shadow camera makes thin rails and bridles shimmer during pans.
+    const shadow = this.sun.shadow;
+    const extent = this.shot === "paddockWide" ? 78 :
+      this.isOperatedShot(this.shot) || this.shot === "winner" ? 16 :
+        this.shot === "gate" || this.shot === "start" || this.shot === "backstretchClose" ? 24 : 42;
+    if (shadow.camera.right !== extent) {
+      shadow.camera.right = shadow.camera.top = extent;
+      shadow.camera.left = shadow.camera.bottom = -extent;
+      shadow.camera.updateProjectionMatrix();
+    }
+    const texel = extent * 2 / shadow.mapSize.x;
+    shadow.bias = -0.35 * texel / (shadow.camera.far - shadow.camera.near);
+    shadow.normalBias = 0.45 * texel;
     const target = this.sun.target.position.copy(this.lookAt);
-    const texel = (this.sun.shadow.camera.right - this.sun.shadow.camera.left) / this.sun.shadow.mapSize.x;
     const sx = target.dot(SHADOW_RIGHT), sy = target.dot(SHADOW_UP);
     target.addScaledVector(SHADOW_RIGHT, Math.round(sx / texel) * texel - sx);
     target.addScaledVector(SHADOW_UP, Math.round(sy / texel) * texel - sy);

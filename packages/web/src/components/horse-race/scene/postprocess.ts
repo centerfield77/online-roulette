@@ -15,7 +15,7 @@ const FULLSCREEN_VERTEX = /* glsl */ `
 // ----- 深度フォグ -----
 const FOG_FRAGMENT = /* glsl */ `
   uniform sampler2D tDiffuse;
-  uniform sampler2D tDepth;
+  uniform highp sampler2D tDepth;
   uniform mat4 uProjectionInverse;
   uniform mat4 uCameraWorld;
   uniform vec3 uCameraPos;
@@ -27,6 +27,40 @@ const FOG_FRAGMENT = /* glsl */ `
   uniform float uStart;
   uniform float uSkyHaze;
   varying vec2 vUv;
+
+  // Pair opposite horizon angles. The two slopes cancel on a flat, tilted
+  // surface. Reject depth discontinuities instead of outlining silhouettes.
+  float horizon(vec2 uv, float z, float span) {
+    float d = texture2D(tDepth, uv).r;
+    float sampleZ = 1.0 / (uProjectionInverse[2][3] * (2.0 * d - 1.0) + uProjectionInverse[3][3]);
+    float dz = z - sampleZ;
+    float angle = dz * inversesqrt(span * span + dz * dz);
+    return mix(angle, -1.0, smoothstep(0.32, 0.75, abs(dz)));
+  }
+
+  float valley(vec2 offset, vec2 pixel, float z, float scale) {
+    float span = length(offset) * scale;
+    vec2 delta = pixel * offset;
+    float a = horizon(vUv + delta, z, span);
+    float b = horizon(vUv - delta, z, span);
+    return max(a + b - 0.13, 0.0);
+  }
+
+  // Work in metres even when the broadcast lens changes focal length.
+  // Use whole texels and fixed axes so that a paused frame has no dither.
+  float contactLight(float z) {
+    vec2 pixel = 1.0 / vec2(textureSize(tDepth, 0));
+    float scale = 2.0 * z * uProjectionInverse[1][1] * pixel.y;
+    if (scale > 0.13 || z > 240.0) return 1.0;
+    float small = clamp(floor(0.052 / scale + 0.5), 1.0, 5.0);
+    float large = clamp(floor(0.119 / scale + 0.5), 1.0, 11.0);
+    float ao = valley(vec2(small, 0.0), pixel, z, scale)
+             + valley(vec2(0.0, small), pixel, z, scale)
+             + valley(vec2(large, large), pixel, z, scale)
+             + valley(vec2(-large, large), pixel, z, scale);
+    return 1.0 - min(0.46, ao * 0.14) * (1.0 - smoothstep(0.05, 0.13, scale))
+      * (1.0 - smoothstep(175.0, 240.0, z));
+  }
 
   void main() {
     vec4 base = texture2D(tDiffuse, vUv);
@@ -47,6 +81,7 @@ const FOG_FRAGMENT = /* glsl */ `
       // 空は地平線付近だけ霞ませて、遠くの地面と境目なくつなぐ
       fog = uSkyHaze * (1.0 - smoothstep(0.0, 0.1, dir.y));
     } else {
+      base.rgb *= contactLight(1.0 / view.w);
       // 手前 uStart までは霞をかけない（馬やゲートをくっきり見せる）
       float skip = min(dist, uStart);
       float len = dist - skip;
@@ -381,11 +416,12 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
     return (uCameraWorld * vec4(view.xyz / view.w, 1.0)).xyz;
   }
 
-  // ピントからの外れ具合（ぼけの半径。UV 単位）。空は一番ぼける
-  float cocAt(float depth, vec3 world) {
-    if (depth >= 1.0) return uMaxCoc;
-    float distance = length(world - uCameraPos);
-    return clamp(abs(distance - uFocusDistance) / uFocusRange, 0.0, 1.0) * uMaxCoc;
+  // 距離は光軸に沿って測る。画面端でも同じ奥行きの馬にはピントが合う。
+  float cocAt(float depth) {
+    float invZ = uProjectionInverse[2][3] * (2.0 * depth - 1.0) + uProjectionInverse[3][3];
+    float defocus = abs(1.0 - uFocusDistance * invZ);
+    float outside = max(0.0, defocus - uFocusRange * invZ);
+    return uMaxCoc * smoothstep(0.0, 0.62, outside);
   }
 
   void main() {
@@ -409,7 +445,7 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
     velocity *= min(1.0, uMaxMotion / max(motion, 1e-5));
     motion = min(motion, uMaxMotion);
 
-    float coc = cocAt(depth, world);
+    float coc = cocAt(depth);
     vec3 center = texture2D(tColor, vUv).rgb;
     // ぶれもぼけもほとんどない所は、そのまま出す（大半のピクセルはここで終わるので軽い）
     if (motion < 0.0008 && coc < 0.0006) {
@@ -431,7 +467,7 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
       // 手前にあるピントの合ったもの（馬など）が、奥のぼけた背景へにじみ出さないようにする
       float weight = 1.0;
       if (sampleDepth < depth && radius > 0.0) {
-        float sampleCoc = cocAt(sampleDepth, worldAt(sampleUv, sampleDepth));
+        float sampleCoc = cocAt(sampleDepth);
         weight = clamp(sampleCoc / radius, 0.0, 1.0);
       }
       sum += texture2D(tColor, sampleUv).rgb * weight;
@@ -550,8 +586,12 @@ export class CinematicBlurPass extends Pass {
   ) {
     const depth = this.depth();
     this.viewProjection.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
-    if (!this.hasPrevious) this.prevViewProjection.copy(this.viewProjection);
     const u = this.material.uniforms;
+    if (!this.hasPrevious) {
+      // Camera and subject must both start at rest in the new shot.
+      this.prevViewProjection.copy(this.viewProjection);
+      u.uFieldDelta.value.set(0, 0, 0);
+    }
     u.tColor.value = readBuffer.texture;
     u.tDepth.value = depth;
     u.uProjectionInverse.value.copy(this.camera.projectionMatrixInverse);
@@ -622,19 +662,14 @@ const CINEMA_FRAGMENT = /* glsl */ `
 
   void main() {
     vec2 centered = vUv - 0.5;
-    // 周辺ほどレンズの色収差で赤と青がわずかにずれる
-    vec2 shift = centered * dot(centered, centered) * 0.012 * uAmount;
-    vec3 color = vec3(
-      texture2D(tDiffuse, vUv + shift).r,
-      texture2D(tDiffuse, vUv).g,
-      texture2D(tDiffuse, vUv - shift).b
-    );
-    // 色調: 暗い所は青緑へ、明るい所は橙へ少し寄せる（トーンマッピング前の明るさで分ける）
+    // Keep white rails and silks achromatic. Grade in linear light, retaining
+    // detail under the horse and rolling off highlights before the ACES pass.
+    vec3 color = texture2D(tDiffuse, vUv).rgb;
     float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
-    float shadow = 1.0 - smoothstep(0.0, 0.35, luma);
-    float highlight = smoothstep(0.5, 1.6, luma);
-    color *= mix(vec3(1.0), vec3(0.92, 1.0, 1.06), shadow * 0.6 * uAmount);
-    color *= mix(vec3(1.0), vec3(1.06, 1.0, 0.92), highlight * 0.5 * uAmount);
+    float shadow = 1.0 - smoothstep(0.035, 0.20, luma);
+    float highlight = smoothstep(0.52, 2.5, luma);
+    color = mix(vec3(luma), color, 1.0 + uAmount * 0.18);
+    color *= 1.0 + uAmount * (shadow * 0.24 - 0.10 - highlight * 0.27);
     // 周辺減光（横長の画面に合わせた楕円）
     vec2 v = centered * vec2(uAspect, 1.0) / uAspect;
     color *= mix(1.0, 1.0 - smoothstep(0.25, 0.75, length(v) * 1.1), 0.55 * uAmount);
@@ -643,7 +678,7 @@ const CINEMA_FRAGMENT = /* glsl */ `
 `;
 
 /**
- * 色収差・色調・周辺減光をトーンマッピングの前にかける。
+ * 色調・周辺減光をトーンマッピングの前にかける。
  * 強さ uAmount は 0 で素通し、1 で最大。レース中だけ強めて、レース前の画面はすっきりさせる
  */
 export class CinemaGradePass extends Pass {

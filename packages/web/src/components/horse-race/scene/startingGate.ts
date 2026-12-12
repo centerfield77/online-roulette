@@ -2,7 +2,6 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { loadModel, takeNode, type ModelNode } from "./models";
 import { createGateDetail, type GateDetail } from "./gateTextures";
-import { createSignTexture } from "./textures";
 import { createWornPaintMaterial } from "./wornPaint";
 
 // スタートゲート（発馬機）。Blender で作ったモジュール（public/models/starting-gate.glb）を馬の頭数ぶん並べて組む。
@@ -27,8 +26,42 @@ export const releaseGateDetail = () => {
   gateDetail = null;
 };
 
-/** 看板の文字を何馬房ごとに繰り返すか（看板の 1 馬房ぶんの面は横長なので、2 馬房で文字の縦横比がほぼ合う） */
-const SIGN_BAYS_PER_TEXT = 2;
+// One continuous header, even with an odd number of stalls. The second row
+// of the atlas supplies the individual number plates over the hinges.
+function gateSigns(numbers: number[]) {
+  const canvas = document.createElement("canvas");
+  const bay = 192;
+  canvas.width = numbers.length * bay;
+  canvas.height = 240;
+  const ctx = canvas.getContext("2d")!;
+  ctx.fillStyle = "#f2f1df";
+  ctx.fillRect(0, 0, canvas.width, 48);
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = "#075637";
+  ctx.font = "900 38px sans-serif";
+  ctx.fillText("NAKAYAMA    RACECOURSE", canvas.width / 2, 26, canvas.width * 0.93);
+  ctx.fillStyle = "#06402b";
+  ctx.fillRect(0, 48, canvas.width, bay);
+  numbers.forEach((number, i) => {
+    const x = i * bay;
+    ctx.fillStyle = "#f3c12e";
+    ctx.fillRect(x + 5, 53, bay - 10, bay - 10);
+    ctx.fillStyle = "#17221b";
+    ctx.font = "900 164px Arial, sans-serif";
+    ctx.fillText(String(number), x + bay / 2, 155, bay - 24);
+    for (const dx of [15, bay - 15]) {
+      ctx.fillStyle = "#97701c";
+      ctx.beginPath();
+      ctx.arc(x + dx, 67, 4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  });
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 8;
+  return texture;
+}
 
 export interface GateModel {
   partition: ModelNode;
@@ -99,9 +132,12 @@ export class StartingGate {
   private readonly quaternion = new THREE.Quaternion();
   private readonly up = new THREE.Vector3(0, 1, 0);
 
-  constructor(lanes: number[], laneWidth: number, model: GateModel | null) {
-    if (model) this.buildFromModel(lanes, laneWidth, model);
-    else this.buildSimple(lanes, laneWidth);
+  constructor(lanes: number[], laneWidth: number, model: GateModel | null, numbers: number[]) {
+    if (model) {
+      const map = this.track(gateSigns(numbers));
+      this.materials.set("GateSign", this.track(new THREE.MeshStandardMaterial({ map, roughness: 0.46 })));
+      this.buildFromModel(lanes, laneWidth, model);
+    } else this.buildSimple(lanes, laneWidth);
   }
 
   private track<T extends { dispose: () => void }>(item: T): T {
@@ -136,12 +172,6 @@ export class StartingGate {
           scale: 1.1,
         });
         break;
-      case "GateSign": {
-        const texture = this.track(createSignTexture("NAKAYAMA RACECOURSE", "#f4f4f0", "#1f6b2e"));
-        texture.wrapS = THREE.RepeatWrapping;
-        material = new THREE.MeshStandardMaterial({ map: texture, roughness: 0.5 });
-        break;
-      }
       case "GatePad":
         material = new THREE.MeshStandardMaterial({ color: "#232325", roughness: 0.85 });
         break;
@@ -166,6 +196,8 @@ export class StartingGate {
     const bottom = lanes.length ? lanes[lanes.length - 1] - laneWidth / 2 : 0;
     // 動かない部品はマテリアルごとに 1 つのジオメトリにまとめて描画回数を減らす
     const staticParts = new Map<string, THREE.BufferGeometry[]>();
+    const signs: THREE.BufferGeometry[] = [];
+    staticParts.set("GateSign", signs);
     /** @param bay 看板の文字の位置合わせに使う馬房の番号（+Z 側から 0, 1, ...） */
     const place = (node: ModelNode, position: THREE.Vector3, stretch: boolean, bay = 0) => {
       this.matrix.compose(position, this.quaternion.identity(), new THREE.Vector3(1, 1, stretch ? scaleZ : 1));
@@ -174,7 +206,9 @@ export class StartingGate {
         const uv = geometry.getAttribute("uv");
         if (part.materialName === "GateSign" && uv) {
           // 看板の面の u は馬房ごとに -Z 側が 0。正面（+X）から見て左から右へ読めるよう反転し、馬房の番号ぶんずらす
-          for (let i = 0; i < uv.count; i += 1) uv.setX(i, (bay + 1 - uv.getX(i)) / SIGN_BAYS_PER_TEXT);
+          for (let i = 0; i < uv.count; i++) {
+            uv.setXY(i, (bay + 1 - uv.getX(i)) / lanes.length, 0.81 + uv.getY(i) * 0.18);
+          }
         }
         const list = staticParts.get(part.materialName) ?? [];
         list.push(geometry);
@@ -184,6 +218,13 @@ export class StartingGate {
     lanes.forEach((z, bay) => {
       place(model.trussBay, new THREE.Vector3(0, 0, z), true);
       place(model.signPanel, new THREE.Vector3(0, 0, z), true, bay);
+      const plate = new THREE.PlaneGeometry(0.61, 0.61)
+        .rotateY(Math.PI / 2).translate(STALL_FRONT + 0.12, 3.88, z);
+      const uv = plate.getAttribute("uv");
+      for (let i = 0; i < uv.count; i++) {
+        uv.setXY(i, (bay + uv.getX(i)) / lanes.length, 0.01 + 0.78 * uv.getY(i));
+      }
+      signs.push(plate);
       // 後扉は閉じたまま
       place(model.rearDoorLeft, new THREE.Vector3(model.rearDoorLeft.origin.x, 0, z + model.rearDoorLeft.origin.z * scaleZ), true);
       place(model.rearDoorRight, new THREE.Vector3(model.rearDoorRight.origin.x, 0, z + model.rearDoorRight.origin.z * scaleZ), true);
