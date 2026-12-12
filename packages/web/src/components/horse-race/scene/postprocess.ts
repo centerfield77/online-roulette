@@ -1,4 +1,6 @@
 import * as THREE from "three";
+import { FINISH_CLIP } from "../../../utils/raceResolution";
+import type { HorseModel } from "./horseModel";
 import { MAX_HORSES } from "@tainakanchu/roulette-core";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 import { CLOUD_GLSL, type CourseUniforms } from "./surfaceCommon";
@@ -61,13 +63,24 @@ const FOG_FRAGMENT = /* glsl */ `
     vec2 pixel = 1.0 / vec2(textureSize(tDepth, 0));
     float scale = 2.0 * z * uProjectionInverse[1][1] * pixel.y;
     if (scale > 0.13 || z > 240.0) return 1.0;
-    float small = clamp(floor(0.052 / scale + 0.5), 1.0, 5.0);
-    float large = clamp(floor(0.119 / scale + 0.5), 1.0, 11.0);
+    // Keep the same physical recesses under the saddle, rider and rails
+    // when a high-density screen resolves several times as many pixels.
+    float density = clamp(1.0 / (1080.0 * pixel.y), 1.0, 4.0);
+    float small = clamp(floor(0.052 / scale + 0.5), 1.0, floor(5.0 * density));
+    float large = clamp(floor(0.119 / scale + 0.5), 1.0, floor(11.0 * density));
     float ao = valley(vec2(small, 0.0), pixel, z, scale)
              + valley(vec2(0.0, small), pixel, z, scale)
              + valley(vec2(large, large), pixel, z, scale)
              + valley(vec2(-large, large), pixel, z, scale);
-    return 1.0 - min(0.46, ao * 0.14) * (1.0 - smoothstep(0.05, 0.13, scale))
+    // A much tighter pair catches seams and the contact between tack and
+    // coat without turning the whole flank grey.
+    if (small >= 4.0) {
+      float edge = floor(small * 0.25 + 0.5);
+      float detail = valley(vec2(edge, edge), pixel, z, scale)
+                   + valley(vec2(-edge, edge), pixel, z, scale);
+      ao += 0.65 * detail * smoothstep(3.0, 6.0, small);
+    }
+    return 1.0 - min(0.55, ao * 0.16) * (1.0 - smoothstep(0.05, 0.13, scale))
       * (1.0 - smoothstep(175.0, 240.0, z));
   }
 
@@ -227,7 +240,7 @@ const FLARE_VERTEX = /* glsl */ `
     float visible = 0.0;
     for (int i = 0; i < ${FLARE_SAMPLES}; i++) {
       float fi = float(i);
-      float angle = fi * 2.39996; // 黄金角で円盤内に均等に散らす
+      float angle = fi * 2.39996 + uPupilAngle; // 黄金角で円盤内に均等に散らす
       float radius = sqrt((fi + 0.5) / ${FLARE_SAMPLES}.0) * 0.022;
       vec2 offset = vec2(cos(angle), sin(angle)) * radius / vec2(uAspect, 1.0);
       // 画面外の太陽は、画面の縁で一番近い場所の空の見え具合で代用する
@@ -426,6 +439,9 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
   uniform int uCount;
   uniform vec4 uRunner[${MAX_HORSES}];
   uniform vec4 uDelta[${MAX_HORSES}];
+  uniform vec3 uSole[${MAX_HORSES * 4}];
+  uniform vec3 uSoleDelta[${MAX_HORSES * 4}];
+  uniform float uPupilAngle;
   uniform float uShutter;
   uniform float uMaxMotion;
   uniform float uFocusDistance;
@@ -460,7 +476,28 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
       float side = dot(d, d);
       if (side < 0.44) {
         float mask = (1.0 - smoothstep(0.25, 0.44, side)) * smoothstep(0.025, 0.092, p.y);
-        return uDelta[i].xyz * mask;
+        vec3 travel = uDelta[i].xyz;
+        // The planted foot is stationary on the turf, while the recovering
+        // one can travel faster than the torso. Attach the shutter path to
+        // the nearest actual hoof, fading back to torso motion at the knee.
+        if (p.y < 0.93 && side < 0.20) {
+          float nearest = 0.16;
+          vec3 stride = vec3(0.0);
+          for (int foot = 0; foot < 4; ++foot) {
+            int index = 4 * i + foot;
+            vec3 q = p - uSole[index];
+            q.y -= 0.08;
+            q.y *= 0.65;
+            float distanceSq = dot(q, q);
+            if (distanceSq < nearest) {
+              nearest = distanceSq;
+              stride = uSoleDelta[index];
+            }
+          }
+          travel += stride * (1.0 - smoothstep(0.012, 0.15, nearest))
+                           * (1.0 - smoothstep(0.64, 0.93, p.y));
+        }
+        return travel * mask;
       }
     }
     return vec3(0.0);
@@ -488,7 +525,8 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
     float coc = cocAt(depth);
     vec3 center = texture2D(tColor, vUv).rgb;
     // ぶれもぼけもほとんどない所は、そのまま出す（大半のピクセルはここで終わるので軽い）
-    if (motion < 0.0008 && coc < 0.0006) {
+    float pixel = 1.0 / float(textureSize(tColor, 0).y);
+    if (motion < 0.82 * pixel && coc < 0.58 * pixel) {
       gl_FragColor = vec4(center, 1.0);
       return;
     }
@@ -498,8 +536,10 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
     float weightSum = 1.0;
     for (int i = 0; i < ${samples}; i++) {
       float fi = float(i);
-      float along = (fi + 0.5) / ${samples}.0 - 0.5;
-      float angle = fi * 2.39996;
+      // Decouple pupil radius from shutter time: a growing spiral along a
+      // pan smears one side of the highlight and leaves the other sharp.
+      float along = (mod(fi * 7.0, ${samples}.0) + 0.5) / ${samples}.0 - 0.5;
+      float angle = fi * 2.39996 + uPupilAngle;
       float radius = sqrt((fi + 0.5) / ${samples}.0) * coc;
       vec2 offset = velocity * along + vec2(cos(angle), sin(angle)) * radius / vec2(uAspect, 1.0);
       vec2 sampleUv = clamp(vUv + offset, vec2(0.001), vec2(0.999));
@@ -547,8 +587,17 @@ export class CinematicBlurPass extends Pass {
   private readonly positions = Array.from({ length: MAX_HORSES }, () => new THREE.Vector4());
   private readonly previous = this.positions.map(() => new THREE.Vector3());
   private readonly travel = this.positions.map(() => new THREE.Vector4());
+  private readonly soles = Array.from({ length: MAX_HORSES * 4 }, () => new THREE.Vector3());
+  private readonly previousSoles = this.soles.map(() => new THREE.Vector3());
+  private readonly soleTravel = this.soles.map(() => new THREE.Vector3());
   private elapsed = 0;
   private shutter = 0;
+  private subframe = false;
+
+  setExposureSample(index: number | null) {
+    this.subframe = index !== null;
+    this.material.uniforms.uPupilAngle.value = (index ?? 0) * 2 * Math.PI / FINISH_CLIP.samples;
+  }
 
   constructor(
     private readonly camera: THREE.PerspectiveCamera,
@@ -573,6 +622,9 @@ export class CinematicBlurPass extends Pass {
         uCount: { value: 0 },
         uRunner: { value: this.positions },
         uDelta: { value: this.travel },
+        uSole: { value: this.soles },
+        uSoleDelta: { value: this.soleTravel },
+        uPupilAngle: { value: 0 },
         uShutter: { value: 0.5 },
         uMaxMotion: { value: 0.024 },
         uFocusDistance: { value: 20 },
@@ -593,7 +645,7 @@ export class CinematicBlurPass extends Pass {
     u.uMaxCoc.value = settings.maxCoc;
   }
 
-  setRunners(horses: ReadonlyArray<{ root: THREE.Object3D }>, dt: number) {
+  setRunners(horses: ReadonlyArray<Pick<HorseModel, "root" | "getHoofPosition">>, dt: number) {
     const u = this.material.uniforms;
     const count = Math.min(horses.length, MAX_HORSES);
     if (u.uCount.value !== count) this.markCut();
@@ -606,6 +658,9 @@ export class CinematicBlurPass extends Pass {
       const { position: p, rotation } = horses[i].root;
       this.positions[i].set(p.x, p.y, p.z, Math.cos(rotation.y));
       this.travel[i].w = -Math.sin(rotation.y);
+      for (let foot = 0; foot < 4; foot++) {
+        horses[i].getHoofPosition(foot, this.soles[4 * i + foot]).applyQuaternion(horses[i].root.quaternion);
+      }
       min.min(p);
       max.max(p);
     }
@@ -638,7 +693,18 @@ export class CinematicBlurPass extends Pass {
       delta.set(p.x - prev.x, p.y - prev.y, p.z - prev.z, delta.w);
       prev.set(p.x, p.y, p.z);
     }
-    u.uShutter.value = this.shutter / Math.max(0.5, this.elapsed * 60);
+    for (let i = 0; i < u.uCount.value * 4; i++) {
+      const prev = this.previousSoles[i], sole = this.soles[i];
+      if (!this.hasPrevious) prev.copy(sole);
+      this.soleTravel[i].subVectors(sole, prev);
+      prev.copy(sole);
+    }
+    // During offline integration each pose covers just its own quarter
+    // of the shutter interval. Do not blur the full exposure four times.
+    const interval = FINISH_CLIP.exposure / FINISH_CLIP.samples;
+    u.uShutter.value = this.subframe
+      ? interval / Math.max(interval, this.elapsed)
+      : this.shutter / Math.max(0.5, this.elapsed * 60);
     this.elapsed = 0;
     u.tColor.value = readBuffer.texture;
     u.tDepth.value = this.depth;

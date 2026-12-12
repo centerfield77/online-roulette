@@ -4,6 +4,7 @@ import { Pass } from "three/examples/jsm/postprocessing/Pass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { runningStyleFor, winnerTime, type RaceSimulation } from "@tainakanchu/roulette-core";
+import { liveResolution } from "../../../utils/raceResolution";
 import { RaceField } from "../../../utils/raceField";
 import { racePathFor, runningPathFor, raceSurfaceAt, NAKAYAMA_DIRT, type CoursePath, TURF_HALF_WIDTH, DIRT_HALF_WIDTH } from "../../../utils/trackPath";
 import type { TrackGoing, TrackSurface } from "../../../utils/raceCourse";
@@ -206,6 +207,7 @@ export class RaceScene {
   private daylight = createDaylightProbe(SUN_DIRECTION);
   private readonly camera = new THREE.PerspectiveCamera(42, 16 / 9, 0.45, 3000);
   private readonly composer: EffectComposer;
+  private readonly compact = Math.min(window.innerWidth, window.innerHeight) < 600;
   private readonly raceImage = new THREE.WebGLRenderTarget(1, 1, {
     type: THREE.HalfFloatType, samples: 4, depthTexture: new THREE.DepthTexture(1, 1),
   });
@@ -382,10 +384,6 @@ export class RaceScene {
 
   constructor(private readonly container: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: "high-performance" });
-    const smallScreen = Math.min(window.innerWidth, window.innerHeight) < 600;
-    // 等倍のPC画面でも手綱や格子をサブピクセルで拾う。追加分はフルHD相当まで。
-    const scale = smallScreen ? 1 : Math.min(1.5, 1920 / window.innerWidth, 1080 / window.innerHeight);
-    this.renderer.setPixelRatio(Math.min(Math.max(scale, window.devicePixelRatio), smallScreen ? 1.5 : 2));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -414,8 +412,8 @@ export class RaceScene {
     // 芝の葉は本数が多いので、小さい画面（≒スマホ）では減らす
     this.environment = createEnvironment(sunDir, {
       // 葉を生やす範囲を広げた分だけ増やし、近くの密度は保つ
-      grassBlades: smallScreen ? 80000 : 210000,
-      detailedTrees: !smallScreen,
+      grassBlades: this.compact ? 80000 : 210000,
+      detailedTrees: !this.compact,
     });
     this.scene.add(this.environment.group, this.courseEquipment);
     void loadPhotographicDaylight().then(probe => {
@@ -464,7 +462,7 @@ export class RaceScene {
     this.composer.addPass(this.fog);
     const depth = this.raceImage.depthTexture!;
     // ぶれとぼけは霧をかけた後、ブルームの前（ぼけた明るい所がブルームで自然ににじむように）
-    this.blur = new CinematicBlurPass(this.camera, depth, smallScreen ? 10 : 16);
+    this.blur = new CinematicBlurPass(this.camera, depth, this.compact ? 10 : 16);
     this.composer.addPass(this.blur);
     this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.12, 0.38, 1.02);
     this.composer.addPass(this.bloom);
@@ -1271,18 +1269,29 @@ export class RaceScene {
     }
   }
 
-  private resize() {
-    const width = Math.max(1, this.container.clientWidth);
-    const height = Math.max(1, this.container.clientHeight);
-    this.renderer.setSize(width, height, false);
-    if (this.racingLine && !this.winnerCrossed) this.sizeFinishStillTarget();
-    this.composer.setSize(width, height);
-    this.studio?.setSize(width, height);
-    // ブルームは半分の解像度で十分
-    this.bloom.resolution.set(width / 2, height / 2);
+  private sizeImage(width: number, height: number, ratio: number, samples: number, shadowSize: number) {
+    this.renderer.setDrawingBufferSize(width, height, ratio);
+    const canvas = this.renderer.domElement;
+    this.raceImage.samples = samples;
+    // All passes, including depth and lens blur, use physical pixels.
+    this.composer.setSize(canvas.width, canvas.height);
+    const shadow = this.sun.shadow;
+    shadow.mapSize.setScalar(shadowSize);
+    shadow.map?.setSize(shadowSize, shadowSize);
     this.camera.aspect = width / height;
     this.camera.fov = this.shotFov(this.shot);
     this.camera.updateProjectionMatrix();
+  }
+
+  private resize() {
+    const width = Math.max(1, this.container.clientWidth);
+    const height = Math.max(1, this.container.clientHeight);
+    const { pixelRatio, samples } = liveResolution(
+      width, height, window.devicePixelRatio, this.compact, this.renderer.capabilities.maxTextureSize
+    );
+    this.sizeImage(width, height, pixelRatio, samples, height * pixelRatio > 1350 ? 3072 : 2048);
+    if (this.racingLine && !this.winnerCrossed) this.sizeFinishStillTarget();
+    this.studio?.setSize(width, height);
   }
 
   private setShot(shot: Shot, cut = true, force = false) {
@@ -1314,6 +1323,11 @@ export class RaceScene {
     }
   }
 
+  private syncCoats() {
+    this.scene.updateMatrixWorld();
+    for (const horse of this.horses) horse.syncCoatSpace(this.camera, this.renderer.domElement.height);
+  }
+
   private loop = () => {
     this.rafId = requestAnimationFrame(this.loop);
     const elapsed = this.clock.getDelta();
@@ -1332,9 +1346,7 @@ export class RaceScene {
       this.markNewsFrame();
       return;
     }
-    // 毛並みの模様を馬の体に貼りつけるため、今フレームの行列を確定させてから馬ごとの逆行列を渡す
-    this.scene.updateMatrixWorld();
-    for (const horse of this.horses) horse.syncCoatSpace(this.camera, this.container.clientHeight);
+    this.syncCoats();
     if (this.running && !this.replay) this.photoFinish.capture(this.renderer, this.scene, this.raceT);
     this.composer.render();
     this.renderVisionVideo();

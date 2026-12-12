@@ -194,6 +194,7 @@ export class NewsStudio {
 
     const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
     this.composer = new EffectComposer(renderer, target);
+    this.composer.setPixelRatio(1);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     // 光のライン・照明のレンズ・ハローだけがにじむ程度に（明るさ 1 を超える所だけ。画面全体が霞まないよう弱めに）
     this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.09, 0.3, 1.18);
@@ -267,9 +268,12 @@ export class NewsStudio {
   }
 
   setSize(width: number, height: number) {
-    this.composer.setSize(width, height);
-    this.bloom.resolution.set(width / 2, height / 2);
-    this.reflection.setSize(width * this.renderer.getPixelRatio(), height * this.renderer.getPixelRatio());
+    // Fullscreen and the compact player use different sampling densities.
+    // Do not retain the pixel ratio in effect when the studio was loaded.
+    const ratio = Math.min(this.renderer.getPixelRatio(), Math.sqrt(3_686_400 / (width * height)));
+    const w = Math.floor(width * ratio), h = Math.floor(height * ratio);
+    this.composer.setSize(w, h);
+    this.reflection.setSize(w, h);
     this.camera.aspect = width / height;
     const panelAspect = WALL_ASPECT / this.camera.aspect;
     this.resultPanel.scale.set(Math.min(1, panelAspect), Math.min(1, 1 / panelAspect), 1);
