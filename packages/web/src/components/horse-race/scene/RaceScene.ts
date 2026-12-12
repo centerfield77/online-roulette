@@ -173,6 +173,9 @@ const PHOTO_MARGIN_LENGTHS = 0.25;
  */
 const HORSE_LENGTH_UNITS = 2.4;
 const FINISH_HOLD_SECONDS = 1.3;
+// 同着判定の映像は従来どおり直ちに出す。通常は、勝ち馬を追うカメラが
+// 数コマで切れないようにしてから掲示板に移る。着順・確定時刻には影響させない。
+const WINNER_HOLD_SECONDS = 2.35;
 /** 確定してから、電光掲示板を映し続ける時間 */
 const BOARD_HOLD_AFTER_CONFIRM_SECONDS = 3;
 /** 写真判定: 決勝写真をターフビジョンに映しておく秒数（この間は確定しない） */
@@ -674,9 +677,9 @@ export class RaceScene {
     const cloudy = overcastAmount(GOING_WETNESS[this.going]);
     const lerp = THREE.MathUtils.lerp;
     // 開けた走路では、曇天でも空全体から反射光が回り込む。
-    this.sun.intensity = paddock ? lerp(3.35, 0.65, cloudy) : lerp(3.72, 0.95, cloudy);
-    this.hemisphere.intensity = paddock ? lerp(0.76, 1.12, cloudy) : lerp(0.98, 1.54, cloudy);
-    this.scene.environmentIntensity = paddock ? lerp(0.32, 0.25, cloudy) : lerp(0.43, 0.39, cloudy);
+    this.sun.intensity = paddock ? lerp(3.35, 0.65, cloudy) : lerp(3.62, 0.95, cloudy);
+    this.hemisphere.intensity = paddock ? lerp(0.76, 1.12, cloudy) : lerp(1.15, 1.61, cloudy);
+    this.scene.environmentIntensity = paddock ? lerp(0.32, 0.25, cloudy) : lerp(0.47, 0.41, cloudy);
   }
 
   /** 会場の風（向きと強さ）。旗のなびき方・尻尾の流れ・芝と木の揺れが変わる */
@@ -1616,7 +1619,7 @@ export class RaceScene {
       }
       if (this.winnerCrossed) {
         // 着順掲示板に切り替わったら掲示板を映し、確定してしばらくしたら勝ち馬に戻す
-        if (this.time >= this.resultBoardAt && this.boardShotUntil === Infinity) {
+        if (this.time >= this.resultBoardAt && this.postFinishTime >= FINISH_HOLD_SECONDS + WINNER_HOLD_SECONDS && this.boardShotUntil === Infinity) {
           this.boardShotUntil = Number.MAX_VALUE;
           this.setShot("board");
         }
@@ -1701,6 +1704,7 @@ export class RaceScene {
   private updateBlur(dt: number) {
     const paddock = this.isPaddockShot(this.shot);
     const moving = this.running || !!this.replay;
+    this.blur.temporalSampling = !this.compact && moving && this.shot !== "board" && this.shot !== "pullUp";
     this.blur.setRunners(moving ? this.horses : [], dt);
     const focusDistance = this.camera.position.distanceTo(this.lookAt);
     this.fog.setClearDistance(paddock ? 50 : THREE.MathUtils.clamp(focusDistance * 0.86, 50, 215));
@@ -1711,11 +1715,13 @@ export class RaceScene {
     const close = this.shot === "winner" || this.shot === "gate" || this.shot === "idle"
       || this.shot === "backstretchClose" || this.shot === "headOn" || this.shot === "finish";
     const telephoto = 1 - THREE.MathUtils.smoothstep(this.camera.fov, 5, 26);
+    // 入線後の寄りはシャッターを速くし、後ろの観客の動きも読み取れる程度に絞る。
+    const portrait = this.shot === "winner";
     this.blur.setSettings({
-      shutter: moving ? 0.48 : 0.06,
+      shutter: !moving ? 0.06 : portrait ? 0.24 : 0.42,
       focusDistance,
       focusRange: Math.max(close ? 3 : 5, focusDistance * (close ? 0.065 : 0.14)),
-      maxCoc: this.shot === "board" ? 0.001 : close ? 0.0075 : 0.001 + 0.0043 * telephoto,
+      maxCoc: this.shot === "board" ? 0.001 : portrait ? 0.0035 : close ? 0.0075 : 0.001 + 0.0043 * telephoto,
     });
   }
 
@@ -2102,7 +2108,8 @@ export class RaceScene {
     // zooming shadow camera makes thin rails and bridles shimmer during pans.
     const shadow = this.sun.shadow;
     const extent = this.shot === "paddockWide" ? 78 :
-      this.isOperatedShot(this.shot) || this.shot === "winner" || this.shot === "backstretchClose" || this.shot === "headOn" ? 16 :
+      this.shot === "winner" ? 8 :
+      this.isOperatedShot(this.shot) || this.shot === "backstretchClose" || this.shot === "headOn" ? 16 :
         this.shot === "gate" || this.shot === "start" || this.shot === "finish" ? 22 : 42;
     if (shadow.camera.right !== extent) {
       shadow.camera.right = shadow.camera.top = extent;

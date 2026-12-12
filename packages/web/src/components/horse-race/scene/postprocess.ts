@@ -1,4 +1,6 @@
+import { LIMB_TRAVEL, LimbMotion } from "./limbMotion";
 import * as THREE from "three";
+import { LiveSampling, LIVE_RESOLVE } from "./liveSampling";
 import type { HorseModel } from "./horseModel";
 import { MAX_HORSES } from "@tainakanchu/roulette-core";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
@@ -438,8 +440,7 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
   uniform int uCount;
   uniform vec4 uRunner[${MAX_HORSES}];
   uniform vec4 uDelta[${MAX_HORSES}];
-  uniform vec3 uSole[${MAX_HORSES * 4}];
-  uniform vec3 uSoleDelta[${MAX_HORSES * 4}];
+  ${LIMB_TRAVEL}
   uniform float uShutter;
   uniform float uMaxMotion;
   uniform float uFocusDistance;
@@ -447,6 +448,8 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
   uniform float uMaxCoc;
   uniform float uAspect;
   varying vec2 vUv;
+
+  ${LIVE_RESOLVE}
 
   vec3 worldAt(vec2 uv, float depth) {
     vec4 view = uProjectionInverse * vec4(vec3(uv, depth) * 2.0 - 1.0, 1.0);
@@ -475,25 +478,8 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
       if (side < 0.44) {
         float mask = (1.0 - smoothstep(0.25, 0.44, side)) * smoothstep(0.025, 0.092, p.y);
         vec3 travel = uDelta[i].xyz;
-        // The planted foot is stationary on the turf, while the recovering
-        // one can travel faster than the torso. Attach the shutter path to
-        // the nearest actual hoof, fading back to torso motion at the knee.
-        if (p.y < 0.93 && side < 0.20) {
-          float nearest = 0.16;
-          vec3 stride = vec3(0.0);
-          for (int foot = 0; foot < 4; ++foot) {
-            int index = 4 * i + foot;
-            vec3 q = p - uSole[index];
-            q.y -= 0.08;
-            q.y *= 0.65;
-            float distanceSq = dot(q, q);
-            if (distanceSq < nearest) {
-              nearest = distanceSq;
-              stride = uSoleDelta[index];
-            }
-          }
-          travel += stride * (1.0 - smoothstep(0.012, 0.15, nearest))
-                           * (1.0 - smoothstep(0.64, 0.93, p.y));
+        if (p.y < 1.18 && side < 0.20) {
+          travel += limbTravel(i, p) * (1.0 - smoothstep(1.0, 1.18, p.y));
         }
         return travel * mask;
       }
@@ -520,12 +506,13 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
     velocity *= min(1.0, uMaxMotion / max(motion, 1e-5));
     motion = min(motion, uMaxMotion);
 
+    float viewZ = 1.0 / (uProjectionInverse[2][3] * (2.0 * depth - 1.0) + uProjectionInverse[3][3]);
     float coc = cocAt(depth);
     vec3 center = texture2D(tColor, vUv).rgb;
     // ぶれもぼけもほとんどない所は、そのまま出す（大半のピクセルはここで終わるので軽い）
     float pixel = 1.0 / float(textureSize(tColor, 0).y);
     if (motion < 0.82 * pixel && coc < 0.58 * pixel) {
-      gl_FragColor = vec4(center, 1.0);
+      gl_FragColor = resolveExposure(center, viewZ, prevUv, prevClip.w, motion);
       return;
     }
 
@@ -556,7 +543,7 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
       sum += texture2D(tColor, sampleUv).rgb * weight;
       weightSum += weight;
     }
-    gl_FragColor = vec4(sum / weightSum, 1.0);
+    gl_FragColor = resolveExposure(sum / weightSum, viewZ, prevUv, prevClip.w, motion);
   }
 `;
 
@@ -585,11 +572,11 @@ export class CinematicBlurPass extends Pass {
   private readonly positions = Array.from({ length: MAX_HORSES }, () => new THREE.Vector4());
   private readonly previous = this.positions.map(() => new THREE.Vector3());
   private readonly travel = this.positions.map(() => new THREE.Vector4());
-  private readonly soles = Array.from({ length: MAX_HORSES * 4 }, () => new THREE.Vector3());
-  private readonly previousSoles = this.soles.map(() => new THREE.Vector3());
-  private readonly soleTravel = this.soles.map(() => new THREE.Vector3());
+  private readonly limbs = new LimbMotion();
   private elapsed = 0;
   private shutter = 0;
+  private readonly sampling = new LiveSampling();
+  temporalSampling = false;
 
   constructor(
     private readonly camera: THREE.PerspectiveCamera,
@@ -603,6 +590,8 @@ export class CinematicBlurPass extends Pass {
       depthTest: false,
       depthWrite: false,
       uniforms: {
+        tHistory: { value: null },
+        uHasHistory: { value: false },
         tColor: { value: null },
         tDepth: { value: null },
         uProjectionInverse: { value: new THREE.Matrix4() },
@@ -614,8 +603,7 @@ export class CinematicBlurPass extends Pass {
         uCount: { value: 0 },
         uRunner: { value: this.positions },
         uDelta: { value: this.travel },
-        uSole: { value: this.soles },
-        uSoleDelta: { value: this.soleTravel },
+        uLimbs: { value: this.limbs.texture },
         uShutter: { value: 0.5 },
         uMaxMotion: { value: 0.024 },
         uFocusDistance: { value: 20 },
@@ -649,9 +637,7 @@ export class CinematicBlurPass extends Pass {
       const { position: p, rotation } = horses[i].root;
       this.positions[i].set(p.x, p.y, p.z, Math.cos(rotation.y));
       this.travel[i].w = -Math.sin(rotation.y);
-      for (let foot = 0; foot < 4; foot++) {
-        horses[i].getHoofPosition(foot, this.soles[4 * i + foot]).applyQuaternion(horses[i].root.quaternion);
-      }
+      this.limbs.pose(i, horses[i]);
       min.min(p);
       max.max(p);
     }
@@ -661,6 +647,7 @@ export class CinematicBlurPass extends Pass {
 
   /** カメラが切り替わった直後は前のフレームとの差が意味をなさないので、ぶれをつけない */
   markCut() {
+    this.sampling.reset();
     this.hasPrevious = false;
     this.elapsed = 0;
   }
@@ -684,12 +671,10 @@ export class CinematicBlurPass extends Pass {
       delta.set(p.x - prev.x, p.y - prev.y, p.z - prev.z, delta.w);
       prev.set(p.x, p.y, p.z);
     }
-    for (let i = 0; i < u.uCount.value * 4; i++) {
-      const prev = this.previousSoles[i], sole = this.soles[i];
-      if (!this.hasPrevious) prev.copy(sole);
-      this.soleTravel[i].subVectors(sole, prev);
-      prev.copy(sole);
-    }
+    this.limbs.expose(u.uCount.value, this.hasPrevious);
+    this.sampling.begin(writeBuffer.width, writeBuffer.height, this.temporalSampling && !this.renderToScreen);
+    u.tHistory.value = this.sampling.previous ?? null;
+    u.uHasHistory.value = this.hasPrevious && !!this.sampling.previous && this.elapsed > 0 && this.elapsed < 0.065;
     u.uShutter.value = this.shutter / Math.max(0.5, this.elapsed * 60);
     this.elapsed = 0;
     u.tColor.value = readBuffer.texture;
@@ -701,11 +686,14 @@ export class CinematicBlurPass extends Pass {
     u.uAspect.value = this.camera.aspect;
     renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer);
     this.quad.render(renderer);
+    this.sampling.save(renderer);
     this.prevViewProjection.copy(this.viewProjection);
     this.hasPrevious = true;
   }
 
   dispose() {
+    this.limbs.texture.dispose();
+    this.sampling.dispose();
     this.material.dispose();
     this.quad.dispose();
   }

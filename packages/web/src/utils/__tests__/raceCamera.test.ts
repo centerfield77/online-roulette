@@ -88,6 +88,34 @@ describe("望遠で馬群を追うときの構図", () => {
     expect(cutAt(cuts, FINISH_S - 740).shot).toBe("thirdTurn");
   });
 
+  it.each(["turf", "dirt"] as const)("%sの入線後は内馬場から勝ち馬の顔と鞍上を追う", surface => {
+    const path = racePathFor(surface, 1200);
+    const { winner } = planBroadcast(path, 1200);
+    expect(winner.position.z).toBeGreaterThan(path.pointAt(FINISH_S).z);
+    for (const aspect of [16 / 9, 9 / 16]) {
+      for (const advance of [22, 36, 50]) {
+        const s = FINISH_S + advance;
+        const distances = [s - 8, s, s - 1];
+        const horses = distances.map((x, i) => ({ root: { position: path.pointAt(x, 6 - i * 2) } }));
+        const p = horses[1].root.position;
+        const aim = new Vector3();
+        const fov = frameBroadcast(winner, horses, distances, path.pointAt(s), aspect, 1, aim);
+        const camera = new PerspectiveCamera(fov, aspect, 0.1, 3000);
+        camera.position.copy(winner.position);
+        camera.lookAt(aim);
+        camera.updateMatrixWorld();
+        for (const [length, height] of [[1.9, 1.6], [0.7, 2.84]]) {
+          const v = new Vector3(p.x + length * p.dirX, p.y + height, p.z + length * p.dirZ).project(camera);
+          expect(Math.max(Math.abs(v.x), Math.abs(v.y))).toBeLessThan(0.95);
+        }
+        if (aspect > 1 && advance === 50) {
+          const fieldHeight = 2 * Math.tan(fov * Math.PI / 360) * aim.distanceTo(camera.position);
+          expect(fieldHeight).toBeLessThan(2.55);
+        }
+      }
+    }
+  });
+
   it.each(["turf", "dirt"] as const)("%sの直線入り口は外ラチ側から迎え、残り200mで引きに戻す", surface => {
     const path = racePathFor(surface, 1200);
     const { cuts } = planBroadcast(path, 1200);
