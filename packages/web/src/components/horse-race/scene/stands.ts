@@ -170,6 +170,7 @@ export interface CrowdUniforms {
   uTime: { value: number };
   uAmp: { value: number };
   uFinishSeconds: { value: number };
+  uField?: { value: THREE.Vector2 };
 }
 
 export const createCrowdMaterial = (uniforms: CrowdUniforms) => {
@@ -177,10 +178,11 @@ export const createCrowdMaterial = (uniforms: CrowdUniforms) => {
   map.colorSpace = THREE.SRGBColorSpace;
   map.anisotropy = 4;
   const material = new THREE.MeshBasicMaterial({ map, alphaTest: 0.32, side: THREE.DoubleSide });
+  material.customProgramCacheKey = () => uniforms.uField ? "grandstand" : "paddock-gallery";
   material.addEventListener("dispose", () => map.dispose());
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
-    shader.vertexShader = /* glsl */ `
+    shader.vertexShader = (uniforms.uField ? "#define TRACK_FIELD\n" : "") + /* glsl */ `
       attribute float aPhase;
       attribute float aEnergy;
       attribute float aThrowAt;
@@ -188,6 +190,9 @@ export const createCrowdMaterial = (uniforms: CrowdUniforms) => {
       uniform float uTime;
       uniform float uAmp;
       uniform float uFinishSeconds;
+      #ifdef TRACK_FIELD
+        uniform vec2 uField;
+      #endif
       varying vec3 vClothingTint;
       varying vec2 vFigure;
       varying float vExposure;
@@ -212,6 +217,17 @@ export const createCrowdMaterial = (uniforms: CrowdUniforms) => {
         vec2 facing = normalize(world[2].xz);
         float scan = sin(uTime * (0.42 + 0.18 * aEnergy) + aPhase * 1.7);
         vec2 across = vec2(facing.y, -facing.x);
+        #ifdef TRACK_FIELD
+          // Photographers pan early. Other spectators turn from the board
+          // or their form guides as the field reaches their section.
+          float lens = float(id == 5.0 || id == 8.0 || id == 12.0);
+          vec2 field = uField - origin.xz - vec2(8.0 * (1.0 - lens) + 4.0 * scan, 0.0);
+          float arrive = 1.0 - smoothstep(34.0, 146.0 + lens * 40.0, length(field));
+          float attention = mix(0.22 + 0.66 * fract(aPhase * 5.3), 1.0, lens);
+          float follow = dot(across, normalize(field + vec2(0.0, 0.001))) * arrive * attention;
+          facing = normalize(facing + across * follow * (0.43 + aEnergy * 0.47));
+          across = vec2(facing.y, -facing.x);
+        #endif
         vec2 axis = normalize(sight + facing * 0.52 + across * (0.12 * scan));
         vec2 right = vec2(axis.y, -axis.x);
         float top = smoothstep(0.06, 0.82, uv.y);
@@ -221,6 +237,19 @@ export const createCrowdMaterial = (uniforms: CrowdUniforms) => {
         float arm = smoothstep(0.5, 0.91, photoU) * smoothstep(0.46, 0.7, uv.y);
         vec3 p = origin;
         float lean = top * (0.12 + 0.09 * sin(aPhase * 3.0) + 0.085 * scan);
+        #ifdef TRACK_FIELD
+          float head = smoothstep(0.68, 0.98, uv.y);
+          float pulse = sin(3.9 * uTime + aPhase * 2.0) * 0.5 + 0.5;
+          float jump = smoothstep(0.53, 0.93, pulse) * smoothstep(0.73, 1.22, aEnergy);
+          float reaction = arrive * (0.27 + 6.0 * uAmp) * (0.52 + 0.48 * attention);
+          float wave = jump * reaction;
+          lean += top * (0.08 * reaction + 0.05 * lens);
+          p.xz += across * (head * (0.047 * follow + 0.013 * scan) + top * 0.065 * follow);
+          p.y += (0.048 * reaction + wave * 0.108) * top;
+          p.y += 0.09 * wave * arm - head * (1.0 - arrive) * 0.034 * max(scan, 0.0);
+          vExposure *= 0.85 + 0.31 * fract(5.0 * aEnergy) + 0.15 * dot(facing, vec2(-0.65, -0.58));
+          vClothingTint *= 0.54 + 1.06 * fract(aPhase * 13.7);
+        #endif
         float width = (0.83 + 0.17 * abs(dot(facing, sight))) * length(world[0].xyz);
         p.xz += right * position.x * width;
         p.xz += facing * lean + across * top * (sway * (0.043 + 0.13 * uAmp) + 0.027 * scan);
@@ -277,12 +306,20 @@ const FACADE_FRAGMENT = /* glsl */ `
 const FACADE_OUTPUT = /* glsl */ `
   {
     vec3 viewDir = normalize(vFacadeWorld - cameraPosition);
-    float fresnel = 0.15 + 0.85 * pow(1.0 - clamp(dot(-viewDir, facadeN), 0.0, 1.0), 5.0);
+    float fresnel = 0.11 + 0.89 * pow(1.0 - clamp(dot(-viewDir, facadeN), 0.0, 1.0), 5.0);
     // ガラスには空が映り、明かりのついた窓は中が透けて見える。ガラスごとのわずかな歪みで映り込みを揺らす
     vec3 wobble = (noise3(vFacadeWorld * 0.05).rgb - 0.5) * 0.06;
-    vec3 reflected = skyColor(reflect(viewDir, normalize(facadeN + wobble))) * fresnel;
+    vec3 ray = reflect(viewDir, normalize(facadeN + wobble));
+    vec3 reflected = skyColor(ray) * fresnel;
     reflected += vec3(0.034, 0.062, 0.078) * (0.66 + 0.39 * suite + 0.31 * floorFrac);
-    vec3 interior = vec3(1.0, 0.81, 0.58) * facadeLit;
+    // A second, recessed layer of blinds shifts behind each pane at oblique
+    // angles. Suppress slats once narrower than a pair of screen pixels.
+    float blind = (vFacadeWorld.y + 1.4 * viewDir.y) * 8.0;
+    float slat = (1.0 - smoothstep(0.16, 0.55, fwidth(blind))) * cos(6.2831853 * blind);
+    float drawn = step(0.67, suite) * smoothstep(0.18 + 0.64 * hash21(facadeCell), 0.96, floorFrac);
+    vec3 interior = vec3(1.0, 0.81, 0.58) * facadeLit * (1.0 - drawn);
+    interior += drawn * vec3(0.091,0.097,0.086) * (1.0 + 0.29 * slat);
+    reflected *= 0.52 + 0.29 * hash21(facadeCell) + 0.24 * (1.0 - floorFrac);
     outgoingLight = mix(outgoingLight, reflected + interior * (1.0 - fresnel), facadeGlass);
   }
 `;

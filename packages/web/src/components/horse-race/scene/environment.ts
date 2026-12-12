@@ -450,6 +450,7 @@ export const createEnvironment = (sunDirection: THREE.Vector3, options: Environm
     grass.mesh.visible = raceSurface === "turf" || (turfEnd !== Infinity && grassCenterX - 56 < turfEnd);
     if (grass.mesh.visible) grass.setCenter(grassCenterX, path, turfEnd);
     path.pointAt(grassCenterX, 0, skyPoint);
+    crowdUniforms.uField.value.set(skyPoint.x, skyPoint.z);
     sky.position.set(skyPoint.x, 0, skyPoint.z);
   };
 

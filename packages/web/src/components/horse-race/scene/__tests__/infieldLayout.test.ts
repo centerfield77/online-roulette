@@ -5,7 +5,7 @@ import { infieldMap, mapArea, racePlantings, serviceOffset } from "../infieldLay
 const trees = racePlantings();
 
 it("keeps the service road inside the dirt loop and off the racing strip", () => {
-  const pixels = infieldMap(trees);
+  const pixels = infieldMap(trees, { x: -1, y: 1, z: -1 });
   const { width, scale } = mapArea;
   function road(s: number, offset: number) {
     const p = NAKAYAMA_DIRT.pointAt(s, offset);
@@ -17,6 +17,19 @@ it("keeps the service road inside the dirt loop and off the racing strip", () =>
     expect(road(s, serviceOffset)).toBeGreaterThan(215);
     expect(road(s, 11.5)).toBe(0);
   }
+});
+
+it("keeps a root contact while projecting the canopy away from the sun", () => {
+  const { width, x, z, scale } = mapArea;
+  const pixels = infieldMap([{x: 220, z: 450, height: 12}], { x: 1, y: 1, z: 0 });
+  function shade(px: number) {
+    const col = Math.floor((px - x) * scale);
+    const row = Math.floor((450 - z) * scale);
+    return pixels[2 * (row * width + col) + 1];
+  }
+  expect(shade(220)).toBeGreaterThan(200);
+  expect(shade(212)).toBeGreaterThan(130);
+  expect(shade(228)).toBe(0);
 });
 
 it("keeps trees clear of the low backstretch and bend cameras", () => {

@@ -5,7 +5,7 @@ import { NAKAYAMA_DIRT, NAKAYAMA_OUTER, nearestCoursePoint } from "../../../util
 export const pavilion = { x: 204, z: 139, width: 116, depth: 23 };
 export const serviceOffset = 25.4;
 
-interface Planting { x: number; z: number; height: number }
+interface Planting { x: number; z: number; height: number; shrub?: boolean }
 let cached: readonly Planting[] | undefined;
 export function racePlantings() {
   if (cached) return cached;
@@ -17,13 +17,16 @@ export function racePlantings() {
   const plant = (x: number, z: number, height: number, apron: number) => {
     if (nearestCoursePoint(x, z).clearance > apron + height * 0.65) trees.push({ x, z, height });
   };
-  // A belt of mixed heights hides the bare bases of the distant tree cards.
-  // The clearings are deliberate, especially at the chute mouths.
-  for (let s = 416; s < NAKAYAMA_OUTER.circumference - 94; s += 23 + 21 * random()) {
-    const size = 3 + Math.floor(random() * 7);
+  // Groups spread across the shoulder of the back straight, with occasional
+  // gaps and a taller windbreak farther from the stands.
+  for (let s = 416; s < NAKAYAMA_OUTER.circumference - 94; s += 24 + 24 * random()) {
+    const size = 5 + Math.floor(random() * 8);
+    const centre = 63 + 14 * Math.sin(s * 0.032);
     for (let j = 0; j < size; j++) {
-      const p = NAKAYAMA_OUTER.pointAt(s + j * 4, -(61 + 23 * random()));
-      plant(p.x, p.z, 5.6 + 8.5 * random(), 37);
+      const depth = Math.max(55, centre + 34 * random());
+      const p = NAKAYAMA_OUTER.pointAt(s + (random() - 0.5) * 48, -depth);
+      const height = 4.5 + 8.4 * random() + Math.min(6, (depth - 57) * 0.10);
+      plant(p.x, p.z, height, 37);
     }
   }
   // Woods shelter the two ends of the infield terrace. The centre remains a
@@ -35,29 +38,47 @@ export function racePlantings() {
   ]) {
     for (let j = 0; j < count; j++) {
       const a = random() * Math.PI * 2, d = Math.sqrt(random()) * span;
-      plant(x + d * Math.cos(a), z + d * Math.sin(a), 3.8 + 7.7 * random(), 54);
+      const px = x + d * Math.cos(a), pz = z + d * Math.sin(a);
+      if (Math.abs(px - 288) < 5 || Math.abs(px - 50) < 5) continue;
+      plant(px, pz, 3.8 + 7.7 * random(), 54);
+    }
+  }
+  // The lower layer breaks up the skyline of trunks. Keep these plants
+  // inside their parent tree's clearance radius, including on tight turns.
+  for (const tree of trees.slice()) {
+    if (tree.height < 6 || random() < 0.26) continue;
+    const count = 2 + Math.floor(random() * 4), phase = 6.28 * random();
+    for (let i = 0; i < count; i++) {
+      const a = phase + i * 1.43;
+      const r = tree.height * (0.15 + random() * 0.28);
+      const x = tree.x + Math.cos(a) * r, z = tree.z + Math.sin(a) * r;
+      if (z < 250 && (Math.abs(x - 288) < 4 || Math.abs(x - 50) < 4)) continue;
+      trees.push({ x, z, height: Math.min(3.8, tree.height * (0.11 + 0.20 * random())), shrub: true });
     }
   }
   cached = trees;
   return trees;
 }
 
-export const mapArea = { x: -232, z: -8, width: 1536, height: 1024, scale: 2 };
+export const mapArea = { x: -288, z: -112, width: 1856, height: 1376, scale: 2 };
 
 /** A shared terrain lookup in half-metre cells. R encodes proximity to the
  * maintenance road, G the ground shade. Projecting both on the existing
  * terrain avoids floating strips and z fighting across Nakayama's slopes. */
-export function infieldMap(trees: readonly Planting[]) {
+export function infieldMap(trees: readonly Planting[], sun: { x: number; y: number; z: number }) {
   const { width, height, scale } = mapArea;
   const pixels = new Uint8Array(width * height * 2);
-  function mark(x: number, z: number, radius: number, channel: number, strength: number) {
+  function mark(x: number, z: number, radius: number, channel: number, strength: number, core = 0) {
     const u = (x - mapArea.x) * scale - 0.5, v = (z - mapArea.z) * scale - 0.5;
     const r = radius * scale;
     for (let j = Math.max(1, Math.ceil(v - r)); j <= v + r && j < height - 1; j++) {
       for (let i = Math.max(1, Math.ceil(u - r)); i <= u + r && i < width - 1; i++) {
         const distance = Math.sqrt((i-u)**2 + (j-v)**2) / r;
         const k = 2 * (j * width + i) + channel;
-        pixels[k] = Math.max(pixels[k], (1 - distance) * strength * 255);
+        if (distance < 1) {
+          const weight = Math.min(1, (1 - distance) / (1 - core));
+          pixels[k] = Math.max(pixels[k], weight * strength * 255);
+        }
       }
     }
   }
@@ -74,9 +95,17 @@ export function infieldMap(trees: readonly Planting[]) {
     road(x, 117);
     road(x, 163);
   }
-  for (const tree of trees) {
-    mark(tree.x, tree.z, 0.67 * tree.height, 1, 0.81);
-    mark(tree.x - 0.32 * tree.height, tree.z, tree.height * 0.7, 1, 0.55);
+  // Keep the fine contact near the roots. Project overlapping lobes of the
+  // crown in the same direction as the real-time shadows near the runners.
+  const dx = -sun.x / sun.y, dz = -sun.z / sun.y;
+  for (const {x, z, height: h, shrub} of trees) {
+    mark(x, z, (shrub ? 0.95 : 0.55) * h, 1, 0.9);
+    for (let i = 0; i < (shrub ? 1 : 4); i++) {
+      const a = x * 2.4 + z + i * 2.4;
+      const rise = (0.39 + i * 0.12) * h;
+      const r = (shrub ? 0.79 : 0.45 + Math.cos(a * 1.2) * 0.05) * h;
+      mark(x + dx * rise + 0.11*h*Math.sin(a), z + dz * rise + 0.11*h*Math.cos(a), r, 1, 0.64, 0.62);
+    }
   }
   for (let x = pavilion.x - pavilion.width/2; x <= pavilion.x + pavilion.width/2; x += 2) {
     mark(x, pavilion.z - pavilion.depth/2, 7.5, 1, 0.81);

@@ -101,7 +101,7 @@ export const createFarGroundMaterial = (
 ) => {
   const material = new THREE.MeshStandardMaterial({ map, roughness: 0.95 });
   const {x, z, width, height, scale} = mapArea;
-  const plan = new THREE.DataTexture(infieldMap(racePlantings()), width, height, THREE.RGFormat);
+  const plan = new THREE.DataTexture(infieldMap(racePlantings(), uniforms.uSunDir.value), width, height, THREE.RGFormat);
   plan.minFilter = plan.magFilter = THREE.LinearFilter;
   plan.needsUpdate = true;
   material.addEventListener("dispose", () => plan.dispose());

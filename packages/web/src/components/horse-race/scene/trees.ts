@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { racePlantings } from "./infieldLayout";
+import { createCourseWoods } from "./courseWoods";
 import { createSceneryShade } from "./sceneryShade";
 import type { CourseUniforms } from "./surfaceCommon";
 
@@ -12,7 +12,7 @@ interface Tree { x: number; z: number; height: number; width: number; tile: numb
 export function createBoundaryTrees(
   paddock: Area, uniforms: CourseUniforms, detailed: boolean, groundAt: (x: number, z: number) => number,
 ) {
-  const perimeter = new THREE.Group(), grove = new THREE.Group(), race = new THREE.Group();
+  const perimeter = new THREE.Group(), grove = new THREE.Group();
   const atlas = new THREE.TextureLoader().load(`${import.meta.env.BASE_URL}textures/race/trees.webp`);
   atlas.colorSpace = THREE.SRGBColorSpace;
   atlas.anisotropy = 4;
@@ -57,16 +57,19 @@ export function createBoundaryTrees(
     const variety = new THREE.InstancedBufferAttribute(new Float32Array(trees.length * 2), 2);
     geometry.setAttribute("variety", variety);
     const batch = new THREE.InstancedMesh(geometry, material, trees.length);
+    const shade = createSceneryShade(trees.length, destination === perimeter ? 0.54 : 0.32);
     const matrix = new THREE.Matrix4();
     trees.forEach((tree, i) => {
       // A radial tree can face either axis. Use a cubic instance scale for culling too.
-      const y = destination === race ? groundAt(tree.x, tree.z) : 0;
+      const y = groundAt(tree.x, tree.z);
       batch.setMatrixAt(i, matrix.makeScale(tree.width, tree.height, tree.width).setPosition(tree.x, y, tree.z));
+      const span = tree.width * 0.82;
+      shade.setMatrixAt(i, matrix.makeScale(span, 1, span * 0.92).setPosition(tree.x, y + 0.008, tree.z));
       variety.setXY(i, tree.tile, tree.variation);
     });
     batch.computeBoundingSphere();
-    resources.push(batch, geometry);
-    destination.add(batch);
+    resources.push(batch, geometry, shade);
+    destination.add(batch, shade);
   };
   for (let side = 0; side < 4; side++) {
     const trees = [];
@@ -75,7 +78,7 @@ export function createBoundaryTrees(
       const along = i / count + random() * 0.011;
       const depth = random() * 38;
       const x = side < 2 ? -297 + along * 864 : side === 2 ? -249 - depth : 570 + depth;
-      const z = side < 2 ? (side === 0 ? 511 + depth : -219 - depth) : -176 + along * 705;
+      const z = side < 2 ? (side === 0 ? 556 + depth : -219 - depth) : -176 + along * 705;
       trees.push(makeTree(x, z, false));
     }
     makeBatch(trees, perimeter);
@@ -104,19 +107,7 @@ export function createBoundaryTrees(
     }
   }
   makeBatch(trees, grove);
-  // The ground behind the paddock is level and visible through the entrance.
-  const shade = createSceneryShade(trees.length, 0.32);
-  const matrix = new THREE.Matrix4();
-  trees.forEach((tree, i) => {
-    const span = tree.width * 0.82;
-    shade.setMatrixAt(i, matrix.makeScale(span, 1, span * 0.92).setPosition(tree.x, 0.008, tree.z));
-  });
-  grove.add(shade);
-  resources.push(shade);
-  const grounds = racePlantings().map(({x, z, height}) => {
-    const tree = makeTree(x, z, true);
-    return { ...tree, height, width: height * (0.84 + 0.41 * tree.variation) };
-  });
-  makeBatch(grounds, race);
-  return { perimeter, grove, race, dispose: () => resources.forEach(resource => resource.dispose()) };
+  const woods = createCourseWoods(atlas, uniforms, detailed, groundAt);
+  resources.push(woods);
+  return { perimeter, grove, race: woods.group, dispose: () => resources.forEach(resource => resource.dispose()) };
 }

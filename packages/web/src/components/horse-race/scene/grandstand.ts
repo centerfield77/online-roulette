@@ -63,9 +63,26 @@ export function createGrandstand(start: number, end: number, front: number, fini
   // The canopy edge is thin. Tapered trusses can be read against the dark soffit.
   box(roof, center, 23.6, back + 10, width + 3, 0.54, 26, -0.085);
   box(fascia, center, 24.63, back + 22.95, width + 3, 0.52, 0.35);
+  box(shade, center, 24.28, back + 22.87, width + 3, 0.19, 0.49);
+  // Narrow service catwalk outside the press gallery, with a shadow gap
+  // behind the fascia and a double rail that runs between the mullions.
+  box(shade, center, 18.28, back + 2.25, width - 8, 0.24, 1.55);
+  for (const y of [18.93, 19.49]) box(metal, center, y, back + 2.96, width - 8, 0.053, 0.07);
+  for (let x = start + 4; x < end - 4; x += 2.25) {
+    box(metal, x, 18.9, back + 2.96, 0.066, 1.18, 0.07);
+    box(shade, x, 21, back + 2.73, 0.095, 2.76, 0.17, -0.12);
+  }
   for (let x = start + 3; x < end; x += 9) {
     box(metal, x, 17, back + 0.8, 0.34, 13, 0.5);
     box(shade, x, 22.72, back + 11, 0.3, 0.46, 22.8, -0.14);
+    // Exposed diagonal web in the cantilever and a bank of downlights.
+    box(shade, x, 21.78, back + 11, 0.22, 0.18, 22.8, -0.14);
+    for (let k = 0; k < 12; k++) {
+      box(metal, x, 20.83 + k * 0.256, back + 1.02 + k * 1.82,
+        0.12, 0.13, 2.09, k % 2 ? 0.33 : -0.58);
+    }
+    box(shade, x, 23.8, back + 21.51, 2.76, 0.48, 0.68, 0.41);
+    for (const dx of [-0.9, 0, 0.9]) box(fascia, x + dx, 23.65, back + 21.84, 0.73, 0.31, 0.11, 0.41);
     for (let section = 0; section < 4; section++) {
       box(metal, x, 22.05 + section * 0.7, back + 3 + section * 5, 0.13, 0.14, 5.3, -0.23);
     }
@@ -102,7 +119,9 @@ export function createGrandstand(start: number, end: number, front: number, fini
   }
 
   const person = own(createSpectatorGeometry());
-  const crowdUniforms = { uTime: { value: 0 }, uAmp: { value: 0.02 }, uFinishSeconds: { value: -100 } };
+  const crowdUniforms = {
+    uTime: { value: 0 }, uAmp: { value: 0.02 }, uFinishSeconds: { value: -100 }, uField: { value: new THREE.Vector2() },
+  };
   const crowdMaterial = own(createCrowdMaterial(crowdUniforms));
   const positions: THREE.Matrix4[] = [], colors: THREE.Color[] = [];
   const variants = createCrowdVariants();
@@ -133,9 +152,9 @@ export function createGrandstand(start: number, end: number, front: number, fini
         const off = start + along - finishX;
         if (!deck.bottom && row >= deck.rows - 3 && off > -8 && off < 2.4) continue;
         const jitter = (Math.random() - 0.5) * 0.19;
-        const seated = Math.random() < 0.62 ? 0.32 : 0;
+        const seated = Math.random() < 0.62 ? 0.24 + 0.20 * Math.random() : 0;
         fan(start + along + jitter + (row % 2) * 0.13, deck.bottom + rowRise * (row + 1) - seated,
-          deck.front - row * rowDepth + (Math.random() - 0.5) * 0.24, (deck.bottom ? 0.61 : 0.96) - row * 0.029);
+          deck.front - row * rowDepth + (Math.random() - 0.5) * 0.35, (deck.bottom ? 0.49 : 1.07) - row * 0.031);
       }
     }
   }
@@ -167,17 +186,18 @@ export function createGrandstand(start: number, end: number, front: number, fini
   let state = 411;
   const random = () => ((state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 4294967296);
   const edge = pavilion.z - pavilion.depth / 2;
-  for (const [z, y, exposure] of [[edge-1.8,4.23,0.95],[edge-0.87,4.23,0.63],[edge-6.8,0,0.85]]) {
+  for (const [z, y, exposure] of [[edge-1.8,4.23,0.88],[edge-0.87,4.23,0.62],[edge+0.2,4.23,0.48],
+    [edge-6.8,-0.03,0.85],[edge-5.5,-0.03,0.75]]) {
     for (let x = pavilion.x-pavilion.width/2; x < pavilion.x+pavilion.width/2; x += 0.66 + random()*0.24) {
-      if (random() < 0.23 + 0.26 * Math.sin(x * 0.78 + z)) continue;
+      if (random() < 0.28 + 0.23 * Math.sin(x * 0.78 + z) + 0.15 * Math.sin(x * 0.31)) continue;
       const height = 0.95 + 0.23 * random(), depth = z + (random()-0.5) * 0.47;
       pose.position.set(x, y+height, depth);
-      pose.rotation.y = Math.PI + (random() - 0.5);
+      pose.rotation.y = Math.PI + (random() - 0.5) * 1.74;
       pose.scale.set(height * (0.85 + 0.3*random()), height, height);
       pose.updateMatrix();
       upstairs.push(pose.matrix.clone());
       shades.push(new THREE.Color(palette[Math.floor(random() * palette.length)]));
-      visitors.add(x, y, depth, random(), exposure);
+      visitors.add(x, y, depth, random(), exposure * (0.68 + 0.44 * random()));
       times.push(2 * Math.PI * random());
       motion.push(0.25 + 0.6 * random());
     }
@@ -188,6 +208,7 @@ export function createGrandstand(start: number, end: number, front: number, fini
   terrace.setAttribute("aThrowAt", new THREE.InstancedBufferAttribute(new Float32Array(upstairs.length).fill(1000), 1));
   const audience = own(new THREE.InstancedMesh(terrace, crowdMaterial, upstairs.length));
   upstairs.forEach((m, i) => { audience.setMatrixAt(i,m); audience.setColorAt(i,shades[i]); });
+  addCrowdShadows(audience, 0);
   group.add(audience);
   return { group, crowdUniforms, throwers, dispose: () => resources.forEach(r => r.dispose()) };
 }
