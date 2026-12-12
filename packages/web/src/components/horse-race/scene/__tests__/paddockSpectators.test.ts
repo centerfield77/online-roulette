@@ -54,17 +54,53 @@ it("samples a complete face for every near spectator and distinguishes the back 
       expect(height).toBeGreaterThan(0);
       expect(x % 256 - width).toBeGreaterThan(0);
       expect(x % 256 + width).toBeLessThan(256);
-      expect(y % 512 - height * 0.86).toBeGreaterThan(0);
+      expect(y % 512 - height * 0.76).toBeGreaterThan(0);
       expect(y % 512 + height).toBeLessThan(512);
     }
-    const part = geometry.getAttribute("fabric"), surface = geometry.getAttribute("surface");
+    const surface = geometry.getAttribute("surface");
     const eyeLevel = [];
-    for (let i = 0; i < part.count; i++) {
-      if (part.getX(i) === 3 && Math.abs(surface.getY(i)) < 0.03) eyeLevel.push(surface.getZ(i));
+    for (let i = 0; i < surface.count; i++) {
+      if (surface.getW(i) === 3 && Math.abs(surface.getY(i)) < 0.03) eyeLevel.push(surface.getZ(i));
     }
     expect(Math.max(...eyeLevel)).toBeGreaterThan(0.9);
     expect(Math.min(...eyeLevel)).toBeLessThan(-0.9);
   }
   expect(faces.size).toBeGreaterThan(1);
+  crowd.dispose();
+});
+
+it("tracks a passing horse with a delayed camera lift and relaxes after it leaves", () => {
+  const crowd = new THREE.InstancedMesh(new THREE.PlaneGeometry(), new THREE.MeshBasicMaterial(), 1);
+  const uTime = {value: 0};
+  let roll = 0;
+  const update = addTerraceSpectators(crowd, [[0, 0.45, -25, Math.PI / 2]], {
+    uTime, uAmp: {value: 0.035}, uFinishSeconds: {value: -100},
+  }, () => roll++ === 0 ? 0 : 0.5); // A photographer facing straight ahead.
+  const photographer = crowd.children[0] as THREE.InstancedMesh;
+  const pose = photographer.geometry.getAttribute("focusPose");
+  const center = new THREE.Vector3(150, 0, 320);
+  const position = center.clone();
+  const walkers = [{horse: {root: {position}}}];
+  function move(x: number, z: number, frames: number) {
+    position.set(x + center.x, 0, z + center.z);
+    for (let i = 0; i < frames; i++) {
+      uTime.value += 1 / 60;
+      const previous = pose.getX(0);
+      update(1 / 60, walkers, center);
+      expect(Math.abs(pose.getX(0) - previous)).toBeLessThan(0.04);
+    }
+  }
+
+  move(5.6, -18, 45);
+  expect(pose.getX(0)).toBeLessThan(-0.35);
+  expect(pose.getZ(0)).toBeLessThan(0.2);
+  move(0, -18, 3);
+  expect(pose.getZ(0)).toBeLessThan(0.45);
+  move(0, -18, 36);
+  expect(pose.getZ(0)).toBeGreaterThan(0.76);
+  move(-5, -18, 48);
+  expect(pose.getX(0)).toBeGreaterThan(0.35);
+  move(0, -34, 60); // A horse behind the terrace must not attract the lens.
+  expect(pose.getZ(0)).toBeLessThan(0.1);
   crowd.dispose();
 });

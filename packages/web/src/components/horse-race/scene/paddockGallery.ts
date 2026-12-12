@@ -245,6 +245,6 @@ export function createPaddockViewers(spots: PaddockViewer[], random: () => numbe
   geometry.setAttribute("aEnergy", new THREE.InstancedBufferAttribute(energies, 1));
   geometry.setAttribute("aThrowAt", new THREE.InstancedBufferAttribute(new Float32Array(viewers.length).fill(1000), 1));
   addCrowdShadows(mesh, 0);
-  addTerraceSpectators(mesh, near, uniforms, random);
-  return { mesh, material };
+  const update = addTerraceSpectators(mesh, near, uniforms, random);
+  return { mesh, material, update };
 }

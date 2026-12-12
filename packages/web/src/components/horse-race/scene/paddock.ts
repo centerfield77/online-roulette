@@ -128,6 +128,7 @@ export class Paddock {
   private leadS = 10;
   private active = true;
   private readonly board: PaddockBoard;
+  private readonly updateSpectators: ReturnType<typeof createPaddockViewers>["update"];
   private readonly crowdUniforms = { uTime: { value: 0 }, uAmp: { value: 0.035 }, uFinishSeconds: { value: -100 } };
   private readonly local = new THREE.Vector3();
   private readonly v = new THREE.Vector3();
@@ -146,7 +147,7 @@ export class Paddock {
     this.group.add(planting.mesh);
     this.disposables.push(planting);
     this.buildLawnLogo();
-    this.buildCrowd();
+    this.updateSpectators = this.buildCrowd();
     this.readGrooms(models.groom);
     this.group.add(this.walkersGroup);
     this.walkersGroup.add(this.shoeContacts.mesh);
@@ -262,6 +263,7 @@ export class Paddock {
     if (!this.active) return;
     this.leadS += WALK_SPEED * dt;
     this.placeAll(dt);
+    this.updateSpectators(dt, this.walkers, PADDOCK_CENTER);
   }
 
   dispose() {
@@ -730,6 +732,7 @@ export class Paddock {
     const spectators = createPaddockViewers(gallery.viewers, random, this.crowdUniforms);
     this.group.add(spectators.mesh);
     this.disposables.push(spectators.material, spectators.mesh);
+    return spectators.update;
   }
 
   /** 厩務員の 2 種類（GroomA・GroomB）の部品を読む。ジオメトリと材質は全員で使い回す */
