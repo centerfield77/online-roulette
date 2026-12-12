@@ -833,17 +833,19 @@ const CINEMA_FRAGMENT = /* glsl */ `
       float peak = max(color.r, max(color.g, color.b));
       float knee = max(0.0, peak - 0.76);
       color *= (min(peak, 0.76) + knee / (1.0 + 0.18 * knee)) / max(peak, 0.0001);
-      float foliage = smoothstep(0.014, 0.125, color.g - max(color.r, color.b));
-      color = mix(color, vec3(dot(color, weights)), foliage * (0.125 + 0.12 * highlight));
-      color.r += foliage * color.g * 0.058;
+      // Compress only highly saturated highlights. A green key here also
+      // changed the colour of racing caps and the tote display.
+      float chroma = peak - min(color.r, min(color.g, color.b));
+      float gamut = smoothstep(0.40, 1.35, chroma);
+      color = mix(color, vec3(dot(color, weights)), 0.095 * gamut * highlight);
       // Cool skylight fills shadows. The warmed bounce is restricted to
       // midtones so the white balance stays neutral on white saddle numbers.
       float mids = smoothstep(0.035, 0.40, luma) * (1.0 - smoothstep(0.40, 1.3, luma));
       color *= vec3(0.972, 1.014, 1.056) + mids * vec3(0.032, 0.011, -0.019);
-      // Skylight and internal flare keep detail in the blacks. A distant
-      // telephoto shot looks through more air than a rail-side portrait.
-      float air = smoothstep(12.0, 132.0, uFocus);
-      color += (vec3(0.0068, 0.0075, 0.0098) + air * vec3(0.0056, 0.0060, 0.0073)) * shadow;
+      // Airlight already depends on actual subject depth in DepthFogPass.
+      // Keep only the lens pedestal so a cut to a longer lens doesn't
+      // wash out eyes, tack and the shadows below a horse.
+      color += vec3(0.0031, 0.0033, 0.0036) * shadow;
       color *= 1.0 + 0.072 * mids;
     }
     // 周辺減光（横長の画面に合わせた楕円）
