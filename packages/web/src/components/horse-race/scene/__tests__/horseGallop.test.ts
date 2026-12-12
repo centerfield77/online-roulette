@@ -1,11 +1,36 @@
-import { Vector3 } from "three";
+import { Group, Vector3 } from "three";
 import { gallopCadence, gallopElevation, gallopPhase, gallopPitch } from "../horseGait";
-import { articulateHoof, GallopContacts, GallopLeg, gallopRoll, gallopStance } from "../horseGallop";
+import { articulateHoof, GallopContacts, GallopLeg, gallopRoll, gallopStance, poseThigh } from "../horseGallop";
 import { SOLE_CENTER, SOLE_DEPTH, supportHoof, TOE } from "../hoofSupport";
 
 const speed = 17;
 const cadence = gallopCadence(speed / 16, 211);
 const tau = Math.PI * 2;
+
+it("飛節に合わせて膝を畳み、足先の位置を変えずに太ももを骨盤の周りで回す", () => {
+  const upper = new Group(), hock = new Group(), thigh = new Group();
+  upper.position.set(-0.78, 1.27, 0.23);
+  upper.rotation.z = -0.84;
+  hock.position.y = -0.64;
+  upper.add(hock);
+  const ankle = new Vector3(0, -0.485, 0);
+  const pose = (bend: number, weight: number) => {
+    hock.rotation.z = bend;
+    thigh.position.copy(upper.position);
+    thigh.rotation.copy(upper.rotation);
+    const before = hock.localToWorld(ankle.clone());
+    poseThigh(thigh, upper, hock, -0.64, 1.265, weight);
+    expect(hock.localToWorld(ankle.clone())).toEqual(before);
+    return thigh.localToWorld(new Vector3(0.05, -0.24, 0)).x;
+  };
+  pose(1.32, 0);
+  expect(thigh.position).toEqual(upper.position);
+  expect(thigh.rotation.z).toBe(upper.rotation.z);
+  const extended = pose(0.36, 1);
+  const bent = pose(1.48, 1);
+  expect(bent).toBeGreaterThan(extended + 0.12);
+  expect(pose(0.36, 1)).toBeCloseTo(extended, 7);
+});
 
 it("transfers weight across the stride without a lateral bias on a straight", () => {
   const cycle = Array.from({ length: 200 }, (_, i) => gallopRoll(tau * i / 200));

@@ -1,4 +1,4 @@
-import { MathUtils, Vector3 } from "three";
+import { MathUtils, Vector3, type Group } from "three";
 import { SOLE_DEPTH, TOE } from "./hoofSupport";
 
 // High-speed Thoroughbreds at 17 m/s spend about 19% (fore) and 21%
@@ -13,6 +13,28 @@ export function gallopStance(front: boolean, speed: number) {
 export function gallopRoll(phase: number) {
   return -0.008 * Math.cos(phase - 0.78) + 0.0036 * Math.sin(2 * phase - 1)
     + 0.002 * Math.sin(3 * phase + 2.93);
+}
+
+// A separate femoral frame carries the thigh. The stifle flexes together
+// with the hock (reciprocal apparatus) while the hip stays at the pelvis.
+// The shoe solver owns the hock. Do not feed this skin motion back into it.
+// https://pubmed.ncbi.nlm.nih.gov/9259816/
+export function poseThigh(thigh: Group, upper: Group, hock: Group,
+  bindX: number, bindY: number, gallop: number) {
+  const dx = upper.position.x - bindX;
+  const dy = upper.position.y - bindY;
+  // Pelvic excursion is small compared with the sweep of the tibia.
+  const hipX = bindX - 0.061 + 0.155 * dx;
+  const hipY = bindY + 0.212 + 0.10 * dy;
+  const x = upper.position.x - hock.position.y * Math.sin(upper.rotation.z);
+  const y = upper.position.y + hock.position.y * Math.cos(upper.rotation.z) * Math.cos(upper.rotation.x);
+  const sweep = Math.atan2(x - hipX, hipY - y);
+  const flex = MathUtils.clamp(sweep + 0.44 * hock.rotation.z - 0.216, -1.02, 0.77);
+  const angle = 0.83 * flex;
+  const cos = Math.cos(angle), sin = Math.sin(angle);
+  thigh.position.x = MathUtils.lerp(thigh.position.x, hipX + 0.061 * cos + 0.212 * sin, gallop);
+  thigh.position.y = MathUtils.lerp(thigh.position.y, hipY + 0.061 * sin - 0.212 * cos, gallop);
+  thigh.rotation.z = MathUtils.lerp(thigh.rotation.z, angle, gallop);
 }
 
 // Fractions of the free swing. Horizontal excursion is in half-stance

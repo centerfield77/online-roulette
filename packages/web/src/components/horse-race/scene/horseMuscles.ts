@@ -150,31 +150,49 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
       // The semitendinosus runs up the back of the thigh to the pelvis.
       // Carry its contour with the extending hind limb, tapering the
       // influence out well below the tail and across the midline.
-      const hamstring = smoothstep(-x, 0.655, 0.866) * (1 - smoothstep(y, 1.04, 1.52));
+      const hamstring = smoothstep(-x, 0.60, 0.806) * (1 - smoothstep(y, 1.012, 1.52));
       const limb = pack(Math.max(weights.getY(i), hamstring) * THREE.MathUtils.lerp(1, spread * girth, chest));
       const alongNeck = (x - NECK_ROOT[0]) * cos + (y - NECK_ROOT[1]) * sin;
       const neck = pack(smoothstep(alongNeck, -0.04, 0.40) * (1 - limb));
       // The shoulder bones follow scapular glide and pelvis rotation
       // without pulling the whole shoulder around the knee's pivot.
       const pectoral = smoothstep(x, 0.588, 0.762);
-      const shoulder = pack(limb * smoothstep(y, 0.96 - 0.09 * hamstring - 0.165 * pectoral,
-        1.31 - 0.108 * hamstring - 0.13 * pectoral));
+      const proximal = x < 0
+        ? smoothstep(y, 0.808 - 0.045 * hamstring, 1.22 - 0.09 * hamstring)
+        : smoothstep(y, 0.96 - 0.165 * pectoral, 1.31 - 0.13 * pectoral);
+      const shoulder = pack(limb * proximal);
       indices.setXYZW(i, 0, joint, 1, 14 + (joint - 2) / 3);
       weights.setXYZW(i, Math.max(0, 1 - limb - neck), limb - shoulder, neck, shoulder);
     }
 
-    // Flare the forearm into the elbow. The rear contour reaches under
-    // the triceps while the front extensor narrows towards the carpus.
-    if (x > 0.26 && x < 0.98 && y < 1.29) {
-      const u = (x - 0.62) / 0.135, v = (y - 0.988) / 0.104;
-      const ramp = THREE.MathUtils.clamp((y - 0.81) / 0.092, 0, 1);
-      const profile = 0.067 * Math.exp(-u * u - v * v);
-      const width = profile * ramp * ramp * (3 - 2 * ramp);
-      const dx = width * (1 - 2 * u * u) / 0.135;
-      const dy = u * (6 * profile * ramp * (1 - ramp) / 0.092 - 2 * width * v / 0.104);
-      p.setX(i, x + u * width);
+    // Flare the forearm into the elbow and the gaskin into the thigh.
+    // Ease out above the tendon so the shaft stays narrow under load.
+    if (Math.abs(x) > 0.26 && Math.abs(x) < 0.98 && y < 1.29) {
+      const fore = x > 0;
+      const width = fore ? 0.135 : 0.165;
+      const height = fore ? 0.104 : 0.126;
+      const u = (x - (fore ? 0.62 : -0.64)) / width;
+      const v = (y - 0.988) / height;
+      const t = THREE.MathUtils.clamp((y - 0.81) / 0.092, 0, 1);
+      const volume = (fore ? 0.067 : 0.061) * Math.exp(-u * u - v * v);
+      const amount = volume * t * t * (3 - 2 * t);
+      const dx = amount * (1 - 2 * u * u) / width;
+      const dy = u * (6 * volume * t * (1 - t) / 0.092 - 2 * amount * v / height);
+      p.setX(i, x + u * amount);
       const nx = n.getX(i) / (1 + dx);
       normal.set(nx, n.getY(i) - nx * dy, n.getZ(i)).normalize();
+      n.setXYZ(i, normal.x, normal.y, normal.z);
+    }
+    // Follow the long hamstring down the back of each thigh. Keep the
+    // root of the tail and the groove between both thighs stationary.
+    if (x < -0.52 && y < 1.58) {
+      const u = (x + 0.866) / 0.142, v = (y - 1.16) / 0.158;
+      const w = (Math.abs(z) - 0.206) / 0.126;
+      const bulk = 0.045 * Math.exp(-u * u - v * v - w * w);
+      p.setX(i, p.getX(i) - bulk);
+      const nx = n.getX(i) / (1 + 2 * u * bulk / 0.142);
+      normal.set(nx, n.getY(i) - nx * 2 * v * bulk / 0.158,
+        n.getZ(i) - nx * 2 * Math.sign(z) * w * bulk / 0.126).normalize();
       n.setXYZ(i, normal.x, normal.y, normal.z);
     }
 

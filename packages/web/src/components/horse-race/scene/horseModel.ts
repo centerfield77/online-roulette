@@ -11,7 +11,7 @@ import { acquireHorseFur } from "./horseFur";
 import { HorseTail } from "./horseTail";
 import type { UpperBodyPose } from "./limbMotion";
 import { SOLE_CENTER, SOLE_DEPTH, supportHoof } from "./hoofSupport";
-import { articulateHoof, GallopContacts, GallopLeg, gallopRoll } from "./horseGallop";
+import { articulateHoof, GallopContacts, GallopLeg, gallopRoll, poseThigh } from "./horseGallop";
 import { gallopCadence, gallopElevation, gallopPhase, gallopPitch, HorseWalk, GallopCarriage, RACE_NECK, RACE_FACE } from "./horseGait";
 import { createNameLabelTexture, createSilkTexture, racingColours } from "./textures";
 import { saddleclothFor, type Saddlecloth } from "./saddlecloth";
@@ -561,16 +561,19 @@ export class HorseModel {
     // travel. At a walk this bone reproduces the original skin transform.
     const shoulder = leg.shoulder;
     shoulder.position.copy(leg.upper.position);
-    shoulder.position.x += (leg.hipX - shoulder.position.x) * (leg.front ? 0.50 : 0.30) * galloping;
     shoulder.position.z = THREE.MathUtils.lerp(shoulder.position.z, leg.hipZ, 0.72 * galloping);
-    shoulder.position.y += (HIP_HEIGHT - shoulder.position.y) * 0.76 * galloping;
-    shoulder.rotation.z = angle * (1 - (leg.front ? 0.67 : 0.78) * galloping);
+    shoulder.rotation.z = angle;
     if (leg.front) {
+      shoulder.position.x += (leg.hipX - shoulder.position.x) * 0.50 * galloping;
+      shoulder.position.y += (HIP_HEIGHT - shoulder.position.y) * 0.76 * galloping;
+      shoulder.rotation.z *= 1 - 0.67 * galloping;
       // Slide the scapula with the lifting elbow. Leaving it at the
       // height of the resting shoulder folds the skin into the chest.
       const glide = galloping * THREE.MathUtils.smoothstep(angle, 0.49, 1.24);
       shoulder.position.x += 0.158 * glide;
       shoulder.position.y += 0.186 * glide;
+    } else {
+      poseThigh(shoulder, leg.upper, leg.lower, leg.hipX, HIP_HEIGHT, galloping);
     }
   }
 
