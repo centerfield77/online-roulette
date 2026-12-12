@@ -367,6 +367,16 @@
   z-index: 3;
 }
 
+.race-stage-wrap.on-air :is(.race-name-toggle, .race-fullscreen-button, .race-stage-actions) {
+  transition: opacity .22s ease;
+}
+
+.race-stage-wrap.on-air:not(.controls-visible):not(:has(:focus-visible))
+  :is(.race-name-toggle, .race-fullscreen-button, .race-stage-actions) {
+  opacity: 0;
+  pointer-events: none;
+}
+
 .race-stage-actions {
   position: absolute;
   right: 12px;

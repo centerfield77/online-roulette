@@ -70,6 +70,8 @@ export interface RaceTick {
   elapsedSeconds: number;
   speedKph: number;
   runnerMeters: number[];
+  /** コース中心から内ラチに向かって正。馬番順。 */
+  runnerLanes: number[];
   fullLapsRemaining: number;
   /** 先頭2頭の鼻先の距離（メートル） */
   gapTop2: number;
@@ -1613,7 +1615,7 @@ export class RaceScene {
       this.recordCrossings(progresses, target);
 
       const crossingNow = !this.winnerCrossed && this.raceT >= winnerTime(race);
-      if (crossingNow || (!this.winnerCrossed && this.time - this.lastTickAt > 0.2)) {
+      if (crossingNow || (!this.winnerCrossed && this.time - this.lastTickAt >= 0.1 - 1e-6)) {
         this.lastTickAt = this.time;
         this.callbacks.onTick?.({
           order,
@@ -1621,6 +1623,7 @@ export class RaceScene {
           remainingMeters: Math.max(0, Math.round(this.distanceMeters * (1 - leaderFraction))),
           elapsedSeconds: Math.min(this.raceT, winnerTime(race)) * this.secondsPerUnit,
           speedKph: (this.speeds[order[0]] ?? 0) * 3.6,
+          runnerLanes: this.trackZ.slice(),
           runnerMeters: progresses.map(value => value * this.distanceMeters / target),
           fullLapsRemaining: Math.floor(this.distanceMeters * (1 - leaderFraction) / this.path.circumference),
           gapTop2,

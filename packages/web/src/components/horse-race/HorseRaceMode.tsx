@@ -79,7 +79,7 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
   const [liveOrder, setLiveOrder] = useState<number[]>([]);
   const [remaining, setRemaining] = useState<number | null>(null);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
-  const [tracking, setTracking] = useState({ speed: 0, meters: [] as number[] });
+  const [tracking, setTracking] = useState({ speed: 0, meters: [] as number[], lanes: [] as number[] });
   const [outcome, setOutcome] = useState<RaceOutcome | null>(null);
   const [bet, setBet] = useState<number | null>(null);
   const [showHorseNames, setShowHorseNames] = useState(false);
@@ -421,7 +421,7 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
       setLiveOrder([]);
       setRemaining(distance);
       setElapsedSeconds(0);
-      setTracking({ speed: 0, meters: [] });
+      setTracking({ speed: 0, meters: [], lanes: [] });
       setCommentary({ key: "race.commentary.gate" });
       setPhase("countdown");
       setCountdown(3);
@@ -440,7 +440,7 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
             setLiveOrder(tick.order);
             setRemaining(tick.remainingMeters);
             setElapsedSeconds(tick.elapsedSeconds);
-            setTracking({ speed: tick.speedKph, meters: tick.runnerMeters });
+            setTracking({ speed: tick.speedKph, meters: tick.runnerMeters, lanes: tick.runnerLanes });
             const line = commentator.feed(tick);
             if (line) setCommentary(line);
           },
@@ -501,6 +501,15 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
 
   // ----- 全画面 -----
   const wrapRef = useRef<HTMLDivElement>(null);
+  // 中継に重なる操作ボタンは、ポインターが止まったら退避。キーボードのフォーカスは常に見せる。
+  const controlsTimer = useRef<number | undefined>(undefined);
+  const revealControls = () => {
+    if (!broadcast && !showingBoard) return;
+    wrapRef.current?.classList.add("controls-visible");
+    window.clearTimeout(controlsTimer.current);
+    controlsTimer.current = window.setTimeout(() => wrapRef.current?.classList.remove("controls-visible"), 1800);
+  };
+  useEffect(() => () => window.clearTimeout(controlsTimer.current), []);
   useEffect(() => {
     const onChange = () => setIsFullscreen(document.fullscreenElement === wrapRef.current);
     document.addEventListener("fullscreenchange", onChange);
@@ -587,6 +596,8 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
       runners: liveOrder.filter(i => entries[i]).map(i => ({
         number: entries[i].number, color: entries[i].color, name: entries[i].name,
         dot: map.at(tracking.meters[i] ?? 0),
+        meters: tracking.meters[i] ?? 0,
+        lane: tracking.lanes[i] ?? 0,
       })),
     };
   }, [phase, news, showingBoard, raceNumber, surface, distance, t, raceClock, raceStatus, tracking, commentary, map, liveOrder, entries]);
@@ -678,7 +689,12 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
         <p className="race-notice">{t("race.overflow", { max: entries.length, count: card.overflow })}</p>
       )}
 
-      <div ref={wrapRef} className={`race-stage-wrap ${isFullscreen ? "is-fullscreen" : ""}`}>
+      <div
+        ref={wrapRef}
+        className={`race-stage-wrap ${isFullscreen ? "is-fullscreen" : ""} ${broadcast || showingBoard ? "on-air" : ""}`}
+        onPointerMove={revealControls}
+        onPointerDown={revealControls}
+      >
         <div ref={stageRef} className="race-stage" />
 
         {sceneError && <div className="race-stage-error">{t("race.webglError")}</div>}
