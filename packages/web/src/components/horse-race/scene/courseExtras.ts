@@ -7,7 +7,9 @@ import type { ClothFlags } from "./clothFlag";
 import { createFlagDepthMaterial, createFlagMaterial, createFlagUniforms, type FlagUniforms } from "./flag";
 import { createCourseFlowers, createLeafTips } from "./paddockFlowers";
 import { createInfield } from "./infield";
+import { serviceSpurs } from "./infieldLayout";
 import { createGateCrew } from "./gateCrew";
+import { horseTransport, seatHorseTransport } from "./horseTransport";
 import { loadModel, takeNode, type ModelNode, type ModelPart } from "./models";
 import { createConcreteMaterial } from "./props";
 import { createRustyMetalMaterial } from "./rust";
@@ -83,6 +85,11 @@ export const loadCourseExtraModels = async (): Promise<CourseExtraModels> => {
   const gltf = await loadModel("course-extras.glb");
   const nodes = new Map<ExtraNode, ModelNode>();
   for (const name of NODE_NAMES) {
+    // The procedural horsebox already has canvas-oriented livery UVs.
+    if (name === "HorseAmbulance") {
+      nodes.set(name, horseTransport());
+      continue;
+    }
     const node = takeNode(gltf, name);
     if (!node || node.parts.length === 0) throw new Error(`course-extras.glb: ${name} not found`);
     // 側面の塗装の面は、glTF の UV（画像の上が v = 0）を Canvas のテクスチャ（下が v = 0）に合わせて縦に反転しておく
@@ -478,7 +485,7 @@ export class CourseExtras {
     placements.push(flagPerson);
 
     for (const x of this.ambulanceXs(startX)) {
-      const ambulance: Placement = { node: "Ambulance", x, z: INFIELD.serviceZ, angle: FACE.finish };
+      const ambulance: Placement = { node: "Ambulance", x, z: INFIELD.serviceZ, angle: FACE.finish, scale: 0.78 };
       placements.push(ambulance, this.attach(ambulance, "AmbulanceBeacon", this.models.beaconAttachment));
       // 救急隊員が走路の方を向いて見守る
       placements.push({ node: "StaffPerson", x: x - 4.6, z: INFIELD.serviceZ - 1.6, angle: FACE.stands });
@@ -505,7 +512,7 @@ export class CourseExtras {
   private ambulanceXs(startX: number) {
     const stretchEntrance = FINISH_X - 85;
     const candidates = [startX + 18, (startX + stretchEntrance) / 2, stretchEntrance, FINISH_X + 25];
-    const avoid = [...PATROL_TOWER_X, FINISH_X - 140, FINISH_X, FINISH_X + 50, FINISH_X + 68];
+    const avoid = [...PATROL_TOWER_X, serviceSpurs[0], FINISH_X, FINISH_X + 50, FINISH_X + 68];
     const kept: number[] = [];
     for (const candidate of candidates) {
       let x = candidate;
@@ -526,7 +533,8 @@ export class CourseExtras {
     const inside = TRACK_HALF_WIDTH;
     // 馬運車・ハロー車・散水車は内馬場の直線側で待機（ハロー車と散水車はレースの合間に馬場を整える）
     placements.push(
-      { node: "HorseAmbulance", x: FINISH_X - 140, z: INFIELD.serviceZ + 0.5, angle: FACE.finish },
+      // 積み降ろし用の後部が走路を向かないよう、内馬場の管理道路の支線に待機。
+      { node: "HorseAmbulance", x: serviceSpurs[0], z: INFIELD.serviceZ + 8, angle: FACE.stands },
       { node: "HarrowTractor", x: FINISH_X + 50, z: INFIELD.serviceZ + 1.5, angle: FACE.finish },
       { node: "WaterTruck", x: FINISH_X + 68, z: INFIELD.serviceZ + 0.5, angle: FACE.finish }
     );
@@ -553,6 +561,7 @@ export class CourseExtras {
     const segment = 6;
     for (const run of runs) {
       for (let x = run.from + segment / 2; x + segment / 2 <= run.to; x += segment) {
+        if (run.z === INFIELD.hedgeZ && serviceSpurs.some(road => Math.abs(x - road) < 4 + segment / 2)) continue;
         placements.push({ node: "HedgeSegment", x, z: run.z });
       }
     }
@@ -634,6 +643,7 @@ export class CourseExtras {
     );
     if (placement.heightScale) matrix.elements[5] *= placement.heightScale;
     matrix.elements[13] = sceneryGroundY(matrix.elements[12], matrix.elements[14]) + (placement.y ?? 0);
+    if (placement.node === "HorseAmbulance") seatHorseTransport(matrix, sceneryGroundY);
     return matrix;
   }
 
@@ -688,7 +698,7 @@ export class CourseExtras {
         const mesh = new THREE.InstancedMesh(part.geometry, this.material(name, part), matrices.length);
         matrices.forEach((m, i) => mesh.setMatrixAt(i, m));
         mesh.computeBoundingSphere();
-        mesh.castShadow = !NO_SHADOW.has(name);
+        mesh.castShadow = !NO_SHADOW.has(name) && part.materialName !== "CabGlass";
         mesh.receiveShadow = true;
         target.add(mesh);
         created.push(mesh);
@@ -759,10 +769,10 @@ export class CourseExtras {
     const name = part.materialName;
     // 側面の塗装は車両ごとに絵が違う
     const vehicle = this.models.nodes.get(node)?.parts.some(p => p.materialName === "Tire");
-    const key = name.startsWith("Livery") ? `${node}:${name}` : vehicle ? `vehicle:${name}` : name;
+    const isHorseAmbulance = node === "HorseAmbulance";
+    const key = name.startsWith("Livery") || isHorseAmbulance ? `${node}:${name}` : vehicle ? `vehicle:${name}` : name;
     const cached = this.materials.get(key);
     if (cached) return cached;
-    const isHorseAmbulance = node === "HorseAmbulance";
     let material: THREE.Material;
     switch (name) {
       case "PaintWhite":
@@ -783,8 +793,20 @@ export class CourseExtras {
       case "Glass":
         material = new THREE.MeshStandardMaterial({ color: vehicle ? "#293d48" : "#3e5266", roughness: 0.12, metalness: 0.1 });
         break;
+      case "Coachwork":
+        material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.39, metalness: 0.09 });
+        break;
+      case "Brightwork":
+        material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.22, metalness: 0.34 });
+        break;
+      case "CabGlass":
+        material = new THREE.MeshStandardMaterial({ color: "#1c3137", roughness: 0.14, metalness: 0.12,
+          transparent: true, opacity: 0.63, depthWrite: false, side: THREE.DoubleSide });
+        break;
       case "Tire":
-        material = new THREE.MeshStandardMaterial({ color: "#1c1c1e", roughness: 0.92 });
+        material = new THREE.MeshStandardMaterial({
+          color: isHorseAmbulance ? "#ffffff" : "#1c1c1e", vertexColors: isHorseAmbulance, roughness: 0.92,
+        });
         break;
       case "Dark":
         material = new THREE.MeshStandardMaterial({ color: "#26282c", roughness: 0.55, metalness: 0.3 });
@@ -842,7 +864,10 @@ export class CourseExtras {
         // 人の肌・上着・ズボン・帽子は Blender 側の色をそのまま使う
         material = new THREE.MeshStandardMaterial({ color: part.color, roughness: 0.75 });
     }
-    if (vehicle && material instanceof THREE.MeshStandardMaterial) reflectVehicleSky(material, this.uniforms, name === "Glass");
+    if (vehicle && material instanceof THREE.MeshStandardMaterial) {
+      if (isHorseAmbulance && name.startsWith("Livery")) material.color.set("#dde0db");
+      reflectVehicleSky(material, this.uniforms, name === "Glass" || name === "CabGlass");
+    }
     this.materials.set(key, this.track(material));
     return material;
   }

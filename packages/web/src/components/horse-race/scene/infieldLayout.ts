@@ -5,6 +5,7 @@ import { boundaryHouses } from "./courseBoundary";
 // the grandstand to the vision board, pond and finishing post clear.
 export const pavilion = { x: 204, z: 139, width: 116, depth: 23 };
 export const serviceOffset = 25.4;
+export const serviceSpurs = [50, 288] as const;
 
 interface Planting { x: number; z: number; height: number; shrub?: boolean; roadside?: boolean }
 let cached: readonly Planting[] | undefined;
@@ -40,7 +41,7 @@ export function racePlantings() {
     for (let j = 0; j < count; j++) {
       const a = random() * Math.PI * 2, d = Math.sqrt(random()) * span;
       const px = x + d * Math.cos(a), pz = z + d * Math.sin(a);
-      if (Math.abs(px - 288) < 5 || Math.abs(px - 50) < 5) continue;
+      if (serviceSpurs.some(road => Math.abs(px - road) < 5)) continue;
       plant(px, pz, 3.8 + 7.7 * random(), 54);
     }
   }
@@ -53,7 +54,7 @@ export function racePlantings() {
       const a = phase + i * 1.43;
       const r = tree.height * (0.15 + random() * 0.28);
       const x = tree.x + Math.cos(a) * r, z = tree.z + Math.sin(a) * r;
-      if (z < 250 && (Math.abs(x - 288) < 4 || Math.abs(x - 50) < 4)) continue;
+      if (z < 250 && serviceSpurs.some(road => Math.abs(x - road) < 4)) continue;
       trees.push({ x, z, height: Math.min(3.8, tree.height * (0.11 + 0.20 * random())), shrub: true });
     }
   }
@@ -115,10 +116,10 @@ export function infieldMap(trees: readonly Planting[], sun: { x: number; y: numb
     road(x,z);
   }
   // Spurs between the two ends of the terrace and the infield vehicle loop.
-  for (const x of [50, 288]) {
+  for (const x of serviceSpurs) {
     for (let z = 60; z < 262; z += 0.45) road(x, z);
   }
-  for (let x = 50; x <= 288; x += 0.45) {
+  for (let x: number = serviceSpurs[0]; x <= serviceSpurs[1]; x += 0.45) {
     road(x, 117);
     road(x, 163);
   }
