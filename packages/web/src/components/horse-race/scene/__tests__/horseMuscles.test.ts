@@ -23,6 +23,22 @@ it("tapers the forearm and preserves the tip of the hock on both sides", () => {
   skin.dispose();
 });
 
+it("blends the loaded hock into the tendon on the lower shaft", () => {
+  const skin = new THREE.BufferGeometry();
+  const p = new THREE.Float32BufferAttribute([-0.695, 0.537, 0.23, -0.585, 0.537, 0.23], 3);
+  const weights = new THREE.Float32BufferAttribute([0,0,1,0, 0,0,1,0], 4);
+  skin.setAttribute("position", p)
+    .setAttribute("normal", new THREE.Float32BufferAttribute([-1,0,0, 1,0,0], 3))
+    .setAttribute("skinIndex", new THREE.Uint8BufferAttribute([0,5,6,7, 0,5,6,7], 4))
+    .setAttribute("skinWeight", weights);
+  shapeRacehorse(skin);
+  expect(p.getX(0)).toBeLessThan(-0.705);
+  expect(weights.getX(0)).toBeGreaterThan(0.3);
+  expect(weights.getY(1)).toBeGreaterThan(0.06);
+  expect(weights.getZ(1)).toBeGreaterThan(0.8);
+  skin.dispose();
+});
+
 it("joins the forearm to the paired pectorals and hands off the elbow to the shoulder", () => {
   const skin = new THREE.BufferGeometry();
   const positions = new THREE.Float32BufferAttribute([

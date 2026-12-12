@@ -92,28 +92,40 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
       // knee carry more volume, particularly to the rear of the hock.
       const centreX = x > 0 ? 0.62 : -0.64;
       const centreZ = Math.sign(z) * (x > 0 ? 0.225 : 0.23);
-      const knee = (y - 0.629) / 0.064, fetlock = (y - 0.151) / 0.039;
-      const swell = (x > 0 ? 0.10 : 0.081) * Math.exp(-knee * knee);
+      const knee = (y - 0.616) / 0.098, fetlock = (y - 0.151) / 0.039;
+      const swell = (x > 0 ? 0.079 : 0.066) * Math.exp(-knee * knee);
       const joint = 0.112 * Math.exp(-fetlock * fetlock);
       const shaft = (y - 0.364) / 0.118, waist = 0.071 * Math.exp(-shaft * shaft);
       const width = 1 + swell + joint - waist;
-      const gradient = -2 * (knee * swell / 0.064 + fetlock * joint / 0.039 - shaft * waist / 0.118);
+      const gradient = -2 * (knee * swell / 0.098 + fetlock * joint / 0.039 - shaft * waist / 0.118);
       const localX = x - centreX, localZ = z - centreZ;
       // Calcaneal tuber just above the hind hinge, accessory carpal bone
       // behind the fore knee. Both lie on the caudal edge of the joint.
       const rear = THREE.MathUtils.clamp(-localX / 0.063, 0, 1);
-      const ridge = (y - (x > 0 ? 0.65 : 0.675)) / 0.039;
-      const depth = (x > 0 ? 0.011 : 0.026) * Math.exp(-ridge * ridge);
-      const offsetX = depth * rear * rear * (3 - 2 * rear);
+      const ridge = (y - (x > 0 ? 0.646 : 0.666)) / 0.062;
+      const point = (x > 0 ? 0.009 : 0.019) * Math.exp(-ridge * ridge);
+      // The tendon continues down the back of the cannon beyond the
+      // projection of the joint, especially below the calcaneus.
+      const run = (y - 0.537) / 0.092;
+      const tendon = (x > 0 ? 0.006 : 0.013) * Math.exp(-run * run);
+      const depth = point + tendon;
+      const profile = rear * rear * (3 - 2 * rear);
+      const offsetX = depth * profile;
       // Linear blending collapses the outside of a folded joint by
       // cos(bend/2). Share that contour with the bisector bone. The skin
       // inside the fold must still compress, particularly behind the knee.
       const offset = y - 0.625;
-      if (Math.abs(offset) < 0.114 && localX * Math.sign(x) > 0) {
+      const face = localX * Math.sign(x);
+      if (Math.abs(offset) < 0.152) {
         const leg = (x > 0 ? 2 : 0) + (z > 0 ? 1 : 0);
-        const outside = smoothstep(localX * Math.sign(x), 0, 0.047);
-        const cap = pack(0.98 * outside * (1 - smoothstep(Math.abs(offset), 0, 0.114)));
-        const upper = pack((1 - cap) * weights.getY(i));
+        // The skin follows a longer arc over the joint than the tendon
+        // on the inside. Spread compression over the two adjacent shafts
+        // so the inner surface never folds into a single edge.
+        const outside = smoothstep(face, 0, 0.041);
+        const cap = pack(0.96 * outside * (1 - smoothstep(Math.abs(offset), 0, 0.152)));
+        const fold = smoothstep(-face, 0, 0.056);
+        const share = THREE.MathUtils.lerp(weights.getY(i), smoothstep(offset, -0.15, 0.15), fold);
+        const upper = pack((1 - cap) * share);
         indices.setXYZW(i, 18 + leg, 2 + 3 * leg, 3 + 3 * leg, 0);
         weights.setXYZW(i, cap, upper, Math.max(0, 1 - cap - upper), 0);
       }
@@ -121,7 +133,7 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
       p.setZ(i, centreZ + localZ * width);
       const nx = n.getX(i) / (width + 6 * rear * (1 - rear) * depth / 0.063);
       const nz = n.getZ(i) / width;
-      const slopeX = gradient * localX + 2 * ridge * offsetX / 0.039;
+      const slopeX = gradient * localX + 2 * profile * (ridge * point / 0.062 + run * tendon / 0.092);
       normal.set(nx, n.getY(i) - nx * slopeX - nz * gradient * localZ, nz).normalize();
       n.setXYZ(i, normal.x, normal.y, normal.z);
       continue;
