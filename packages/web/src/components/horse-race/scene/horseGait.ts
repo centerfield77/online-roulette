@@ -1,3 +1,6 @@
+import { MathUtils } from "three";
+import { SOLE_CENTER, SOLE_DEPTH } from "./hoofSupport";
+
 // Express the gallop in horse-local metres and radians. The rider, limbs and
 // live tail follow the same body pose that a cut into a replay reconstructs.
 export const gallopCadence = (speedFraction: number, seed: number) =>
@@ -8,3 +11,131 @@ export const gallopElevation = (phase: number, speedFraction: number) =>
 
 export const gallopPitch = (phase: number, speedFraction: number) =>
   Math.sin(phase + 0.24) * 0.079 * speedFraction;
+
+const TAU = 2 * Math.PI;
+const { clamp, lerp, smoothstep } = MathUtils;
+
+// Measured walk timing: https://doi.org/10.3390/ani12213053
+// Two or three feet carry the load. As both forefeet touch the ground
+// the withers dip and the head is high. The pelvis follows the hind pair.
+export class HorseWalk {
+  readonly stride: number;
+  readonly foreBeat: number;
+  readonly feet = Array.from({ length: 4 }, () => ({
+    reach: 0, lift: 0, pitch: 0, lateral: 0, driftX: 0, driftZ: 0, cycle: 1,
+  }));
+  readonly ears = [0, 0];
+  active = false;
+  rise = 0;
+  pitch = 0;
+  neckPitch = 0;
+  neckYaw = 0;
+  headPitch = 0;
+  headYaw = 0;
+  private readonly carriage: number;
+  private readonly delay: number;
+  private prevX = 0;
+  private prevZ = 0;
+  private prevYaw = 0;
+  private travel = 0;
+  private forward = 0;
+  private sideways = 0;
+  private turn = 0;
+  private weight = 1;
+  private stopping = 0;
+
+  constructor(seed: number) {
+    this.stride = 1.77 + (seed % 17) * 0.009;
+    this.foreBeat = 0.242 + (seed % 9) * 0.002;
+    this.carriage = ((seed >>> 6) % 17 - 8) / 8;
+    this.delay = (seed % 137) * 0.13;
+  }
+
+  advance(dt: number, speed: number, position: { x: number; z: number }, yaw: number) {
+    const dx = position.x - this.prevX, dz = position.z - this.prevZ;
+    const distance = Math.hypot(dx, dz);
+    // The ring's follow speed is damped. Use actual travel for footfalls,
+    // excluding the first frame and cuts to a different part of the ring.
+    const follow = this.active && distance <= 4 * dt + 1e-6;
+    this.travel = follow ? distance : speed * dt;
+    this.forward = follow ? dx * Math.cos(yaw) - dz * Math.sin(yaw) : this.travel;
+    this.sideways = follow ? dx * Math.sin(yaw) + dz * Math.cos(yaw) : 0;
+    this.turn = follow ? yaw - this.prevYaw : 0;
+    if (!follow) for (const foot of this.feet) foot.cycle = 1;
+    this.prevX = position.x;
+    this.prevZ = position.z;
+    this.prevYaw = yaw;
+    this.active = true;
+    if (!follow || distance > 1e-6) this.stopping = 0;
+    else if (speed > 0.85 || this.stopping > 0) this.stopping += dt;
+    this.weight = this.stopping ? 1 - smoothstep(this.stopping, 0, 0.49) : smoothstep(speed, 0.05, 0.85);
+    return TAU * this.travel / this.stride;
+  }
+
+  pose(phase: number, time: number) {
+    const t = time + this.delay;
+    const fore = 2 * (phase - TAU * (this.foreBeat + 0.063));
+    const hind = 2 * (phase - TAU * 0.047);
+    const withers = -0.023 * Math.cos(fore) * this.weight;
+    const pelvis = -0.026 * Math.cos(hind) * this.weight;
+    this.rise = lerp(0.015 * Math.sin(time * 2 + phase), 0.004, this.weight) + 0.5 * (withers + pelvis);
+    this.pitch = (withers - pelvis) / 1.26;
+    // The poll extends ahead of the shoulder on the downbeat. The muzzle
+    // follows a fraction later, keeping gentle contact with the lead rope.
+    const nod = Math.cos(fore - 0.08) + 0.087 * Math.sin(2 * fore);
+    const lift = (0.101 + 0.010 * Math.sin(0.82 * t)) * nod * this.weight;
+    const look = 0.018 * Math.sin(0.93 * t) + 0.012 * Math.sin(1.43 * t);
+    const neck = 0.869 + 0.027 * this.carriage + 0.018 * Math.sin(0.72 * t) + lift;
+    const face = -0.79 + 0.026 * this.carriage + 0.034 * Math.cos(fore - 0.58) * this.weight + 0.021 * Math.sin(0.89 * t);
+    this.neckPitch = lerp(0.95 + 0.06 * Math.sin(time * 0.9 + phase), neck, this.weight) - this.pitch;
+    this.headPitch = lerp(-1.65, face - neck, this.weight);
+    this.neckYaw = (look + 0.024 * Math.sin(phase + 0.21)) * this.weight;
+    this.headYaw = (look * 0.6 - 0.018 * Math.sin(phase - 0.48)) * this.weight;
+    // One ear turns to listen, then returns forward. Its partner has an
+    // independent, slower rhythm rather than twitching with each footfall.
+    this.ears[0] = smoothstep(Math.cos(t * 1.51 + Math.sin(0.46 * t)), 0.68, 0.985) * this.weight;
+    this.ears[1] = smoothstep(Math.cos(t * 1.13 + 2.12 + Math.sin(0.64 * t)), 0.73, 0.99) * this.weight;
+  }
+
+  foot(index: number, phase: number, hipX: number, hipZ: number) {
+    const foot = this.feet[index], front = index >= 2;
+    // Left hind, left fore, right hind, right fore. Front feet bear weight
+    // for slightly longer. The hind hoof reaches underneath the barrel.
+    const cycle = MathUtils.euclideanModulo(phase / TAU - (index % 2) * 0.5 - (front ? this.foreBeat : 0), 1);
+    const stance = front ? 0.626 : 0.594;
+    const swing = clamp((cycle - stance) / (1 - stance), 0, 1);
+    const arc = Math.sin(Math.PI * swing);
+    // Let the forefoot clear the print before the hind foot steps into it.
+    const progress = smoothstep(swing, 0, 1) + (front ? 0.022 : -0.025) * arc * arc;
+    const flat = this.stride * (stance * 0.5 - cycle + progress) + (front ? 0.048 : -0.017);
+    if (cycle < foot.cycle) {
+      foot.driftX = foot.driftZ = 0;
+    } else if (cycle <= stance) {
+      // Preserve the planted point on a bend in the new local frame. Bound
+      // the correction during the turn out of the narrow entry lane.
+      const x = hipX + flat + this.travel + foot.driftX, z = hipZ + foot.driftZ;
+      const c = Math.cos(this.turn), s = Math.sin(this.turn);
+      foot.driftX = clamp(x * c - z * s - this.forward - hipX - flat, -0.06, 0.06);
+      foot.driftZ = clamp(x * s + z * c - this.sideways - hipZ, -0.085, 0.085);
+    }
+    foot.cycle = cycle;
+    // At the mounting call the ring stops before the last swing is over.
+    // Set the free feet down first, then step the supporting pair in.
+    const start = cycle >= 0.5 ? 0 : 0.245;
+    const weight = this.stopping ? 1 - smoothstep(this.stopping, start, start + 0.245) : this.weight;
+    const lastStep = this.stopping ? 0.27 * weight * (1 - weight) : 0;
+    // Roll from the heel onto the sole, then off the toe in the last fifth
+    // of stance. The ankle moves around the planted point, not vice versa.
+    const heel = 0.042 * (1 - smoothstep(cycle, 0, 0.036) + smoothstep(swing, 0.72, 0.94));
+    const toe = 0.31 * smoothstep(cycle, stance * 0.80, stance) * (1 - smoothstep(swing, 0.15, 0.78));
+    const fold = (front ? 0.61 : 0.47) * smoothstep(swing, 0, 0.29) * (1 - smoothstep(swing, 0.29, 0.81));
+    const pitch = foot.pitch = (heel - toe - fold) * weight;
+    const pivot = SOLE_CENTER + (pitch <= 0 ? 0.069 : -0.069);
+    const roll = pivot * (1 - Math.cos(pitch)) - SOLE_DEPTH * Math.sin(pitch);
+    const reach = flat + foot.driftX * (1 - progress);
+    foot.reach = lerp(front ? 0.025 : -0.04, reach, weight) + roll;
+    foot.lateral = foot.driftZ * (1 - progress) * weight;
+    foot.lift = (front ? 0.127 : 0.108) * arc ** 1.38 * (1 + 0.28 * Math.cos(Math.PI * swing)) * weight + lastStep;
+    return foot;
+  }
+}

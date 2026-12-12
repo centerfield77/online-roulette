@@ -9,7 +9,7 @@ import { fitSkin, LIMBS, NECK_ANGLE, HIP_HEIGHT, UPPER_LENGTH, CANNON_LENGTH } f
 import { createCoatMaterial, createCoatUniforms, setCoatAccent, type CoatMarking } from "./horseCoat";
 import { HorseTail } from "./horseTail";
 import { SOLE_CENTER, SOLE_DEPTH, supportHoof } from "./hoofSupport";
-import { gallopCadence, gallopElevation, gallopPitch } from "./horseGait";
+import { gallopCadence, gallopElevation, gallopPitch, HorseWalk } from "./horseGait";
 import { createNameLabelTexture, createSilkTexture } from "./textures";
 import { createZekkenTexture } from "./paddockTextures";
 import {
@@ -85,10 +85,6 @@ export const HORSE_NOSE_REACH = 0.78 + 0.98 * Math.cos(0.78) + 0.72 * Math.cos(0
 
 /** これより遅いと並足で歩く（ワールド単位/秒） */
 const WALK_MAX_SPEED = 4;
-/** 並足の 1 完歩の長さ（約 1.7m） */
-const WALK_STRIDE = 1.75;
-/** 並足の脚を運ぶ順（legs の並び: 左後・右後・左前・右前） */
-const WALK_LEG_OFFSET = [0, 0.5, 0.25, 0.75];
 
 // From the closed stall stance through compression, push-off, flight and the
 // first forefoot contact. Distances are relative to each shoulder/hip (metres).
@@ -118,6 +114,9 @@ export class HorseModel {
   private readonly body = new THREE.Group();
   private readonly neck = new THREE.Group();
   private readonly head = new THREE.Group();
+  private readonly ears: THREE.InstancedMesh;
+  private readonly earPose = new THREE.Object3D();
+  private readonly walking: HorseWalk;
   private readonly tail: HorseTail;
   private readonly mane: HorseMane;
   private readonly jockey = new THREE.Group();
@@ -147,6 +146,7 @@ export class HorseModel {
     const coatIndex = seed % COATS.length;
     const coat = COATS[coatIndex];
     this.phase = (seed % 628) / 100;
+    this.walking = new HorseWalk(seed);
 
     const coatOptions = { color: coat.body, roughness: 0.64, metalness: 0, dapple: coatIndex === GREY_COAT };
     // 皮膚全体の毛並みは、関節を曲げる前の立ち姿に固定する。
@@ -213,18 +213,18 @@ export class HorseModel {
     this.neck.add(this.head);
     this.head.add(mesh(fitHeadPortrait(headShape(), HEAD_SIDES), faceMat), this.mane.forelock);
     const ironMat = this.track(new THREE.MeshStandardMaterial({ color: "#afaea6", metalness: 0.76, roughness: 0.32 }));
+    this.ears = this.track(new THREE.InstancedMesh(earShell(coat.body), earMat, 2));
+    this.ears.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.ears.castShadow = this.ears.receiveShadow = true;
+    this.poseEars();
+    this.head.add(this.ears);
     for (const side of [-1, 1]) {
-      const ear = mesh(earShell(coat.body), earMat);
-      ear.position.set(-0.055, 0.106, side * 0.074);
-      ear.rotation.z = 0.71 + 0.16 * side;
-      ear.rotation.x = side * 0.31;
-      ear.rotation.y = side * -0.39;
       const eye = mesh(oval(0.031, 0.016, 0.013), eyeMat);
       eye.position.set(0.128, 0.057, side * 0.146);
       eye.rotation.set(-0.12 * side, 0.13 * side, -0.15);
       const lip = mesh(piping([[0.50, -0.072, side * 0.081], [0.594, -0.081, side * 0.096], [0.686, -0.079, side * 0.096], [0.718, -0.063, side * 0.054]], 0.004), leatherMat);
       eye.castShadow = false;
-      this.head.add(ear, eye, lip);
+      this.head.add(eye, lip);
     }
     fitBridle(this.head, mesh, leatherMat, ironMat, capMat);
 
@@ -360,6 +360,12 @@ export class HorseModel {
       this.updateTail(dt, speed);
       return;
     }
+    if (this.walking.active) {
+      this.walking.active = false;
+      this.body.position.x = this.neck.rotation.y = this.head.rotation.y = 0;
+      this.legs.forEach((leg, i) => { leg.upper.position.z = LIMBS[i].z; });
+      this.poseEars();
+    }
 
     if (s < 0.02 && !launch) {
       // 待機中: 呼吸と首振り
@@ -409,22 +415,40 @@ export class HorseModel {
     this.updateTail(dt, speed, newRacePose && startTime > 0.91);
   }
 
-  /**
-   * 並足（常歩）。左後 → 左前 → 右後 → 右前 の順に 1/4 ずつずれて脚を運ぶ 4 拍子の歩き方で、
-   * 首は 1 歩ごとに上下に振る（1 完歩で 2 回）。1完歩は約1.75m
-   */
+  private poseEars() {
+    const ear = this.earPose;
+    for (let i = 0; i < 2; i++) {
+      const side = i === 0 ? -1 : 1;
+      const turn = this.walking.active ? this.walking.ears[i] : 0;
+      ear.position.set(-0.055, 0.106, side * 0.074);
+      ear.rotation.set(side * 0.31, -side * 0.39, 0.71 + 0.16 * side);
+      ear.rotateX(0.26 * side * turn);
+      ear.rotateZ(0.20 * turn);
+      ear.rotateY(-1.15 * side * turn);
+      ear.updateMatrix();
+      this.ears.setMatrixAt(i, ear.matrix);
+    }
+    this.ears.instanceMatrix.needsUpdate = true;
+  }
+
+  /** 常歩。肩と腰を交互に持ち上げ、接地中の蹄を同じ場所に残す。 */
   private walk(dt: number, speed: number) {
-    this.phase += (dt * Math.PI * 2 * speed) / WALK_STRIDE;
-    const p = this.phase;
-    this.body.position.y = Math.sin(p * 2) * 0.012;
-    this.body.rotation.z = 0;
-    this.legs.forEach((leg, index) => {
-      const cycle = THREE.MathUtils.euclideanModulo(p / (Math.PI * 2) - WALK_LEG_OFFSET[index], 1);
-      this.legTarget(leg, cycle, 0.6, WALK_STRIDE * 0.30, 0.15);
-      this.placeHoof(leg, this.footTarget.x, this.footTarget.y, this.footTarget.z);
-    });
-    this.neck.rotation.z = 0.92 + Math.sin(p * 2 + 0.8) * 0.05;
-    this.head.rotation.z = -1.62 + Math.sin(p * 2 + 1.4) * 0.03;
+    const walk = this.walking;
+    this.phase += walk.advance(dt, speed, this.root.position, this.root.rotation.y);
+    walk.pose(this.phase, this.idleTime);
+    // Pitch around the barrel instead of swinging the entire body about
+    // the floor. placeHoof inverts this translation when solving the legs.
+    this.body.position.set(HIP_HEIGHT * Math.sin(walk.pitch), walk.rise, 0);
+    this.body.rotation.z = walk.pitch;
+    this.neck.rotation.set(0, walk.neckYaw, walk.neckPitch);
+    this.head.rotation.set(0, walk.headYaw, walk.headPitch);
+    this.poseEars();
+    for (let i = 0; i < this.legs.length; i++) {
+      const leg = this.legs[i], z = LIMBS[i].z;
+      const foot = walk.foot(i, this.phase, leg.hipX, z);
+      leg.upper.position.z = z + foot.lateral;
+      this.placeHoof(leg, foot.reach, foot.lift, foot.pitch);
+    }
   }
 
   private legTarget(leg: Leg, cycle: number, stance: number, stride: number, lift: number) {
@@ -448,7 +472,8 @@ export class HorseModel {
     const support = supportHoof(worldX, clearance, pitch, this.groundGrade, this.support);
     const worldY = support.ankleY - this.body.position.y;
     const cos = Math.cos(this.body.rotation.z), sin = Math.sin(this.body.rotation.z);
-    const x = worldX * cos + worldY * sin, y = worldY * cos - worldX * sin;
+    const relativeX = worldX - this.body.position.x;
+    const x = relativeX * cos + worldY * sin, y = worldY * cos - relativeX * sin;
     const upperLength = UPPER_LENGTH, lowerLength = CANNON_LENGTH;
     leg.upper.position.x = leg.hipX + reach * 0.20;
     const dx = x - leg.upper.position.x;
