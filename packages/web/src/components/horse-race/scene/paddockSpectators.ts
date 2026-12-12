@@ -16,14 +16,14 @@ const portraits = [
 ] as const;
 // Front panels on the same atlas, below any hands, newspapers and cameras.
 // x centre, y top, width, height and luminance compensation for each fabric.
-const jacketPanels = [
+export const jacketPanels = [
   [390, 182, 121, 102, 26], [643, 222, 127, 84, 14],
   [129, 680, 99, 192, 6.7], [895, 715, 119, 160, 4.5],
   [649, 717, 129, 63, 1.65],
 ] as const;
 
 // Both the high shot from behind and the long lens from the infield see this row.
-function spectatorGeometry(style: Outfit) {
+export function spectatorGeometry(style: Outfit | "cheer" | "clap", detailed = false) {
   const positions: number[] = [], colors: number[] = [], indices: number[] = [];
   const surface: number[] = [], lift: number[] = [];
   const tint = new THREE.Color();
@@ -36,7 +36,7 @@ function spectatorGeometry(style: Outfit) {
       for (let i = 0; i < sides; i++) {
         const a = i * 2 * Math.PI / sides;
         const front = Math.sin(a);
-        const nose = part === 3 && front > 0.99 ? 0.021 * Math.max(0, 1 - Math.abs(y - 1.563) / 0.049) : 0;
+        const nose = part === 3 && front > 0.99 ? (detailed ? 0.014 : 0.021) * Math.max(0, 1 - Math.abs(y - 1.563) / 0.049) : 0;
         positions.push(x + Math.cos(a) * width, y, z + front * depth + nose);
         surface.push(Math.cos(a), (1.595 - y) / 0.101, front, part);
         colors.push(tint.r * shade, tint.g * shade, tint.b * shade);
@@ -70,7 +70,7 @@ function spectatorGeometry(style: Outfit) {
 
   const waist = long ? 0.61 : style === "parka" ? 0.757 : 0.82;
   const fit = long ? 0.18 : style === "hood" ? 0.203 : 0.191;
-  form("#ffffff", 1, 8, [0,waist,0,0.215,0.145,0.52], [0,waist+0.03,0,0.216,0.158],
+  form("#ffffff", 1, detailed ? 14 : 8, [0,waist,0,0.215,0.145,0.52], [0,waist+0.03,0,0.216,0.158],
     [0,0.94,lean*0.14,0.211,0.147,0.95], [0,1.055,lean*0.35,fit,0.134,0.87],
     [0,1.246,lean*0.79,0.202,0.155], [0,1.364,lean,0.214,0.117],
     [0,1.402,lean,0.159,0.095], [0,1.439,lean,0.081,0.087,0.53]);
@@ -79,8 +79,8 @@ function spectatorGeometry(style: Outfit) {
   const paper = style === "paper";
   const wristMove = camera ? new THREE.Vector3(0, 0.371, 0.035)
     : paper ? new THREE.Vector3(0, -0.145, 0.011) : new THREE.Vector3(0, 0.271, 0.099);
-  const shiftGrip = (start: number) => {
-    for (let i = start; i < positions.length; i += 3) wristMove.toArray(lift, i);
+  const shiftGrip = (start: number, delta = wristMove) => {
+    for (let i = start; i < positions.length; i += 3) delta.toArray(lift, i);
   };
   function sleeve(side: number, elbow: THREE.Vector3, wrist: THREE.Vector3, elbowMove: THREE.Vector3, handMove: THREE.Vector3) {
     // Carry a continuous tube round the elbow so a bent sleeve cannot split
@@ -92,7 +92,7 @@ function spectatorGeometry(style: Outfit) {
     const rest = path(elbow, wrist);
     const active = path(elbow.clone().add(elbowMove), wrist.clone().add(handMove));
     const start = positions.length;
-    form("#ffffff", 7, 6, [0,0,0,0.047,0.057], [0,1,0,0.078,0.088],
+    form("#ffffff", 7, detailed ? 10 : 6, [0,0,0,0.047,0.057], [0,1,0,0.078,0.088],
       [0,2,0,0.072,0.084], [0,3,0,0.072,0.076,0.76],
       [0,4,0,0.067,0.075], [0,5,0,0.046,0.05,0.68]);
     const tangent = new THREE.Vector3(), depth = new THREE.Vector3(), width = new THREE.Vector3();
@@ -112,8 +112,30 @@ function spectatorGeometry(style: Outfit) {
     }
   }
   for (const side of [-1, 1]) {
+    if (style === "clap" || (style === "cheer" && side > 0)) {
+      const clap = style === "clap";
+      const wrist = new THREE.Vector3(side * (clap ? 0.152 : 0.225), clap ? 1.248 : 1.347, clap ? 0.365 : 0.327);
+      const elbow = new THREE.Vector3(side * 0.236, 1.082, 0.156);
+      const elbowMove = clap ? new THREE.Vector3(-side * 0.038, 0.063, 0.019)
+        : new THREE.Vector3(0.074, 0.49, 0.045);
+      const handMove = clap ? new THREE.Vector3(-side * 0.123, 0.067, 0.018)
+        : new THREE.Vector3(0.133, 0.529, -0.142);
+      sleeve(side, elbow, wrist, elbowMove, handMove);
+      const start = positions.length, { x, y, z } = wrist;
+      form("#d49b7e", 9, 8, [x,y-0.032,z,0.032,0.031],
+        [x,y+0.048,z+0.013,clap ? 0.023 : 0.044,0.044], [x,y+0.08,z+0.02,0.022,0.037]);
+      form("#ca946f", 9, 6, [x+side*0.012,y+0.011,z-0.021,0.017,0.014],
+        [x+side*0.018,y+0.053,z-0.032,0.014,0.018],[x+side*0.021,y+0.076,z-0.016,0.012,0.012]);
+      for (let k = -1.5; k < 2; k++) {
+        const depth = z + 0.019 * k + 0.023;
+        const end = y + (clap ? 0.158 : 0.096) - Math.abs(k+0.25) * 0.011;
+        form("#dba480", 9, 5, [x,y+0.061,depth,0.012,0.011], [x-side*0.008,end,depth+0.014,0.008,0.008]);
+      }
+      shiftGrip(start, handMove);
+      continue;
+    }
     const phone = style === "cap" || (long && side === 1);
-    const relaxed = style === "parka" && side === -1;
+    const relaxed = (style === "parka" || style === "cheer") && side === -1;
     const wrist = new THREE.Vector3(
       side * (camera || (phone && long) ? 0.091 : phone ? 0.055 : paper ? 0.188 : relaxed ? 0.255 : 0.161),
       camera ? 1.189 : phone ? 1.204 : paper ? 1.238 : relaxed ? 0.815 : 0.932,
@@ -127,20 +149,38 @@ function spectatorGeometry(style: Outfit) {
     if (lifting || relaxed) {
       const start = positions.length;
       const {x, y, z} = wrist, base = relaxed ? y - 0.119 : y - 0.031;
-      form("#bf8865", 0, 5, [x,base,z,0.027,0.037], [x,base+0.056,z+0.015,0.039,0.045],
+      form("#bf8865", detailed ? 9 : 0, detailed ? 9 : 5, [x,base,z,0.027,0.037], [x,base+0.056,z+0.015,0.039,0.045],
         [x,base+0.099,z+0.019,0.024,0.032]);
+      if (detailed) {
+        form("#d8a181", 9, 6, [x,base+0.036,z+0.013,0.026,0.027],
+          [x,base+0.086,z+0.017,0.03,0.036], [x,base+0.137,z+0.008,0.027,0.031]);
+        for (let j = 0; j < 4; j++) {
+          const h = base + 0.047 + 0.017 * j;
+          form("#d49b7e", 9, 5, [x,h,z+0.033,0.03,0.013],
+            [x-side*0.009,h+0.009,z+0.05,0.034,0.011]);
+        }
+      }
       if (lifting) shiftGrip(start);
     }
   }
   const scarf = style === "paper" || long;
   form("#b28265", 0, 6, [0,1.403,lean,0.071,0.076,0.45], [0,1.55,lean+0.037,0.06,0.063,0.73]);
   const collar = scarf ? 0.114 : 0.091;
-  form(scarf ? "#b79577" : "#353944", 5, 8, [0,1.374,lean,collar,0.106,0.47],
-    [-0.011,1.416,lean,collar+0.012,0.119], [0,scarf ? 1.462 : 1.447,lean,0.085,0.087]);
+  if (detailed) {
+    form(scarf ? "#ddcbb4" : "#54606a", 5, 14, [0,1.371,lean,0.161,0.126,0.38],
+      [-0.018,1.408,lean,0.141,0.139], [0,1.443,lean,0.128,0.122,0.8],
+      [0,scarf ? 1.488 : 1.475,lean,collar,0.101,0.59]);
+  } else {
+    form(scarf ? "#b79577" : "#353944", 5, 8, [0,1.374,lean,collar,0.106,0.47],
+      [-0.011,1.416,lean,collar+0.012,0.119], [0,scarf ? 1.462 : 1.447,lean,0.085,0.087]);
+  }
   const head = lean + 0.046;
   // A projecting chin and nose sit in front of the cheek plane. The UVs stop
   // at the temples so the portrait never appears on the back of the head.
-  form("#bd8a6a", 3, 12, [0,1.491,head+0.034,0.043,0.052],
+  const chin: Ring[] = detailed ? [[0,1.488,head+0.048,0.028,0.03],
+    [0,1.499,head+0.032,0.053,0.064], [0,1.516,head+0.019,0.068,0.082]] :
+    [[0,1.491,head+0.034,0.043,0.052]];
+  form("#bd8a6a", 3, detailed ? 24 : 12, ...chin,
     [0,1.524,head+0.012,0.071,0.087], [0,1.563,head+0.006,0.087,0.098],
     [0,1.596,head,0.091,0.101], [0,1.638,head-0.004,0.088,0.101],
     [0,1.664,head-0.019,0.063,0.07]);
@@ -148,11 +188,17 @@ function spectatorGeometry(style: Outfit) {
     form("#bd8a6a", 0, 5, [0.087*side,1.541,head-0.01,0.011,0.016],
       [0.092*side,1.578,head,0.013,0.024], [0.087*side,1.599,head,0.009,0.018]);
   }
-  form("#ffffff", 4, 10, [0,long ? 1.341 : 1.511,head-0.061,long ? 0.113 : 0.083,0.063,0.62],
+  if (detailed) {
+    form("#ffffff", 4, 22, [0,long ? 1.407 : 1.511,head-0.076,0.081,0.058,0.52],
+      [0,1.548,head-0.054,0.096,0.073,0.84], [0,1.605,head-0.025,0.097,0.087],
+      [0,1.631,head-0.01,0.099,0.116], [0,1.652,head-0.006,0.098,0.117],
+      [0,1.683,head-0.007,0.086,0.099], [0,1.706,head-0.011,0.059,0.067],
+      [0,1.718,head-0.018,0.017,0.034]);
+  } else form("#ffffff", 4, 10, [0,long ? 1.341 : 1.511,head-0.061,long ? 0.113 : 0.083,0.063,0.62],
     [0,1.581,head-0.046,0.099,0.073], [0,1.629,head-0.013,0.102,0.116],
     [0,1.677,head-0.006,0.094,0.106], [0,1.708,head-0.016,0.052,0.064,1.46]);
   if (style === "cap" || style === "hood") {
-    form("#ffffff", 6, 10, [0,1.63,head,0.108,0.125,0.6], [0,1.643,head,0.114,0.129],
+    form("#ffffff", 6, detailed ? 18 : 10, [0,1.63,head,0.108,0.125,0.6], [0,1.643,head,0.114,0.129],
       [0,1.691,head,0.106,0.114], [0,1.732,head,0.049,0.064]);
     if (style === "cap") form("#ffffff", 6, 6, [0,1.621,head+0.13,0.102,0.057], [0,1.635,head+0.13,0.102,0.057]);
   }
@@ -170,7 +216,10 @@ function spectatorGeometry(style: Outfit) {
     form("#212630", 0, 6, [0,1.145,0.312,0.114,0.073], [0,1.244,0.312,0.114,0.073]);
     // Turn the lens barrel along the line of sight.
     const lens = positions.length;
-    form("#30353c", 0, 8, [0,0.342,0,0.054,0.054], [0,0.451,0,0.058,0.058],
+    if (detailed) {
+      form("#383c42", 11, 16, [0,0.342,0,0.044,0.044], [0,0.404,0,0.042,0.042],
+        [0,0.442,0,0.052,0.052], [0,0.512,0,0.055,0.055], [0,0.52,0,0.044,0.044,0.24]);
+    } else form("#30353c", 0, 8, [0,0.342,0,0.054,0.054], [0,0.451,0,0.058,0.058],
       [0,0.459,0,0.045,0.045,0.34]);
     for (let i = lens; i < positions.length; i += 3) {
       const y = positions[i+1];
@@ -179,7 +228,9 @@ function spectatorGeometry(style: Outfit) {
     }
   } else if (style === "cap" || long) {
     const x = long ? 0.063 : 0;
-    form("#384048", 0, 6, [x,1.181,0.333,0.052,0.021], [x,1.329,0.339,0.052,0.021]);
+    if (detailed) {
+      form("#434954", 10, 8, [x,1.181,0.333,0.043,0.012], [x,1.329,0.339,0.043,0.012]);
+    } else form("#384048", 0, 6, [x,1.181,0.333,0.052,0.021], [x,1.329,0.339,0.052,0.021]);
   } else if (paper) {
     form("#e2dfd2", 8, 4, [0,1.157,0.315,0.192,0.022], [0,1.332,0.404,0.196,0.022]);
   }

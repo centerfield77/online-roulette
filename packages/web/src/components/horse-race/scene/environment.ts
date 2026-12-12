@@ -451,6 +451,7 @@ export const createEnvironment = (sunDirection: THREE.Vector3, options: Environm
     if (grass.mesh.visible) grass.setCenter(grassCenterX, path, turfEnd);
     path.pointAt(grassCenterX, 0, skyPoint);
     crowdUniforms.uField.value.set(skyPoint.x, skyPoint.z);
+    grandstand.update();
     sky.position.set(skyPoint.x, 0, skyPoint.z);
   };
 

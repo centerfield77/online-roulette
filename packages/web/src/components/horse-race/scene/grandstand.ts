@@ -5,6 +5,8 @@ import {
   createFacadeMaterial, createRoofMaterial, createSeatMaterial,
 } from "./stands";
 import { pavilion } from "./infieldLayout";
+import { createRaceViewers } from "./raceSpectators";
+import { gestures, type RaceViewer } from "./spectatorMotion";
 import { createConcreteMaterial } from "./props";
 import type { CourseUniforms } from "./surfaceCommon";
 import type { TicketThrow } from "./ticketShower";
@@ -159,13 +161,27 @@ export function createGrandstand(start: number, end: number, front: number, fini
     }
   }
   const apronStart = positions.length;
+  const foreground: RaceViewer[] = [];
   for (let line = 0; line < 3; line++) {
     for (let x = start + 1; x < end - 1; x += 0.71) {
       if (Math.random() < 0.15) continue;
       const off = x - finishX;
       const throws = off > -64 && off < 45 && Math.random() < 0.43;
       const release = -1.15 + Math.random() * 3.45 + Math.abs(off) * 0.004;
-      fan(x + (Math.random() - 0.5) * 0.23, 0.01, front + 2.6 + line * 1.38 + Math.random() * 0.48, 0.86 + 0.09 * line, throws ? release : 1000);
+      const px = x + (Math.random() - 0.5) * 0.23;
+      const z = front + 2.6 + line * 1.38 + Math.random() * 0.48;
+      const previous = foreground.at(-1)?.gesture;
+      if (line === 2 && (!throws || previous !== "cheer") && Math.random() < (throws ? 0.52 : 0.83)) {
+        let style = Math.floor(Math.random() * gestures.length);
+        if (gestures[style] === previous) style = (style + 1) % gestures.length;
+        foreground.push({
+          x: px, z, gesture: throws ? "cheer" : gestures[style], throwAt: throws ? release : 1000,
+          phase: Math.random() * Math.PI * 2, energy: Math.random(), yaw: (Math.random() - 0.5) * 0.61,
+        });
+        if (throws) throwers.push({x: px + 0.32, y: 1.88, z: z + 0.22, at: release});
+      } else {
+        fan(px, 0.01, z, 0.86 + 0.09 * line, throws ? release : 1000);
+      }
     }
   }
   person.setAttribute("aPhase", new THREE.InstancedBufferAttribute(new Float32Array(phases), 1));
@@ -175,7 +191,8 @@ export function createGrandstand(start: number, end: number, front: number, fini
   const people = own(new THREE.InstancedMesh(person, crowdMaterial, positions.length));
   positions.forEach((m, i) => { people.setMatrixAt(i, m); people.setColorAt(i, colors[i]); });
   addCrowdShadows(people, apronStart);
-  group.add(people);
+  const frontRow = own(createRaceViewers(foreground, crowdMaterial.map!, crowdUniforms));
+  group.add(people, frontRow.group);
 
   // Keep the infield spectators in their own, independently culled batch.
   // A view from the stand toward the infield need not submit the grandstand.
@@ -210,5 +227,5 @@ export function createGrandstand(start: number, end: number, front: number, fini
   upstairs.forEach((m, i) => { audience.setMatrixAt(i,m); audience.setColorAt(i,shades[i]); });
   addCrowdShadows(audience, 0);
   group.add(audience);
-  return { group, crowdUniforms, throwers, dispose: () => resources.forEach(r => r.dispose()) };
+  return { group, crowdUniforms, throwers, update: frontRow.update, dispose: () => resources.forEach(r => r.dispose()) };
 }

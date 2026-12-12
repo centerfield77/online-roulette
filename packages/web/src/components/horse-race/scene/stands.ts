@@ -239,16 +239,23 @@ export const createCrowdMaterial = (uniforms: CrowdUniforms) => {
         float lean = top * (0.12 + 0.09 * sin(aPhase * 3.0) + 0.085 * scan);
         #ifdef TRACK_FIELD
           float head = smoothstep(0.68, 0.98, uv.y);
-          float pulse = sin(3.9 * uTime + aPhase * 2.0) * 0.5 + 0.5;
+          float pulse = sin((2.9 + aEnergy * 1.9) * uTime + aPhase * 2.0 + 0.47 * scan) * 0.5 + 0.5;
           float jump = smoothstep(0.53, 0.93, pulse) * smoothstep(0.73, 1.22, aEnergy);
           float reaction = arrive * (0.27 + 6.0 * uAmp) * (0.52 + 0.48 * attention);
-          float wave = jump * reaction;
+          float wave = jump * reaction * smoothstep(-0.72,0.57,sin(uTime * 1.46 + aPhase));
+          // The rear rows lean around neighbours. A long lens and an
+          // outstretched ticket project farther than the wearer's torso.
+          float reach = float(id == 8.0 || id == 11.0 || id == 12.0);
+          float shoulder = arm * reach * (0.22 + 0.12 * reaction);
+          p.xz += axis * (shoulder + (0.13 * head + 0.26 * top) * uv.x * (1.0 - uv.x));
+          p.xz += right * (0.064 * wave * arm + 0.048 * head * sway);
+          p.y += arm * (0.076 * reaction * reach + 0.036 * pulse * lens);
           lean += top * (0.08 * reaction + 0.05 * lens);
           p.xz += across * (head * (0.047 * follow + 0.013 * scan) + top * 0.065 * follow);
           p.y += (0.048 * reaction + wave * 0.108) * top;
           p.y += 0.09 * wave * arm - head * (1.0 - arrive) * 0.034 * max(scan, 0.0);
           vExposure *= 0.85 + 0.31 * fract(5.0 * aEnergy) + 0.15 * dot(facing, vec2(-0.65, -0.58));
-          vClothingTint *= 0.54 + 1.06 * fract(aPhase * 13.7);
+          vClothingTint *= 0.44 + 1.26 * fract(aPhase * 13.7);
         #endif
         float width = (0.83 + 0.17 * abs(dot(facing, sight))) * length(world[0].xyz);
         p.xz += right * position.x * width;

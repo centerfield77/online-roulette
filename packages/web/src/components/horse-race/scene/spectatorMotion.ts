@@ -1,0 +1,66 @@
+export const gestures = ["clap", "camera", "cheer", "coat", "paper", "cap"] as const;
+export type Gesture = typeof gestures[number];
+
+export interface RaceViewer {
+  x: number;
+  z: number;
+  phase: number;
+  energy: number;
+  yaw: number;
+  gesture: Gesture;
+  throwAt: number;
+}
+
+function ease(value: number, a: number, b: number) {
+  const f = Math.max(0, Math.min(1, (value - a) / (b - a)));
+  return f * f * (3 - 2 * f);
+}
+
+/** Poses are sampled from race time, so replaying or seeking to the same
+ * frame leaves sleeves, hands, eyelids and jaws in the same positions. */
+export function sampleRaceViewer(
+  viewer: RaceViewer, time: number, leadX: number, leadZ: number, excitement: number,
+  upsetTime: number, pose: Float32Array, expression: Float32Array, slot: number,
+) {
+  const { x, z, phase, energy, yaw, gesture } = viewer;
+  const lens = gesture === "camera", phone = gesture === "cap" || gesture === "coat";
+  const paper = gesture === "paper";
+  // Photographers follow the leader. Some bettors keep watching a horse a
+  // few lengths behind and only start to react as it comes level with them.
+  const dx = leadX - x - (lens ? 0 : 2 + 12 * energy);
+  const dz = Math.max(8, leadZ - z);
+  const distance = Math.hypot(dx, dz);
+  const near = 1 - ease(distance, 27, lens ? 153 : 121);
+  const lift = 1 - ease(distance, 33 + 12 * energy, lens ? 102 : 75);
+  const scan = Math.sin(time * (0.72 + 0.16 * energy) + phase);
+  const check = ease(Math.sin(0.96 * time + phase * 1.82), 0.74, 0.96) * (1 - near);
+  const tracking = Math.max(-1.26, Math.min(1.26, Math.atan2(dx, dz) - yaw));
+  const action = lift * (0.58 + 0.42 * excitement);
+  const beat = time + phase * 0.71;
+  const anticipation = lift * (0.52 + 0.48 * Math.sin(beat * (3.5 + energy)));
+  const shout = ease(Math.sin(beat * (5.2 + 2.8 * energy)), -0.53, 0.82);
+  const sinceThrow = upsetTime - viewer.throwAt;
+  const toss = ease(sinceThrow, -0.45, -0.034) * (1 - ease(sinceThrow, 0.16, 0.81));
+  const cheering = gesture === "cheer" || gesture === "clap";
+  const reaction = (cheering ? 1 : lens ? 0.08 : 0.45) * action;
+  const glance = (paper || phone ? 0.47 + 0.13 * check : 0.04 + 0.12 * check) * (1 - near);
+  const ready = 0.22 * Math.sin(1.3 * time + phase) + 0.07 * scan;
+  pose[slot] = tracking * near + ready * (1 - near);
+  pose[slot + 1] = glance - 0.085 * reaction * shout + 0.028 * scan;
+  if (gesture === "clap") {
+    // A brief contact and a slower recovery, in short, irregular bursts.
+    const rhythm = Math.cos(beat * (13.25 + 6.31 * energy) + 0.67 * scan);
+    pose[slot + 2] = ease(rhythm, -1.0, 0.79) * lift * ease(anticipation, 0.05, 0.38);
+  } else if (gesture === "cheer") {
+    pose[slot + 2] = Math.max(toss, action * (0.14 + 0.86 * ease(anticipation, 0.09, 0.92)));
+  } else {
+    pose[slot + 2] = paper ? near : Math.max(lift, check * 0.19);
+  }
+  pose[slot + 3] = 0.037 * scan + 0.078 * anticipation + 0.044 * action;
+  const blinkPeriod = 2.47 + 2.89 * energy;
+  const blinkTime = (time + phase) % blinkPeriod;
+  expression[slot] = 1 - ease(Math.abs(blinkTime - 0.094), 0.017, 0.093);
+  expression[slot + 1] = reaction * (0.22 + 0.78 * shout);
+  expression[slot + 2] = reaction * (0.37 + energy * 0.63);
+  expression[slot + 3] = reaction * (0.031 + 0.055 * anticipation) + 0.01 * scan + 0.037 * toss;
+}
