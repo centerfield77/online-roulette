@@ -263,6 +263,19 @@ export class HorseTail {
     this.initialized = true;
   }
 
+  /** Sample the skinned centreline before updating scene matrices. */
+  sampleSwitch(middle: THREE.Vector3, end: THREE.Vector3) {
+    middle.set(0, 0, 0);
+    end.set(0, 0, 0);
+    for (let i = JOINTS - 1; i >= 0; i--) {
+      const bone = this.bones[i];
+      if (i <= (JOINTS - 1) / 2) middle.applyQuaternion(bone.quaternion).add(bone.position);
+      end.applyQuaternion(bone.quaternion).add(bone.position);
+    }
+    middle.add(this.mesh.position);
+    end.add(this.mesh.position);
+  }
+
   dispose() {
     this.mesh.skeleton.dispose();
     this.mesh.material.dispose();

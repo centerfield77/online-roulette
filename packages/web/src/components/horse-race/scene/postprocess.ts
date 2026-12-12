@@ -1,7 +1,6 @@
-import { LIMB_TRAVEL, LimbMotion } from "./limbMotion";
+import { LIMB_TRAVEL, LimbMotion, type MovingHorse } from "./limbMotion";
 import * as THREE from "three";
 import { LiveSampling, LIVE_RESOLVE } from "./liveSampling";
-import type { HorseModel } from "./horseModel";
 import { MAX_HORSES } from "@tainakanchu/roulette-core";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 import { CLOUD_GLSL, type CourseUniforms } from "./surfaceCommon";
@@ -475,14 +474,15 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
       vec3 p = world - uRunner[i].xyz;
       if (p.y <= 0.025 || p.y >= 2.95) continue;
       vec2 axis = vec2(uRunner[i].w, uDelta[i].w);
-      vec2 d = p.xz - axis * clamp(dot(p.xz, axis), -1.65, 1.82);
+      float along = dot(p.xz, axis);
+      vec2 d = p.xz - axis * clamp(along, -2.10, 2.10);
       float side = dot(d, d);
       if (side < 0.44) {
         float mask = (1.0 - smoothstep(0.25, 0.44, side)) * smoothstep(0.025, 0.092, p.y);
         vec3 travel = uDelta[i].xyz;
-        if (p.y < 1.18 && side < 0.20) {
-          travel += limbTravel(i, p) * (1.0 - smoothstep(1.0, 1.18, p.y));
-        }
+        float weight = smoothstep(0.91, 1.18, p.y);
+        if (weight < 1.0 && side < 0.20) travel += limbTravel(i, p) * (1.0 - weight);
+        if (weight > 0.0) travel += upperTravel(i, p, along) * weight;
         return travel * mask;
       }
     }
@@ -636,7 +636,7 @@ export class CinematicBlurPass extends Pass {
     u.uMaxCoc.value = settings.maxCoc;
   }
 
-  setRunners(horses: ReadonlyArray<Pick<HorseModel, "root" | "getHoofPosition">>, dt: number) {
+  setRunners(horses: readonly MovingHorse[], dt: number) {
     const u = this.material.uniforms;
     const count = Math.min(horses.length, MAX_HORSES);
     if (u.uCount.value !== count) this.markCut();
@@ -653,7 +653,7 @@ export class CinematicBlurPass extends Pass {
       min.min(p);
       max.max(p);
     }
-    min.addScalar(-2.4);
+    min.addScalar(-2.8);
     max.addScalar(3);
   }
 

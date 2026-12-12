@@ -9,6 +9,7 @@ import { fitSkin, LIMBS, NECK_ANGLE, HIP_HEIGHT, UPPER_LENGTH, CANNON_LENGTH } f
 import { createCoatMaterial, createCoatUniforms, horseBlink, setCoatAccent, type CoatMarking } from "./horseCoat";
 import { acquireHorseFur } from "./horseFur";
 import { HorseTail } from "./horseTail";
+import type { UpperBodyPose } from "./limbMotion";
 import { SOLE_CENTER, SOLE_DEPTH, supportHoof } from "./hoofSupport";
 import { articulateHoof, GallopContacts, GallopLeg, gallopRoll } from "./horseGallop";
 import { gallopCadence, gallopElevation, gallopPhase, gallopPitch, HorseWalk, GallopCarriage, RACE_NECK, RACE_FACE } from "./horseGait";
@@ -571,6 +572,18 @@ export class HorseModel {
       shoulder.position.x += 0.158 * glide;
       shoulder.position.y += 0.186 * glide;
     }
+  }
+
+  getUpperBodyPose(pose: UpperBodyPose) {
+    pose.croup.copy(this.tail.mesh.position);
+    pose.chest.copy(this.neck.position);
+    pose.poll.copy(this.head.position).applyQuaternion(this.neck.quaternion).add(this.neck.position);
+    pose.muzzle.set(0.65, 0, 0).applyQuaternion(this.head.quaternion)
+      .applyQuaternion(this.neck.quaternion).add(pose.poll);
+    pose.hips.copy(this.rider.hips);
+    pose.helmet.set(0.076, 0.314, 0).applyQuaternion(this.rider.head.quaternion).add(this.rider.head.position);
+    this.tail.sampleSwitch(pose.switchMiddle, pose.switchEnd);
+    for (const point of pose.points) point.applyQuaternion(this.body.quaternion).add(this.body.position);
   }
 
   /** 蹄底と、必要なら前膝または飛節の中心。行列更新前でも root のローカル座標で返す。 */
