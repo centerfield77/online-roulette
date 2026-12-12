@@ -77,24 +77,23 @@ const GROUND_COLOR = /* glsl */ `
       float verge = smoothstep(2.2 - aa, 2.36 + aa, d + 0.21 * (cover.g - 0.5));
       grassMask = verge;
       diffuseColor.rgb = wetTurf(field.color, uWetness) * (0.73 + 0.27 * smoothstep(2.08, 2.87, d));
-      // A narrow strip of dry, short vegetation under the safety rail.
-      // Its texture uses the same world-space grain as the neighbouring
-      // grass. A soft contact shadow sits beneath each upright.
-      float margin = max(-vMapUv.y, vMapUv.y - 1.0);
-      float inner = step(1.0, vMapUv.y);
-      float band = 0.44 + 0.65 * inner;
-      float grain = field.height * 66.0 - 0.52;
+      float grain = field.height * 66.0 - 0.46;
       road *= max(0.54, 0.91 + 0.41 * grain - 0.1 * wheel + 0.09 * cover.g);
       road *= 0.82 + 0.18 * smoothstep(0.04, 0.33 + aa, abs(d - 2.26));
-      float limit = band + 0.16 * (cover.g - 0.5) + 0.054 * grain;
-      float soft = min(0.4, 0.035 + 0.80 * fwidth(margin));
-      float straw = smoothstep(0.0, 0.035, margin) * (1.0 - smoothstep(limit - soft, limit + soft, margin));
+      // Grass continues under the tubes. Contact near each socket
+      // darkens the mown margin. The rest recovers unevenly between
+      // posts, leaving isolated traces of exposed soil.
+      float margin = max(-vMapUv.y, vMapUv.y - 1.0);
+      float postOffset = 0.15 + 0.45 * step(1.0, vMapUv.y);
       float station = abs(fract(vMapUv.x + 0.5) - 0.5) * 3.0;
-      vec2 post = vec2(station, margin - (0.15 + inner * 0.45));
-      float shade = 1.0 - smoothstep(0.04, 0.30 + soft, length(post));
-      vec3 vergeColor = mix(vec3(0.275, 0.190, 0.065), vec3(0.43, 0.305, 0.126), patchiness.g);
-      vergeColor *= max(0.25, 0.97 + 0.67 * grain + 0.36 * (cover.r - 0.5)) * (1.0 - 0.43 * uWetness);
-      diffuseColor.rgb = mix(diffuseColor.rgb, vergeColor * (1.0 - 0.73 * shade), straw);
+      float socket = length(vec2(station, margin - postOffset));
+      float soft = min(0.38, 0.034 + 0.74 * fwidth(margin));
+      float shade = 1.0 - smoothstep(0.04, 0.25 + soft, socket);
+      float wear = 1.0 - smoothstep(0.04, 0.43 + soft, abs(margin - postOffset + 0.16 * (cover.r - 0.5)));
+      float dry = smoothstep(0.42, 0.83, 0.51 * cover.g + 0.32 * patchiness.r + 0.17 * cover.r + 0.27 * grain);
+      float straw = smoothstep(0.0, 0.11, margin) * (wear * (0.06 + 0.47 * dry) + 0.33 * shade);
+      vec3 vergeColor = vec3(0.194, 0.155, 0.063) * (1.0 + 0.72 * grain) * (1.0 - 0.40 * uWetness);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vergeColor, straw) * (1.0 - 0.33 * shade);
       diffuseColor.rgb = mix(road, diffuseColor.rgb, verge) * (1.0 - 0.78 * plan.g);
     } else {
       // Keep the unmown paddock lawn independent of the race course.

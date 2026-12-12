@@ -6,45 +6,51 @@ import { SURFACE_GLSL, type CourseUniforms } from "./surfaceCommon";
 
 const SAND = /* glsl */ `
   vec2 xz = vWorld.xz;
-  vec3 fine = texture2D(map, xz / 1.83).rgb;
-  vec3 coarse = texture2D(map, mat2(0.68, -0.73, 0.73, 0.68) * xz / 4.63 + 0.39).rgb;
-  vec2 earth = noise3(vec3(xz * 0.042, 0.27)).rg;
-  vec2 grit = noise3(vec3(xz * 0.21, 0.72)).rg;
+  // Broad sand beds, broken-up clumps and the traces of a harrow
+  // use independent phases so two adjacent lanes do not tile together.
+  vec2 earth = noise3(vec3(xz * 0.042, 0.27 + dot(xz, vec2(0.012, -0.018)))).rg;
+  vec2 grit = noise3(vec3(xz * 0.21, 0.72 + dot(xz, vec2(0.088, 0.073)))).rg;
   vec2 track = vRaceCoord.xy;
-  vec2 rut = noise3(vec3(track * vec2(0.009, 0.14) + (earth - 0.5) * 0.04, 0.61)).rg;
-  vec3 rake = noise3(vec3(track * vec2(0.036, 0.28), 0.52)).rgb;
-  vec3 dragged = texture2D(map, track * vec2(0.091, 0.18) + vec2(0.41, 0.93)).rgb;
+  vec2 rut = noise3(vec3(track * vec2(0.009, 0.14) + (earth - 0.5) * 0.04, 0.61 + track.x * 0.013)).rg;
+  vec3 rake = noise3(vec3(track * vec2(0.036, 0.28), 0.52 + track.x * 0.019)).rgb;
+  vec2 drift = 0.11 * (earth - 0.5) + 0.014 * (grit - 0.5);
+  vec3 fine = texture2D(map, xz / 1.83 + drift).rgb;
+  vec3 coarse = texture2D(map, mat2(0.68, -0.73, 0.73, 0.68) * xz / 4.63 + 0.39 - drift.yx).rgb;
+  vec3 dragged = texture2D(map, track * vec2(0.091, 0.18) + vec2(0.41, 0.93) + drift.yx).rgb;
   vec3 sand = mix(mix(fine, coarse, 0.27 + 0.12 * grit.r), dragged, 0.24);
   float grain = dot(sand, vec3(0.30, 0.55, 0.15));
 
   // Alternate shallow teeth between deeper grooves in the harrowed sand.
   // Fade the narrower teeth first as the camera becomes more oblique.
-  float across = track.y + 0.032 * sin(track.x * 0.24) + 0.048 * (rut.r - 0.5);
-  float phase = across * 29.5 + rake.r * 2.1;
+  float across = track.y + 0.047 * sin(track.x * 0.18) + 0.077 * (rut.r - 0.5);
+  float phase = across * 34.7 + rake.r * 2.4 + 2.1 * (grit.r - 0.5);
   float footprint = fwidth(phase);
   float furrow = sin(phase);
   float teeth = sin(phase * 2.0 + 0.74 + rake.g);
   float edge = 1.0 - smoothstep(halfWidth - 1.14, halfWidth, abs(track.y));
   float line = smoothstep(-6.5, halfWidth - 3.8, track.y) * edge;
   float churn = smoothstep(0.25, 0.66, 0.62 * rut.r + 0.38 * rake.g) * line;
-  float depth = (1.0 - 0.89 * churn) * (0.33 + 0.59 * rake.g + 0.60 * rake.b);
-  float harrow = depth * (furrow * (1.0 - smoothstep(1.2, 3.5, footprint))
-    + 0.53 * teeth * (1.0 - smoothstep(0.61, 1.7, footprint)));
+  // A roller pass survives in patches. Loose sand obscures the
+  // grooves even in the lanes untouched by hooves.
+  float intact = smoothstep(0.31, 0.73, 0.34 * earth.g + 0.45 * rake.g + 0.21 * grit.g);
+  float depth = (1.0 - 0.87 * churn) * (0.12 + 0.81 * intact);
+  float harrow = depth * (furrow * (1.0 - smoothstep(0.64, 2.49, footprint))
+    + 0.53 * teeth * (1.0 - smoothstep(0.28, 1.2, footprint)));
   // A pair of compacted wheel paths lies underneath each harrow pass.
   // Follow the actual tangent around the bend, lighting the displaced sand
   // on the sunward lip. Filter the narrow grooves before they become moiré.
-  float pass = mod(across + 0.73, 3.36) - 1.68;
+  float pass = mod(across + 0.73 + 0.11 * (earth.g - 0.5), 3.36) - 1.68;
   float groove = abs(pass) - 0.94;
   float px = max(0.003, fwidth(track.y));
-  float visible = 1.0 - smoothstep(0.09, 0.43, px);
+  float visible = 1.0 - smoothstep(0.04, 0.23, px);
   float core = 1.0 - smoothstep(0.026, 0.112 + px * 0.46, abs(groove));
   float shoulder = 1.0 - smoothstep(0.0, 0.058 + px * 0.44, abs(abs(groove) - 0.116));
   float sunward = dot(vec2(-vRaceCoord.w, vRaceCoord.z), uSunDir.xz) * sign(pass) * clamp(groove / (0.10 + px), -1.0, 1.0);
-  float imprint = visible * (0.59 + 0.80 * rut.r) * (1.0 - 0.68 * churn);
-  float wheel = (shoulder * (0.105 + 0.13 * sunward) - core * 0.245) * imprint;
+  float imprint = visible * (0.10 + 0.49 * intact) * (1.0 - 0.68 * churn);
+  float wheel = (shoulder * (0.056 + 0.071 * sunward) - core * 0.126) * imprint;
   float closeDetail = 1.0 - smoothstep(0.085, 0.30, length(fwidth(track)));
   vec3 strike = hoofMarks(track + (rake.rg - 0.5) * 0.21, 0.11 + 0.31 * line + 0.45 * churn,
-    2.6 * (grit.g - 0.5) + 1.7 * (grain - 0.46)) * edge;
+    2.6 * (grit.g - 0.5) + 1.7 * (grain - 0.35)) * edge;
 
   // Saturation changes gradually, with shallow ribbons of free water in the
   // low, compacted lanes. Keep grain visible beneath a thin film of water.
@@ -73,20 +79,20 @@ const SAND = /* glsl */ `
   float mineral = 1.0 + dryGrain * (0.78 * (grains.a - 0.50) + 0.29 * (grains.b - 0.14) - occlusion);
   // Deeper, darker sand comes up along the inside line. Leave ridges pale
   // where the surface has dried after rain.
-  float relief = (wheel + harrow * 0.077) * (1.0 - 0.87 * puddle)
+  float relief = (wheel + harrow * 0.058) * (1.0 - 0.87 * puddle)
     + closeDetail * (-strike.x * 0.38 - strike.y * 0.40 + strike.z * 0.20);
-  float tone = 1.0 + dot(earth - 0.5, vec2(0.45, 0.28)) + dot(rut - 0.5, vec2(0.43, 0.36))
-    + dot(grit - 0.5, vec2(0.23, 0.28)) + 0.22 * (rake.g - 0.5);
+  float tone = 1.0 + dot(earth - 0.5, vec2(0.22, 0.17)) + dot(rut - 0.5, vec2(0.21, 0.16))
+    + dot(grit - 0.5, vec2(0.27, 0.24)) + 0.096 * (rake.g - 0.5);
   float exposed = churn * smoothstep(0.28, 0.74, 0.48 * rake.b + 0.32 * grit.g + 0.20 * earth.g);
   // Clumps of dark subsoil break through in the inner lanes. Beyond the
   // track limit the rake leaves coarse sand banked up along the rail.
   float broken = smoothstep(0.42, 0.72, 0.41 * rake.b + 0.59 * grit.g + 0.18 * (earth.g - 0.5));
   float bank = 1.0 - edge;
   float compact = broken * (0.69 * exposed + 0.27 * line + 0.37 * bank);
-  vec3 sediment = mix(vec3(0.78, 0.57, 0.39), vec3(0.49, 0.31, 0.19), exposed);
-  sediment *= 1.0 - 0.49 * compact + 0.22 * (grit.r - 0.50);
-  sediment *= 1.0 - 0.31 * bank * (0.64 + 0.63 * grit.g);
-  diffuseColor.rgb = sand * sediment * mineral * max(0.12, tone + relief - churn * 0.26)
+  vec3 sediment = mix(vec3(0.69, 0.64, 0.59), vec3(0.52, 0.42, 0.37), exposed);
+  sediment *= 1.0 - 0.34 * compact + 0.22 * (grit.r - 0.50);
+  sediment *= 1.0 - 0.23 * bank * (0.64 + 0.63 * grit.g);
+  diffuseColor.rgb = sand * sediment * mineral * max(0.12, tone + relief - churn * 0.15)
     * mix(vec3(1.0), vec3(0.53, 0.49, 0.43), uWetness) * (1.0 - 0.18 * damp - 0.10 * puddle - 0.09 * rim);
 `;
 
@@ -112,8 +118,8 @@ export function createDirtMaterial(uniforms: CourseUniforms, options: { detail: 
         .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
           // Differentiate the physical height, not the fwidth-filtered
           // colour above. Nested screen derivatives are undefined in GLSL.
-          float grooveHeight = (depth * (furrow + 0.47 * teeth) * 0.0044
-            - 0.012 * (1.0 - smoothstep(0.026, 0.146, abs(groove)))) * (1.0 - 0.72 * uWetness);
+          float grooveHeight = (depth * (furrow + 0.47 * teeth) * 0.0029
+            - 0.0041 * intact * (1.0 - smoothstep(0.026, 0.146, abs(groove)))) * (1.0 - 0.72 * uWetness);
           float height = grain * 0.022 + grit.g * 0.017 + grooveHeight + compact * 0.012
             - strike.x * 0.014 - strike.y * 0.014 + strike.z * 0.007;
           vec3 n = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
