@@ -5,7 +5,8 @@ import { TRACK, COURSE_END, COURSE_START, FINISH_X, POND, STANDS, TRACK_HALF_WID
 import { createExtrasTextures } from "./extrasTextures";
 import type { ClothFlags } from "./clothFlag";
 import { createFlagDepthMaterial, createFlagMaterial, createFlagUniforms, type FlagUniforms } from "./flag";
-import { createCourseFlowers, createLeafTips } from "./paddockFlowers";
+import { createLeafTips } from "./paddockFlowers";
+import { createInfieldBed, hedgeBatches, seatPlanting, softenCanopy, varyHedgeCrest } from "./coursePlanting";
 import { createInfield } from "./infield";
 import { serviceSpurs } from "./infieldLayout";
 import { createGateCrew } from "./gateCrew";
@@ -92,8 +93,13 @@ export const loadCourseExtraModels = async (): Promise<CourseExtraModels> => {
     }
     const node = takeNode(gltf, name);
     if (!node || node.parts.length === 0) throw new Error(`course-extras.glb: ${name} not found`);
-    // 側面の塗装の面は、glTF の UV（画像の上が v = 0）を Canvas のテクスチャ（下が v = 0）に合わせて縦に反転しておく
     for (const part of node.parts) {
+      if (part.materialName === "Foliage" && (name === "HedgeSegment" || name === "SteepleHedge")) {
+        const flat = part.geometry;
+        part.geometry = softenCanopy(flat, name === "SteepleHedge");
+        flat.dispose();
+      }
+      // 側面の塗装の面は、glTF の UV（画像の上が v = 0）を Canvas のテクスチャ（下が v = 0）に合わせて縦に反転しておく
       const uv = part.geometry.getAttribute("uv") as THREE.BufferAttribute | undefined;
       const isLivery = part.materialName.startsWith("Livery");
       if (!isLivery || !uv) continue;
@@ -160,11 +166,10 @@ const FOLIAGE = {
     float crown = smoothstep(0.04, 1.65, vExtraHeight);
     // Reuse the opaque centre of the last atlas tile on every face. Mirrored
     // repeats keep the edges continuous as the projection turns around a shrub.
-    // Crest and leeward leaves are not laid on the same lattice. Scramble
-    // the tile coordinates in world space before the mirrored lookup.
+    // Cross the primary projection with a second oblique layer. Vary the
+    // blend instead of warping the leaves into streaks at telephoto range.
     vec4 branch = texture(uDetail, vExtraWorld / 14.7 + 0.18);
-    vec3 f = vExtraWorld * 1.36;
-    f += 0.98 * branch.rgb + 0.73 * leafBroad.bgr + 0.24 * leafFine.grb;
+    vec3 f = vExtraWorld * 1.37 + 0.05 * branch.rgb;
     mat2 turn = mat2(0.8, -0.6, 0.6, 0.8);
     vec2 sideX = abs(fract(turn * f.zy) * 2.0 - 1.0);
     vec2 top = abs(fract(turn * f.xz) * 2.0 - 1.0);
@@ -175,11 +180,15 @@ const FOLIAGE = {
     vec3 foliage = texture2D(map, offset + sideX * span).rgb * blend.x
       + texture2D(map, offset + top * span).rgb * blend.y
       + texture2D(map, offset + sideZ * span).rgb * blend.z;
+    vec2 oblique = vec2(dot(f, vec3(1.03, -0.43, 0.89)), dot(f, vec3(0.46, 1.21, -0.64)));
+    vec2 flush = abs(fract(oblique) * 2.0 - 1.0);
+    vec3 shoots = texture2D(map, offset + flush * span).rgb;
+    foliage = mix(foliage, shoots, smoothstep(0.26, 0.76, 0.59 * leafBroad.g + 0.41 * branch.r));
     // At distance the unresolved blades blend towards the dark green
     // interior, avoiding a repeating diagonal stripe during a pan.
     float leafSize = length(fwidth(vExtraWorld));
     float fine = 1.0 - smoothstep(0.008, 0.11, leafSize);
-    vec3 leafColor = mix(vec3(0.033, 0.085, 0.030), min(foliage, vec3(0.25)), 0.12 + 0.61 * fine);
+    vec3 leafColor = mix(vec3(0.033, 0.085, 0.030), min(foliage, vec3(0.25)), 0.16 + 0.64 * fine);
     leafColor *= 0.24 + 0.83 * leafClump + 0.58 * branch.r;
     leafColor *= mix(vec3(0.31, 0.46, 0.58), vec3(0.69, 0.98, 1.04), crown);
     leafColor *= mix(vec3(1.0), vec3(1.11, 1.13, 0.83), leafBroad.g);
@@ -199,7 +208,7 @@ const FOLIAGE = {
     leafColor += vec3(0.035, 0.043, 0.009) * young * crown;
     leafColor *= 0.61 + 0.39 * smoothstep(0.09, 0.65, vExtraHeight);
     diffuseColor.rgb = leafColor;
-    float detailHeight = leafDepth * 0.016 + foliage.g * 0.013;
+    float detailHeight = leafDepth * 0.007 + foliage.g * 0.004;
     float detailPeriod = 1.1;
   `,
   roughness: /* glsl */ `
@@ -332,6 +341,7 @@ function createCourseShadows() {
             patch(matrix, new THREE.Vector3(0, 0, z), 3.2, 1.25, 0.42, 2);
           }
         } else if (node === "HedgeSegment") patch(matrix, center, 8.1, 2.6, 0.51, 3);
+        else if (node === "FlowerBed") patch(matrix, center, 11.8, 5.5, 0.75, 4);
         else patch(matrix, center, 5.8, 4.7, 0.65, 3);
       }
     },
@@ -404,14 +414,14 @@ export class CourseExtras {
 
   private readonly crew = createGateCrew();
   private gateAttendants?: THREE.InstancedMesh;
-  private readonly flowers = createCourseFlowers(7.70, 2.70, 0.33, [4, 3, 2, 0, 1]);
+  private readonly flowers = [createInfieldBed([4, 1, 4, 0, 1, 6, 4]), createInfieldBed([2, 0, 6, 3, 0, 2, 3])];
 
   constructor(
     private readonly models: CourseExtraModels,
     private readonly uniforms: CourseUniforms,
     sunDirection: THREE.Vector3
   ) {
-    this.disposables.push(this.textures, this.crew, this.flowers);
+    this.disposables.push(this.textures, this.crew, ...this.flowers);
     this.flagUniforms = createFlagUniforms(sunDirection);
     this.flagDepth = this.track(createFlagDepthMaterial(this.flagUniforms));
     for (const [name, node] of models.nodes) {
@@ -643,6 +653,12 @@ export class CourseExtras {
     );
     if (placement.heightScale) matrix.elements[5] *= placement.heightScale;
     matrix.elements[13] = sceneryGroundY(matrix.elements[12], matrix.elements[14]) + (placement.y ?? 0);
+    if (placement.node === "HedgeSegment") {
+      seatPlanting(matrix, 3, 0.6, sceneryGroundY);
+      if (!placement.heightScale) varyHedgeCrest(matrix, placement.x);
+    }
+    if (placement.node === "FlowerBed") seatPlanting(matrix, 4, 1.5, sceneryGroundY);
+    if (placement.node === "SteepleHedge" || placement.node === "SteepleFence") seatPlanting(matrix, 1, 3, sceneryGroundY);
     if (placement.node === "HorseAmbulance") seatHorseTransport(matrix, sceneryGroundY);
     return matrix;
   }
@@ -666,7 +682,7 @@ export class CourseExtras {
     for (const [name, matrices] of byNode) {
       const node = this.models.nodes.get(name);
       if (!node) continue;
-      if (name === "ShrubCluster" || name === "HedgeSegment" || name === "SteepleHedge" || name === "SteepleFence") {
+      if (name === "ShrubCluster" || name === "HedgeSegment" || name === "SteepleHedge" || name === "SteepleFence" || name === "FlowerBed") {
         contact.plantings(matrices, name);
       }
       const isCrew = name === "StaffPerson" || name === "FlagPerson";
@@ -676,19 +692,28 @@ export class CourseExtras {
         created.push(mesh);
       }
       if (name === "FlowerBed") {
-        const flowers = new THREE.InstancedMesh(this.flowers.geometry, this.flowers.material, matrices.length);
-        flowers.name = "Infield flowers";
-        matrices.forEach((matrix, index) => flowers.setMatrixAt(index, matrix));
-        flowers.receiveShadow = true;
-        target.add(flowers);
-        created.push(flowers);
+        matrices.forEach((matrix, index) => {
+          const bed = this.flowers[index % this.flowers.length];
+          const flowers = new THREE.Mesh(bed.geometry, bed.material);
+          flowers.name = "Infield flowers";
+          flowers.matrixAutoUpdate = false;
+          flowers.matrix.copy(matrix);
+          flowers.receiveShadow = true;
+          target.add(flowers);
+        });
       }
       for (const part of node.parts) {
         if (isCrew && part.materialName !== "Wood") continue;
         if (part.materialName === "Tire") contact.vehicles(part.geometry, matrices);
         if (name === "FlowerBed" && (part.materialName === "Flower" || part.materialName === "Foliage")) continue;
-        if (part.materialName === "Foliage" && (name === "ShrubCluster" || name === "HedgeSegment" || name === "SteepleHedge")) {
-          const tips = this.track(createLeafTips(part.geometry, name === "ShrubCluster", seededRandom(937)));
+        if (part.materialName === "Foliage" && (name === "HedgeSegment" || name === "SteepleHedge")) {
+          for (const batch of hedgeBatches(part.geometry, matrices, this.flowers[0].material, name === "SteepleHedge", seededRandom(731))) {
+            target.add(batch);
+            created.push(batch, batch.geometry);
+          }
+        }
+        if (part.materialName === "Foliage" && name === "ShrubCluster") {
+          const tips = this.track(createLeafTips(part.geometry, true, seededRandom(937)));
           const leaves = new THREE.InstancedMesh(tips.geometry, tips.material, matrices.length);
           matrices.forEach((matrix, i) => leaves.setMatrixAt(i, matrix));
           leaves.receiveShadow = true;
@@ -821,7 +846,7 @@ export class CourseExtras {
         });
         break;
       case "Foliage":
-        material = createFoliageMaterial(this.uniforms, this.textures.foliage, this.flowers.material.map!);
+        material = createFoliageMaterial(this.uniforms, this.textures.foliage, this.flowers[0].material.map!);
         break;
       case "Bamboo":
         material = createDetailMaterial(this.uniforms, null, BAMBOO, { color: "#b7a160", roughness: 0.6 });
