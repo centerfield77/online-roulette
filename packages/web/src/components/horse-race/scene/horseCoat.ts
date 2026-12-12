@@ -38,6 +38,7 @@ export interface CoatUniforms {
   uLid: { value: number };
   uHeadToNeck: { value: THREE.Quaternion };
   uSand: { value: THREE.Vector2 };
+  uSpray: { value: number };
   /** 汗のツヤ 0..1 */
   uSweat: { value: number };
   /** 馬全体（root）のワールド行列の逆行列 */
@@ -65,6 +66,7 @@ export const createCoatUniforms = (fur: THREE.DataTexture, seed: number): CoatUn
   uLid: { value: 0 },
   uHeadToNeck: { value: new THREE.Quaternion() },
   uSand: { value: new THREE.Vector2() },
+  uSpray: { value: 0 },
   uSweat: { value: coatDampness(seed) },
   uRootInverse: { value: new THREE.Matrix4() },
   uAccentA: { value: new THREE.Color() },
@@ -612,6 +614,21 @@ const COAT_COLOR = /* glsl */ `
     #endif
     #ifdef COAT_MUZZLE
       ${HOOD}
+      if (uSpray > 0.0) {
+        // Bind the flecks to the face even as the nostrils open. Keep the
+        // airway, eyelids and inside of the mouth free of the sand layer.
+        vec4 splash = noise3(vCoatPart * vec3(3.6, 5.6, 5.2) + uGroom);
+        float wet = uSand.y;
+        float exposed = smoothstep(-0.054, 0.090, vCoatPart.y + 0.32 * (vCoatPart.x - 0.22))
+          * smoothstep(0.068, 0.25, vCoatPart.x) * (1.0 - socket) * (1.0 - cavity) * (1.0 - mouth);
+        float fleck = 1.0 - smoothstep(0.06, 0.26, splash.b - 0.072 * splash.a + 0.12 * fibres.g);
+        float fine = smoothstep(0.53, 0.82, coatGrain.b + 0.41 * fibres.r);
+        float deposit = uSpray * exposed * (0.094 * splash.r + 0.22 * fine + (0.34 + 0.49 * wet) * fleck);
+        vec3 loam = mix(vec3(0.35, 0.24, 0.135), vec3(0.118, 0.071, 0.041), wet);
+        diffuseColor.rgb = mix(diffuseColor.rgb, loam * (0.54 + splash.g), min(deposit, 0.92));
+        raisedEdge += 0.0019 * deposit * wet;
+        shine *= max(0.0, 1.0 - deposit);
+      }
     #endif
     // Damp locks absorb diffuse light locally. Dry hair between them
     // keeps its colour, even at the end of a long race.
@@ -759,7 +776,7 @@ export const createCoatMaterial = (uniforms: CoatUniforms, options: CoatOptions)
       shader.vertexShader = MUZZLE + POLL_NORMAL + "varying vec2 vFaceUv; varying vec3 vFaceNormal;\n" + shader.vertexShader.replace(
         "#include <beginnormal_vertex>", "#include <beginnormal_vertex>\n vFaceUv = uv; vFaceNormal = objectNormal; objectNormal = pollNormal(position, objectNormal);"
       );
-      shader.fragmentShader = MUZZLE + "uniform float uHood; uniform sampler2D uHorseFace; varying vec2 vFaceUv; varying vec3 vFaceNormal;\n" + shader.fragmentShader;
+      shader.fragmentShader = MUZZLE + "uniform float uHood; uniform vec2 uSand; uniform float uSpray; uniform sampler2D uHorseFace; varying vec2 vFaceUv; varying vec3 vFaceNormal;\n" + shader.fragmentShader;
     }
     shader.vertexShader =
       "uniform mat4 uRootInverse;\nvarying vec3 vCoatPos;\nvarying vec3 vCoatPart;\nvarying float vCoatUp;\nvarying vec3 vHairFlow;\n" +

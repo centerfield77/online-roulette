@@ -335,7 +335,8 @@ export class HorseModel {
   }
 
   // Evaluate from the track coordinate on every cut, including replays.
-  setKickback(metresOnSand: number, wetness: number) {
+  setKickback(metresOnSand: number, wetness: number, spray = 0) {
+    this.coatUniforms.uSpray.value = metresOnSand > 0 ? spray : 0;
     const coverage = 1 - Math.exp(-metresOnSand * (0.0034 + 0.0016 * wetness));
     this.coatUniforms.uSand.value.set(coverage * (0.54 + 0.46 * wetness), wetness);
   }
@@ -348,7 +349,10 @@ export class HorseModel {
    * @param distance ゲートからの走行距離。リプレイでも同じ時刻・位置で同じ脚が接地する
    */
   update(dt: number, speed: number, effort = 0, raceElapsed?: number, turnLean = 0, runOut = 0, distance?: number) {
-    if (distance === undefined) this.coatUniforms.uSand.value.set(0, 0);
+    if (distance === undefined) {
+      this.coatUniforms.uSand.value.set(0, 0);
+      this.coatUniforms.uSpray.value = 0;
+    }
     const gallopTime = raceElapsed !== undefined && raceElapsed >= 0 ? raceElapsed : undefined;
     const newRacePose = gallopTime !== undefined && (this.lastRaceTime < 0 || gallopTime < this.lastRaceTime);
     // Bank around the line of hoof support. The rider's small shift in
