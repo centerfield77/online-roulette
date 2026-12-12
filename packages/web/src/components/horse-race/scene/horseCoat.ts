@@ -72,6 +72,32 @@ const COAT_VERTEX = /* glsl */ `
   vHairFlow = mat3(modelViewMatrix) * fibre;
 `;
 
+// Relief below the resolution of the skinned surface. The coordinates are
+// taken before skinning, so the contours stretch with the shoulder and thigh.
+const COAT_RELIEF = /* glsl */ `
+  #ifdef COAT_SKIN
+    float ridge(vec2 p, vec2 radii, float slope) {
+      p.x -= slope * p.y;
+      p /= radii;
+      return exp(-dot(p, p));
+    }
+    float muscleRelief(vec3 rest) {
+      vec2 p = rest.xy;
+      vec2 shoulder = p - vec2(0.57, 1.48);
+      vec2 thigh = p - vec2(-0.68, 1.39);
+      float scapula = 0.009 * ridge(shoulder, vec2(0.087, 0.28), -0.44)
+        - 0.004 * ridge(shoulder - vec2(0.10, 0.04), vec2(0.043, 0.22), -0.41)
+        + 0.006 * ridge(shoulder + vec2(0.04, 0.23), vec2(0.10, 0.16), 0.57);
+      float haunch = 0.012 * ridge(thigh - vec2(0.075, 0.095), vec2(0.124, 0.22), 0.34)
+        - 0.006 * ridge(thigh + vec2(0.07, 0.035), vec2(0.047, 0.26), -0.34)
+        + 0.007 * ridge(thigh + vec2(0.145, 0.076), vec2(0.085, 0.20), -0.37);
+      float throat = 0.006 * ridge(p - vec2(1.12, 1.91), vec2(0.066, 0.27), 0.80)
+        - 0.004 * ridge(p - vec2(1.19, 1.87), vec2(0.039, 0.22), 0.88);
+      return (scapula + haunch + throat) * smoothstep(0.07, 0.20, abs(rest.z));
+    }
+  #endif
+`;
+
 const COAT_COLOR = /* glsl */ `
   float along = vCoatPos.x + 0.30 * vCoatPos.y;
   float across = vCoatPos.y - 0.38 * sin(1.8 * vCoatPos.x) + 0.12 * sin(2.7 * vCoatPos.y + vCoatPos.x);
@@ -127,7 +153,13 @@ const COAT_COLOR = /* glsl */ `
       float seamLine = 1.0 - smoothstep(0.0, 0.003 + aa, abs(band - 0.029));
       vec3 strap = vec3(0.020, 0.012, 0.008) + vec3(0.067, 0.049, 0.029) * seamLine;
       diffuseColor.rgb = mix(diffuseColor.rgb, strap, girth);
-      raisedEdge = 0.0028 * girth;
+      // Keep narrow creases out of distant shots to avoid sparkling in a pan.
+      float nearSkin = 1.0 - smoothstep(0.018, 0.054, length(fwidth(vCoatPart)));
+      raisedEdge = 0.0028 * girth + nearSkin * muscleRelief(vCoatPart);
+      // Dark damp hair gathers in the crook of the neck and behind the girth.
+      float damp = smoothstep(0.25, 0.72, 0.62 * coatCloud.g + 0.38 * hair) * uSweat;
+      float fold = seam + 0.65 * exp(-pow(abs(vCoatPart.x - 0.172) * 12.0, 2.0));
+      diffuseColor.rgb *= 1.0 - 0.25 * damp * fold;
       shine = 1.0 - max(girth, withers);
     #endif
     #ifdef COAT_MUZZLE
@@ -184,7 +216,11 @@ const COAT_LIGHT = /* glsl */ `
     float grazing = pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 2.5);
     float sunSheen = (0.009 + 0.029 * grazing) * strand * smoothstep(-0.08, 0.82, dot(sunDir, normal));
     float skySheen = (0.018 + 0.08 * grazing) * smoothstep(-0.12, 0.65, vCoatUp);
-    vec3 lustre = directionalLights[0].color * sunSheen + vec3(0.75, 0.87, 1.0) * skySheen;
+    // Recover sun visibility from the already shadowed Lambert term. The
+    // saddle and rider should block direct highlights as well as diffuse light.
+    float key = dot(reflectedLight.directDiffuse, vec3(1.0)) / max(0.001, dot(diffuseColor.rgb, vec3(1.0)));
+    float lit = smoothstep(0.01, 0.17, key);
+    vec3 lustre = directionalLights[0].color * sunSheen * lit + vec3(0.75, 0.87, 1.0) * skySheen;
     outgoingLight += lustre * shine * (0.25 + coatCloud.r + hair * 0.5) * (0.68 + 0.78 * uSweat);
   #endif
 `;
@@ -234,7 +270,7 @@ export const createCoatMaterial = (uniforms: CoatUniforms, options: CoatOptions)
       shader.vertexShader.replace("#include <begin_vertex>", COAT_VERTEX);
     shader.fragmentShader =
       "uniform float uSocks;\nuniform float uSweat;\nuniform vec3 uAccentA;\nuniform vec3 uAccentB;\nuniform float uAccent;\nvarying vec3 vCoatPos;\nvarying vec3 vCoatPart;\nvarying float vCoatUp;\nvarying vec3 vHairFlow;\n" +
-      NOISE3D_GLSL +
+      NOISE3D_GLSL + COAT_RELIEF +
       shader.fragmentShader
         .replace("#include <color_fragment>", "#include <color_fragment>\n" + COAT_COLOR)
         .replace("#include <normal_fragment_maps>", "#include <normal_fragment_maps>\n" + COAT_NORMAL)

@@ -1,5 +1,6 @@
 import * as THREE from "three";
-import { drapedCloth, earShell, HEAD_SIDES, headShape, hoof, maneShape, maneLocks, oval, piping, NECK_ROOT } from "./horseAnatomy";
+import { drapedCloth, earShell, HEAD_SIDES, headShape, hoof, maneShape, oval, piping, NECK_ROOT } from "./horseAnatomy";
+import { HorseMane } from "./horseMane";
 import { batchRigidMeshes, fitBridle, fitSaddle, Reins } from "./horseTack";
 import { acquirePortraits, createRiderFace, fitHeadPortrait } from "./horsePortraits";
 import { dressJockey, wovenFabric, type JockeyRig } from "./horseRider";
@@ -118,6 +119,7 @@ export class HorseModel {
   private readonly neck = new THREE.Group();
   private readonly head = new THREE.Group();
   private readonly tail: HorseTail;
+  private readonly mane: HorseMane;
   private readonly jockey = new THREE.Group();
   private readonly rider: JockeyRig;
   private readonly riderFrame: JockeyPoseInput = { phase: 0, speed: 0, effort: 0, bodyLift: 0, bodyPitch: 0, neckPitch: 0.92 };
@@ -159,10 +161,12 @@ export class HorseModel {
       new THREE.MeshStandardMaterial({ color: coat.mane, roughness: 0.8 })
     );
     const hairCards = this.track(new THREE.MeshPhysicalMaterial({
-      color: new THREE.Color(coat.mane).lerp(new THREE.Color(coat.body), 0.24),
-      roughness: 0.68,
-      sheen: 0.48,
-      sheenRoughness: 0.66,
+      color: new THREE.Color(coat.mane).lerp(new THREE.Color(coat.body), 0.24).multiplyScalar(1.27),
+      vertexColors: true,
+      roughness: 0.72,
+      specularIntensity: 0.20,
+      sheen: 0.24,
+      sheenRoughness: 0.78,
       sheenColor: new THREE.Color(coat.mane).lerp(new THREE.Color("#8b776b"), 0.55),
       map: portraits.hair,
       alphaTest: 0.18,
@@ -202,11 +206,12 @@ export class HorseModel {
     this.neck.position.set(...NECK_ROOT);
     this.neck.rotation.z = NECK_ANGLE;
     this.body.add(this.neck);
-    this.neck.add(mesh(maneShape(), maneMat), mesh(maneLocks(), hairCards));
+    this.mane = new HorseMane(seed, hairCards);
+    this.neck.add(mesh(maneShape(), maneMat), this.mane.crest);
     this.head.position.set(0.98, 0, 0);
     this.head.rotation.z = -1.6;
     this.neck.add(this.head);
-    this.head.add(mesh(fitHeadPortrait(headShape(), HEAD_SIDES), faceMat), mesh(maneLocks(true), hairCards));
+    this.head.add(mesh(fitHeadPortrait(headShape(), HEAD_SIDES), faceMat), this.mane.forelock);
     const ironMat = this.track(new THREE.MeshStandardMaterial({ color: "#afaea6", metalness: 0.76, roughness: 0.32 }));
     for (const side of [-1, 1]) {
       const ear = mesh(earShell(coat.body), earMat);
@@ -313,6 +318,7 @@ export class HorseModel {
     const gallopTime = raceElapsed !== undefined && raceElapsed >= 0 ? raceElapsed : undefined;
     const newRacePose = gallopTime !== undefined && (this.lastRaceTime < 0 || gallopTime < this.lastRaceTime);
     this.poseHorse(dt, speed, effort, gallopTime, newRacePose);
+    this.mane.update(dt, speed, this.phase, this.idleTime, newRacePose);
     const frame = this.riderFrame;
     frame.phase = this.phase;
     frame.speed = speed;
@@ -481,6 +487,7 @@ export class HorseModel {
 
   setTailWind(world: THREE.Vector3) {
     this.tail.setWind(world, this.root.rotation.y);
+    this.mane.setWind(world, this.root.rotation.y);
   }
 
   private updateTail(dt: number, speed: number, cut = false) {

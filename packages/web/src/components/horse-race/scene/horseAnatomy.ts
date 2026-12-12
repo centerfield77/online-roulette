@@ -70,11 +70,13 @@ export const barrel = () => contour([
   0.048 * muscle(x, y, 0.63, 1.26, 0.19, 0.16, 0.62) -
   0.018 * muscle(x, y, -0.27, 1.34, 0.18, 0.12, 0.65));
 
-export const neckShape = () => contour([
+export const NECK_SECTIONS: Section[] = [
   [-0.29, 0.205, -0.24, 0.205], [-0.12, 0.285, -0.34, 0.253], [0.12, 0.315, -0.29, 0.229],
   [0.38, 0.285, -0.225, 0.185], [0.66, 0.225, -0.142, 0.14], [0.84, 0.165, -0.11, 0.105],
   [0.99, 0.10, -0.083, 0.081],
-], 30, (x, y) => 0.025 * muscle(x, y, 0.3, -0.035, 0.35, 0.05, 0.19));
+];
+export const neckShape = () => contour(NECK_SECTIONS, 30,
+  (x, y) => 0.025 * muscle(x, y, 0.3, -0.035, 0.35, 0.05, 0.19));
 
 export const HEAD_SIDES = 44;
 export const headShape = () => contour([
@@ -95,9 +97,11 @@ export const headShape = () => contour([
     - 0.012 * muscle(x, y, 0.27, 0.02, 0.078, 0.04, -0.3);
 });
 
+// The dense undercoat only fills the roots. The overlapping locks above it
+// provide the broken silhouette, including at a gallop.
 export const maneShape = () => contour([
-  [-0.22, 0.24, 0.16, 0.047], [-0.09, 0.348, 0.21, 0.058], [0.14, 0.39, 0.238, 0.061],
-  [0.36, 0.37, 0.215, 0.057], [0.64, 0.30, 0.17, 0.049], [0.8, 0.236, 0.14, 0.043], [0.985, 0.145, 0.07, 0.018],
+  [-0.22, 0.24, 0.16, 0.047], [-0.09, 0.326, 0.21, 0.055], [0.14, 0.355, 0.238, 0.060],
+  [0.36, 0.328, 0.215, 0.057], [0.64, 0.266, 0.17, 0.049], [0.8, 0.208, 0.14, 0.043], [0.985, 0.124, 0.07, 0.018],
 ], 14);
 
 /** Limb stations are measured down the leg; their top/bottom values here
@@ -155,53 +159,6 @@ export function drapedCloth(side: number) {
     p.setXYZ(i, x, y, side * width);
   }
   g.computeVertexNormals();
-  return g;
-}
-
-/** Hair lies on the two flanks of the neck. A continuous sheet retains the
- * dense roots of a trimmed racing mane; individual hair tips come from alpha. */
-export function maneLocks(forelock = false) {
-  const positions: number[] = [], uvs: number[] = [], indices: number[] = [];
-  const rows = forelock ? 24 : 84, depth = 10;
-  const neck = [
-    [-0.27, 0.221, -0.26, 0.205], [-0.12, 0.285, -0.34, 0.253], [0.12, 0.315, -0.29, 0.229],
-    [0.38, 0.285, -0.225, 0.185], [0.66, 0.225, -0.142, 0.14], [0.84, 0.165, -0.11, 0.105], [0.985, 0.103, -0.083, 0.081],
-  ];
-  for (const side of forelock ? [1] : [-1, 1]) {
-    const base = positions.length / 3;
-    for (let row = 0; row <= rows; row++) for (let j = 0; j <= depth; j++) {
-      const u = row / rows, t = j / depth;
-      if (forelock) {
-        const fan = Math.sin(Math.PI * u);
-        positions.push(-0.066 + (0.166 + 0.071 * fan + 0.019 * Math.sin(12 * u)) * t,
-          0.157 + 0.049 * Math.sin(Math.PI * t) - 0.005 * t - 0.029 * (2 * u - 1) ** 2,
-          (u - 0.5) * (0.075 + 0.076 * t) + 0.038 * t);
-      } else {
-        const fall = THREE.MathUtils.smoothstep(u, 0, 0.10) * (1 - 0.55 * THREE.MathUtils.smoothstep(u, 0.92, 1));
-        const x = -0.13 + 1.115 * u - (0.073 + 0.083 * Math.sin(Math.PI * u)) * t * fall;
-        const i = Math.max(1, neck.findIndex(n => n[0] >= x));
-        const a = neck[i - 1], b = neck[i], f = THREE.MathUtils.clamp((x - a[0]) / (b[0] - a[0]), 0, 1);
-        const top = THREE.MathUtils.lerp(a[1], b[1], f), bottom = THREE.MathUtils.lerp(a[2], b[2], f);
-        const width = THREE.MathUtils.lerp(a[3], b[3], f), half = (top - bottom) / 2;
-        const feather = 0.27 + 0.73 * Math.sin(Math.PI * u) ** 0.31;
-        const lock = Math.sin(68 * u + side) * 0.6 + Math.sin(107 * u + 5 * t) * 0.4;
-        const arc = 0.025 + t * (side === 1 ? 0.92 : 0.81) * feather * fall * (1 + 0.16 * lock);
-        const root = (0.086 + 0.006 * lock) * (1 - 0.85 * t) * (0.46 + 0.54 * feather);
-        positions.push(x, top - half * (1 - Math.cos(arc)) + root,
-          side * ((width + 0.013) * Math.sin(arc) + 0.007 * lock * t));
-      }
-      uvs.push(u, 1 - t);
-      if (row < rows && j < depth) {
-        const v = base + row * (depth + 1) + j, w = v + depth + 1;
-        if (side === 1) indices.push(v, w, v + 1, v + 1, w, w + 1);
-        else indices.push(v, v + 1, w, v + 1, w + 1, w);
-      }
-    }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-  g.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
-  g.setIndex(indices); g.computeVertexNormals();
   return g;
 }
 
