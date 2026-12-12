@@ -14,6 +14,19 @@ import { BUMP_GLSL, COURSE_UNIFORMS_GLSL, type CourseUniforms } from "./surfaceC
 const DETAIL_SCALE = 3;
 export const RAIL_POST_COLOR = new THREE.Color(0.039, 0.138, 0.078);
 
+// The opaque scene renders into RGBA16F. Reserve one extra unit in A
+// for rail coverage, including fractional coverage at resolved MSAA edges.
+// CinematicBlurPass consumes it before the lens pass writes eye depth.
+const RAIL_OUTPUT = "#include <opaque_fragment>\ngl_FragColor.a = 2.0;";
+
+function railHardware(options: THREE.MeshStandardMaterialParameters) {
+  const material = new THREE.MeshStandardMaterial(options);
+  material.onBeforeCompile = shader => {
+    shader.fragmentShader = shader.fragmentShader.replace("#include <opaque_fragment>", RAIL_OUTPUT);
+  };
+  return material;
+}
+
 const RAIL_VERTEX = /* glsl */ `
   #include <begin_vertex>
   #ifdef USE_INSTANCING
@@ -62,7 +75,7 @@ const RAIL_COLOR = /* glsl */ `
   // Green uprights, white safety tubes. Let the undersides pick up some
   // green from below and shade the collars where each tube meets its post.
   float toClamp = min(abs(vRailAlong), abs(3.0 - vRailAlong));
-  float joint = (1.0 - smoothstep(0.041, 0.148, toClamp)) * vBeam;
+  float joint = (1.0 - smoothstep(0.055, 0.158, toClamp)) * vBeam;
   // The gasket and a flange on either side of the coupler need to
   // disappear before a distant pan can turn them into flashing dots.
   float seamWidth = 0.002 + 0.5 * fwidth(vRailAlong);
@@ -75,7 +88,10 @@ const RAIL_COLOR = /* glsl */ `
   float tarnish = smoothstep(0.11, 0.22, vRailHeight) * (1.0 - smoothstep(0.24, 0.44, vRailHeight));
   wear *= 1.0 - 0.36 * tarnish;
   vec3 paint = mix(uPostColor * wear, diffuseColor.rgb, vBeam);
-  paint *= mix(vec3(1.0), uBeamTint * mix(vec3(1.0), vec3(0.95, 0.92, 0.85), vRailAge), vBeam);
+  // The upper face bleaches in sunlight, while the skirt picks up dust
+  // over the length of each replaceable sleeve.
+  float weathering = vRailAge * (0.44 + 0.56 * underside);
+  paint *= mix(vec3(1.0), uBeamTint * mix(vec3(1.0), vec3(0.85, 0.82, 0.72), weathering), vBeam);
   float undersideRail = 1.0 - smoothstep(0.60, 0.74, vRailHeight);
   paint *= mix(vec3(1.0), vec3(0.63, 0.68, 0.61), undersideRail * vBeam);
   // The short return sleeve darkens at the seam. A rolled lip catches
@@ -86,8 +102,8 @@ const RAIL_COLOR = /* glsl */ `
   paint = mix(paint, vec3(0.052,0.09,0.078), sleeve * 0.86);
   paint += vec3(0.42) * lip * (1.0-smoothstep(0.01,0.05,aa));
   vec3 railColor = paint * (1.0 - (0.09 + underside * 0.14) * railGrime);
-  railColor *= 1.0 - 0.27 * joint - 0.48 * gasket + 0.22 * flange - 0.54 * foot;
-  railColor *= mix(vec3(1.0), vec3(0.52, 0.61, 0.49), underside * underside);
+  railColor *= 1.0 - 0.43 * joint - 0.46 * gasket + 0.22 * flange - 0.54 * foot;
+  railColor *= mix(vec3(1.0), vec3(0.36, 0.47, 0.35), underside * underside);
   railColor = mix(railColor, vec3(0.22, 0.15, 0.09), clamp(railMud, 0.0, 0.9));
   // 擦れて塗装の下の灰色の地が見える
   railColor = mix(railColor, vec3(0.42, 0.42, 0.43), railScuff * 0.8);
@@ -151,7 +167,7 @@ const createRailPaintMaterial = (uniforms: CourseUniforms, detail: THREE.Data3DT
         .replace("#include <color_fragment>", "#include <color_fragment>\n" + RAIL_COLOR)
         .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\n" + RAIL_ROUGHNESS)
         .replace("#include <normal_fragment_maps>", "#include <normal_fragment_maps>\n" + RAIL_NORMAL)
-        .replace("#include <opaque_fragment>", RAIL_REFLECTION + "\n#include <opaque_fragment>");
+        .replace("#include <opaque_fragment>", RAIL_REFLECTION + "\n" + RAIL_OUTPUT);
   };
   return material;
 };
@@ -169,7 +185,7 @@ export const createModelRails = (gltf: GLTF, uniforms: CourseUniforms, layout: R
   const group = new THREE.Group();
   const detail = createRailDetail();
   const disposables: Array<{ dispose: () => void }> = [detail];
-  const stayPaint = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.49, metalness: 0.13 });
+  const stayPaint = railHardware({ vertexColors: true, roughness: 0.49, metalness: 0.13 });
   disposables.push(stayPaint);
   const sides = [
     { node: "InnerRailSegment", matrices: layout.inner },
@@ -233,7 +249,7 @@ export const createModelRails = (gltf: GLTF, uniforms: CourseUniforms, layout: R
       const material =
         part.materialName === "RailWhite"
           ? createRailPaintMaterial(uniforms, detail.texture, part.color, inner)
-          : new THREE.MeshStandardMaterial({ color: "#59665f", roughness: 0.46, metalness: 0.31 });
+          : railHardware({ color: "#59665f", roughness: 0.46, metalness: 0.31 });
       disposables.push(part.geometry, material);
       // The embedded feet extend below the bounds in the original GLB.
       part.geometry.computeBoundingBox();

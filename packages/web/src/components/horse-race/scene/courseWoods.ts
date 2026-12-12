@@ -55,12 +55,18 @@ function foliageMaterial(atlas: THREE.Texture, uniforms: CourseUniforms) {
         float light = max(0.0, dot(normalWS, uSunDir));
         // Lower branches sit in the shade of the outer crown. The soft
         // falloff keeps separate sprays from reading as flat cutouts.
-        float sky = 0.39 + 0.49 * smoothstep(0.05, 0.92, uv.y);
+        float sky = 0.34 + 0.55 * smoothstep(0.05, 0.92, uv.y);
         float transmission = max(0.0, -dot(dir, uSunDir.xz)) * (1.0 - mound);
         vec3 tint = mix(vec3(0.43, 0.76, 1.01), vec3(1.16, 1.08, 0.78), spray.z);
-        // Limit the number of vivid orange trees. Some foliage is still
-        // green even when the neighbouring crown starts turning.
-        vTint = tint * spray.w * (sky + (0.48 * light + 0.33 * transmission) * (1.0 - uCloudCover));
+        // Broken light through neighbouring crowns. Anchor the broad
+        // patches to the branch base so they do not turn with the camera.
+        vec2 base = world[3].xz;
+        float gap = 0.5 + 0.29 * sin(dot(base, vec2(0.29, 0.47)))
+                        + 0.21 * sin(dot(base, vec2(-0.83, 0.31)) + 1.7 * c.y);
+        float sunlit = (0.50 * light + 0.33 * transmission) * (1.0 - uCloudCover);
+        vec3 indirect = vec3(0.85, 0.95, 1.07) * sky;
+        vec3 direct = vec3(1.22, 1.08, 0.83) * sunlit * (0.39 + 1.25 * gap);
+        vTint = tint * spray.w * (indirect + direct);
         vTint *= mix(vec3(1.0), vec3(0.76, 0.80, 0.86), uWetness);
         vec4 mvPosition = viewMatrix * vec4(p, 1.0);
         gl_Position = projectionMatrix * mvPosition;

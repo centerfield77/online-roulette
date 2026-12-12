@@ -441,6 +441,7 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
   uniform vec4 uDelta[${MAX_HORSES}];
   ${LIMB_TRAVEL}
   uniform float uShutter;
+  uniform float uTracking;
   uniform float uMaxMotion;
   uniform float uFocusDistance;
   uniform float uFocusRange;
@@ -467,7 +468,7 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
 
   // 馬ごとの向きに沿って軌跡を戻す。間を透かして見える芝やラチは
   // カメラのパンだけで流れ、コーナーや追い越しでも各馬の速度は独立する。
-  vec3 runnerTravel(vec3 world) {
+  vec3 runnerTravel(vec3 world, inout float runner) {
     if (uCount == 0 || any(lessThan(world, uFieldMin)) || any(greaterThan(world, uFieldMax))) return vec3(0.0);
     for (int i = 0; i < ${MAX_HORSES}; ++i) {
       if (i >= uCount) break;
@@ -478,6 +479,7 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
       vec2 d = p.xz - axis * clamp(along, -2.10, 2.10);
       float side = dot(d, d);
       if (side < 0.44) {
+        runner = 1.0;
         float mask = (1.0 - smoothstep(0.25, 0.44, side)) * smoothstep(0.025, 0.092, p.y);
         vec3 travel = uDelta[i].xyz;
         float weight = smoothstep(0.91, 1.18, p.y);
@@ -493,6 +495,11 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
     float depth = texture2D(tDepth, vUv).x;
     vec3 world = worldAt(vUv, depth);
     bool sky = depth >= 1.0;
+    vec4 scene = texture2D(tColor, vUv);
+    // Rails carry coverage above 1 in the HDR scene's alpha (rails.ts).
+    // A post can be inside the runner capsule but never moves with it.
+    float rail = clamp(scene.a - 1.0, 0.0, 1.0);
+    float runner = 0.0;
 
     // 動きのベクトル: 今の位置を 1 フレーム前のカメラで写した位置との差。
     // 空は無限遠なので、方向だけを写す（w = 0）
@@ -500,17 +507,29 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
     if (sky) {
       prevClip = uPrevViewProjection * vec4(normalize(world - uCameraPos), 0.0);
     } else {
-      prevClip = uPrevViewProjection * vec4(world - runnerTravel(world), 1.0);
+      vec3 travel = rail > 0.5 ? vec3(0.0) : runnerTravel(world, runner);
+      prevClip = uPrevViewProjection * vec4(world - travel, 1.0);
     }
     vec2 prevUv = prevClip.xy / prevClip.w * 0.5 + 0.5;
-    vec2 velocity = (vUv - prevUv) * uShutter;
+    // Keep reprojection geometrically exact. Only adjust the exposure
+    // footprint: retain detail in distant trees and let nearby posts sweep
+    // through more of the frame, leaving horse and rider motion intact.
+    float invZ = uProjectionInverse[2][3] * (2.0 * depth - 1.0) + uProjectionInverse[3][3];
+    float viewZ = 1.0 / invZ;
+    float relative = uFocusDistance * invZ;
+    // Vary continuously through the ground behind each post, or a narrow
+    // dark fringe remains where the moving tube meets the turf.
+    float foreground = smoothstep(0.82, 1.14, relative);
+    float distant = 1.0 - smoothstep(0.44, 0.91, relative);
+    float span = 1.0 + uTracking * (1.0 - runner) * (0.45 * foreground - 0.24 * distant);
+    vec2 velocity = (vUv - prevUv) * (uShutter * span);
     float motion = length(velocity * vec2(uAspect, 1.0));
-    velocity *= min(1.0, uMaxMotion / max(motion, 1e-5));
-    motion = min(motion, uMaxMotion);
+    float limit = uMaxMotion * span;
+    velocity *= min(1.0, limit / max(motion, 1e-5));
+    motion = min(motion, limit);
 
-    float viewZ = 1.0 / (uProjectionInverse[2][3] * (2.0 * depth - 1.0) + uProjectionInverse[3][3]);
     float coc = cocAt(depth);
-    vec3 center = texture2D(tColor, vUv).rgb;
+    vec3 center = scene.rgb;
     // ぶれもぼけもほとんどない所は、そのまま出す（大半のピクセルはここで終わるので軽い）
     float pixel = 1.0 / float(textureSize(tColor, 0).y);
     float footprint = max(motion * 0.5, coc) / pixel;
@@ -540,6 +559,7 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
       vec2 offset = velocity * along + pupil * vec2(cos(angle), sin(angle)) * radius / vec2(uAspect, 1.0);
       vec2 sampleUv = clamp(vUv + offset, vec2(0.001), vec2(0.999));
       float sampleDepth = texture2D(tDepth, sampleUv).x;
+      vec4 tap = texture2D(tColor, sampleUv);
       // 手前にあるピントの合ったもの（馬など）が、奥のぼけた背景へにじみ出さないようにする
       float weight = 1.0;
       if (sampleDepth < depth) {
@@ -550,8 +570,12 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
         float sampleCoc = cocAt(sampleDepth);
         float blur = max(max(radius, abs(along) * motion), 0.00001);
         weight = mix(1.0, min(1.0, sampleCoc / blur), occlusion);
+        // Thin supports crossing the turf expose neighbouring pixels.
+        // Preserve the exclusion of sharp silhouettes on all other taps.
+        float coverage = clamp(tap.a - 1.0, 0.0, 1.0);
+        weight = mix(weight, 1.0, uTracking * (1.0 - runner) * coverage);
       }
-      sum += texture2D(tColor, sampleUv).rgb * weight;
+      sum += tap.rgb * weight;
       weightSum += weight;
     }
     vec3 exposed = mix(center, sum / weightSum, smoothstep(0.46, 0.97, footprint));
@@ -617,6 +641,7 @@ export class CinematicBlurPass extends Pass {
         uDelta: { value: this.travel },
         uLimbs: { value: this.limbs.texture },
         uShutter: { value: 0.5 },
+        uTracking: { value: 0 },
         uMaxMotion: { value: samples >= 16 ? 0.033 : 0.024 },
         uFocusDistance: { value: 20 },
         uFocusRange: { value: 8 },
@@ -687,7 +712,9 @@ export class CinematicBlurPass extends Pass {
     this.sampling.begin(writeBuffer.width, writeBuffer.height, this.temporalSampling && !this.renderToScreen);
     u.tHistory.value = this.sampling.previous ?? null;
     u.uHasHistory.value = this.hasPrevious && !!this.sampling.previous && this.elapsed > 0 && this.elapsed < 0.065;
-    u.uShutter.value = this.shutter / Math.max(0.5, this.elapsed * 60);
+    u.uShutter.value = this.hasPrevious ? this.shutter / Math.max(0.5, this.elapsed * 60) : 0;
+    u.uTracking.value = this.hasPrevious && u.uCount.value > 0
+      ? THREE.MathUtils.smoothstep(this.shutter, 0.31, 0.56) : 0;
     this.elapsed = 0;
     u.tColor.value = readBuffer.texture;
     u.tDepth.value = this.depth;
