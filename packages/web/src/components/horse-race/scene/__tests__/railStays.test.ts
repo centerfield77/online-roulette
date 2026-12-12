@@ -16,12 +16,28 @@ it.each([
   expect(attach.clone().applyMatrix4(stay).distanceTo(attach.applyMatrix4(post))).toBeLessThan(1e-6);
   expect(post.equals(original)).toBe(true);
   expect(new THREE.Vector3(0, 0, toe).applyMatrix4(stay).y).toBeCloseTo(ground(base.x, base.z), 6);
+  const upright = new THREE.Vector3(0, 0, heel).applyMatrix4(stay);
+  expect(upright.y).toBeCloseTo(ground(upright.x, upright.z), 6);
   const mesh = createRailStay(inner);
   const positions = mesh.getAttribute("position");
+  const verge = mesh.getAttribute("verge");
   const socket: number[] = [];
+  const blades: number[][] = [[], []];
   for (let i = 0; i < positions.count; i++) {
     const p = new THREE.Vector3().fromBufferAttribute(positions, i).applyMatrix4(stay);
+    if (verge.getX(i)) {
+      // A tilted module must not lift the shorter tufts off the verge,
+      // nor carry a tip more than 15 cm towards the runners.
+      expect(positions.getZ(i)).toBeLessThan(0.15);
+      const root = positions.getZ(i) < (toe + heel) / 2 ? 0 : 1;
+      blades[root].push(p.y - ground(p.x, p.z));
+      continue;
+    }
     if (Math.hypot(p.x - base.x, p.z - base.z) < 0.08) socket.push(p.y - ground(p.x, p.z));
+  }
+  for (const heights of blades) {
+    expect(Math.min(...heights)).toBeLessThan(-0.03);
+    expect(Math.max(...heights)).toBeGreaterThan(0.05);
   }
   expect(Math.min(...socket)).toBeLessThan(-0.05);
   expect(Math.max(...socket)).toBeGreaterThan(0.05);

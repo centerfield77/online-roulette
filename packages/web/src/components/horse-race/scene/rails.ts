@@ -27,6 +27,35 @@ function railHardware(options: THREE.MeshStandardMaterialParameters) {
   return material;
 }
 
+function createStayMaterial(uniforms: CourseUniforms) {
+  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.64, metalness: 0.06 });
+  material.onBeforeCompile = shader => {
+    shader.uniforms.uWetness = uniforms.uWetness;
+    shader.vertexShader = "attribute float verge; varying float vVerge; uniform float uWetness;\n" +
+      shader.vertexShader.replace("#include <begin_vertex>", `
+        #include <begin_vertex>
+        vVerge = verge;
+        float age = fract(sin(dot(instanceMatrix[3].xz, vec2(13.13, 53.7))) * 361.77);
+        if (verge > 0.5) {
+          // Keep the cut height independent of the brace's vertical scale.
+          float growth = 0.69 + 0.44 * age + 0.18 * sin(dot(position.xz, vec2(31.0, 43.0)) + age * 11.0);
+          transformed.y *= growth / max(0.25, instanceMatrix[1].y);
+          vColor.rgb *= (0.73 + 0.24 * age) * (1.0 - 0.32 * uWetness);
+        } else {
+          float dryPaint = 1.0 - smoothstep(0.04, 0.22, position.y);
+          vColor.rgb = mix(vColor.rgb, vec3(0.094, 0.102, 0.049), dryPaint * (0.31 + 0.42 * age));
+          vColor.rgb *= (0.78 + 0.5 * age) * (1.0 - 0.15 * uWetness);
+        }
+      `);
+    shader.fragmentShader = "varying float vVerge;\n" + shader.fragmentShader
+      .replace("#include <opaque_fragment>", `
+        // The shaded side of the green brace picks up light off the verge.
+        outgoingLight += mix(vec3(0.012, 0.023, 0.009), vec3(0.021, 0.035, 0.008), vVerge);
+        ${RAIL_OUTPUT}`);
+  };
+  return material;
+}
+
 const RAIL_VERTEX = /* glsl */ `
   #include <begin_vertex>
   #ifdef USE_INSTANCING
@@ -83,7 +112,7 @@ const RAIL_COLOR = /* glsl */ `
   float gasket = (1.0 - smoothstep(0.003, 0.009 + seamWidth, abs(toClamp - 0.055))) * jointDetail;
   float flange = (1.0 - smoothstep(0.002, 0.008 + seamWidth, abs(toClamp - 0.073))) * jointDetail;
   float foot = (1.0 - smoothstep(0.0, 0.25, vRailHeight)) * (1.0 - vBeam);
-  float wear = 0.81 + railDetail.b * 0.22 + 0.29 * vRailAge;
+  float wear = 0.83 + railDetail.b * 0.22 + 0.45 * vRailAge;
   // Faded green above the buried sleeve, where damp moss collects.
   float tarnish = smoothstep(0.11, 0.22, vRailHeight) * (1.0 - smoothstep(0.24, 0.44, vRailHeight));
   wear *= 1.0 - 0.36 * tarnish;
@@ -97,12 +126,13 @@ const RAIL_COLOR = /* glsl */ `
   // The short return sleeve darkens at the seam. A rolled lip catches
   // daylight on its top edge, fading out before it is subpixel.
   float aa = 0.003 + 0.55 * fwidth(vRailHeight);
-  float sleeve = (1.0 - smoothstep(0.126-aa, 0.126+aa, vRailHeight)) * (1.0-vBeam);
-  float lip = 1.0 - smoothstep(0.003, 0.006+aa, abs(vRailHeight - 0.128));
-  paint = mix(paint, vec3(0.052,0.09,0.078), sleeve * 0.86);
-  paint += vec3(0.42) * lip * (1.0-smoothstep(0.01,0.05,aa));
+  float cuff = 0.108 + 0.037 * vRailAge;
+  float sleeve = (1.0 - smoothstep(cuff-aa, cuff+aa, vRailHeight)) * (1.0-vBeam);
+  float lip = 1.0 - smoothstep(0.003, 0.006+aa, abs(vRailHeight - cuff));
+  paint = mix(paint, vec3(0.076,0.098,0.049), sleeve * 0.81);
+  paint += vec3(0.21) * lip * (1.0-smoothstep(0.01,0.05,aa));
   vec3 railColor = paint * (1.0 - (0.09 + underside * 0.14) * railGrime);
-  railColor *= 1.0 - 0.43 * joint - 0.46 * gasket + 0.22 * flange - 0.54 * foot;
+  railColor *= 1.0 - 0.43 * joint - 0.46 * gasket + 0.22 * flange - 0.29 * foot;
   railColor *= mix(vec3(1.0), vec3(0.36, 0.47, 0.35), underside * underside);
   railColor = mix(railColor, vec3(0.22, 0.15, 0.09), clamp(railMud, 0.0, 0.9));
   // 擦れて塗装の下の灰色の地が見える
@@ -124,6 +154,7 @@ const RAIL_REFLECTION = /* glsl */ `
   float gloss = (1.0 - roughnessFactor) * (1.0 - 0.65 * railGrime) * (1.0 - 0.65 * joint);
   outgoingLight += mix(uSkyHorizon, vec3(1.0), 0.58) * skyBand * gloss
     * (0.061 + 0.14 * vBeam) * (0.18 / skyWidth) * vRailCoverage;
+  outgoingLight += vec3(0.013, 0.023, 0.009) * (1.0 - vBeam) * (0.70 + railLow * 0.53);
 `;
 
 const RAIL_NORMAL = /* glsl */ `
@@ -185,7 +216,7 @@ export const createModelRails = (gltf: GLTF, uniforms: CourseUniforms, layout: R
   const group = new THREE.Group();
   const detail = createRailDetail();
   const disposables: Array<{ dispose: () => void }> = [detail];
-  const stayPaint = railHardware({ vertexColors: true, roughness: 0.49, metalness: 0.13 });
+  const stayPaint = createStayMaterial(uniforms);
   disposables.push(stayPaint);
   const sides = [
     { node: "InnerRailSegment", matrices: layout.inner },
@@ -242,7 +273,7 @@ export const createModelRails = (gltf: GLTF, uniforms: CourseUniforms, layout: R
         const position = part.geometry.getAttribute("position");
         for (let i = 0; i < position.count; i++) {
           const y = position.getY(i);
-          if (y < 0.012) position.setY(i, y < 0 ? -0.37 : -0.032);
+          if (y < 0.012) position.setY(i, y < 0 ? -0.37 : -0.068);
           else position.setX(i, Math.sign(position.getX(i)) * 0.050);
         }
       }

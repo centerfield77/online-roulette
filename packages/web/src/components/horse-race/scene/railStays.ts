@@ -9,7 +9,7 @@ const profile = (inner: boolean) => inner
 /** Both glTF rail types face the runners along +Z. Keep the attachment
  * on the post as the ground drops away on its field side. */
 export function railStayTransforms(inner: boolean, matrices: THREE.Matrix4[], groundLevel: GroundLevel) {
-  const { top, toe } = profile(inner);
+  const { top, heel, toe } = profile(inner);
   const foot = new THREE.Vector3();
   const stays: THREE.Matrix4[] = [];
   for (const transform of matrices) {
@@ -18,17 +18,22 @@ export function railStayTransforms(inner: boolean, matrices: THREE.Matrix4[], gr
     if (e[0] ** 2 + e[2] ** 2 < 0.20) continue;
     foot.set(0, 0, toe).applyMatrix4(transform);
     if (nearestCoursePoint(foot.x, foot.z).clearance < 0.25) continue;
-    const ground = groundLevel(foot.x, foot.z);
-    const rise = e[13] + e[5] * top - ground;
-    if (rise < 0.16) continue;
+    const toeY = groundLevel(foot.x, foot.z);
+    foot.set(0, 0, heel).applyMatrix4(transform);
+    const heelY = groundLevel(foot.x, foot.z);
+    const jointY = e[13] + e[5] * top;
+    if (jointY - Math.max(toeY, heelY) < 0.16) continue;
     // Keep the collar and bolt round even when a module is cut short.
     const stay = transform.clone();
     const s = stay.elements;
     s[0] = e[10];
     s[1] = 0;
     s[2] = -e[8];
-    s[5] = rise / top;
-    s[13] = ground;
+    // Follow the crossfall between the two sockets. This anchors both
+    // tufts while preserving the exact height of the bolted joint.
+    s[5] = (jointY - heelY) / top;
+    s[9] = (heelY - toeY) / (heel - toe);
+    s[13] = toeY - s[9] * toe;
     stays.push(stay);
   }
   return stays;
@@ -39,7 +44,7 @@ export function railStayTransforms(inner: boolean, matrices: THREE.Matrix4[], gr
 export function createRailStay(inner: boolean) {
   const { top, heel, toe } = profile(inner);
   const position: number[] = [], color: number[] = [], indices: number[] = [];
-  const paint = new THREE.Color("#31654c"), zinc = new THREE.Color("#7a887b"), boot = new THREE.Color("#303d36");
+  const paint = new THREE.Color("#3f6b4c"), zinc = new THREE.Color("#747a69"), boot = new THREE.Color("#454c37");
   const ring = (x: number, y: number, z: number, radius: number, tint: THREE.Color, angle = 0, join = true) => {
     const start = position.length / 3;
     for (let i = 0; i < 8; i++) {
@@ -55,14 +60,14 @@ export function createRailStay(inner: boolean) {
   };
   // The socket penetrates the sloping verge, unlike a bar cut flush to
   // a horizontal plane. A lip and a short neck lead into the tube.
-  ring(0, -0.19, toe, 0.073, boot, 0, false);
-  ring(0, 0.030, toe, 0.073, boot);
-  ring(0, 0.042, toe, 0.065, zinc);
-  ring(0, 0.049, toe, 0.039, boot);
-  ring(0, 0.073, toe, 0.038, paint);
+  ring(0, -0.19, toe, 0.058, boot, 0, false);
+  ring(0, 0.017, toe, 0.058, boot);
+  ring(0, 0.025, toe, 0.052, zinc);
+  ring(0, 0.032, toe, 0.039, boot);
+  ring(0, 0.054, toe, 0.038, paint);
   const angle = Math.atan2(heel - toe - 0.019, top - 0.108);
-  ring(0, 0.108, toe + 0.019, 0.031, paint, angle);
-  ring(0, top, heel, 0.031, paint, angle);
+  ring(0, 0.108, toe + 0.019, 0.026, paint, angle);
+  ring(0, top, heel, 0.026, paint, angle);
   // A split collar wraps around the upright at the upper joint.
   ring(0, top - 0.059, heel, 0.042, boot, 0, false);
   ring(0, top - 0.048, heel, 0.053, paint);
@@ -84,10 +89,38 @@ export function createRailStay(inner: boolean) {
     }
   }
 
+  // Small uncut tufts at the sockets share the brace's instanced draw.
+  // Root each fan below the surface. Its tips partly obscure the metal
+  // rim without extending towards the racing line.
+  const hardware = position.length / 3;
+  const stem = new THREE.Color("#464d28"), tip = new THREE.Color("#728748");
+  const fans = 10;
+  for (const centre of [toe, heel]) {
+    for (let i = 0; i < fans; i++) {
+      const a = i * 2.4 + centre;
+      const dx = Math.cos(a), dz = Math.sin(a);
+      const radius = 0.055 + 0.077 * ((i * 7) % fans) / fans;
+      const x = radius * dx, z = centre + radius * dz;
+      const rise = 0.091 - 0.36 * radius + 0.018 * Math.cos(3 * a);
+      const p = position.length / 3;
+      position.push(x - dz*0.051, -0.063, z + dx*0.051,
+        x + dz*0.052, -0.063, z - dx*0.052, x + dx*0.018, rise, z + dz*0.018);
+      color.push(stem.r, stem.g, stem.b, stem.r, stem.g, stem.b, tip.r, tip.g, tip.b);
+      indices.push(p, p+1, p+2, p, p+2, p+1);
+    }
+  }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.Float32BufferAttribute(position, 3));
   geometry.setAttribute("color", new THREE.Float32BufferAttribute(color, 3));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
+  // Two-sided fans receive the same light as the adjacent turf.
+  const normal = geometry.getAttribute("normal");
+  const grass = new Float32Array(normal.count);
+  for (let i = hardware; i < normal.count; i++) {
+    normal.setXYZ(i, 0, 1, 0);
+    grass[i] = 1;
+  }
+  geometry.setAttribute("verge", new THREE.BufferAttribute(grass, 1));
   return geometry;
 }
