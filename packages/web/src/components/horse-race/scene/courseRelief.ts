@@ -34,10 +34,12 @@ export function createBladeAtlas() {
       const spread = (random() - 0.5) * 0.58;
       const bow = (random() - 0.5) * length * 0.22;
       const curve = (set + random() * 0.54 - 0.27) * length;
-      const halfWidth = 1.23 + random() * 2.65;
-      const cut = random() * 0.47;
-      const light = 106 + random() * 80;
-      const straw = 250 * random() ** 6;
+      // Fine young tips lean out of the shorter cut blades. Blunt stems
+      // have a wider, straw-coloured cut edge above the darker leaf base.
+      const halfWidth = 1.06 + random() * 2.4;
+      const cut = random() ** 2 * 0.69;
+      const light = 89 + random() * 109;
+      const straw = 224 * random() ** 7;
       for (let y = 3; y < length; y++) {
         const t = y / length;
         const center = x0 + y * spread + curve * t * t + bow * (4 * t * (1 - t));
@@ -48,8 +50,10 @@ export function createBladeAtlas() {
           const i = 4 * (start + y * SIZE + x);
           const ridge = (x - center) / r;
           const vein = Math.max(0, 1 - 5 * Math.abs(ridge));
-          data[i] = data[i] * (1 - a) + a * (light + 35 * vein + 36 * ridge + 16 * (t - 0.5));
-          data[i + 1] = data[i + 1] * (1 - a) + a * straw;
+          const tip = cut * Math.max(0, 1 - 32 * (1 - t));
+          const reflected = light + 44 * vein + 45 * ridge + 39 * (t - 0.5) + 80 * tip;
+          data[i] = data[i] * (1 - a) + a * reflected;
+          data[i + 1] = data[i + 1] * (1 - a) + a * (straw + 188 * tip);
           data[i + 2] = data[i + 2] * (1 - a) + a * (128 + 88 * ridge + 63 * spread);
           data[i + 3] = data[i + 3] * (1 - a) + a * 255;
         }

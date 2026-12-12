@@ -15,6 +15,11 @@ export const MOWING_GLSL = /* glsl */ `
     float lane = lateralMetres + (growth - 0.5) * 0.78;
     return 0.14 + 0.67 * smoothstep(-6.0, 6.5, lane) + 0.19 * smoothstep(7.8, 11.0, lane);
   }
+  // Sparse patches show the shorter grass underneath the fresh tips.
+  // Evaluate at both the tuft anchor and the underlying cut surface.
+  float rootCover(vec3 patchGrowth) {
+    return smoothstep(0.24, 0.78, dot(patchGrowth, vec3(0.23, 0.38, 0.39)));
+  }
   float mowingLight(vec2 xz) {
     float across = xz.x + 0.106 * xz.y + 0.48 * sin(xz.y * 0.039);
     float band = sin(across * 6.283185 / uStripePeriod);
@@ -26,8 +31,8 @@ export const MOWING_GLSL = /* glsl */ `
     // grazing angles one pass catches more sky and the other more sun.
     float direction = dot(normalize(eye), vec2(0.994, 0.106));
     float sunward = 1.0 - uCloudCover;
-    float pass = nap * (0.032 + direction * 0.073 + 0.021 * sunward);
-    return 1.0 + (pass - overlap * 0.032) * fade;
+    float pass = nap * (0.036 + direction * 0.081 + 0.024 * sunward);
+    return 1.0 + (pass - overlap * 0.051) * fade;
   }
 `;
 
@@ -38,6 +43,9 @@ export const TURF_COVER_GLSL = MOWING_GLSL + /* glsl */ `
     vec2 patchiness;
     float dry;
     float height;
+    float rootDensity;
+    float crown;
+    vec2 lay;
   };
 
   TurfCover cutTurf(sampler2D grassMap, vec2 xz) {
@@ -45,8 +53,11 @@ export const TURF_COVER_GLSL = MOWING_GLSL + /* glsl */ `
     // drift across the 3D texture, so the meadow does not repeat every
     // 11.6 m even in a long tracking shot.
     vec2 growth = noise3(vec3(xz * 0.017, 0.58 + dot(xz, vec2(0.003, -0.006)))).rg;
-    vec2 patchiness = turfPatch(xz).rg;
-    vec2 stubble = noise3(vec3(xz * 0.286, 0.74 + dot(xz, vec2(-0.097, 0.134)))).rg;
+    vec3 patchGrowth = turfPatch(xz);
+    float cover = rootCover(patchGrowth);
+    vec2 patchiness = patchGrowth.rg;
+    vec3 stubble = noise3(vec3(xz * 0.286 + 0.047 * (patchiness - 0.5),
+      0.74 + dot(xz, vec2(-0.097, 0.134)))).rgb;
     // Tangle two scales of real blade detail with the local direction
     // of growth. Offset slowly to preserve the fine mip gradients.
     vec2 warp = 0.37 * (growth - 0.5) + 0.058 * (patchiness - 0.5);
@@ -55,7 +66,12 @@ export const TURF_COVER_GLSL = MOWING_GLSL + /* glsl */ `
     vec3 blades = mix(fine, coarse, 0.24 + patchiness.r * 0.20);
     float grain = dot(blades, vec3(0.26, 0.59, 0.15));
     float density = 0.29 * patchiness.r + 0.16 * patchiness.g + 0.55 * growth.r;
-    float dry = smoothstep(0.35, 0.82, 0.60 * growth.r + 0.23 * patchiness.r + 0.17 * stubble.g);
+    // A mix of fine and coarse grass produces islands of paler stubble
+    // within the same pass. The blue channel measures the distance to
+    // each growth centre, preserving its outline through mip levels.
+    float crown = smoothstep(0.28, 0.72, dot(stubble, vec3(0.36, 0.25, 0.39)));
+    float dry = smoothstep(0.37, 0.80, 0.50 * growth.r + 0.23 * patchiness.r
+      + 0.15 * (1.0 - cover) + 0.12 * (1.0 - crown));
     float height = grain * 0.014 + 0.006 * stubble.g;
     // Dense, closely cut grass has a shared root colour. Preserve the
     // photographed fibres without amplifying every island of noise.
@@ -65,18 +81,18 @@ export const TURF_COVER_GLSL = MOWING_GLSL + /* glsl */ `
     float broad = smoothstep(0.008, 0.12, length(fwidth(xz)));
     vec3 roots = mix(vec3(0.066, 0.162, 0.047), vec3(0.156, 0.192, 0.046), dry);
     base = mix(base, roots, 0.12 + 0.10 * broad);
-    base *= 1.0 + 0.49 * (density - 0.5) + 0.24 * (stubble.r - 0.5);
-    base *= mix(vec3(0.78, 0.94, 1.06), vec3(1.14, 1.015, 0.77), dry);
+    base *= 1.0 + 0.48 * (density - 0.5) + 0.23 * (cover - 0.5) + 0.19 * (crown - 0.5);
+    base *= mix(vec3(0.73, 0.86, 1.06), vec3(1.19, 1.035, 0.73), dry);
     base *= (0.89 + 0.20 * growth.g) * mowingLight(xz);
     // Short cut fibres catch the sun when viewed against the nap. Scatter
     // light along the local lay of the grass on both sides of the rail.
-    vec2 lay = (stubble - 0.5) + 0.57 * (patchiness - 0.5);
+    vec2 lay = (stubble.rg - 0.5) + 0.69 * (patchGrowth.gb - 0.5);
     vec2 eye = normalize(cameraPosition.xz - xz + vec2(0.0001, 0.0));
     float sheen = max(0.0, dot(eye - uSunDir.xz, lay));
     float rim = max(0.0, -dot(eye, uSunDir.xz));
-    base *= 1.0 + 0.085 * (stubble.g - 0.5) + 0.08 * dot(lay, uSunDir.xz);
-    base += vec3(0.042, 0.049, 0.026) * (0.37 + dry) * (sheen + 0.77 * rim) * (1.0 - uCloudCover);
-    return TurfCover(base, growth, patchiness, dry, height);
+    base *= 1.0 + 0.14 * (stubble.g - 0.5) + 0.09 * dot(lay, uSunDir.xz);
+    base += vec3(0.047, 0.058, 0.035) * (0.37 + dry) * (sheen + 0.59 * rim) * (1.0 - uCloudCover);
+    return TurfCover(base, growth, patchiness, dry, height, cover, crown, lay);
   }
 
   vec3 wetTurf(vec3 color, float moisture) {

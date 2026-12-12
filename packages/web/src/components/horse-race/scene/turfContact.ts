@@ -6,9 +6,17 @@ import type { GroundContact } from "./groundContact";
 // Snap to a world grid so the map cannot swim with the camera.
 const SIZE = 512;
 const SCALE = 16;
+const RECOVERY_SECONDS = 0.44;
 
 export class TurfContact {
   private readonly data = new Uint8Array(SIZE * SIZE);
+  // Keep only loaded shoes after toe-off, in world space. Sampling at
+  // 25 Hz bounds the work even when the renderer runs at 120 Hz.
+  private readonly prints = Array.from({ length: 160 }, () => ({
+    x: 0, z: 0, ax: 0, az: 0, bx: 0, bz: 0, pressure: 0, time: -Infinity,
+  }));
+  private nextPrint = 0;
+  private lastSample = -Infinity;
   readonly texture = new THREE.DataTexture(this.data, SIZE, SIZE, THREE.RedFormat);
   readonly transform = new THREE.Vector3(0, 0, SCALE / SIZE);
 
@@ -16,7 +24,7 @@ export class TurfContact {
     this.texture.minFilter = this.texture.magFilter = THREE.LinearFilter;
   }
 
-  update(contact: GroundContact, x: number, z: number) {
+  update(contact: GroundContact, x: number, z: number, time: number) {
     const { mesh } = contact;
     const m = mesh.instanceMatrix.array;
     // On a diagonal turn the whole pack may be on the same side of the
@@ -37,31 +45,63 @@ export class TurfContact {
     this.transform.set(ox / SIZE, oz / SIZE, SCALE / SIZE);
     const strength = mesh.geometry.getAttribute("strength");
     this.data.fill(0);
+    if (!mesh.count || time < this.lastSample || time - this.lastSample >= RECOVERY_SECONDS) {
+      for (const print of this.prints) print.time = -Infinity;
+      this.lastSample = -Infinity;
+    }
+    const sample = time - this.lastSample >= 1 / 25;
+    if (sample) this.lastSample = time;
+    for (const print of this.prints) {
+      const age = time - print.time;
+      if (age >= RECOVERY_SECONDS) continue;
+      const recovery = 1 - THREE.MathUtils.smoothstep(age, 0, RECOVERY_SECONDS);
+      this.press(ox + print.x, oz + print.z, print.ax, print.az, print.bx, print.bz, print.pressure * recovery);
+    }
     for (let i = 0; i < mesh.count; i++) {
       const j = 16 * i;
       // Project both axes of the tilted ellipse onto the horizontal plane.
       const ax = m[j] * SCALE * 0.5, az = m[j + 2] * SCALE * 0.5;
       const bx = m[j + 8] * SCALE * 0.5, bz = m[j + 10] * SCALE * 0.5;
-      const cx = ox + m[j + 12] * SCALE - 0.5, cz = oz + m[j + 14] * SCALE - 0.5;
-      const dx = Math.abs(ax) + Math.abs(bx), dz = Math.abs(az) + Math.abs(bz);
-      const det = ax * bz - az * bx;
-      if (Math.abs(det) < 1e-6) continue;
-      const x0 = Math.max(1, Math.ceil(cx - dx)), x1 = Math.min(SIZE - 2, Math.floor(cx + dx));
-      const z0 = Math.max(1, Math.ceil(cz - dz)), z1 = Math.min(SIZE - 2, Math.floor(cz + dz));
-      // Fade the last two metres, leaving an empty texel at the clamped edge.
-      const weight = strength.getX(i) * THREE.MathUtils.smoothstep(Math.min(cx, cz, SIZE - cx, SIZE - cz), 0, SCALE * 2);
-      if (weight <= 0) continue;
-      for (let v = z0; v <= z1; v++) {
-        for (let u = x0; u <= x1; u++) {
-          const a = ((u - cx) * bz - (v - cz) * bx) / det;
-          const b = ((v - cz) * ax - (u - cx) * az) / det;
-          const falloff = 1 - a * a - b * b;
-          if (falloff <= 0) continue;
-          const pixel = v * SIZE + u;
-          this.data[pixel] += (255 - this.data[pixel]) * weight * falloff * falloff;
-        }
+      const px = m[j + 12] * SCALE - 0.5, pz = m[j + 14] * SCALE - 0.5;
+      const pressure = strength.getX(i);
+      this.press(ox + px, oz + pz, ax, az, bx, bz, pressure);
+      // Barrel occlusion and airborne hooves never leave a lasting bend.
+      if (sample && pressure > 0.76) {
+        const print = this.prints[this.nextPrint];
+        print.x = px;
+        print.z = pz;
+        print.ax = ax;
+        print.az = az;
+        print.bx = bx;
+        print.bz = bz;
+        print.pressure = pressure;
+        print.time = time;
+        this.nextPrint = (this.nextPrint + 1) % this.prints.length;
       }
     }
     this.texture.needsUpdate = true;
+  }
+
+  private press(cx: number, cz: number, ax: number, az: number, bx: number, bz: number, pressure: number) {
+    const dx = Math.abs(ax) + Math.abs(bx), dz = Math.abs(az) + Math.abs(bz);
+    const det = ax * bz - az * bx;
+    if (Math.abs(det) < 1e-6) return;
+    const x0 = Math.max(1, Math.ceil(cx - dx)), x1 = Math.min(SIZE - 2, Math.floor(cx + dx));
+    const z0 = Math.max(1, Math.ceil(cz - dz)), z1 = Math.min(SIZE - 2, Math.floor(cz + dz));
+    // Fade the last two metres, leaving an empty texel at the clamped edge.
+    const weight = pressure * THREE.MathUtils.smoothstep(Math.min(cx, cz, SIZE - cx, SIZE - cz), 0, SCALE * 2);
+    if (weight <= 0) return;
+    for (let v = z0; v <= z1; v++) {
+      for (let u = x0; u <= x1; u++) {
+        const a = ((u - cx) * bz - (v - cz) * bx) / det;
+        const b = ((v - cz) * ax - (u - cx) * az) / det;
+        const falloff = 1 - a * a - b * b;
+        if (falloff <= 0) continue;
+        const pixel = v * SIZE + u;
+        // Repeated samples of one shoe must not accumulate into a wider
+        // patch or press down the grass underneath a hovering hoof.
+        this.data[pixel] = Math.max(this.data[pixel], 255 * weight * falloff);
+      }
+    }
   }
 }
