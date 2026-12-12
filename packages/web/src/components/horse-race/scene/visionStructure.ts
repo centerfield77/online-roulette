@@ -2,6 +2,7 @@ import * as THREE from "three";
 import type { GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { VISION_WIDTH, VISION_HEIGHT, VISION_CENTER_Y } from "./visionDimensions";
 import { takeNode } from "./models";
+import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 import { createConcreteMaterial } from "./props";
 import { createRustyMetalMaterial } from "./rust";
 import type { CourseUniforms } from "./surfaceCommon";
@@ -21,9 +22,11 @@ function fitHousing(geometry: THREE.BufferGeometry) {
     const x = position.getX(i), y = position.getY(i);
     const u = Math.abs(x);
     const edge = u <= 18 ? u * half / 18 : half + (u - 18) * rim / 1.2;
+    // 屋上の避雷針・航空障害灯まで枠と同じ比率で縮めると雨樋の陰に隠れる。
     const height = y < 3.8 ? y * (sill - rim) / 3.8
       : y < 5 ? sill + (y - 5) * rim / 1.2
       : y <= 19 ? sill + (y - 5) * VISION_HEIGHT / 14
+      : y > 20.3 ? lintel + 1.3 * rim / 1.2 + (y - 20.3) * 1.25
       : lintel + (y - 19) * rim / 1.2;
     position.setXY(i, Math.sign(x) * edge, height);
   }
@@ -32,13 +35,16 @@ function fitHousing(geometry: THREE.BufferGeometry) {
 }
 
 // 正面のアルミ外装をパネルごとに分ける。縁の影、通風口、点検台もまとめて 1 回で描く。
-function serviceHardware() {
+function serviceHardware(uniforms: CourseUniforms) {
   const parts: { transform: THREE.Matrix4; color: string }[] = [];
-  const box = (x: number, y: number, z: number, w: number, h: number, d: number, color: string, pitch = 0) => {
+  const box = (x: number, y: number, z: number, w: number, h: number, d: number, color: string, pitch = 0, roll = 0) => {
     const transform = new THREE.Matrix4().makeScale(w, h, d);
     if (pitch) transform.premultiply(new THREE.Matrix4().makeRotationX(pitch));
+    if (roll) transform.premultiply(new THREE.Matrix4().makeRotationZ(roll));
     parts.push({ transform: transform.setPosition(x, y, z), color });
   };
+  const brace = (x: number, y: number, z: number, dx: number, dy: number, width: number, color: string) =>
+    box(x + dx / 2, y + dy / 2, z, Math.hypot(dx, dy), width, width, color, 0, Math.atan2(dy, dx));
   const seal = "#191c20", cap = "#747e81", steel = "#a3a9a9", enamel = "#305c59";
   const span = VISION_WIDTH + rim * 2;
   const pitch = span / 21;
@@ -73,6 +79,52 @@ function serviceHardware() {
   box(0, lintel + rim, 0.17, span + 0.12, 0.081, 0.48, cap);
   box(0, lintel + rim - 0.052, 0.323, span + 0.06, 0.061, 0.12, seal);
 
+  // 屋上点検通路。雨樋の奥に立つ手すりは両端で背面に回り込み、
+  // 空調機と手前の配線ラックの間に人の通る幅を残す。
+  const roof = lintel + rim + 0.07;
+  const rail = "#788487", zinc = "#b6bdbb", shadow = "#222d31";
+  box(0, roof + 0.073, 0.18, span + 0.17, 0.15, 0.43, "#515c5f");
+  box(0, roof + 0.154, 0.39, span + 0.20, 0.041, 0.095, zinc);
+  box(0, roof - 0.006, 0.41, span + 0.18, 0.061, 0.06, shadow);
+  const railEnd = span / 2 - 0.42;
+  for (const y of [roof + 0.57, roof + 1.04]) {
+    box(0, y, -0.16, railEnd * 2, 0.061, 0.061, rail);
+    for (const side of [-1, 1]) box(side * railEnd, y, -1.13, 0.05, 0.05, 1.98, rail);
+  }
+  for (let i = -12; i <= 12; i++) {
+    const x = i * railEnd / 12;
+    box(x, roof + 0.52, -0.16, 0.051, 1.04, 0.054, rail);
+    box(x, roof + 0.13, -0.16, 0.104, 0.26, 0.123, cap);
+    if (Math.abs(i) === 12) box(x, roof + 0.52, -2.1, 0.06, 1.04, 0.06, rail);
+    if (i % 6 === 0) box(x, roof + 0.48, -0.56, 0.054, 1.21, 0.054, cap, 0.69);
+  }
+  // 庇の下端、吸気口の奥と羽根を別の面にして、遠景でも影の帯を残す。
+  box(-1.13, roof + 0.21, -1.32, 35.6, 0.16, 0.26, "#424d4f");
+  for (const x of [-17.62, -15.79, -4.3, 8.6, 10.43]) {
+    box(x, roof + 0.12, -1.6, 1.72, 0.24, 1.03, shadow);
+    box(x, roof + 0.53, -1.6, 1.56, 0.72, 0.95, "#929d9d");
+    box(x, roof + 0.84, -1.10, 1.56, 0.10, 0.059, "#5c6667");
+    box(x, roof + 0.91, -1.6, 1.64, 0.063, 1.08, zinc);
+    box(x - 0.19, roof + 0.51, -1.10, 0.97, 0.49, 0.061, shadow);
+    for (let k = 0; k < 4; k++) {
+      box(x - 0.19, roof + 0.336 + k * 0.115, -1.05, 0.94, 0.048, 0.093, rail, 0.45);
+    }
+    box(x + 0.44, roof + 0.52, -1.09, 0.027, 0.56, 0.06, cap);
+  }
+  for (const side of [-1, 1]) {
+    // 袖の角柱と竪樋。バンドを外装の継ぎ目で固定し、集水器から台座まで落とす。
+    const x = side * (span / 2 + 0.21);
+    box(x, roof / 2, -0.62, 0.42, roof, 1.59, "#37444a");
+    box(x + side * 0.18, roof / 2, 0.205, 0.064, roof, 0.11, rail);
+    box(x, roof / 2, 0.207, 0.22, roof, 0.079, shadow);
+    box(x, roof / 2, 0.31, 0.139, roof, 0.155, "#828d90");
+    box(x, roof - 0.082, 0.284, 0.37, 0.37, 0.36, cap);
+    box(x, roof + 0.113, 0.29, 0.419, 0.068, 0.4, zinc);
+    for (let k = 0; k <= 7; k++) {
+      box(x, roof - 0.48 - 1.6 * k, 0.282, 0.29, 0.081, 0.29, "#586565");
+    }
+  }
+
   // 柱の奥に設備室の通気面を納める。斜材の手前に壁を立てると、
   // 支柱と奥のルーバーとの距離が失われるので、背面寄りに置く。
   const underside = sill - rim;
@@ -104,6 +156,17 @@ function serviceHardware() {
     box(x, 0.19, -1.15, 2.65, 0.81, 2.58, "#85877f");
     box(x, 0.62, -1.15, 2.48, 0.07, 2.46, "#b1aea0");
     for (const sign of [-1, 1]) box(x + 0.52 * sign, 1.21, -0.69, 0.089, 1.18, 0.22, "#80888a");
+    // 梁を受ける柱頭と方杖。張り出した床の裏側に深い影を付ける。
+    box(x, underside / 2, -0.1, 1.04, underside, 1.13, "#556166");
+    box(x, underside - 0.24, 0.07, 1.48, 0.28, 1.36, "#656e72");
+    box(x, underside - 0.39, 0.33, 1.55, 0.077, 0.81, rail);
+    box(x, underside - 0.15, 0.65, 1.87, 0.11, 0.82, shadow);
+    box(x, underside - 0.094, 0.68, 1.93, 0.05, 0.85, rail);
+    for (const sign of [-1, 1]) {
+      box(x + sign * 0.51, underside - 0.275, 0.8, 0.086, 0.24, 0.18, "#8c9599");
+      brace(x + sign * 0.48, 0.88, 0.36, sign * 1.66, 0.94, 0.159, rail);
+      box(x + sign * 0.44, 0.83, 0.49, 0.105, 1.66, 0.12, "#758084");
+    }
   }
   // 左袖に張り出す保守用の踊り場。手すりは庇の陰と日なたで塗色を分ける。
   const left = -span / 2 - 1.22;
@@ -115,6 +178,8 @@ function serviceHardware() {
     box(left, y, -1, 2.54, 0.16, 2.57, enamel);
     for (const dy of [0.62, 1.02]) box(left, y + dy, 0.134, 2.37, 0.049, 0.049, steel);
     for (let i = -3; i <= 3; i++) box(left + i * 0.34, y + 0.54, 0.13, 0.031, 1, 0.032, cap);
+    brace(left - 1.03, y + 0.04, -1.63, 2.06, 2.34, 0.095, "#5c7575");
+    box(left, y - 0.12, 0.23, 2.49, 0.104, 0.182, shadow);
   }
   box(left, 9.44, -1, 2.93, 0.17, 3.04, enamel);
   box(left, 9.29, -1, 2.71, 0.13, 2.81, "#22363a");
@@ -122,9 +187,33 @@ function serviceHardware() {
   for (const dx of [-0.38, 0.38]) box(left + dx, 3.85, -0.8, 0.052, 7.64, 0.052, cap);
   for (let i = 1; i < 23; i++) box(left, i * 0.305, -0.8, 0.74, 0.039, 0.039, steel);
 
-  const mesh = new THREE.InstancedMesh(
-    new THREE.BoxGeometry(), new THREE.MeshStandardMaterial({ metalness: 0.26, roughness: 0.49 }), parts.length,
-  );
+  // 手すり・梁・板金を同じジオメトリで描く。各部材の下側を暗くして、
+  // 遠いカメラでシャドウマップの解像度が足りないときにも接合面の陰を残す。
+  const geometry = new THREE.BoxGeometry();
+  const { position, normal } = geometry.attributes;
+  const shade = new THREE.BufferAttribute(new Float32Array(position.count * 3), 3);
+  for (let i = 0; i < position.count; i++) {
+    const value = normal.getY(i) < 0 ? 0.48 : position.getY(i) < 0 ? 0.56 : 1;
+    shade.setXYZ(i, value, value, value);
+  }
+  geometry.setAttribute("color", shade);
+  const material = new THREE.MeshStandardMaterial({ metalness: 0.26, roughness: 0.49, vertexColors: true });
+  // 外装を縦に伝う雨だれと、濡れた金属の光沢。コースのミップ付きノイズを共用する。
+  material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, noise3DUniform(), { uWetness: uniforms.uWetness });
+    shader.vertexShader = "varying vec3 vSteel;\n" + shader.vertexShader.replace(
+      "#include <begin_vertex>", "#include <begin_vertex>\nvSteel = (instanceMatrix * vec4(position, 1.0)).xyz;"
+    );
+    shader.fragmentShader = "varying vec3 vSteel;\nuniform float uWetness;\n" + NOISE3D_GLSL + shader.fragmentShader
+      .replace("#include <color_fragment>", `#include <color_fragment>
+        vec4 streak = noise3(vSteel * vec3(0.24, 0.027, 0.24));
+        diffuseColor.rgb *= 1.0 + (streak.r - 0.5) * 0.42 - 0.15 * uWetness;
+      `)
+      .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
+        roughnessFactor += (streak.g - 0.5) * 0.2 - uWetness * 0.17;
+      `);
+  };
+  const mesh = new THREE.InstancedMesh(geometry, material, parts.length);
   parts.forEach(({ transform, color }, i) => {
     mesh.setMatrixAt(i, transform);
     mesh.setColorAt(i, new THREE.Color(color));
@@ -180,7 +269,7 @@ export const createVisionStructure = (gltf: GLTF, uniforms: CourseUniforms) => {
     group.add(mesh);
     disposables.push(part.geometry);
   }
-  const hardware = serviceHardware();
+  const hardware = serviceHardware(uniforms);
   group.add(hardware);
   disposables.push(hardware, hardware.material, hardware.geometry);
   return { group, dispose: () => disposables.forEach((d) => d.dispose()) };
