@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { centroidColors } from "./centroidColors";
 import { gallopCadence, gallopElevation, gallopPitch } from "./horseGait";
 
 // The dock, switch and feathered ends form one continuous, camera-independent
@@ -136,6 +137,7 @@ export class HorseTail {
       sheenColor: new THREE.Color(color).lerp(new THREE.Color("#8b7967"), 0.32),
       alphaTest: 0.32, alphaToCoverage: true,
     });
+    material.onBeforeCompile = centroidColors;
     this.mesh = new THREE.SkinnedMesh(makeSwitch(seed), material);
     for (let i = 0; i < JOINTS; i++) {
       const joint = new THREE.Bone();

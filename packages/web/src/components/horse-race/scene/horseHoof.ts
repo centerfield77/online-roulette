@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { centroidColors } from "./centroidColors";
 import { HEEL, TOE, SOLE_DEPTH } from "./hoofSupport";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 
@@ -91,8 +92,9 @@ export function hoof() {
 // the tapered wall in hoof space so they stay put during breakover.
 export function hoofMaterial(socks: number, sand: { value: THREE.Vector2 }) {
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.56 });
-  const varying = "varying vec4 vHoof; varying float vStocking;\n";
+  const varying = "centroid varying vec4 vHoof; varying float vStocking;\n";
   material.onBeforeCompile = shader => {
+    centroidColors(shader);
     Object.assign(shader.uniforms, noise3DUniform(), { uSocks: { value: socks }, uSand: sand });
     shader.vertexShader = varying + "uniform float uSocks; attribute float plate;\n" + shader.vertexShader.replace(
       "#include <begin_vertex>", `#include <begin_vertex>

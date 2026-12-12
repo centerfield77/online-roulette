@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { centroidColors } from "./centroidColors";
 import { chaseShrubs } from "./infieldLayout";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 import type { CourseUniforms } from "./surfaceCommon";
@@ -118,10 +119,11 @@ export function createPondBank(
   }
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.91 });
   material.onBeforeCompile = shader => {
+    centroidColors(shader);
     Object.assign(shader.uniforms, noise3DUniform(), { uWetness: uniforms.uWetness });
-    shader.vertexShader = "varying vec3 vBank;\n" + shader.vertexShader.replace(
+    shader.vertexShader = "centroid varying vec3 vBank;\n" + shader.vertexShader.replace(
       "#include <begin_vertex>", "#include <begin_vertex>\nvBank = position;");
-    shader.fragmentShader = NOISE3D_GLSL + "varying vec3 vBank; uniform float uWetness;\n"
+    shader.fragmentShader = NOISE3D_GLSL + "centroid varying vec3 vBank; uniform float uWetness;\n"
       + shader.fragmentShader.replace("#include <color_fragment>", `
         #include <color_fragment>
         // Keep leaf clumps visible through the lens, but average the

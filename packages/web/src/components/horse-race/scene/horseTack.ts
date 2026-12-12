@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { centroidColors } from "./centroidColors";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { barrel, contour, drapedCloth, type headSurface, looseHem, piping, sweptForm } from "./horseAnatomy";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
@@ -13,11 +14,12 @@ export { BIT_RING, Reins } from "./horseReins";
 export function workedLeather(color: string, roughness: number) {
   const leather = new THREE.MeshStandardMaterial({ color, roughness });
   leather.onBeforeCompile = shader => {
+    centroidColors(shader);
     Object.assign(shader.uniforms, noise3DUniform());
     // Ordinary hide uses the mesh surface. On straps U measures length in
     // metres (offset 2 for reins, 4 for headbands, 6 for cheekpieces) and
     // V is the signed distance across the webbing in half widths.
-    const varyings = "varying vec3 vHide; varying vec2 vStrap;\n";
+    const varyings = "centroid varying vec3 vHide; centroid varying vec2 vStrap;\n";
     shader.vertexShader = varyings + shader.vertexShader.replace("#include <begin_vertex>", `
       #include <begin_vertex>
       vStrap = uv;

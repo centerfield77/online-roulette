@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { centroidColors } from "./centroidColors";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { loadModel, takeNode, type ModelNode } from "./models";
 import { createGateDetail, type GateDetail } from "./gateTextures";
@@ -354,6 +355,7 @@ export class StartingGate {
     const bolt = (x: number, y: number, z: number, radius: number) =>
       add("GateWhite", new THREE.CylinderGeometry(radius, radius, 0.027, 6).rotateZ(Math.PI / 2), x, y, z);
     const rubber = this.track(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.79 }));
+    rubber.onBeforeCompile = centroidColors;
     const wheels = this.track(new THREE.InstancedMesh(this.track(gateWheel()), rubber, 4));
     wheels.castShadow = wheels.receiveShadow = true;
     const feet = this.track(createSceneryShade(4 + 3 * (lanes.length + 1), 0.79));

@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { centroidColors } from "./centroidColors";
 import { lapLength, stadiumPoint, type StadiumShape } from "../../../utils/paddock";
 
 interface Plant {
@@ -21,6 +22,7 @@ function acquireFlowerMaterial() {
     // The shared upward normals describe the entire crown. Turning them over
     // on the reverse of each card creates black wedges as the camera moves.
     flowerMaterial.onBeforeCompile = shader => {
+      centroidColors(shader);
       shader.fragmentShader = shader.fragmentShader.replace("#include <normal_fragment_begin>",
         "#include <normal_fragment_begin>\n normal *= faceDirection;");
     };

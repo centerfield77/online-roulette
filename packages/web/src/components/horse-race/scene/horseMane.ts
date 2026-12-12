@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { centroidColors } from "./centroidColors";
 import { NECK_ANGLE, NECK_SECTIONS } from "./horseAnatomy";
 
 /** Glove centres in the same frame as the moving locks. The reins and
@@ -29,8 +30,9 @@ export function groomedMane(color: string, body: string, map: THREE.Texture, con
     map, alphaTest: 0.19, alphaToCoverage: true, side: THREE.DoubleSide,
   });
   material.onBeforeCompile = shader => {
+    centroidColors(shader);
     shader.uniforms.uGloves = { value: contact.gloves };
-    const ribbon = "varying vec3 vRibbon;\n";
+    const ribbon = "centroid varying vec3 vRibbon;\n";
     shader.vertexShader = ribbon + "uniform vec3 uGloves[2]; attribute float freeHair; attribute vec3 hairRibbon;\n" +
       shader.vertexShader.replace("#include <morphtarget_vertex>", `
         #include <morphtarget_vertex>

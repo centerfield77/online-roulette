@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { centroidColors } from "./centroidColors";
 import { boundaryPoles } from "./courseBoundary";
 import { POND } from "./environment";
 import { createPondBank } from "./pondBank";
@@ -270,10 +271,11 @@ function createVergeCovers(groundAt: (x: number, z: number) => number, uniforms:
   geometry.computeVertexNormals();
   const fabric = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.79 });
   fabric.onBeforeCompile = shader => {
+    centroidColors(shader);
     Object.assign(shader.uniforms, noise3DUniform(), { uWetness: uniforms.uWetness });
-    shader.vertexShader = "varying vec3 vCover;\n" + shader.vertexShader.replace(
+    shader.vertexShader = "centroid varying vec3 vCover;\n" + shader.vertexShader.replace(
       "#include <begin_vertex>", "#include <begin_vertex>\nvCover = position;");
-    shader.fragmentShader = NOISE3D_GLSL + "varying vec3 vCover; uniform float uWetness;\n" +
+    shader.fragmentShader = NOISE3D_GLSL + "centroid varying vec3 vCover; uniform float uWetness;\n" +
       shader.fragmentShader.replace("#include <color_fragment>", `
         #include <color_fragment>
         // Longitudinal creases break up around the compressed ties.

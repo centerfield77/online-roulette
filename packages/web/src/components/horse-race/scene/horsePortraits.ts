@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { centroidColors } from "./centroidColors";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 import { EYE, EYE_FRAME, maneTexture, MOUTH_GLSL } from "./horseAnatomy";
 
@@ -67,12 +68,13 @@ export function createRiderFace(map: THREE.Texture, portrait: number) {
     expression: { value: new THREE.Vector4(0, 0, 0, 0) }, features: { value: new THREE.Vector3() },
   });
   mat.onBeforeCompile = shader => {
+    centroidColors(shader);
     Object.assign(shader.uniforms, noise3DUniform());
     shader.uniforms.uPortrait = { value: map };
     shader.uniforms.uHalf = { value: portrait };
     shader.uniforms.uExpression = mat.expression;
     shader.uniforms.uFeatures = mat.features;
-    const face = "uniform vec4 uExpression; uniform vec3 uFeatures; varying vec3 vSkull; varying float vContact;\n";
+    const face = "uniform vec4 uExpression; uniform vec3 uFeatures; centroid varying vec3 vSkull; centroid varying float vContact;\n";
     shader.vertexShader = face + "attribute float contact;\n" + shader.vertexShader.replace("#include <begin_vertex>", `
       #include <begin_vertex>
       vSkull = position;
@@ -186,7 +188,7 @@ export function polishedGlass(color: string, surface: "eye" | "goggle", lid = { 
     shader.uniforms.uFlare = flare;
     // Both eyes are batched into the head frame. The pupil follows the
     // eye socket, while reflected light travels across the cornea.
-    const orbit = "uniform bool uEye; uniform float uLid; varying vec2 vOrbit; varying float vFringe;\n";
+    const orbit = "uniform bool uEye; uniform float uLid; centroid varying vec2 vOrbit; centroid varying float vFringe;\n";
     shader.vertexShader = MOUTH_GLSL + "uniform float uFlare;\n" + orbit + shader.vertexShader.replace("#include <begin_vertex>", `
       #include <begin_vertex>
       vOrbit = ${EYE_FRAME} * (position.xy - vec2(${EYE.x}, ${EYE.y}));

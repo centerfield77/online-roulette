@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { centroidColors } from "./centroidColors";
 import { earShell, EYE, faceFringe, HEAD_SIDES, headShape, headSurface, oval, NECK_ROOT, NECK_LENGTH, noseProjection } from "./horseAnatomy";
 import { hoof, hoofMaterial } from "./horseHoof";
 import { HorseMane, groomedMane, ManeContact } from "./horseMane";
@@ -150,6 +151,7 @@ export class HorseModel {
     const faceMat = this.track(createCoatMaterial(this.coatUniforms, { ...coatOptions, space: "part", marking, facePlate: portraits.horse }));
     const hairCards = this.track(groomedMane(coat.mane, coat.body, portraits.hair, this.maneContact));
     const earMat = this.track(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.78, side: THREE.DoubleSide }));
+    earMat.onBeforeCompile = centroidColors;
     const hoofMat = this.track(hoofMaterial(socks, this.coatUniforms.uSand));
     const leatherMat = this.track(workedLeather("#332018", 0.53));
     const eyeMat = this.track(polishedGlass("#16100e", "eye", this.coatUniforms.uLid, this.coatUniforms.uFlare));

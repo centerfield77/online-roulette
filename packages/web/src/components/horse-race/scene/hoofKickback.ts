@@ -104,9 +104,9 @@ const CLOD_VERTEX = /* glsl */ `
   attribute float aRoot;
   uniform vec3 sun;
   uniform float wet;
-  varying float glint;
-  varying float light;
-  varying float crown;
+  centroid varying float glint;
+  centroid varying float light;
+  centroid varying float crown;
   varying float turf;
   centroid varying vec3 materialPoint;
   centroid varying vec3 splinter;
@@ -205,15 +205,15 @@ const CLOD_FRAGMENT = /* glsl */ `
   uniform vec3 earthColor;
   uniform vec3 sandColor;
   uniform vec3 grassColor;
-  varying float glint;
-  varying float light;
-  varying float crown;
+  centroid varying float glint;
+  centroid varying float light;
+  centroid varying float crown;
   varying float turf;
   centroid varying vec3 materialPoint;
   centroid varying vec3 splinter;
   void main() {
     vec4 grain = noise3(materialPoint);
-    float mottling = 1.0 + 0.85 * (grain.r - 0.5) + 1.24 * (grain.g - 0.5) - 0.47 * (grain.b - 0.5);
+    float mottling = max(0.0, 1.0 + 0.85 * (grain.r - 0.5) + 1.24 * (grain.g - 0.5) - 0.47 * (grain.b - 0.5));
     vec3 base = mix(sandColor, earthColor, turf);
     vec3 color = mix(base, grassColor, max(0.0, crown));
     color = mix(color, vec3(0.45, 0.29, 0.12), max(0.0, -crown));

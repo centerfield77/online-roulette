@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { centroidColors } from "./centroidColors";
 import type { GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { createRailStay, railStayTransforms } from "./railStays";
 import { takeNode } from "./models";
@@ -32,6 +33,7 @@ function createStayMaterials(uniforms: CourseUniforms, atlas: THREE.Texture) {
   const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
   // Cut out the same leaves in the shadow map to keep each clump from casting a solid rectangle.
   for (const material of [paint, depth]) material.onBeforeCompile = shader => {
+    if (material === paint) centroidColors(shader);
     shader.uniforms.uBladeAtlas = { value: atlas };
     shader.uniforms.uWetness = uniforms.uWetness;
     shader.vertexShader = "attribute float verge; centroid varying vec3 vVerge; uniform float uWetness;\n" +

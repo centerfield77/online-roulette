@@ -6,6 +6,7 @@ import { createExtrasTextures } from "./extrasTextures";
 import type { ClothFlags } from "./clothFlag";
 import { createFlagDepthMaterial, createFlagMaterial, createFlagUniforms, type FlagUniforms } from "./flag";
 import { createLeafTips } from "./paddockFlowers";
+import { centroidColors } from "./centroidColors";
 import { createInfieldBed, hedgeBatches, seatPlanting, softenCanopy, varyHedgeCrest } from "./coursePlanting";
 import { createInfield } from "./infield";
 import { serviceSpurs } from "./infieldLayout";
@@ -276,6 +277,7 @@ const createDetailMaterial = (
   // onBeforeCompile closes over three distinct surface shaders.
   material.customProgramCacheKey = () => chunks === FOLIAGE ? "course-foliage" : chunks === BAMBOO ? "course-bamboo" : "course-pavement";
   material.onBeforeCompile = (shader) => {
+    if (material.vertexColors) centroidColors(shader);
     Object.assign(shader.uniforms, uniforms, { uDetail: { value: detail } });
     const varyings = "varying vec3 vExtraWorld;\nvarying vec3 vExtraNormal;\nvarying float vExtraHeight;\n";
     shader.vertexShader =
