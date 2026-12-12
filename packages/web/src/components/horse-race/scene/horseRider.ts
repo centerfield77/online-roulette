@@ -18,6 +18,7 @@ export interface JockeyRig {
   torso: THREE.Mesh;
   readonly hips: THREE.Vector3;
   readonly head: THREE.Bone;
+  readonly sides: readonly [JockeySide, JockeySide];
   /** Actual left/right rein grips in the horse-body frame. */
   hands: readonly [THREE.Vector3, THREE.Vector3];
   pose(input: JockeyPoseInput): void;
@@ -458,7 +459,7 @@ export function dressJockey(jockey: THREE.Group, mat: Materials, mesh: MeshFacto
     const parting = 0.5 + 0.27 * mat.face.features.value.y + 0.23 * mat.face.features.value.z;
     mat.face.breath.value = exertion * (0.04 + 0.34 * parting + 0.23 * input.effort + draw * (0.12 + 0.27 * parting));
   }
-  return {torso, hips: rig.hips.position, head: rig.head, hands: rig.hands, pose, dispose: () => skeleton.dispose()};
+  return {torso, hips: rig.hips.position, head: rig.head, hands: rig.hands, sides: rig.sides, pose, dispose: () => skeleton.dispose()};
 }
 
 /** Front relief and pigment on a single face keep the mouth, nostrils and eye

@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { EYE, EYE_FRAME, MOUTH_GLSL, NOSTRIL } from "./horseAnatomy";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
+import { CoatShade, COAT_INDIRECT, COAT_SHADE_VERTEX } from "./coatShade";
 
 // An individual can have a coppery or smoky coat within the same colour
 // family. Mix in linear light, then use the same tint on the ears and mane.
@@ -27,6 +28,7 @@ export function racingCoat(seed: number) {
 
 /** 1 頭ぶんの毛並みで共有するユニフォーム */
 export interface CoatUniforms {
+  shade: CoatShade;
   uHorseFur: { value: THREE.DataTexture };
   /** Per-horse origin in the shared periodic coat volume. */
   uGroom: { value: THREE.Vector3 };
@@ -53,6 +55,7 @@ export function coatDampness(seed: number, metres = 0) {
 }
 
 export const createCoatUniforms = (fur: THREE.DataTexture, seed: number): CoatUniforms => ({
+  shade: new CoatShade(),
   uHorseFur: { value: fur },
   uGroom: { value: new THREE.Vector3((seed >>> 0) % 173 / 173, (seed >>> 7) % 109 / 109, (seed >>> 12) % 157 / 157) },
   uFlare: { value: 0 },
@@ -545,8 +548,12 @@ const COAT_LIGHT = /* glsl */ `
     float lit = smoothstep(0.01, 0.17, key);
     float dark = 1.0 - smoothstep(0.034, 0.24, dot(diffuseColor.rgb, vec3(0.3, 0.6, 0.1)));
     float fill = (0.006 + 0.009 * dark) * (0.42 + 0.58 * broad + 0.85 * ribbons) * (1.0 - 0.65 * lit);
-    vec3 lustre = directionalLights[0].color * sunSheen * lit + vec3(0.78, 0.88, 1.0) * skySheen
+    vec3 ambient = vec3(0.78, 0.88, 1.0) * skySheen
       + mix(vec3(0.90, 0.75, 0.61), vec3(0.88, 0.95, 1.0), broad) * fill;
+    #ifdef COAT_SKIN
+      ambient *= vOpenSky;
+    #endif
+    vec3 lustre = directionalLights[0].color * sunSheen * lit + ambient;
     float wetStreak = smoothstep(0.32, 0.84, 0.50 * coatGrain.r + 0.50 * hair);
     outgoingLight += lustre * shine * (1.0 + coatRelief * 0.67) * (0.33 + 0.34 * coatCloud.r + hair * 0.96 + 0.46 * fibres.r)
       * (0.83 + (0.34 + 0.80 * wetStreak) * sweatFilm);
@@ -589,13 +596,18 @@ export const createCoatMaterial = (uniforms: CoatUniforms, options: CoatOptions)
     Object.assign(material.defines, defines);
   }
   material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, uniforms, noise3DUniform());
+    const { shade, ...shared } = uniforms;
+    Object.assign(shader.uniforms, shared, noise3DUniform());
     if (options.skin) {
+      Object.assign(shader.uniforms, shade);
       shader.uniforms.uCoatImage = { value: options.skin.coat };
       shader.uniforms.uNeckImage = { value: options.skin.neck };
       const coatVarying = "varying vec3 vCoatUV; varying vec3 vNeckUV;\n";
-      shader.vertexShader = "uniform float uFlare; attribute vec3 coatProjection; attribute vec3 neckProjection;\n" + coatVarying + shader.vertexShader;
-      shader.fragmentShader = "uniform sampler2D uCoatImage; uniform sampler2D uNeckImage;\n" + coatVarying + shader.fragmentShader;
+      shader.vertexShader = "uniform float uFlare; attribute vec3 coatProjection; attribute vec3 neckProjection;\n"
+        + coatVarying + COAT_SHADE_VERTEX + shader.vertexShader.replace(
+          "#include <project_vertex>", "vOpenSky = coatSky(transformed, normalize(objectNormal));\n#include <project_vertex>");
+      shader.fragmentShader = "uniform sampler2D uCoatImage; uniform sampler2D uNeckImage; varying float vOpenSky;\n"
+        + coatVarying + shader.fragmentShader.replace("#include <aomap_fragment>", COAT_INDIRECT);
       shader.uniforms.uSocks = { value: options.skin.socks };
       shader.uniforms.uWebbing = { value: options.skin.webbing };
       shader.uniforms.uTrim = { value: new THREE.Color(options.skin.trim) };

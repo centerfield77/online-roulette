@@ -248,6 +248,7 @@ export class HorseModel {
       face: this.track(createRiderFace(portraits.rider, (seed >>> 10) % 2)),
       lens: this.track(polishedGlass(["#211a15", "#172629", "#311d0d", "#11141b"][(seed >>> 11) % 4], "goggle")),
     }, mesh, seed));
+    this.coatUniforms.shade.bind(this.rider.sides);
     this.reins = new Reins(leatherMat);
     this.body.add(this.reins.mesh);
     this.poseMountedRider();
@@ -621,6 +622,7 @@ export class HorseModel {
   /** 騎手を乗せる / 降ろす（パドックでは騎乗合図まで鞍だけ） */
   setJockeyVisible(visible: boolean) {
     this.jockey.visible = visible;
+    this.coatUniforms.shade.uMounted.value = visible;
     this.reins.mesh.visible = visible;
     if (visible) this.poseMountedRider();
     else this.maneContact.pose(this.neck);
