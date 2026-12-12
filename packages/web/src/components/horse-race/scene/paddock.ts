@@ -115,6 +115,7 @@ export class Paddock {
   private leadS = 10;
   private active = true;
   private readonly board: PaddockBoard;
+  private pendingBoard: { entries: PaddockEntry[]; labels: PaddockBoardLabels } | null = null;
   private readonly updateSpectators: ReturnType<typeof createPaddockViewers>["update"];
   private readonly crowdUniforms = { uTime: { value: 0 }, uAmp: { value: 0.035 }, uFinishSeconds: { value: -100 } };
   private readonly local = new THREE.Vector3();
@@ -148,6 +149,11 @@ export class Paddock {
 
   /** 掲示板に出す出走馬の情報 */
   setEntries(entries: PaddockEntry[], labels: PaddockBoardLabels) {
+    // レース中は次走の最新情報だけを保持し、パドックに戻るまで掲示板の描画を待つ。
+    if (!this.active) {
+      this.pendingBoard = { entries, labels };
+      return;
+    }
     this.board.draw(entries, labels);
   }
 
@@ -215,6 +221,10 @@ export class Paddock {
     // as a building in the infield of the race broadcast.
     this.group.visible = active;
     if (!active) return;
+    if (this.pendingBoard) {
+      this.board.draw(this.pendingBoard.entries, this.pendingBoard.labels);
+      this.pendingBoard = null;
+    }
     const circling = this.walkers.filter((walker) => !walker.onLeft);
     const gap = paddockGap(this.shape, circling.length);
     const horses = circling.map((walker) => walker.horse);

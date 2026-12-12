@@ -255,6 +255,8 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
 
   const nextRaceNumber = (card.history.length % 12) + 1;
   const raceNumber = outcome?.raceNumber ?? nextRaceNumber;
+  // 確定後も出走時の配列を参照し、次走のオッズ更新で同じ確定板を描き直さない。
+  const raceField = outcome?.field ?? entries;
   useEffect(() => {
     const scene = sceneRef.current;
     if (!scene) return;
@@ -278,9 +280,9 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
         neck: t("race.vision.neck"),
         distance: t("race.vision.distance"),
       },
-      entries: (outcome?.field ?? entries).map((e) => ({ number: e.number, name: e.name, color: e.color })),
+      entries: raceField.map((e) => ({ number: e.number, name: e.name, color: e.color })),
     });
-  }, [entries, outcome, raceNumber, raceName, raceGrade, surface, distance, going, t, sceneVersion]);
+  }, [raceField, raceNumber, raceName, raceGrade, surface, distance, going, t, sceneVersion]);
 
   // ----- レース後のニュース -----
   const raceTitle = `${raceName || t("race.vision.title")}${raceGrade ? ` (${raceGrade})` : ""}`;
@@ -528,7 +530,7 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
   }, []);
 
   const winnerEntry = outcome ? outcome.field[outcome.winner] : undefined;
-  const betEntry = bet !== null ? (outcome?.field ?? entries)[bet] : undefined;
+  const betEntry = bet !== null ? raceField[bet] : undefined;
   const betHit = outcome !== null && bet !== null && bet === outcome.winner;
   const betResult = betEntry
     ? betHit
