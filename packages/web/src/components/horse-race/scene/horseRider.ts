@@ -7,6 +7,7 @@ import { fitRiderContact, goggleStud, helmetCover, helmetElastic, poseRiderFace,
 import type { createRiderFace } from "./horsePortraits";
 import { BREECHES_SIDES, JACKET_HEM, makeBreeches } from "./jockeyBreeches";
 import { cutArmholes, sewSleeve, SLEEVE_SIDES } from "./jockeySilks";
+import { centroidColors } from "./centroidColors";
 import { JockeyArticulation, type JockeyPoseInput, type JockeySide } from "./jockeyPose";
 
 type Point = [x: number, y: number, z: number];
@@ -270,6 +271,7 @@ function makeJacket(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory) 
   // A pressed return along the collar edge and the shaded side of the
   // placket. Use the same trim material so these can still be batched.
   mat.trim.vertexColors = true;
+  mat.trim.onBeforeCompile = centroidColors;
   for (const piece of [collar, placket]) {
     const p = piece.geometry.getAttribute("position");
     const pigment = new THREE.Float32BufferAttribute(p.count * 3, 3);
