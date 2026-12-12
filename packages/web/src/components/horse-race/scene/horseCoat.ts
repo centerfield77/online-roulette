@@ -256,6 +256,8 @@ const COAT_COLOR = /* glsl */ `
   float sweatFilm = 0.0;
   float coatRelief = 0.0;
   float raisedEdge = 0.0;
+  vec2 leatherSlope = vec2(0.0);
+  float fitting = 0.0;
   #ifdef COAT_MUZZLE
     float cavity = 0.0;
     float innerFold = 0.0;
@@ -419,20 +421,36 @@ const COAT_COLOR = /* glsl */ `
       if (uWebbing < 1.5) {
         float alongChest = clamp((vCoatPart.x - 0.20) * 1.28, 0.0, 1.0);
         float line = vCoatPart.y - (1.767 - 0.359 * alongChest - 0.063 * sin(3.14159 * alongChest));
-        float width = max(0.0006, fwidth(line) * 0.64);
+        vec2 acrossBand = vec2(dFdx(line), dFdy(line));
+        float width = max(0.0006, length(acrossBand) * 0.74);
         float offset = abs(line);
         float visible = smoothstep(0.167, 0.204, vCoatPart.x);
         float collar = (1.0 - smoothstep(0.023 - width, 0.023 + width, offset)) * visible;
         float edging = smoothstep(0.014 - width, 0.014 + width, offset);
-        float buckle = (1.0 - smoothstep(0.003, 0.004 + width, abs(abs(vCoatPart.x - 0.50) - 0.024)))
-          * smoothstep(0.12, 0.19, abs(vCoatPart.z));
+        // Rounded brass slide with leather passing through its centre.
+        float alongBuckle = (vCoatPart.x - 0.50) * 1.18 - line * 0.41;
+        vec2 rim = abs(vec2(alongBuckle, line)) - vec2(0.020, 0.018);
+        float ring = length(max(rim, 0.0)) + min(0.0, max(rim.x, rim.y)) - 0.007;
+        float filterSize = max(width, fwidth(alongBuckle) * 0.53);
+        float buckle = (1.0 - smoothstep(0.002, 0.0034 + filterSize, abs(ring)))
+          * smoothstep(0.12, 0.19, abs(vCoatPart.z)) * min(1.0, 0.004 / filterSize);
+        fitting = buckle;
         vec3 trim = mix(vec3(0.054, 0.018, 0.013), uTrim, 0.26 + 0.32 * step(0.5, uWebbing));
         vec3 keeper = mix(trim, vec3(0.39, 0.315, 0.213), edging);
-        keeper = mix(keeper, vec3(0.62, 0.54, 0.39), buckle);
+        float needle = 0.5 + 0.5 * sin(548.0 * (alongChest + 0.43 * abs(vCoatPart.z)));
+        float seam = (1.0 - smoothstep(0.0, 0.0014 + width, abs(offset - 0.017)))
+          * (1.0 - smoothstep(0.001, 0.006, filterSize));
+        keeper *= 0.93 + 0.14 * hair + seam * (0.6 * needle - 0.37);
         float occlusion = visible * (1.0 - smoothstep(0.019, 0.049 + width, abs(line + 0.007)));
         diffuseColor.rgb = mix(diffuseColor.rgb * (1.0 - 0.39 * occlusion), keeper, collar);
-        raisedEdge += collar * (0.0056 + 0.002 * edging + 0.004 * buckle);
-        shine *= 1.0 - collar;
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.64, 0.53, 0.36), buckle);
+        // Differentiate the rolled edge analytically. Taking a finite
+        // difference of a hard step lights alternate pixel pairs as the
+        // horse moves. Widen the roll as it falls below the pixel footprint.
+        float rollWidth = max(0.006, 1.5 * width);
+        float t = clamp(0.5 + (offset - 0.021) / (2.0 * rollWidth), 0.0, 1.0);
+        leatherSlope = -0.012 * visible * sign(line) * acrossBand * (t * (1.0 - t) / rollWidth);
+        shine *= 1.0 - max(collar, buckle);
       }
     #endif
     #ifdef COAT_MUZZLE
@@ -573,6 +591,7 @@ const COAT_ROUGHNESS = /* glsl */ `
   roughnessFactor += (0.052 * (uGroom.y - 0.5) - 0.032 * coatRelief) * shine;
   roughnessFactor += (coatCloud.r - 0.5) * 0.11 + (hair - 0.5) * 0.14;
   roughnessFactor = clamp(roughnessFactor - shine * (0.047 + 0.027 * max(vCoatUp, 0.0) + 0.177 * sweatFilm), 0.39, 0.84);
+  roughnessFactor = mix(roughnessFactor, 0.30, fitting);
 `;
 
 // Directional reflection on the short fibre tips. Normals and tangent share
@@ -634,7 +653,8 @@ const COAT_NORMAL = /* glsl */ `
   vec3 by = cross(normal, ex), bx = cross(ey, normal);
   float det = dot(ex, bx);
   float hairHeight = ((0.00037 * coatGrain.r + 0.00016 * hair) + 0.00029 * fibres.r) * shine + raisedEdge;
-  normal = normalize(max(abs(det), 1e-12) * normal - sign(det) * (dFdx(hairHeight) * bx + dFdy(hairHeight) * by));
+  vec2 slope = vec2(dFdx(hairHeight), dFdy(hairHeight)) + leatherSlope;
+  normal = normalize(max(abs(det), 1e-12) * normal - sign(det) * (slope.x * bx + slope.y * by));
 `;
 
 export const createCoatMaterial = (uniforms: CoatUniforms, options: CoatOptions) => {
@@ -693,6 +713,7 @@ export const createCoatMaterial = (uniforms: CoatUniforms, options: CoatOptions)
       shader.fragmentShader
         .replace("#include <color_fragment>", "#include <color_fragment>\n" + COAT_COLOR)
         .replace("#include <normal_fragment_maps>", "#include <normal_fragment_maps>\n" + COAT_NORMAL)
+        .replace("#include <metalnessmap_fragment>", "#include <metalnessmap_fragment>\n metalnessFactor = mix(metalnessFactor, 0.78, fitting);")
         .replace("#include <opaque_fragment>", COAT_LIGHT + "\n#include <opaque_fragment>")
         .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\n" + COAT_ROUGHNESS);
   };
