@@ -26,6 +26,7 @@ export interface BroadcastFrame {
   status: string;
   speed: number;
   caption: string;
+  finished: boolean;
   map: ReturnType<typeof courseGraphic>;
   runners: Array<{ number: number; color: string; name: string; dot: Point; meters: number; lane: number }>;
 }
@@ -99,6 +100,14 @@ export function drawBroadcast(ctx: CanvasRenderingContext2D, width: number, heig
   const top = Math.min(45, h * 0.085);
   label(frame.clock, safe, top, tight ? 24 : 29, 143);
   label(frame.status, safe, top + (tight ? 23 : 28), 17, 170, "#fff2ac");
+  if (frame.finished) {
+    // The telemetry stops at the winning post. Leave the run-out and the
+    // photo finish clear of frozen position markers and a stale speed.
+    ctx.textAlign = "center";
+    if (frame.caption) label(frame.caption, w / 2, baseline, tight ? 17 : 18, w - 2 * safe);
+    ctx.restore();
+    return;
+  }
   const row = tight ? 22 : 24;
   const numbersBottom = baseline - (frame.caption ? 25 : 0);
   const base = numbersBottom - (portrait ? 74 : 0);

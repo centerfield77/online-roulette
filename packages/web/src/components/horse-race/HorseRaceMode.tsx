@@ -590,7 +590,7 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
     return {
       title: `NAKAYAMA · ${raceNumber}R`,
       course: `${t(`race.course.surfaces.${surface}`)} ${distance.toLocaleString()}m`,
-      clock: raceClock, status: raceStatus, speed: tracking.speed,
+      clock: raceClock, status: raceStatus, speed: tracking.speed, finished: remaining === 0,
       caption: commentary ? t(commentary.key, commentary.params) : "",
       map,
       runners: liveOrder.filter(i => entries[i]).map(i => ({
@@ -600,7 +600,7 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
         lane: tracking.lanes[i] ?? 0,
       })),
     };
-  }, [phase, news, showingBoard, raceNumber, surface, distance, t, raceClock, raceStatus, tracking, commentary, map, liveOrder, entries]);
+  }, [phase, news, showingBoard, raceNumber, surface, distance, t, raceClock, raceStatus, remaining, tracking, commentary, map, liveOrder, entries]);
 
   // 録画に焼き込む HUD（毎フレームは recorder 側が ref から読む）
   useEffect(() => {
