@@ -1,0 +1,47 @@
+import { planBroadcast } from "../../../../utils/raceCamera";
+import { FINISH_S, NAKAYAMA_DIRT, nearestCoursePoint, racePathFor } from "../../../../utils/trackPath";
+import { infieldMap, mapArea, racePlantings, serviceOffset } from "../infieldLayout";
+
+const trees = racePlantings();
+
+it("keeps the service road inside the dirt loop and off the racing strip", () => {
+  const pixels = infieldMap(trees);
+  const { width, scale } = mapArea;
+  function road(s: number, offset: number) {
+    const p = NAKAYAMA_DIRT.pointAt(s, offset);
+    const col = Math.floor((p.x - mapArea.x) * scale);
+    const row = Math.floor((p.z - mapArea.z) * scale);
+    return pixels[2 * (row * width + col)];
+  }
+  for (let s = 0; s < NAKAYAMA_DIRT.circumference; s += 7) {
+    expect(road(s, serviceOffset)).toBeGreaterThan(215);
+    expect(road(s, 11.5)).toBe(0);
+  }
+});
+
+it("keeps trees clear of the low backstretch and bend cameras", () => {
+  const foliage = trees.map(tree => ({
+    ...tree, top: tree.height + Math.max(0, nearestCoursePoint(tree.x, tree.z).y),
+  }));
+  expect(foliage.length).toBeGreaterThan(0);
+  for (const surface of ["turf", "dirt"] as const) {
+    const path = racePathFor(surface, 1200);
+    const { cuts } = planBroadcast(path, 1200);
+    cuts.forEach(({ position: camera, from }, index) => {
+      const end = cuts[index + 1]?.from ?? FINISH_S;
+      for (let s = from - 18; s < end; s += 6) {
+        for (const lateral of [-9, 0, 11]) {
+          const horse = path.pointAt(s, lateral);
+          const dx = horse.x - camera.x, dz = horse.z - camera.z;
+          const blocker = foliage.find(tree => {
+            const x = tree.x - camera.x, z = tree.z - camera.z;
+            const t = (x * dx + z * dz) / (dx * dx + dz * dz);
+            if (t <= 0 || t >= 1 || tree.top < camera.y + (horse.y + 1 - camera.y) * t) return false;
+            return (x - dx * t) ** 2 + (z - dz * t) ** 2 < (tree.height * 0.65) ** 2;
+          });
+          expect(blocker).toBeUndefined();
+        }
+      }
+    });
+  }
+});

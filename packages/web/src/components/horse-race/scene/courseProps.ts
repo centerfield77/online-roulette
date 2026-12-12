@@ -13,6 +13,54 @@ import { createRustyMetalMaterial } from "./rust";
 // Blender で作った public/models/course-props.glb のノードを、シーン側のマテリアルに差し替えて並べる。
 // glb のノードは「+Z が走路側」で作ってあるので、内馬場側（走路の +Z 側）に置くものは半回転させる。
 
+// Cast outline of a galloping horse and jockey above the blue arch.
+function finishCrest() {
+  const horse = new THREE.Shape();
+  horse.moveTo(-0.63, 0.47);
+  horse.bezierCurveTo(-0.86,0.67,-1.14,0.34,-1.46,0.53);
+  horse.bezierCurveTo(-1.27,0.27,-0.97,0.47,-0.78,0.4);
+  horse.lineTo(-0.85,0.28);
+  horse.lineTo(-1.29,0.09);
+  horse.lineTo(-1.37,0.0);
+  horse.lineTo(-0.79,0.17);
+  horse.lineTo(-0.51,0.30);
+  horse.lineTo(-0.56,0.19);
+  horse.lineTo(-0.89,0.0);
+  horse.lineTo(-0.74,0.0);
+  horse.lineTo(-0.43,0.12);
+  horse.lineTo(-0.27,0.25);
+  horse.bezierCurveTo(-0.14,0.20,0.14,0.21,0.27,0.28);
+  horse.lineTo(0.62,0.02);
+  horse.lineTo(0.77,0.0);
+  horse.lineTo(0.45,0.29);
+  horse.lineTo(0.77,0.22);
+  horse.lineTo(1.21,0.30);
+  horse.lineTo(1.32,0.39);
+  horse.lineTo(0.83,0.33);
+  horse.lineTo(0.59,0.44);
+  horse.lineTo(0.95,0.60);
+  horse.lineTo(1.24,0.46);
+  horse.lineTo(1.32,0.56);
+  horse.lineTo(1.08,0.81);
+  horse.lineTo(1.13,0.94);
+  horse.lineTo(0.95,0.83);
+  horse.bezierCurveTo(0.69,0.83,0.46,0.62,0.13,0.56);
+  horse.lineTo(0.08,0.70);
+  horse.lineTo(0.32,0.83);
+  horse.lineTo(0.52,0.74);
+  horse.lineTo(0.36,0.94);
+  horse.absarc(0.41,1.019,0.118,-0.92,Math.PI*1.11,false);
+  horse.bezierCurveTo(0.21,1.04,-0.16,0.93,-0.25,0.83);
+  horse.quadraticCurveTo(-0.36,0.72,-0.11,0.63);
+  horse.lineTo(-0.20,0.53);
+  horse.quadraticCurveTo(-0.52,0.64,-0.63,0.47);
+  horse.closePath();
+  const geometry = new THREE.ExtrudeGeometry(horse, {
+    depth: 0.115, bevelThickness: 0.013, bevelSize: 0.01, bevelSegments: 2, curveSegments: 8,
+  });
+  return geometry.translate(0, 5.60, 0.046);
+}
+
 /** パトロールタワーを立てる x（内馬場側。ほかの備品はここを避けて置く） */
 export const PATROL_TOWER_X = [FINISH_X + 90, FINISH_X - 260, FINISH_X - 520];
 
@@ -202,9 +250,13 @@ export class CourseProps {
 
   finishPost() {
     const group = new THREE.Group();
+    const archFrame = new THREE.Group();
+    // Keep the crest above the sight slit but within the finish-line camera.
+    archFrame.scale.set(0.89, 0.80, 1);
+    group.add(archFrame);
     const post = this.build(this.models.finishPost, { material: this.signMaterial("finish", this.finishArt.texture) });
     post.scale.set(0.63, 0.84, 1);
-    group.add(post);
+    archFrame.add(post);
 
     // Nakayama's decorated winning post has a high horseshoe-shaped arch around
     // the photo slit. Keep the field visible between its narrow uprights.
@@ -220,29 +272,39 @@ export class CourseProps {
     const archGeometry = new THREE.ExtrudeGeometry(arch, { depth: 0.3, bevelThickness: 0.045,
       bevelSize: 0.045, bevelSegments: 2, curveSegments: 48 });
     this.instanceDisposables.push(archGeometry);
-    const archMesh = new THREE.Mesh(archGeometry, this.material("GrandstandGreen", new THREE.Color("#21634d")));
+    const archMesh = new THREE.Mesh(archGeometry, this.material("FinishBlue", new THREE.Color("#155981")));
     archMesh.castShadow = true;
-    group.add(archMesh);
+    archFrame.add(archMesh);
+    const crest = finishCrest();
+    const rider = new THREE.Mesh(crest, this.material("FinishRed", new THREE.Color("#da3934")));
+    rider.castShadow = true;
+    const inset = new THREE.TorusGeometry(2.39, 0.038, 7, 56, Math.PI).translate(0, 2.95, 0.318);
+    const trim = new THREE.Mesh(inset, this.material("FinishTrim", new THREE.Color("#d7e0d3")));
+    archFrame.add(rider, trim);
+    this.instanceDisposables.push(crest, inset);
 
-    const signGeometry = new THREE.PlaneGeometry(2.15, 0.30);
-    const name = createSignTexture("NAKAYAMA", "#205743", "#f2eee0");
+    const signGeometry = new THREE.PlaneGeometry(2.43, 0.37);
+    const name = createSignTexture("NAKAYAMA", "#114771", "#fffdf3");
     const nameMat = new THREE.MeshStandardMaterial({ map: name, roughness: 0.74 });
     const panel = new THREE.Mesh(signGeometry, nameMat);
     panel.position.set(0, 5.42, 0.36);
-    group.add(panel);
+    archFrame.add(panel);
     this.instanceDisposables.push(signGeometry, name, nameMat);
 
     // Low planted borders flank the timing slit on both sides.
     const planter = new THREE.BoxGeometry(9.8, 0.32, 1.25);
-    const bed = new THREE.Mesh(planter, this.material("PlantingBorder", new THREE.Color("#6f7466")));
-    bed.position.set(0, 0.17, 0.15);
-    group.add(bed);
-    const flowers = new THREE.Mesh(this.finishBed.geometry, this.finishBed.material);
+    const bed = new THREE.InstancedMesh(planter, this.material("PlantingBorder", new THREE.Color("#536e60")), 3);
+    const flowers = new THREE.InstancedMesh(this.finishBed.geometry, this.finishBed.material, 3);
     flowers.name = "Winning post flowers";
-    flowers.position.z = bed.position.z;
+    for (const [i, side] of [0, -1, 1].entries()) {
+      const height = side ? 0.92 : 1.42;
+      const matrix = new THREE.Matrix4().makeScale(side ? 0.68 : 1, height, 1);
+      bed.setMatrixAt(i, matrix.setPosition(side * 8.26, height * 0.16, 0));
+      flowers.setMatrixAt(i, matrix.setPosition(side * 8.26, 0, 0));
+    }
     flowers.receiveShadow = true;
-    group.add(flowers);
-    this.instanceDisposables.push(planter);
+    group.add(bed, flowers);
+    this.instanceDisposables.push(planter, bed, flowers);
     return group;
   }
 

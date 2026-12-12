@@ -4,6 +4,7 @@ import {
   addCrowdShadows, createCrowdVariants, createSpectatorGeometry, createCrowdMaterial,
   createFacadeMaterial, createRoofMaterial, createSeatMaterial,
 } from "./stands";
+import { pavilion } from "./infieldLayout";
 import { createConcreteMaterial } from "./props";
 import type { CourseUniforms } from "./surfaceCommon";
 import type { TicketThrow } from "./ticketShower";
@@ -127,6 +128,10 @@ export function createGrandstand(start: number, end: number, front: number, fini
     for (let row = 0; row < deck.rows; row++) {
       for (let along = spacing / 2; along < width; along += spacing) {
         if (along % 18 < 1.25 || Math.random() > 0.9) continue;
+        // Leave a camera bay beside the aisle. The finish lens pans left to
+        // pick up the leaders 68 m out before following them across the line.
+        const off = start + along - finishX;
+        if (!deck.bottom && row >= deck.rows - 3 && off > -8 && off < 2.4) continue;
         const jitter = (Math.random() - 0.5) * 0.19;
         const seated = Math.random() < 0.62 ? 0.32 : 0;
         fan(start + along + jitter + (row % 2) * 0.13, deck.bottom + rowRise * (row + 1) - seated,
@@ -152,5 +157,37 @@ export function createGrandstand(start: number, end: number, front: number, fini
   positions.forEach((m, i) => { people.setMatrixAt(i, m); people.setColorAt(i, colors[i]); });
   addCrowdShadows(people, apronStart);
   group.add(people);
+
+  // Keep the infield spectators in their own, independently culled batch.
+  // A view from the stand toward the infield need not submit the grandstand.
+  const terrace = own(createSpectatorGeometry());
+  const visitors = createCrowdVariants();
+  const upstairs: THREE.Matrix4[] = [];
+  const shades: THREE.Color[] = [], times: number[] = [], motion: number[] = [];
+  let state = 411;
+  const random = () => ((state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 4294967296);
+  const edge = pavilion.z - pavilion.depth / 2;
+  for (const [z, y, exposure] of [[edge-1.8,4.23,0.95],[edge-0.87,4.23,0.63],[edge-6.8,0,0.85]]) {
+    for (let x = pavilion.x-pavilion.width/2; x < pavilion.x+pavilion.width/2; x += 0.66 + random()*0.24) {
+      if (random() < 0.23 + 0.26 * Math.sin(x * 0.78 + z)) continue;
+      const height = 0.95 + 0.23 * random(), depth = z + (random()-0.5) * 0.47;
+      pose.position.set(x, y+height, depth);
+      pose.rotation.y = Math.PI + (random() - 0.5);
+      pose.scale.set(height * (0.85 + 0.3*random()), height, height);
+      pose.updateMatrix();
+      upstairs.push(pose.matrix.clone());
+      shades.push(new THREE.Color(palette[Math.floor(random() * palette.length)]));
+      visitors.add(x, y, depth, random(), exposure);
+      times.push(2 * Math.PI * random());
+      motion.push(0.25 + 0.6 * random());
+    }
+  }
+  terrace.setAttribute("aPhase", new THREE.InstancedBufferAttribute(new Float32Array(times), 1));
+  terrace.setAttribute("aVariant", visitors.attribute());
+  terrace.setAttribute("aEnergy", new THREE.InstancedBufferAttribute(new Float32Array(motion), 1));
+  terrace.setAttribute("aThrowAt", new THREE.InstancedBufferAttribute(new Float32Array(upstairs.length).fill(1000), 1));
+  const audience = own(new THREE.InstancedMesh(terrace, crowdMaterial, upstairs.length));
+  upstairs.forEach((m, i) => { audience.setMatrixAt(i,m); audience.setColorAt(i,shades[i]); });
+  group.add(audience);
   return { group, crowdUniforms, throwers, dispose: () => resources.forEach(r => r.dispose()) };
 }

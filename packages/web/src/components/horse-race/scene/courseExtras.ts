@@ -1,11 +1,12 @@
 import * as THREE from "three";
 import { PATROL_TOWER_X } from "./courseProps";
-import { nearestCoursePoint, tracksideOffset, type CoursePath } from "../../../utils/trackPath";
+import { NAKAYAMA_OUTER, nearestCoursePoint, tracksideOffset, type CoursePath } from "../../../utils/trackPath";
 import { TRACK, COURSE_END, COURSE_START, FINISH_X, POND, STANDS, TRACK_HALF_WIDTH, sceneryGroundY, trackMatrix, VISION_BASE } from "./environment";
 import { createExtrasTextures } from "./extrasTextures";
 import type { ClothFlags } from "./clothFlag";
 import { createFlagDepthMaterial, createFlagMaterial, createFlagUniforms, type FlagUniforms } from "./flag";
 import { createCourseFlowers, createLeafTips } from "./paddockFlowers";
+import { createInfield } from "./infield";
 import { createGateCrew } from "./gateCrew";
 import { loadModel, takeNode, type ModelNode, type ModelPart } from "./models";
 import { createConcreteMaterial } from "./props";
@@ -111,6 +112,7 @@ const seededRandom = (seed: number) => () => {
 
 interface Placement {
   node: ExtraNode;
+  path?: CoursePath;
   x: number;
   z: number;
   /** 地面からの高さ（回転灯を屋根に載せるときなど） */
@@ -272,9 +274,9 @@ function reflectVehicleSky(material: THREE.Material, uniforms: CourseUniforms, g
   };
 }
 
-/** Contact under parked vehicles remains visible beyond the sun's shadow map.
- * Bake the patches into one mesh per layout, using the same terrain as the wheels. */
-function createVehicleShadows() {
+/** Keep vehicles and plantings grounded beyond the sun's shadow map.
+ * Bake the patches into one mesh per layout, following the terrain. */
+function createCourseShadows() {
   const positions: number[] = [], patches: number[] = [], indices: number[] = [];
   const vertex = new THREE.Vector3();
   function patch(matrix: THREE.Matrix4, center: THREE.Vector3, length: number, width: number, strength: number, steps: number) {
@@ -292,7 +294,14 @@ function createVehicleShadows() {
     }
   }
   return {
-    add(tires: THREE.BufferGeometry, transforms: THREE.Matrix4[]) {
+    plantings(transforms: THREE.Matrix4[], hedge: boolean) {
+      const center = new THREE.Vector3();
+      for (const matrix of transforms) {
+        if (hedge) patch(matrix, center, 8.1, 2.6, 0.51, 3);
+        else patch(matrix, center, 5.8, 4.7, 0.65, 3);
+      }
+    },
+    vehicles(tires: THREE.BufferGeometry, transforms: THREE.Matrix4[]) {
       const bounds = tires.boundingBox!;
       const size = bounds.getSize(new THREE.Vector3()), center = bounds.getCenter(new THREE.Vector3());
       // The lowest tire vertices identify the tread contacts, including tandem axles.
@@ -360,6 +369,7 @@ export class CourseExtras {
   }
 
   private readonly crew = createGateCrew();
+  private gateAttendants?: THREE.InstancedMesh;
   private readonly flowers = createCourseFlowers(7.70, 2.70, 0.33, [4, 3, 2, 0, 1]);
 
   constructor(
@@ -380,7 +390,8 @@ export class CourseExtras {
     }
     const fixedGroup = new THREE.Group();
     this.disposables.push(...this.addInstances(this.fixedPlacements(), fixedGroup));
-    this.group.add(fixedGroup, this.layoutGroup);
+    const infield = this.track(createInfield(sceneryGroundY));
+    this.group.add(infield.group, fixedGroup, this.layoutGroup);
   }
 
   /** 物理エンジンの旗に切り替える（次に置き直す旗から物理で動かす） */
@@ -391,6 +402,29 @@ export class CourseExtras {
   /** 白旗をなびかせる */
   update(time: number) {
     this.flagUniforms.uFlagTime.value = time;
+  }
+
+  /** ゲート裏で馬を誘導する係員。周回時に残らないよう発馬機と一緒に片付ける。 */
+  placeGateCrew(gate: THREE.Group, lanes: number[], laneWidth: number, halfWidth: number) {
+    this.gateAttendants?.removeFromParent();
+    this.gateAttendants?.dispose();
+    if (!lanes.length) return;
+    const staff: THREE.Matrix4[] = [];
+    const stand = (x: number, z: number, angle: number) =>
+      staff.push(new THREE.Matrix4().makeRotationY(angle).setPosition(x, 0.026, z));
+    for (let i = 0; i < lanes.length; i += 2) {
+      stand(-2.99 - (i % 3) * 0.28, lanes[i] - 0.16, i % 4 ? -0.19 : 0.13);
+    }
+    for (const side of [-1, 1]) {
+      const wing = side > 0 ? lanes[0] + laneWidth / 2 : lanes[lanes.length-1] - laneWidth / 2;
+      const room = halfWidth - Math.abs(wing);
+      if (room > 2.05) {
+        stand(-1.21, wing + side * 1.47, side * 0.68);
+        stand(0.66, wing + side * Math.min(room - 0.63, 1.83), side * 1.37);
+      }
+    }
+    this.gateAttendants = this.crew.batch(staff);
+    gate.add(this.gateAttendants);
   }
 
   /** 発走地点に合わせて、ゲート車・係員・カンパイ係員・救急車を置き直す */
@@ -496,10 +530,25 @@ export class CourseExtras {
       }
     }
 
+    // The outer loop branches away from the inner one. Follow its own
+    // arc length so clipped hedges meet even on the outside of a bend.
+    const verge = -31;
+    for (let s = 640; s < 1340;) {
+      const a = NAKAYAMA_OUTER.pointAt(s, verge);
+      const b = NAKAYAMA_OUTER.pointAt(s + 1, verge);
+      if (s % 158 > 12) {
+        placements.push({ node: "HedgeSegment", path: NAKAYAMA_OUTER, x: s, z: verge, y: -0.12 });
+      }
+      s += 5.82 / Math.max(0.65, Math.hypot(b.x - a.x, b.z - a.z));
+    }
+
     // 植え込み: 池のほとり、ターフビジョンの両脇、ゴールの先の内馬場、地下馬道の両脇
     const random = seededRandom(17);
-    const shrub = (x: number, z: number) =>
-      placements.push({ node: "ShrubCluster", x, z, angle: random() * Math.PI * 2, scale: 0.8 + random() * 0.5 });
+    const shrub = (x: number, z: number) => {
+      const angle = random() * Math.PI * 2, scale = 0.8 + random() * 0.5;
+      // Sink the curved base into the lawn so the whole clump meets the ground.
+      placements.push({ node: "ShrubCluster", x, z, angle, scale, y: -0.35 * scale });
+    };
     for (let i = 0; i < 10; i += 1) {
       const a = (i / 10) * Math.PI * 2 + 0.35 + (random() - 0.5) * 0.3;
       const r = 1.18 + random() * 0.1;
@@ -542,7 +591,7 @@ export class CourseExtras {
       placement.y ?? 0,
       placement.angle ?? 0,
       placement.scale ?? 1,
-      new THREE.Matrix4(), path
+      new THREE.Matrix4(), placement.path ?? path
     );
     matrix.elements[13] = sceneryGroundY(matrix.elements[12], matrix.elements[14]) + (placement.y ?? 0);
     return matrix;
@@ -563,10 +612,11 @@ export class CourseExtras {
       byNode.set(placement.node, list);
     }
     const created: Array<{ dispose(): void }> = [];
-    const vehicleShadows = createVehicleShadows();
+    const contact = createCourseShadows();
     for (const [name, matrices] of byNode) {
       const node = this.models.nodes.get(name);
       if (!node) continue;
+      if (name === "ShrubCluster" || name === "HedgeSegment") contact.plantings(matrices, name === "HedgeSegment");
       const isCrew = name === "StaffPerson" || name === "FlagPerson";
       if (isCrew) {
         const mesh = this.crew.batch(matrices);
@@ -583,7 +633,7 @@ export class CourseExtras {
       }
       for (const part of node.parts) {
         if (isCrew && part.materialName !== "Wood") continue;
-        if (part.materialName === "Tire") vehicleShadows.add(part.geometry, matrices);
+        if (part.materialName === "Tire") contact.vehicles(part.geometry, matrices);
         if (name === "FlowerBed" && (part.materialName === "Flower" || part.materialName === "Foliage")) continue;
         if (part.materialName === "Foliage" && (name === "ShrubCluster" || name === "HedgeSegment" || name === "SteepleHedge")) {
           const tips = this.track(createLeafTips(part.geometry, name === "ShrubCluster", seededRandom(937)));
@@ -602,7 +652,7 @@ export class CourseExtras {
         created.push(mesh);
       }
     }
-    const shadows = vehicleShadows.build();
+    const shadows = contact.build();
     if (shadows) {
       target.add(shadows);
       created.push(shadows.geometry, shadows.material);
@@ -738,6 +788,7 @@ export class CourseExtras {
   }
 
   dispose() {
+    this.gateAttendants?.dispose();
     this.layoutDisposables.forEach((d) => d.dispose());
     this.disposables.forEach((d) => d.dispose());
     for (const node of this.models.nodes.values()) {

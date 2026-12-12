@@ -371,8 +371,9 @@ export const createEnvironment = (sunDirection: THREE.Vector3, options: Environm
   courseOnly.add(grandstand.group);
   const { crowdUniforms } = grandstand;
   const concrete = track(createConcreteMaterial(courseUniforms, { color: "#c9c4bb" }));
-  const trees = track(createBoundaryTrees(PADDOCK_AREA, courseUniforms, options.detailedTrees));
+  const trees = track(createBoundaryTrees(PADDOCK_AREA, courseUniforms, options.detailedTrees, sceneryGroundY));
   group.add(trees.perimeter, trees.grove);
+  courseOnly.add(trees.race);
   let disposed = false;
   // 内ラチは内馬場側（+Z。1 番の馬が走る側）、外ラチはスタンド側（-Z）
   loadModel("rails.glb")

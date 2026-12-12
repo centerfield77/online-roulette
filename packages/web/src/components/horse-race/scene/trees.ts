@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { racePlantings } from "./infieldLayout";
 import { createSceneryShade } from "./sceneryShade";
 import type { CourseUniforms } from "./surfaceCommon";
 
@@ -8,8 +9,10 @@ interface Tree { x: number; z: number; height: number; width: number; tile: numb
 /** The same planted trees are seen from either side of the oval. Their
  * upright cutouts preserve thousands of small gaps between twigs in long shots,
  * with one instance per crown and one culled batch per perimeter side. */
-export function createBoundaryTrees(paddock: Area, uniforms: CourseUniforms, detailed: boolean) {
-  const perimeter = new THREE.Group(), grove = new THREE.Group();
+export function createBoundaryTrees(
+  paddock: Area, uniforms: CourseUniforms, detailed: boolean, groundAt: (x: number, z: number) => number,
+) {
+  const perimeter = new THREE.Group(), grove = new THREE.Group(), race = new THREE.Group();
   const atlas = new THREE.TextureLoader().load(`${import.meta.env.BASE_URL}textures/race/trees.webp`);
   atlas.colorSpace = THREE.SRGBColorSpace;
   atlas.anisotropy = 4;
@@ -57,7 +60,8 @@ export function createBoundaryTrees(paddock: Area, uniforms: CourseUniforms, det
     const matrix = new THREE.Matrix4();
     trees.forEach((tree, i) => {
       // A radial tree can face either axis. Use a cubic instance scale for culling too.
-      batch.setMatrixAt(i, matrix.makeScale(tree.width, tree.height, tree.width).setPosition(tree.x, 0, tree.z));
+      const y = destination === race ? groundAt(tree.x, tree.z) : 0;
+      batch.setMatrixAt(i, matrix.makeScale(tree.width, tree.height, tree.width).setPosition(tree.x, y, tree.z));
       variety.setXY(i, tree.tile, tree.variation);
     });
     batch.computeBoundingSphere();
@@ -109,5 +113,10 @@ export function createBoundaryTrees(paddock: Area, uniforms: CourseUniforms, det
   });
   grove.add(shade);
   resources.push(shade);
-  return { perimeter, grove, dispose: () => resources.forEach(resource => resource.dispose()) };
+  const grounds = racePlantings().map(({x, z, height}) => {
+    const tree = makeTree(x, z, true);
+    return { ...tree, height, width: height * (0.84 + 0.41 * tree.variation) };
+  });
+  makeBatch(grounds, race);
+  return { perimeter, grove, race, dispose: () => resources.forEach(resource => resource.dispose()) };
 }

@@ -22,15 +22,21 @@ const RAIL_VERTEX = /* glsl */ `
   vRailHeight = position.y;
   vRailAlong = position.x;
   vBeam = step(0.001, aTube.y);
-  if (aTube.y > 0.0) {
+  if (aTube.y != 0.0) {
     // Below one pixel a white tube otherwise breaks into a dotted line when
     // the camera pans. Conserve its contrast as the footprint is widened.
     vec4 mv = viewMatrix * railModel * vec4(position, 1.0);
     float depth = projectionMatrix[3][3] == 0.0 ? max(0.0, -mv.z) : 1.0;
     float pixel = 2.0 * depth / (uRailViewport * projectionMatrix[1][1]);
-    float radius = clamp(0.52 * pixel, aTube.y, aTube.y + 0.095);
-    transformed.yz += (position.yz - vec2(aTube.x, 0.0)) * (radius / aTube.y - 1.0);
-    vRailCoverage = aTube.y / radius;
+    float r = abs(aTube.y);
+    float radius = clamp(0.52 * pixel, r, r + 0.095);
+    if (aTube.y > 0.0) {
+      transformed.yz += (position.yz - vec2(aTube.x, 0.0)) * (radius / r - 1.0);
+    } else {
+      // Keep the upright legible through a long-lens pan too.
+      transformed.xz += objectNormal.xz * (radius - r);
+    }
+    vRailCoverage = r / radius;
   } else {
     vRailCoverage = 1.0;
   }
@@ -52,7 +58,15 @@ const RAIL_COLOR = /* glsl */ `
   float toClamp = min(abs(vRailAlong), abs(3.0 - vRailAlong));
   float joint = (1.0 - smoothstep(0.024, 0.12, toClamp)) * vBeam;
   float foot = (1.0 - smoothstep(0.0, 0.25, vRailHeight)) * (1.0 - vBeam);
-  vec3 paint = mix(uPostColor, diffuseColor.rgb, vBeam);
+  float wear = 0.95 + railDetail.b * 0.12 + 0.03 * sin(vRailWorld.x * 1.31 + vRailWorld.z);
+  vec3 paint = mix(uPostColor * wear, diffuseColor.rgb, vBeam);
+  // The short return sleeve darkens at the seam. A rolled lip catches
+  // daylight on its top edge, fading out before it is subpixel.
+  float aa = 0.003 + 0.55 * fwidth(vRailHeight);
+  float sleeve = (1.0 - smoothstep(0.126-aa, 0.126+aa, vRailHeight)) * (1.0-vBeam);
+  float lip = 1.0 - smoothstep(0.003, 0.006+aa, abs(vRailHeight - 0.128));
+  paint = mix(paint, vec3(0.052,0.09,0.078), sleeve * 0.86);
+  paint += vec3(0.42) * lip * (1.0-smoothstep(0.01,0.05,aa));
   vec3 railColor = paint * (1.0 - (0.09 + underside * 0.14) * railGrime);
   railColor *= 1.0 - 0.34 * joint - 0.54 * foot;
   railColor *= mix(vec3(1.0), vec3(0.75, 0.81, 0.70), underside * underside);
@@ -145,6 +159,7 @@ export const createModelRails = (gltf: GLTF, uniforms: CourseUniforms, layout: R
         const tube = new THREE.Float32BufferAttribute(positions.count * 2, 2);
         const inner = side.node === "InnerRailSegment";
         for (let i = 0; i < positions.count; i++) {
+          tube.setXY(i, 0, -0.041);
           const x = positions.getX(i), y = positions.getY(i), z = positions.getZ(i);
           if (Math.min(Math.abs(x), Math.abs(x - 3)) > 0.001) continue;
           // The bent uprights also have x=0 vertices near the tube. Only
@@ -155,6 +170,13 @@ export const createModelRails = (gltf: GLTF, uniforms: CourseUniforms, layout: R
           else if (!inner && Math.abs(Math.hypot(y - 0.55, z) - 0.034) < 0.0001) tube.setXY(i, 0.55, 0.034);
         }
         part.geometry.setAttribute("aTube", tube);
+      } else if (part.materialName === "RailBase") {
+        // The verge slopes down beyond the track. Let the mounting shoe
+        // extend into it rather than leaving a visible gap below the plate.
+        const position = part.geometry.getAttribute("position");
+        for (let i = 0; i < position.count; i++) {
+          if (position.getY(i) < 0) position.setY(i, -0.24);
+        }
       }
       const material =
         part.materialName === "RailWhite"
