@@ -560,6 +560,13 @@ export class HorseModel {
     shoulder.position.z = THREE.MathUtils.lerp(shoulder.position.z, leg.hipZ, 0.72 * galloping);
     shoulder.position.y += (HIP_HEIGHT - shoulder.position.y) * 0.76 * galloping;
     shoulder.rotation.z = angle * (1 - (leg.front ? 0.67 : 0.78) * galloping);
+    if (leg.front) {
+      // Slide the scapula with the lifting elbow. Leaving it at the
+      // height of the resting shoulder folds the skin into the chest.
+      const glide = galloping * THREE.MathUtils.smoothstep(angle, 0.49, 1.24);
+      shoulder.position.x += 0.158 * glide;
+      shoulder.position.y += 0.186 * glide;
+    }
   }
 
   /** 蹄底と、必要なら前膝または飛節の中心。行列更新前でも root のローカル座標で返す。 */

@@ -57,7 +57,36 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
   const pack = (v: number) => weights.normalized ? Math.round(v * 255) / 255 : v;
   const { smoothstep } = THREE.MathUtils;
   for (let i = 0; i < p.count; i++) {
-    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    const x = p.getX(i), y = p.getY(i);
+    const restZ = p.getZ(i);
+    let z = restZ;
+    // The extensor and flexor masses taper from the elbow to the carpus.
+    // Widen both faces of each forearm, preserving the midline and leaving
+    // the narrow section above the fetlock clear of this deformation.
+    if (x > 0.28 && y > 0.49 && y < 1.28) {
+      const u = (x - 0.618) / 0.171, v = (y - 0.868) / 0.124;
+      const lateral = Math.abs(z) - 0.225, w = lateral / 0.15;
+      const t = THREE.MathUtils.clamp((Math.abs(z) - 0.055) / 0.092, 0, 1);
+      const span = 0.45 * Math.exp(-u * u - v * v - w * w);
+      const factor = span * t * t * (3 - 2 * t);
+      const dz = factor * (1 - 2 * w * w) + lateral * span * 6 * t * (1 - t) / 0.092;
+      const shift = Math.sign(z) * factor * lateral;
+      const nz = n.getZ(i) / (1 + dz);
+      normal.set(n.getX(i) + nz * shift * 2 * u / 0.171, n.getY(i) + nz * shift * 2 * v / 0.124, nz).normalize();
+      z += shift;
+      p.setZ(i, z);
+      n.setXYZ(i, normal.x, normal.y, normal.z);
+    }
+    // Lift the shallow arch between the forelimbs. The two bellies of
+    // the descending pectorals continue down either side of the sternum.
+    if (x > 0.2 && x < 1.18 && y > 0.53 && y < 1.38) {
+      const u = (x - 0.64) / 0.202, v = (y - 0.959) / 0.153, w = z / 0.126;
+      const rise = 0.074 * Math.exp(-u * u - v * v - w * w);
+      p.setY(i, y + rise);
+      const ny = n.getY(i) / (1 - 2 * rise * v / 0.153);
+      normal.set(n.getX(i) + ny * 2 * rise * u / 0.202, ny, n.getZ(i) + ny * 2 * rise * w / 0.126).normalize();
+      n.setXYZ(i, normal.x, normal.y, normal.z);
+    }
     if (y < 0.81) {
       // Retain the narrow waist of the cannon. The rounded fetlock and
       // knee carry more volume, particularly to the rear of the hock.
@@ -103,7 +132,7 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
     // handing off to the swinging limb on each side and to the neck above.
     const joint = indices.getY(i);
     if (joint >= 2) {
-      const spread = smoothstep(Math.abs(z), 0.038, 0.222);
+      const spread = smoothstep(Math.abs(restZ), 0.038, x > 0 ? 0.185 : 0.222);
       const chest = smoothstep(y, 0.79, 0.94);
       const girth = smoothstep(Math.abs(x), 0.29, 0.465);
       // The semitendinosus runs up the back of the thigh to the pelvis.
@@ -115,7 +144,9 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
       const neck = pack(smoothstep(alongNeck, -0.04, 0.40) * (1 - limb));
       // The shoulder bones follow scapular glide and pelvis rotation
       // without pulling the whole shoulder around the knee's pivot.
-      const shoulder = pack(limb * smoothstep(y, 0.96 - 0.09 * hamstring, 1.31 - 0.108 * hamstring));
+      const pectoral = smoothstep(x, 0.588, 0.762);
+      const shoulder = pack(limb * smoothstep(y, 0.96 - 0.09 * hamstring - 0.165 * pectoral,
+        1.31 - 0.108 * hamstring - 0.13 * pectoral));
       indices.setXYZW(i, 0, joint, 1, 14 + (joint - 2) / 3);
       weights.setXYZW(i, Math.max(0, 1 - limb - neck), limb - shoulder, neck, shoulder);
     }
@@ -123,12 +154,12 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
     // Flare the forearm into the elbow. The rear contour reaches under
     // the triceps while the front extensor narrows towards the carpus.
     if (x > 0.26 && x < 0.98 && y < 1.29) {
-      const u = (x - 0.62) / 0.135, v = (y - 0.94) / 0.106;
+      const u = (x - 0.62) / 0.135, v = (y - 0.988) / 0.104;
       const ramp = THREE.MathUtils.clamp((y - 0.81) / 0.092, 0, 1);
       const profile = 0.067 * Math.exp(-u * u - v * v);
       const width = profile * ramp * ramp * (3 - 2 * ramp);
       const dx = width * (1 - 2 * u * u) / 0.135;
-      const dy = u * (6 * profile * ramp * (1 - ramp) / 0.092 - 2 * width * v / 0.106);
+      const dy = u * (6 * profile * ramp * (1 - ramp) / 0.092 - 2 * width * v / 0.104);
       p.setX(i, x + u * width);
       const nx = n.getX(i) / (1 + dx);
       normal.set(nx, n.getY(i) - nx * dy, n.getZ(i)).normalize();
@@ -156,12 +187,13 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
     if (x > 0.73 && y < 1.88) {
       const front = THREE.MathUtils.clamp((x - 0.73) / 0.19, 0, 1);
       const fade = front * front * (3 - 2 * front);
-      const h = (y - 1.27) / 0.19, side = (Math.abs(z) - 0.15) / 0.094;
-      const pec = 0.029 * Math.exp(-side * side - h * h);
-      const groove = -0.023 * Math.exp(-((z / 0.054) ** 2) - h * h);
+      const h = (y - 1.265) / 0.184;
+      const side = (Math.abs(z) - 0.15 + 0.285 * (y - 1.265)) / 0.102;
+      const pec = 0.046 * Math.exp(-side * side - h * h);
+      const groove = -0.031 * Math.exp(-((z / 0.064) ** 2) - h * h);
       const lift = pec + groove;
-      const dy = -2 * h * lift / 0.19;
-      const dz = -2 * (Math.sign(z) * side * pec / 0.094 + z * groove / (0.054 ** 2));
+      const dy = -2 * (h * lift / 0.184 + 0.285 * side * pec / 0.102);
+      const dz = -2 * (Math.sign(z) * side * pec / 0.102 + z * groove / (0.064 ** 2));
       p.setX(i, p.getX(i) + fade * lift);
       const nx = n.getX(i) / (1 + 6 * front * (1 - front) * lift / 0.19);
       normal.set(nx, n.getY(i) - nx * fade * dy, n.getZ(i) - nx * fade * dz).normalize();

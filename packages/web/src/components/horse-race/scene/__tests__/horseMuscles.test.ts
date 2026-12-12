@@ -23,6 +23,37 @@ it("tapers the forearm and preserves the tip of the hock on both sides", () => {
   skin.dispose();
 });
 
+it("joins the forearm to the paired pectorals and hands off the elbow to the shoulder", () => {
+  const skin = new THREE.BufferGeometry();
+  const positions = new THREE.Float32BufferAttribute([
+    0.62, 0.866, 0.164,  0.62, 0.866, 0.286,  0.62, 0.866, -0.286,
+    0.64, 0.959, 0,  0.72, 0.96, 0.225,  0.75, 1.045, 0.225,
+  ], 3);
+  const normals = new THREE.Float32BufferAttribute([
+    0, 0, -1,  0, 0, 1,  0, 0, -1,  0, -1, 0,  1, 0, 0,  1, 0, 0,
+  ], 3);
+  const joints = new THREE.Uint8BufferAttribute(24, 4);
+  const weights = new THREE.Float32BufferAttribute(24, 4);
+  for (let i = 0; i < positions.count; i++) {
+    joints.setXYZW(i, 0, i === 2 ? 8 : 11, 0, 0);
+    weights.setXYZW(i, 0, 1, 0, 0);
+  }
+  skin.setAttribute("position", positions).setAttribute("normal", normals)
+    .setAttribute("skinIndex", joints).setAttribute("skinWeight", weights);
+  shapeRacehorse(skin);
+  expect(positions.getZ(1) - positions.getZ(0)).toBeGreaterThan(0.16);
+  expect(positions.getZ(1)).toBeCloseTo(-positions.getZ(2), 6);
+  expect(positions.getY(3)).toBeGreaterThan(1.01);
+  expect(weights.getX(3)).toBe(1);
+  expect(joints.getW(4)).toBe(17);
+  expect(weights.getW(4)).toBeGreaterThan(0.15);
+  expect(weights.getW(5)).toBeGreaterThan(weights.getW(4));
+  for (let i = 0; i < positions.count; i++) {
+    expect(new THREE.Vector3().fromBufferAttribute(normals, i).length()).toBeCloseTo(1, 6);
+  }
+  skin.dispose();
+});
+
 it.each(["GLB", "fallback"])("anchors the sternum while each %s shoulder still follows its own leg", format => {
   const geometry = new THREE.BufferGeometry();
   // Chest centre, outer foreleg, neck transition, distal limb, mirrored shoulders.
