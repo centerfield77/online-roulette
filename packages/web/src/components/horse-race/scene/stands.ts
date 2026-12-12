@@ -353,6 +353,12 @@ const FACADE_OUTPUT = /* glsl */ `
     vec3 interior = vec3(1.0, 0.81, 0.58) * facadeLit * (1.0 - drawn);
     interior += drawn * vec3(0.091,0.097,0.086) * (1.0 + 0.29 * slat);
     reflected *= 0.39 + 0.36 * hash21(facadeCell) + 0.30 * (1.0 - floorFrac);
+    // A band of reflected daylight carries across several adjacent
+    // suites. Avoid a flat grid of uniformly blue glass on long shots.
+    float gallery = smoothstep(15.0,18.0,vFacadeWorld.y);
+    float returnLight = smoothstep(-0.11,0.31,ray.y + 0.21 * sin(0.072*facadeU + 1.3*floorCoord));
+    reflected += vec3(0.098,0.136,0.16) * returnLight * (0.21 + 0.79*suite) * (1.0 - 0.67*soffit);
+    reflected *= 1.0 - 0.24 * gallery * smoothstep(0.37,0.94,floorFrac);
     outgoingLight = mix(outgoingLight, reflected + interior * (1.0 - fresnel), facadeGlass);
   }
 `;
@@ -390,7 +396,8 @@ const ROOF_FRAGMENT = /* glsl */ `
       // 屋根の裏: 大梁（x 方向に 4 単位ごと）と母屋（z 方向に 1.5 単位ごと）、その間の天井板
       float beam = smoothstep(0.90, 0.96, abs(fract(p.x / 4.0) - 0.5) * 2.0);
       float purlin = smoothstep(0.92, 0.96, abs(fract(p.z / 1.5) - 0.5) * 2.0);
-      color *= 0.27 + 0.16 * noise3(p * 0.15).r;
+      float shade = 0.53 + 0.47 * smoothstep(uCanopyDepth.x, uCanopyDepth.y, p.z);
+      color *= shade * (0.21 + 0.16 * noise3(p * 0.15).r);
       color = mix(color, vec3(0.075, 0.086, 0.1), max(beam, purlin * 0.7));
     } else if (n.y > 0.5) {
       // 屋根の上: 金属板の継ぎ目と、低い側へ流れる雨だれの汚れ
@@ -403,15 +410,15 @@ const ROOF_FRAGMENT = /* glsl */ `
 `;
 
 /** 屋根（薄い箱）。裏側の鉄骨と上面の金属板 */
-export const createRoofMaterial = () => {
+export const createRoofMaterial = (back: number, front: number) => {
   const material = new THREE.MeshStandardMaterial({ color: "#eeeeee", roughness: 0.5, metalness: 0.2 });
   material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, noise3DUniform());
+    Object.assign(shader.uniforms, noise3DUniform(), { uCanopyDepth: { value: new THREE.Vector2(back, front) } });
     shader.vertexShader =
       "varying vec3 vRoofWorld;\nvarying vec3 vRoofNormal;\n" +
       shader.vertexShader.replace("#include <begin_vertex>", worldVaryingVertex("Roof"));
     shader.fragmentShader =
-      "varying vec3 vRoofWorld;\nvarying vec3 vRoofNormal;\n" +
+      "uniform vec2 uCanopyDepth;\nvarying vec3 vRoofWorld;\nvarying vec3 vRoofNormal;\n" +
       NOISE3D_GLSL +
       shader.fragmentShader
         .replace("#include <color_fragment>", "#include <color_fragment>\n" + ROOF_FRAGMENT)

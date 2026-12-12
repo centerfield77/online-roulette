@@ -24,10 +24,10 @@ export function createGrandstand(start: number, end: number, front: number, fini
   const fascia = own(new THREE.MeshStandardMaterial({ color: "#d9e1d8", roughness: 0.55 }));
   const shade = own(new THREE.MeshStandardMaterial({ color: "#485859", roughness: 0.8 }));
   const glass = own(createFacadeMaterial(uniforms));
-  const roof = own(createRoofMaterial());
   const width = end - start;
   const center = (end + start) / 2;
   const back = front - 25;
+  const roof = own(createRoofMaterial(back, front));
 
   // Batch fixed pieces by finish so mullions, columns and handrails cost one draw per material.
   const batches = new Map<THREE.Material, THREE.BufferGeometry[]>();
@@ -112,6 +112,19 @@ export function createGrandstand(start: number, end: number, front: number, fini
     for (let i = 0; i < 6; i++) {
       box(fascia, side + i*5.4 - 13.5, 7.54, back + 1.2, 0.56, 15, 0.6);
     }
+    // Set the services behind a parapet. The plant room, louvres and
+    // stair head do not follow the glazing grid of the floors below.
+    box(metal, side, 15.92, back + 1.14, 28.6, 0.67, 0.14);
+    box(concrete, side - sign * 6.2, 17.26, back - 7.2, 8.2, 2.84, 6.1);
+    box(fascia, side - sign * 6.2, 18.76, back - 7.2, 8.8, 0.22, 6.6);
+    for (const y of [16.82,17.29,17.76]) {
+      box(shade, side - sign * 6.2, y, back - 4.1, 6.5, 0.27, 0.22);
+    }
+    for (const offset of [2,6,10]) {
+      const u = side + sign * offset;
+      box(shade, u, 16.02, back - 8.3, 2.92, 0.62, 3.4);
+      box(metal, u, 16.64, back - 8.3, 3.1, 1.04, 3.6);
+    }
   }
   // Glazed commentary rooms sit above the roof near the finish line.
   for (const [offset, span, h] of [[-96, 42, 3.6], [-43, 60, 4.4], [0, 21, 5.5]]) {
@@ -136,6 +149,18 @@ export function createGrandstand(start: number, end: number, front: number, fini
   box(roof, center, 23.6, back + 10, width + 3, 0.54, 26, -0.085, true);
   box(fascia, center, 24.63, back + 22.95, width + 3, 0.78, 0.35, 0, true);
   box(shade, center, 24.07, back + 22.87, width + 3, 0.32, 0.49, 0, true);
+  box(metal, center, 25.06, back + 22.78, width + 3.1, 0.16, 0.95, 0, true);
+  box(shade, center, 23.95, back + 21.63, width + 2.5, 0.63, 1.42, 0, true);
+  // A recessed press gallery overlooks the line. A shallow overhang
+  // shades the glass while a narrow strip of trim catches the sun.
+  const press = finishX - 16;
+  box(shade, press, 20.43, back + 3.74, 42, 4.0, 2.68);
+  box(glass, press, 20.64, back + 5, 41, 2.93, 1.12, 0.14);
+  box(fascia, press, 22.42, back + 4.29, 43, 0.51, 3.93);
+  box(fascia, press, 18.36, back + 4.35, 42.65, 0.64, 3.54);
+  for (let offset = -20; offset <= 20; offset += 4) {
+    box(metal, press + offset, 20.56, back + 5.56, 0.17, 3.12, 0.23, 0.14);
+  }
   // Narrow service catwalk outside the press gallery, with a shadow gap
   // behind the fascia and a double rail that runs between the mullions.
   box(shade, center, 18.28, back + 2.25, width - 8, 0.24, 1.55);

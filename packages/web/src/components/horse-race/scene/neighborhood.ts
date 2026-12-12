@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { boundaryHouses } from "./courseBoundary";
+import { createCourseHousing } from "./courseHousing";
 
 // Distant housing belts around the course. A repeating bay includes recessed glazing,
 // balcony rails and weathered render. Roofs and penthouses give the skyline depth.
@@ -80,11 +80,10 @@ export function createNeighborhood() {
     return seed / 4294967296;
   };
   const distantCount = 216;
-  const plots = boundaryHouses();
-  const count = distantCount + plots.length;
-  const walls = new THREE.InstancedMesh(box, facade, count);
-  const roofs = new THREE.InstancedMesh(roofShape, roofMaterial, count);
-  const penthouses = new THREE.InstancedMesh(box, roofMaterial, 3 * distantCount + 12 * plots.length);
+  const housing = createCourseHousing();
+  const walls = new THREE.InstancedMesh(box, facade, distantCount);
+  const roofs = new THREE.InstancedMesh(roofShape, roofMaterial, distantCount);
+  const penthouses = new THREE.InstancedMesh(box, roofMaterial, 3 * distantCount);
   const transform = new THREE.Object3D();
   const roofColors = ["#585e60", "#666f72", "#7c716b", "#626865", "#6c7782"];
   let roofCount = 0;
@@ -130,55 +129,13 @@ export function createNeighborhood() {
       roofs.setColorAt(roofCount++, new THREE.Color(roofColors[Math.floor(random() * roofColors.length)]));
     }
   }
-  // Dark eaves, shallow canopies, roof ridges and ventilation hoods fill
-  // the sightline between mature trees. Reuse all three skyline batches.
-  plots.forEach(({ x, z, width, depth, angle, height, shade, rise }, i) => {
-    const sin = Math.sin(angle), cos = Math.cos(angle);
-    const roofColor = new THREE.Color(roofColors[Math.floor(shade * roofColors.length)]);
-    const paint = new THREE.Color("#e7e0ce").lerp(new THREE.Color("#9b9e9d"), random());
-    transform.rotation.y = angle;
-    const block = (u: number, y: number, v: number, w: number, h: number, d: number, color: THREE.Color) => {
-      transform.position.set(x + u * cos + v * sin, y, z - u * sin + v * cos);
-      transform.scale.set(w, h, d);
-      transform.updateMatrix();
-      penthouses.setMatrixAt(penthouseCount, transform.matrix);
-      penthouses.setColorAt(penthouseCount++, color);
-    };
-    transform.position.set(x, (height - 0.55) / 2, z);
-    transform.scale.set(width, height + 0.55, depth);
-    transform.updateMatrix();
-    walls.setMatrixAt(distantCount + i, transform.matrix);
-    walls.setColorAt(distantCount + i, paint);
-    const roofWidth = width + 1.1, roofDepth = depth + 1.34;
-    transform.position.set(x, height, z);
-    transform.scale.set(roofWidth, rise, roofDepth);
-    transform.updateMatrix();
-    roofs.setMatrixAt(roofCount, transform.matrix);
-    roofs.setColorAt(roofCount++, roofColor);
-    const shadeColor = roofColor.clone().multiplyScalar(0.42);
-    block(0, height - 0.18, 0, roofWidth - 0.1, 0.31, roofDepth - 0.14, shadeColor);
-    block(0, height + rise, 0, 0.23, 0.22, roofDepth + 0.13, roofColor);
-    // Facing the course are a small sliding window under a metal hood and a balcony.
-    const porch = width * (shade < 0.5 ? -0.19 : 0.19), face = depth / 2;
-    block(0, 0.18, 0, width + 0.22, 1.14, depth + 0.29, shadeColor);
-    block(0, 1.11, face + 0.51, width * 0.91, 1.92, 0.51, paint);
-    block(0, 2.11, face + 0.51, width * 0.94, 0.13, 0.6, shadeColor);
-    block(0, height - 0.51, 0, width + 0.03, 0.39, depth + 0.04, shadeColor);
-    block(porch, height - 1.05, face + 0.24, 3.2, 0.14, 0.65, shadeColor);
-    block(porch, height - 2.7, face + 0.48, 3.61, 0.23, 1.19, paint);
-    block(porch, height - 2.24, face + 1.00, 3.61, 0.82, 0.15, paint);
-    block(porch, height - 1.81, face + 1.04, 3.64, 0.1, 0.09, shadeColor);
-    if (shade < 0.58) {
-      block(-porch, height + rise * 0.71, -1, 0.52, 1.48, 0.65, paint);
-      block(-porch, height + rise * 0.71 + 0.74, -1, 0.74, 0.12, 0.86, shadeColor);
-    }
-  });
   roofs.count = roofCount;
   penthouses.count = penthouseCount;
-  group.add(walls, roofs, penthouses);
+  group.add(walls, roofs, penthouses, housing.mesh);
   return {
     group,
     dispose() {
+      housing.dispose();
       for (const resource of [walls, roofs, penthouses, box, roofShape, facade, roofMaterial, map])
         resource.dispose();
     },
