@@ -7,7 +7,28 @@ export const pavilion = { x: 204, z: 139, width: 116, depth: 23 };
 // Centres and ridge lengths shared by the sheds, planting beds and baked shade.
 export const serviceBuildings = [[-3, 157, 33], [61, 206, 28], [319, 215, 48], [353, 132, 34]] as const;
 export const serviceOffset = 25.4;
+export const chaseOffset = serviceOffset + 3.64;
+export const chaseSegment = 4;
+export const bankRail = { from: 64, to: 164 };
+// Each station is the end of a segment. Preserve the turnout every
+// 120 metres and the wider opening for the vehicles at the finish.
+export const chaseRailAt = (s: number) => s % 120 > 15 && Math.abs(s - 288) > 7
+  && (s < 44 || s > 174 || (s > bankRail.from && s <= bankRail.to));
 export const serviceSpurs = [50, 288] as const;
+// Clipped planting between the chase rail and the inner enclosure.
+// Leave openings opposite the service gates. The same centres and radii
+// are used for the 3D bushes and the shade baked into the infield plan.
+export const chaseShrubs = [[82, 9], [116, 13], [159, 5]].flatMap(([start, count]) =>
+  Array.from({ length: count }, (_, i) => {
+    const x = start + 2.98 * i;
+    return {
+      x,
+      z: 70.5 + 0.14 * Math.sin(x * 0.65),
+      radius: 0.79 + 0.13 * Math.cos(x * 1.84),
+      height: 1.17 + 0.14 * Math.sin(x * 1.43),
+    };
+  })
+);
 // The folded covers and their shade share the same gaps at the crossings.
 export const vergeCoverRuns = [[-44, -28], [-8, 7], [24, 42], [54, 99], [111, 153], [167, 194], [236, 248]] as const;
 export const vergeCoverOffset = 1.04;
@@ -159,6 +180,19 @@ export function infieldMap(trees: readonly Planting[], sun: { x: number; y: numb
   // Keep the fine contact near the roots. Project overlapping lobes of the
   // crown in the same direction as the real-time shadows near the runners.
   const dx = -sun.x / sun.y, dz = -sun.z / sun.y;
+  for (const { x, z, radius, height } of chaseShrubs) {
+    mark(x, z, radius * 1.5, 1, 0.96, 0.49);
+    mark(x + dx * height * 0.65, z + dz * height * 0.65, radius * 1.36, 1, 0.66, 0.60);
+  }
+  for (let s = bankRail.from; s <= bankRail.to; s += chaseSegment) {
+    const next = chaseRailAt(s + chaseSegment);
+    const post = NAKAYAMA_DIRT.pointAt(s, chaseOffset);
+    if (next || chaseRailAt(s)) mark(post.x, post.z, 0.56, 1, 0.93, 0.32);
+    if (!next) continue;
+    for (let d = 0; d < chaseSegment; d += 0.35) {
+      mark(post.x + post.dirX * d + dx * 0.89, post.z + post.dirZ * d + dz * 0.89, 0.45, 1, 0.39);
+    }
+  }
   for (const [from, to] of vergeCoverRuns) {
     for (let s = from; s < to; s += 0.23) {
       const { x, z } = NAKAYAMA_DIRT.pointAt(s, -DIRT_HALF_WIDTH - vergeCoverOffset);

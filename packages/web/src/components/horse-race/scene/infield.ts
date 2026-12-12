@@ -1,7 +1,11 @@
 import * as THREE from "three";
 import { boundaryPoles } from "./courseBoundary";
+import { POND } from "./environment";
+import { createPondBank } from "./pondBank";
 import { DIRT_HALF_WIDTH, NAKAYAMA_DIRT } from "../../../utils/trackPath";
-import { pavilion, serviceBuildings, serviceOffset, vergeCoverOffset, vergeCoverRuns } from "./infieldLayout";
+import {
+  bankRail, chaseOffset, chaseRailAt, chaseSegment, pavilion, serviceBuildings, vergeCoverOffset, vergeCoverRuns,
+} from "./infieldLayout";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 import { createConcreteMaterial } from "./props";
 import type { CourseUniforms } from "./surfaceCommon";
@@ -154,13 +158,16 @@ export function createInfield(groundAt: (x: number, z: number) => number, unifor
   // The steeplechase enclosures have their own low white rail. Leave long
   // gaps at the patrol tower, pedestrian crossings and vehicle turnouts.
   const path = NAKAYAMA_DIRT;
-  const segment = 4;
-  const at = (s: number) => path.pointAt(s, serviceOffset + 3.64);
+  const at = (s: number) => path.pointAt(s, chaseOffset);
   let a = at(0), y = groundAt(a.x,a.z), previous = false;
-  for (let s = segment; s < path.circumference; s += segment) {
+  for (let s = chaseSegment; s < path.circumference; s += chaseSegment) {
     const b = at(s), h = groundAt(b.x,b.z);
-    const enclosed = s % 120 > 15 && (s < 44 || s > 174) && Math.abs(s - 288) > 7;
+    const enclosed = chaseRailAt(s);
     if (enclosed || previous) box(a.x, y+0.44, a.z, 0.111, 1.03, 0.111, green);
+    if ((enclosed || previous) && s > bankRail.from && s <= bankRail.to + chaseSegment) {
+      box(a.x, y+0.048, a.z, 0.18, 0.17, 0.18, "#464e47");
+      box(a.x, y+0.87, a.z, 0.17, 0.14, 0.15, "#a8b8a6");
+    }
     if (enclosed) {
       const dx = b.x - a.x, dz = b.z - a.z, span = Math.hypot(dx,dz);
       box((a.x+b.x)/2, (y+h)/2+0.89, (a.z+b.z)/2, span+0.045, 0.112, 0.1, light,
@@ -174,7 +181,8 @@ export function createInfield(groundAt: (x: number, z: number) => number, unifor
   flush("Chase course return rail", rail);
 
   const covers = createVergeCovers(groundAt, uniforms);
-  group.add(covers);
+  const bank = createPondBank(POND, groundAt, uniforms);
+  group.add(covers, bank);
 
   // A small number of utility poles and sagging wires separate the
   // greenery from the houses. The lines terminate at each open gateway.
@@ -206,7 +214,7 @@ export function createInfield(groundAt: (x: number, z: number) => number, unifor
   }
   flush("Boundary utility lines", rail);
   return { group, dispose() {
-    for (const resource of [...meshes, unit, material, glass, rail, covers.geometry, covers.material]) resource.dispose();
+    for (const resource of [...meshes, unit, material, glass, rail, covers.geometry, covers.material, bank.geometry, bank.material]) resource.dispose();
   } };
 }
 
