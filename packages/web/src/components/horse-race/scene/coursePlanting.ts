@@ -41,9 +41,8 @@ export function softenCanopy(source: THREE.BufferGeometry, jump: boolean) {
   for (let i = 0; i < normal.count; i++) {
     n.fromBufferAttribute(normal, i);
     if (position.getY(i) < 0.1) n.y = 0;
-    // Longitudinal end caps meet the next module, not the open air.
-    // Leave a small outward component where the side normals meet the cap.
-    // A zero normal would invalidate lighting on the whole triangle.
+    // Keep a little outward normal on end caps. Opposing normals can
+    // otherwise interpolate to zero across the end face and spoil the frame.
     if (!jump) n.x *= 0.08;
     if (n.lengthSq() < 1e-8) n.set(0, 1, 0);
     n.normalize();
@@ -72,31 +71,39 @@ function hedgeSprays(source: THREE.BufferGeometry, jump: boolean, tall: boolean,
       const u = Math.sqrt(random()), v = random();
       p.copy(triangle.a).multiplyScalar(1 - u)
         .addScaledVector(triangle.b, u * (1 - v)).addScaledVector(triangle.c, u * v);
-      if (p.y < 0.08) p.y = 0.08;
-      const phase = Math.atan2(-n.x, n.z) + (random() - 0.5) * (crown ? 3.14 : 1.14);
+      // Let the lowest branches fan out over the foot of the clipped face.
+      // The taller verge modules are sunk another 20 cm into the terrain.
+      const skirt = !jump && p.y < 0.24;
+      const phase = Math.atan2(-n.x, n.z) + (random() - 0.5) * (crown ? Math.PI : 1.56);
       const dx = Math.cos(phase), dz = Math.sin(phase);
-      const width = (0.22 + random() * 0.31) * (tall ? 1.24 : 1);
-      const height = width * (0.59 + random() * 0.41) * (tall ? 0.55 : 1);
-      const lean = (random() - 0.5) * width * 0.52;
-      const roll = (random() - 0.5) * height;
-      const lift = 0.35 + random() * 0.46;
+      const width = (0.17 + random() * 0.30) * (skirt ? 1.65 : tall ? 1.14 : 1);
+      const height = width * (0.52 + random() * 0.56) * (tall ? 0.51 : 1);
+      const lean = (random() - 0.5) * width * 0.85;
+      const roll = (random() - 0.5) * height * (skirt ? 0.29 : 0.96);
+      const lift = 0.28 + random() * 0.47;
       const warmth = random();
-      const light = (crown ? 0.50 : 0.33) * (0.60 + random() * 0.78) * Math.min(1, 0.41 + p.y * 0.68);
+      const light = (crown ? 0.41 : 0.25) * (0.63 + random() * 0.64) * Math.min(1, 0.43 + p.y * 0.65);
       const start = positions.length / 3;
       const flip = random() < 0.5;
+      // Pick a spray from the top edge of the evergreen, keeping its cut
+      // sides buried. Repeating the full round plant reads as stacked balls.
+      const span = skirt ? 0.121 : 0.084 + warmth * 0.034;
+      const center = 0.875 + (lift - 0.51) * (0.121 - span) * 4;
+      if (skirt) p.y = (tall ? 0.11 : 0.035) + height * 0.09;
       // The bases disappear into the supporting hedge. Only the ends curl
       // out and catch the light, so the clumps survive a grazing camera angle.
       for (const h of [0, 1]) {
         for (const s of [-1, 1]) {
-          const along = width * s * (h ? 0.50 : 0.36) + h * lean;
-          const out = width * (h ? 0.25 : -0.09);
-          positions.push(p.x + along * dx + n.x * out, p.y + (h - 0.54) * height + roll * s * 0.5,
+          const along = width * s * (h ? 0.50 : 0.23) + h * lean;
+          const out = width * (h ? (skirt ? 0.56 : 0.21) : -0.10);
+          const rise = skirt ? (h - 0.65) * height * 0.43 : (h - 0.54) * height;
+          positions.push(p.x + along * dx + n.x * out, p.y + rise + roll * s * 0.5,
             p.z + along * dz + n.z * out);
           normals.push(n.x * 0.71 + dx * s * 0.29, lift + n.y * 0.6, n.z * 0.71 + dz * s * 0.29);
           const shade = light * (h ? 1 : 0.36);
-          colors.push(shade * (0.44 + warmth * 0.54), shade, shade * (1.40 - warmth * 0.69));
+          colors.push(shade * (0.58 + warmth * 0.48), shade, shade * (1.39 - warmth * 0.60));
           // Evergreen tile at bottom right of the paddock atlas.
-          uv.push(0.875 + (flip ? -s : s) * 0.121, 0.009 + h * 0.48);
+          uv.push(center + (flip ? -s : s) * span, h ? 0.49 : 0.08 + 0.19 * warmth);
         }
       }
       indices.push(start, start + 1, start + 2, start + 2, start + 1, start + 3);
@@ -143,7 +150,7 @@ export function hedgeBatches(
     batch.forEach((matrix, i) => {
       mesh.setMatrixAt(i, matrix);
       const tone = random();
-      mesh.setColorAt(i, new THREE.Color(0.76 + 0.36 * tone, 0.87 + 0.22 * tone, 1.1 - 0.26 * tone));
+      mesh.setColorAt(i, new THREE.Color(0.75 + 0.48 * tone, 0.82 + 0.21 * tone, 1.15 - 0.30 * tone));
     });
     mesh.receiveShadow = true;
     return mesh;

@@ -11,17 +11,25 @@ function foliageMaterial(atlas: THREE.Texture, uniforms: CourseUniforms) {
     shader.vertexShader = COURSE_UNIFORMS_GLSL + WIND_GLSL + `
       attribute vec4 spray;
       varying vec3 vTint;
+      varying vec2 vTip;
     ` + shader.vertexShader
       .replace("#include <uv_vertex>", `
         #include <uv_vertex>
-        float tile = spray.x;
+        float lateral = step(4.0, spray.x);
+        float tile = spray.x - 4.0 * lateral;
         float seed = spray.y;
         float swing = fract(seed * 41.8);
         float u = mix(uv.x, 1.0 - uv.x, step(0.5, swing));
-        // Exclude the photographed trunk. Conifers fill more of the source tile.
+        // Keep the whole crown on the main stem. Draw lateral sprays from
+        // either shoulder of the crown so they do not grow duplicate trunks.
         float low = tile == 3.0 ? 0.17 : 0.213;
         float high = tile == 3.0 ? 0.992 : 0.875;
         vec2 sampleUV = vec2(mix(0.006, 0.994, u), mix(low, high, uv.y));
+        if (lateral > 0.0) {
+          float edge = tile == 3.0 ? 0.08 : 0.006;
+          float limb = mix(edge, 0.53 + 0.16 * swing, u);
+          sampleUV = vec2(seed < 0.5 ? limb : 1.0 - limb, mix(0.33 + 0.11 * swing, high, uv.y));
+        }
         vMapUv = (vec2(mod(tile, 2.0), 1.0 - floor(tile * 0.5)) + sampleUV) * 0.5;
       `)
       .replace("#include <project_vertex>", `
@@ -31,11 +39,13 @@ function foliageMaterial(atlas: THREE.Texture, uniforms: CourseUniforms) {
         vec2 right = vec2(dir.y, -dir.x);
         vec2 size = vec2(length(world[0].xyz), length(world[1].xyz));
         vec2 c = uv * 2.0 - 1.0;
+        vTip = c * lateral;
         float mound = max(0.0, 1.0 - dot(c, c) * 0.74);
-        float curl = sin(uv.x * 7.0 + seed * 17.0) * 0.074;
-        p.xz += right * size.x * (0.5 * c.x + (swing - 0.5) * uv.y * 0.21)
-              + dir * (size.x * 0.23 * mound);
-        p.y += size.y * uv.y * (1.0 + curl + c.x * (seed - 0.5) * 0.27);
+        float curl = sin(uv.x * 8.0 + seed * 17.0) * 0.075;
+        float taper = (tile == 3.0 ? 0.21 : 0.08) * uv.y * uv.y;
+        p.xz += right * size.x * (0.5 * c.x * (1.0 - taper) + (swing - 0.5) * uv.y * 0.17)
+              + dir * (size.x * 0.18 * mound);
+        p.y += size.y * (uv.y * (0.97 + curl) + c.x * (seed - 0.5) * (0.21 * uv.y + 0.16 * lateral));
         // A gust travels through adjoining trees. The finer branches have
         // a shorter natural period and move more than a central crown.
         float wave = 0.60 * windStrength(p.xz) + 0.16 * sin(uTime * 1.8 + seed * 33.0);
@@ -47,7 +57,7 @@ function foliageMaterial(atlas: THREE.Texture, uniforms: CourseUniforms) {
         // falloff keeps separate sprays from reading as flat cutouts.
         float sky = 0.39 + 0.49 * smoothstep(0.05, 0.92, uv.y);
         float transmission = max(0.0, -dot(dir, uSunDir.xz)) * (1.0 - mound);
-        vec3 tint = mix(vec3(0.47, 0.76, 0.87), vec3(1.31, 1.12, 0.71), spray.z);
+        vec3 tint = mix(vec3(0.43, 0.76, 1.01), vec3(1.16, 1.08, 0.78), spray.z);
         // Limit the number of vivid orange trees. Some foliage is still
         // green even when the neighbouring crown starts turning.
         vTint = tint * spray.w * (sky + (0.48 * light + 0.33 * transmission) * (1.0 - uCloudCover));
@@ -55,8 +65,12 @@ function foliageMaterial(atlas: THREE.Texture, uniforms: CourseUniforms) {
         vec4 mvPosition = viewMatrix * vec4(p, 1.0);
         gl_Position = projectionMatrix * mvPosition;
       `);
-    shader.fragmentShader = "varying vec3 vTint;\n" + shader.fragmentShader.replace("#include <color_fragment>",
-      "#include <color_fragment>\n diffuseColor.rgb *= vTint;");
+    shader.fragmentShader = "varying vec3 vTint;\nvarying vec2 vTip;\n" + shader.fragmentShader.replace("#include <color_fragment>", `
+      #include <color_fragment>
+      // At the cut edges of a spray only the sunlit leaf tips remain.
+      float edge = dot(vTip, vTip);
+      diffuseColor.a *= 1.0 - smoothstep(0.44, 1.0, edge - min(0.21, diffuseColor.g));
+      diffuseColor.rgb *= vTint;`);
   };
   return material;
 }
@@ -103,13 +117,13 @@ export function createCourseWoods(
     const hue = random(), roll = random();
     if (shrub) {
       // Low, spreading clumps cover the exposed ground between larger trees.
-      spray(x, y - h * 0.22, z, h * (1.18 + random() * 0.57), h * 1.17,
+      spray(x, y - h * 0.24, z, h * (1.24 + random() * 0.63), h * (0.94 + 0.27 * roll),
         roll < 0.8 ? 1 : 3, hue, 0.44 + 0.36 * random());
       continue;
     }
     const tile = roadside ? (roll < 0.045 ? 0 : roll < 0.19 ? 3 : 1) :
       roll < 0.07 ? 0 : roll < 0.13 ? 2 : roll < 0.71 ? 1 : 3;
-    const w = h * (tile === 3 ? 0.49 + random() * 0.41 : 0.78 + random() * 0.35);
+    const w = h * (tile === 3 ? 0.43 + random() * 0.41 : 0.69 + random() * 0.43);
     const base = (tile === 3 ? 0.1 : roadside ? 0.29 : 0.21) + random() * 0.13;
     const radius = h * (0.016 + random() * 0.018);
     const slope = (random() - 0.5) * h * 0.12;
@@ -119,18 +133,19 @@ export function createCourseWoods(
     branch(root, tip, radius * 1.55, 0.49);
     root.copy(tip);
     branch(root, fork, radius, 0.72);
-    spray(fork.x, fork.y - radius, fork.z, w, h * (1 - base), tile, hue, roadside ? 0.77 : 0.94);
+    spray(fork.x, fork.y - radius, fork.z, w * 0.93, h * (1 - base), tile, hue, roadside ? 0.77 : 0.94);
     // Stagger the live branch tips around the trunk. Size differences and
     // independent wind phase make the silhouette distinct even for one species.
     const phase = random() * Math.PI * 2;
     for (let i = 0; i < forks; i++) {
       const a = phase + i * 2.27;
-      const r = w * (0.16 + 0.15 * random());
-      const width = w * (0.38 + 0.18 * random());
-      tip.set(fork.x + r * Math.cos(a), fork.y + h * (0.12 + 0.11 * i), fork.z + r * Math.sin(a));
+      const r = w * (0.17 + 0.15 * random()) * (tile === 3 ? 1 - 0.18 * i : 1);
+      const width = w * (0.40 + 0.18 * random());
+      const rise = (1 - base) * h * (0.18 + 0.17 * i + 0.09 * Math.sin(a));
+      tip.set(fork.x + r * Math.cos(a), fork.y + rise, fork.z + r * Math.sin(a));
       branch(fork, tip, radius * (0.35 + random() * 0.27), 0.56);
-      spray(tip.x, tip.y - h * 0.12, tip.z, width, h * (0.26 + 0.13 * random()),
-        tile, 0.7 * hue + random() * 0.3, 0.69 + 0.14 * i);
+      spray(tip.x, tip.y - h * 0.11, tip.z, width, h * (0.24 + 0.14 * random()),
+        tile + 4, 0.7 * hue + random() * 0.3, 0.64 + 0.14 * i);
     }
   }
   stems.count = index;

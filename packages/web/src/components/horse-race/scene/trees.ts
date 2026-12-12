@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { createCourseWoods } from "./courseWoods";
 import { createSceneryShade } from "./sceneryShade";
-import type { CourseUniforms } from "./surfaceCommon";
+import { COURSE_UNIFORMS_GLSL, WIND_GLSL, type CourseUniforms } from "./surfaceCommon";
 
 interface Area { x: number; z: number; halfX: number; halfZ: number }
 interface Tree { x: number; z: number; height: number; width: number; tile: number; variation: number }
@@ -19,22 +19,27 @@ export function createBoundaryTrees(
   const material = new THREE.MeshBasicMaterial({ map: atlas, alphaTest: 0.28, side: THREE.DoubleSide });
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, uniforms);
-    shader.vertexShader = `attribute vec2 variety;
-      uniform float uTime;
-      uniform float uWindStrength;
+    shader.vertexShader = COURSE_UNIFORMS_GLSL + WIND_GLSL + `attribute vec2 variety;
       varying vec3 vShade;\n` + shader.vertexShader
       .replace("#include <uv_vertex>", `#include <uv_vertex>
-        float u = mix(uv.x, 1.0 - uv.x, step(0.5, variety.y));
-        vMapUv = (vec2(mod(variety.x, 2.0), 1.0 - floor(variety.x * 0.5)) + vec2(u, uv.y)) * 0.5;
-        vec3 tint = mix(vec3(0.82, 0.94, 1.06), vec3(1.14, 1.02, 0.85), variety.y);
-        vShade = tint * (0.88 + 0.18 * variety.y) * mix(0.42, 1.07, uv.y);`)
+        float u = mix(uv.x, 1.0 - uv.x, step(0.5, fract(variety.y * 17.0)));
+        vec2 tile = vec2(mod(variety.x, 2.0), 1.0 - floor(variety.x * 0.5));
+        vMapUv = (tile + 0.006 + 0.988 * vec2(u, uv.y)) * 0.5;`)
       .replace("#include <project_vertex>", `
         mat4 world = modelMatrix * instanceMatrix;
         vec3 p = world[3].xyz;
         vec2 direction = normalize(cameraPosition.xz - p.xz + vec2(0.001, 0.0));
-        float sway = sin(uTime * 0.9 + p.x * 0.17) * uWindStrength * uv.y * uv.y;
-        p.xz += vec2(direction.y, -direction.x) * (position.x * length(world[0].xyz) + sway * 0.085);
-        p.y += (position.y - 0.017) * length(world[1].xyz);
+        vec2 right = vec2(direction.y, -direction.x);
+        // Bend the crown while keeping the photographed roots pinned.
+        float growth = uv.y * uv.y;
+        float lean = fract(variety.y * 5.3) - 0.5;
+        float slope = fract(variety.y * 23.4) - 0.5;
+        p.xz += right * (position.x + 0.18 * lean * growth) * length(world[0].xyz)
+              + uWindDir * uWindStrength * windStrength(p.xz) * growth * 0.17;
+        p.y += (position.y - 0.023 + 0.26 * position.x * slope * growth) * length(world[1].xyz);
+        float rim = dot(right, uSunDir.xz) * position.x * (1.0 - uCloudCover);
+        vec3 tint = mix(vec3(0.61, 0.83, 1.03), vec3(1.09, 1.04, 0.77), variety.y);
+        vShade = tint * (0.94 - 0.17 * uWetness) * (0.34 + uv.y * (0.77 + rim));
         vec4 mvPosition = viewMatrix * vec4(p, 1.0);
         gl_Position = projectionMatrix * mvPosition;`);
     shader.fragmentShader = "varying vec3 vShade;\n" + shader.fragmentShader.replace("#include <color_fragment>",

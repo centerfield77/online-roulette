@@ -69,6 +69,7 @@ const INFIELD = {
   steepleZ: TRACK_HALF_WIDTH + 54,
   hedgeZ: TRACK_HALF_WIDTH + 64,
 };
+const HEDGE_HALF_TURN = new THREE.Matrix4().makeScale(-1, 1, -1);
 
 export interface CourseExtraModels {
   nodes: Map<ExtraNode, ModelNode>;
@@ -161,8 +162,15 @@ const DETAIL_VERTEX = /* glsl */ `
  */
 const FOLIAGE = {
   color: /* glsl */ `
-    vec4 leafBroad = texture(uDetail, vExtraWorld / 4.8);
-    vec4 leafFine = texture(uDetail, vExtraWorld / 1.1 + 0.37);
+    // Sample across the rows so that a straight hedge never follows one
+    // repeating slice of the noise volume. The larger branches guide the
+    // orientation of each smaller shoot, in world space across module joins.
+    vec3 row = vExtraWorld;
+    row.xz = mat2(0.87, 0.49, -0.49, 0.87) * row.xz;
+    vec4 canopy = texture(uDetail, row / vec3(47.3, 28.4, 41.0));
+    vec4 branch = texture(uDetail, row / 13.9 + 0.18);
+    vec4 leafBroad = texture(uDetail, vExtraWorld / 4.8 + 0.065 * canopy.brg);
+    vec4 leafFine = texture(uDetail, row / 1.1 + 0.21 * branch.rgb);
     float leafClump = mix(leafBroad.r, leafFine.r, 0.63);
     float leafDepth = mix(leafBroad.b, leafFine.b, 0.65);
     float crown = smoothstep(0.04, 1.65, vExtraHeight);
@@ -170,8 +178,7 @@ const FOLIAGE = {
     // repeats keep the edges continuous as the projection turns around a shrub.
     // Cross the primary projection with a second oblique layer. Vary the
     // blend instead of warping the leaves into streaks at telephoto range.
-    vec4 branch = texture(uDetail, vExtraWorld / 14.7 + 0.18);
-    vec3 f = vExtraWorld * 1.37 + 0.05 * branch.rgb;
+    vec3 f = vExtraWorld * 1.37 + 0.18 * branch.rgb + 0.36 * canopy.brg;
     mat2 turn = mat2(0.8, -0.6, 0.6, 0.8);
     vec2 sideX = abs(fract(turn * f.zy) * 2.0 - 1.0);
     vec2 top = abs(fract(turn * f.xz) * 2.0 - 1.0);
@@ -201,14 +208,15 @@ const FOLIAGE = {
     leafColor *= 1.0 - 0.2 * uWetness;
     // In a tracking shot, the clipped side facing the rail receives much
     // less sky than the top. Keep variation at the scale of several bushes.
-    vec4 canopy = texture(uDetail, vExtraWorld / 26.0);
     float vertical = 1.0 - smoothstep(0.04, 0.75, vExtraNormal.y);
-    float screened = smoothstep(0.17, 0.86, canopy.b + 0.25 * canopy.r);
-    leafColor *= mix(vec3(0.59, 0.76, 0.79), vec3(0.91, 1.04, 0.92), canopy.g);
-    leafColor *= 1.0 - vertical * (0.14 + 0.37 * screened);
+    float screened = smoothstep(0.23, 0.87, 0.67 * canopy.r + 0.33 * branch.b);
+    float warmth = smoothstep(0.32, 0.67, 0.64 * canopy.g + 0.36 * branch.g);
+    leafColor *= mix(vec3(0.64, 0.70, 0.88), vec3(1.25, 1.04, 0.77), warmth);
+    leafColor *= 1.0 - vertical * (0.10 + 0.43 * screened);
     float young = smoothstep(0.47, 0.87, 0.52 * leafFine.g + 0.32 * leafClump + 0.24 * canopy.g);
-    leafColor += vec3(0.035, 0.043, 0.009) * young * crown;
-    leafColor *= 0.61 + 0.39 * smoothstep(0.09, 0.65, vExtraHeight);
+    leafColor += vec3(0.036, 0.036, 0.009) * young * crown;
+    float foot = smoothstep(0.02, 0.62, vExtraHeight + 0.28 * (leafBroad.r - 0.5));
+    leafColor *= mix(vec3(0.56, 0.42, 0.37), vec3(1.0), foot);
     diffuseColor.rgb = leafColor;
     float detailHeight = leafDepth * 0.007 + foliage.g * 0.004;
     float detailPeriod = 1.1;
@@ -342,7 +350,7 @@ function createCourseShadows() {
           for (const z of [-2.74, 2.74]) {
             patch(matrix, new THREE.Vector3(0, 0, z), 3.2, 1.25, 0.42, 2);
           }
-        } else if (node === "HedgeSegment") patch(matrix, center, 8.1, 2.6, 0.51, 3);
+        } else if (node === "HedgeSegment") patch(matrix, center, 8.1, 3.9, 0.68, 3);
         else if (node === "FlowerBed") patch(matrix, center, 11.8, 5.5, 0.75, 4);
         else patch(matrix, center, 5.8, 4.7, 0.65, 3);
       }
@@ -645,6 +653,9 @@ export class CourseExtras {
     if (placement.node === "HedgeSegment") {
       seatPlanting(matrix, 3, 0.6, sceneryGroundY);
       if (!placement.heightScale) varyHedgeCrest(matrix, placement.x);
+      // Alternate the two hand-modelled faces without changing the grade
+      // or opening a gap between the matching end profiles.
+      if (Math.sin(placement.x * 2.37) > 0) matrix.multiply(HEDGE_HALF_TURN);
     }
     if (placement.node === "FlowerBed") seatPlanting(matrix, 4, 1.5, sceneryGroundY);
     if (placement.node === "SteepleHedge" || placement.node === "SteepleFence") seatPlanting(matrix, 1, 3, sceneryGroundY);
