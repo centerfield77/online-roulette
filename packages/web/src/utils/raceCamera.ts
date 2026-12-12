@@ -4,14 +4,14 @@
 // 中央競馬ピーアール・センターによる東京競馬場の中継解説を参考にしている。
 // https://www.prcenter.jp/project-story/vol02.html
 
-import { FINISH_S, type CoursePath, type TrackPoint } from "./trackPath";
+import { FINISH_S, nearestCoursePoint, tracksideOffset, type CoursePath, type TrackPoint } from "./trackPath";
 
 interface Point3 {
   x: number;
   y: number;
   z: number;
 }
-export type RaceShot = "start" | "standPass" | "main" | "firstTurn" | "backstretch" | "backstretchClose" | "thirdTurn" | "fourthTurn" | "headOn" | "home" | "finish" | "winner" | "pullUp";
+export type RaceShot = "start" | "breakaway" | "standPass" | "main" | "firstTurn" | "backstretch" | "backstretchClose" | "thirdTurn" | "fourthTurn" | "headOn" | "home" | "finish" | "winner" | "pullUp";
 
 export interface BroadcastCut {
   shot: RaceShot;
@@ -21,7 +21,8 @@ export interface BroadcastCut {
 
 /** 進路と残距離から中継区間を決める。途中の決勝線通過はスタンドを背景にした引きで見せる。 */
 function sector(p: TrackPoint, start: number, s: number, line: TrackPoint): RaceShot {
-  if (s - start < 65) return "start";
+  if (s - start < 19) return "start";
+  if (s - start < 65) return "breakaway";
   const remaining = FINISH_S - s;
   if (remaining <= 68) return "finish";
   // 正面の望遠で直線への進入を捉え、残り200mの攻防の前にスタンドの引きに戻す。
@@ -38,6 +39,19 @@ function sector(p: TrackPoint, start: number, s: number, line: TrackPoint): Race
 function tripod(course: CoursePath, s: number, lateral: number, height: number): Point3 {
   const p = course.pointAt(s, lateral);
   return { x: p.x, y: p.y + height, z: p.z };
+}
+
+// Look down the stalls, even when the first bend is already turning
+// away. A small offset separates the helmets from the horses' ears.
+// Try both sides before widening the angle across the stall partitions.
+function startCamera(course: CoursePath, start: number): Point3 {
+  const p = course.pointAt(start);
+  for (const offset of [15, -18, 22, -27]) {
+    const x = p.x + 86 * p.dirX - offset * p.dirZ;
+    const z = p.z + 86 * p.dirZ + offset * p.dirX;
+    if (nearestCoursePoint(x, z).clearance > 2) return { x, y: p.y + 7.7, z };
+  }
+  return tripod(course, start + 86, tracksideOffset(course, start + 86, -23, 2), 7.7);
 }
 
 /** 三脚の位置はレース前に決める。カットの途中に動くのは雲台とレンズだけ。 */
@@ -70,7 +84,16 @@ export function planBroadcast(course: CoursePath, distance: number, fieldSize = 
     const stationS = from + (until - from) * 0.72;
     let position: Point3;
     switch (shot) {
-      case "start": position = tripod(course, start + 76, -25, 5.1); break;
+      case "start": position = startCamera(course, start); break;
+      case "breakaway": {
+        // At a chute the inside of the next bend can occupy the entire
+        // sightline. Move down-course instead of filming across the oval.
+        const base = course.pointAt(start + 46, 53);
+        const s = start + (nearestCoursePoint(base.x, base.z).clearance > 2 ? 46 : 72);
+        const offset = tracksideOffset(course, s, 53, 2);
+        position = tripod(course, s, offset, 5.6 + (offset - 53) * 0.14);
+        break;
+      }
       // 芝・ダート共通で、ターフビジョンより手前の撮影台からスタンドを入れる。
       case "standPass": position = { x: line.x - 70, y: line.y + 9.5, z: 71 }; break;
       case "backstretch": position = tripod(course, stationS, 57, 10); break;
@@ -103,7 +126,7 @@ export function cutAt(cuts: BroadcastCut[], s: number) {
 // 対象馬群の前後幅と、最低限画面内に入れる高さ（m）。
 // 向正面では馬群の広がりを、直線では先頭争いと馬の脚元を見せる。
 const framing: Record<RaceShot, [number, number]> = {
-  start: [70, 5.7], standPass: [40, 11], main: [44, 10], firstTurn: [44, 11], backstretch: [42, 8.8], backstretchClose: [8, 4.15],
+  start: [70, 5.7], breakaway: [40, 5.6], standPass: [40, 11], main: [44, 10], firstTurn: [44, 11], backstretch: [42, 8.8], backstretchClose: [8, 4.15],
   thirdTurn: [36, 8.6], fourthTurn: [30, 8], headOn: [10, 4.8], home: [21, 6.2], finish: [8, 4.8], winner: [0, 4.8], pullUp: [Infinity, 6.4],
 };
 

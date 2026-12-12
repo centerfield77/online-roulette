@@ -1,8 +1,29 @@
 import { PerspectiveCamera, Vector3 } from "three";
 import { cutAt, frameBroadcast, planBroadcast } from "../raceCamera";
-import { FINISH_S, racePathFor } from "../trackPath";
+import { FINISH_S, nearestCoursePoint, racePathFor } from "../trackPath";
 
 describe("中山の中継カメラ", () => {
+  it.each(["turf", "dirt"] as const)("%sの発馬を正面寄りから捉え、走路外の別の撮影台へ一度だけ切り替える", surface => {
+    for (const meters of [1200, 1600, 2000, 2400, 3000, 3200]) {
+      const course = racePathFor(surface, meters);
+      const { cuts } = planBroadcast(course, meters);
+      const start = FINISH_S - meters;
+      const p = course.pointAt(start);
+      const gate = cutAt(cuts, start);
+      const side = cutAt(cuts, start + 30);
+      expect(cutAt(cuts, start + 12)).toBe(gate);
+      expect(side.shot).toBe("breakaway");
+      expect(cutAt(cuts, start + 60)).toBe(side);
+      const field = course.pointAt(start + 46);
+      expect(Math.hypot(side.position.x - field.x, side.position.z - field.z)).toBeLessThan(105);
+      for (const { position } of [gate, side]) {
+        expect(nearestCoursePoint(position.x, position.z).clearance).toBeGreaterThan(2);
+      }
+      const dx = gate.position.x - p.x, dz = gate.position.z - p.z;
+      expect((dx * p.dirX + dz * p.dirZ) / Math.hypot(dx, dz)).toBeGreaterThan(0.95);
+    }
+  });
+
   it("3200mの最初の決勝線を内馬場から映し、2度目はスタンド側から着順を追う", () => {
     const course = racePathFor("turf", 3200);
     const { cuts } = planBroadcast(course, 3200);

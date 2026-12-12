@@ -113,6 +113,12 @@ export class JockeyArticulation {
     const ride = clamp(racing - 0.80 * ease, 0, 1);
     const drive = clamp(effort, 0, 1) * ride;
     const t = raceElapsed ?? Infinity;
+    // Brace above the irons in the stalls. The rider starts folding only
+    // when the hind feet push, before the neck reaches out of the doors.
+    const ready = 1 - smootherstep(t, 0.045, 0.34);
+    // Recover over the irons on the first landing. The forehand rises
+    // twice before settling into the lower travelling position.
+    const recover = smootherstep(t, 0.39, 0.68) * (1 - smootherstep(t, 1.02, 1.92));
     const gather = Math.exp(-(((t - 0.14) / 0.15) ** 2));
     const breakaway = Math.exp(-(((t - 0.39) / 0.20) ** 2));
     const firstLanding = Math.exp(-(((t - 0.65) / 0.15) ** 2));
@@ -143,6 +149,7 @@ export class JockeyArticulation {
     // Elevation above the horizontal; a drive opens and closes the hip angle,
     // not the angle of the whole rider about the saddle.
     const back = lerp(0.99, 0.162, ride) + this.balance * (0.055 + 0.095 * ride)
+      + ready * (0.37 + 0.14 * this.beat) + recover * (0.155 + 0.085 * this.beat)
       - 0.078 * drive - 0.108 * breakaway + 0.043 * firstLanding - 0.76 * bodyPitch
       + cycle * (0.032 + 0.078 * drive) * Math.sin(p - 1.12) * (1 - press)
       + press * (-0.142 + 0.113 * nod + 0.045 * Math.cos(p - 1.0));
@@ -152,7 +159,7 @@ export class JockeyArticulation {
     // The neck reaches out of the collar, while the skull pivots at its base to
     // keep the eyes on the course even as the shoulders fold towards the mane.
     this.nape.position.set(0.015, 0.567, 0).applyQuaternion(this.chest.quaternion).add(hip);
-    this.nape.rotation.set(lean * 0.48, 0, -0.04 - 0.48 * ride - 0.085 * drive - 0.76 * bodyPitch - 0.238 * press);
+    this.nape.rotation.set(lean * 0.48, 0, -0.04 - 0.48 * ride - 0.085 * drive - 0.76 * bodyPitch - 0.238 * press + 0.18 * ready);
     this.head.rotation.set(lean * 0.28 - 0.020 * lead, -lean * 0.34 + 0.077 * check,
       -0.045 - 0.095 * ride - 0.82 * bodyPitch + this.chin * (0.16 * ride - 0.055 * press)
       + cycle * (0.018 + 0.014 * drive) * Math.sin(p - 1.8) - press * (0.044 - 0.014 * nod));
@@ -190,7 +197,7 @@ export class JockeyArticulation {
         + s * 0.076 * lead;
       limb.grip.position.set(
         lerp(0.51, lerp(0.70 + 0.016 * this.balance, crestX, send), ride) - 0.035 * press,
-        lerp(2.205, lerp(1.968, crestY, send), ride) + 0.08 * rising - s * 0.008 * lead,
+        lerp(2.205, lerp(1.968, crestY, send), ride) + 0.08 * rising - s * 0.008 * lead + 0.066 * ready,
         s * lerp(0.180, 0.123, ride) + 0.060 * lean);
       limb.grip.rotation.set(0.10 * lead, s * 0.10, -0.11 + 0.11 * reach - 0.06 * drive);
       limb.wrist.set(-0.064, 0.012, s * 0.004).applyQuaternion(limb.grip.quaternion).add(limb.grip.position);

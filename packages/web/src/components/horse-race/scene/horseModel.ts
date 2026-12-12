@@ -411,8 +411,12 @@ export class HorseModel {
     // the transfer from the driving hindquarters to the forehand.
     this.body.position.x = HIP_HEIGHT * Math.sin(this.body.rotation.z);
     this.carriage.pose(p, s, this.riderFrame.effort, this.riderFrame.runOut ?? 0);
-    this.neck.rotation.z = THREE.MathUtils.lerp(this.carriage.neck, 0.94 - 0.35 * thrust - 0.20 * landing, launch);
-    this.head.rotation.z = THREE.MathUtils.lerp(this.carriage.head, -1.62 + 0.41 * thrust + 0.13 * landing, launch);
+    // The first strides after leaving the stalls are still accelerating.
+    // Hold the poll out through the transition to a speed-driven stride,
+    // opening the angle under the jaw as the horse reaches.
+    const extension = 0.14 * (1 - THREE.MathUtils.smootherstep(startTime, 0.84, 1.8)) * (1 - launch);
+    this.neck.rotation.z = THREE.MathUtils.lerp(this.carriage.neck, 0.94 - 0.35 * thrust - 0.20 * landing, launch) - extension;
+    this.head.rotation.z = THREE.MathUtils.lerp(this.carriage.head, -1.62 + 0.41 * thrust + 0.13 * landing, launch) + extension;
     // Shift the weight over the feet before solving the legs. The actual
     // nose reaches the line on time, even if two runners nod out of phase.
     if (this.finishAlignment > 0) {

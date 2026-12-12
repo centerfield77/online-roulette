@@ -6,6 +6,30 @@ const span = (values: number[]) => Math.max(...values) - Math.min(...values);
 const v = new THREE.Vector3();
 
 describe("騎手の支持とバランス", () => {
+  it("ゲートで鐙に立ち、蹴り出しに合わせて馬の首に伏せる", () => {
+    for (const seed of [0, 47, 0x7fffffff]) {
+      const rider = new JockeyArticulation(new THREE.Group(), seed);
+      const height = (raceElapsed: number) => {
+        rider.pose({ phase: 0, speed: 0, effort: 0, bodyLift: 0, bodyPitch: 0, neckPitch: 0.94, raceElapsed });
+        expect(rider.hips.position.y - SADDLE_SEAT_Y).toBeGreaterThan(0.25);
+        for (const side of rider.sides) {
+          expect(side.tread.position.y).toBe(STIRRUP_TREAD.y);
+          expect(side.elbow.position.distanceTo(side.wrist)).toBeCloseTo(0.253, 4);
+        }
+        return rider.head.position.y;
+      };
+      const waiting = height(-1), opening = height(0);
+      expect(Math.abs(opening - waiting)).toBeLessThan(0.02);
+      let last = opening;
+      for (let frame = 1; frame <= 24; frame++) {
+        const next = height(frame / 60);
+        expect(Math.abs(next - last)).toBeLessThan(0.03);
+        last = next;
+      }
+      expect(waiting - last).toBeGreaterThan(0.20);
+    }
+  });
+
   it("巡航では鐙から足を離さず、膝と股関節で鞍の上下動を吸収する", () => {
     const horse = new THREE.Group();
     const rider = new JockeyArticulation(horse, 47);

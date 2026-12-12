@@ -149,6 +149,7 @@ const SHOT_STYLES: Record<Shot, ShotStyle> = {
   paddockEntry: { fov: 30, roll: 0, shake: 0.002, follow: 3.2, damping: 0.98 },
   gate: tripodStyle,
   start: tripodStyle,
+  breakaway: tripodStyle,
   main: tripodStyle,
   firstTurn: tripodStyle,
   standPass: tripodStyle,
