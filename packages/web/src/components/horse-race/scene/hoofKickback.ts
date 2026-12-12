@@ -59,24 +59,24 @@ const PRINT_FRAGMENT = /* glsl */ `
 // The compact core, torn blades, hanging roots and loose grains share one
 // instanced draw. The core is indexed so each corner only spins once.
 function fragmentShape() {
-  const solid = new THREE.SphereGeometry(1, 8, 5);
+  const solid = new THREE.SphereGeometry(1, 8, 6);
   const vertices = Array.from(solid.getAttribute("position").array);
   const normals = Array.from(solid.getAttribute("normal").array);
   const triangles = Array.from(solid.index!.array);
-  // 0 = soil, 1..2 = leaf from base to tip, 3..4 = root, negative = loose grain.
+  // 0 = soil, 1..2 = leaf, 3..4 = root, 5 = attached crumb, negative = loose grain.
   const root = new Array<number>(vertices.length / 3).fill(0);
-  for (let i = 0; i < 22; i++) {
-    const hair = i >= 15;
+  for (let i = 0; i < 16; i++) {
+    const hair = i >= 11;
     const angle = i * 2.40;
     const u = Math.cos(angle), v = Math.sin(angle);
     const reach = 0.23 + 0.20 * Math.sin(3.9 * i);
-    const top = (hair ? -1 : 1) * (0.80 + 0.33 * Math.sin(2.77 * i) + 0.21 * v);
+    const top = (hair ? -1 : 1) * (0.94 + 0.33 * Math.sin(2.77 * i) + 0.21 * v);
     const start = vertices.length / 3;
     // Each ribbon starts inside the mass. Shredded leaves lie in the
     // direction of the tear, bending more sharply towards their tips.
     for (const edge of [-1, 1, -0.68, 0.68, 0]) {
       const t = edge === 0 ? 1 : Math.abs(edge) === 1 ? 0 : 0.5;
-      const width = edge * (hair ? 0.032 : 0.081);
+      const width = edge * (hair ? 0.023 : 0.066);
       vertices.push(u * (reach + 0.30 * t) + v * width + 0.66 * t * t,
         (hair ? -0.06 : 0.08) + top * t, v * (reach + 0.30 * t) - u * width);
       normals.push(u, hair ? -0.26 : 0.38, v);
@@ -84,11 +84,21 @@ function fragmentShape() {
     }
     triangles.push(start, start + 1, start + 2, start + 1, start + 3, start + 2, start + 2, start + 3, start + 4);
   }
-  for (let i = 1; i <= 10; i++) {
+  // Reuse the vertex budget of six ribbons for seven small aggregates.
+  // Their normals are attachment directions on the tumbling core.
+  for (let i = -7; i <= 10; i++) {
+    if (i === 0) continue;
     const start = vertices.length / 3;
-    vertices.push(-1.74, -1, 0, 1.74, -1, 0, 0, 2, 0);
-    normals.push(0, 0, 1, 0, 0, 1, 0, 0, 1);
-    root.push(-i, -i, -i);
+    const crumb = i < 0;
+    const radius = crumb ? 0.195 + 0.065 * Math.sin(i * 1.92) : 0;
+    const y = crumb ? 1 + (i + 0.5) * 2 / 7 : 0;
+    const r = Math.sqrt(1 - y * y);
+    const angle = crumb ? i * 2.4 : 0;
+    for (const [u, v] of [[-1.74, -1], [1.74, -1], [0, 2]]) {
+      vertices.push(u, v, radius);
+      normals.push(r * Math.sin(angle), y, r * Math.cos(angle));
+      root.push(crumb ? 5 : -i);
+    }
     triangles.push(start, start + 1, start + 2);
   }
   solid.setIndex(triangles);
@@ -117,8 +127,9 @@ const CLOD_VERTEX = /* glsl */ `
   void main() {
     float t = max(0.0, clock - launch.w);
     turf = particle.z;
-    bool ribbon = aRoot > 0.0;
-    if (t >= velocity.w || (ribbon && (turf < 0.5 || particle.y < 0.012))) {
+    bool crumb = aRoot == 5.0;
+    bool ribbon = aRoot > 0.0 && !crumb;
+    if (t >= velocity.w || (ribbon && (turf < 0.5 || particle.y < 0.012)) || (crumb && particle.y < 0.008)) {
       gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
       return;
     }
@@ -127,7 +138,8 @@ const CLOD_VERTEX = /* glsl */ `
     float clearance = min(0.025, aRoot < 0.0 ? 0.004 : 0.86 * particle.y);
     vec3 origin = launch.xyz + vec3(scatter.x, clearance, scatter.y);
     materialPoint = position * 0.33 + particle.x;
-    splinter = vec3(position.xy, -aRoot);
+    // Positive tags select loose grit (1) or the cracked edge of a clod (2).
+    splinter = vec3(position.xy, crumb ? 2.0 : min(1.0, -aRoot));
     if (aRoot < 0.0) {
       // Sand, individual blades and droplets separate into a fan. Their
       // initial velocities are related to the mass they broke away from.
@@ -177,10 +189,14 @@ const CLOD_VERTEX = /* glsl */ `
     // opposite way when the underside catches on the lip of the divot.
     float spin = skew + (flight + skip) * spinRate * (skew < -0.32 ? 1.0 : -1.0);
     vec2 cs = vec2(cos(spin), sin(spin));
-    vec3 scale = vec3(1.04 + 0.61 * particle.x, 0.77 - turf * 0.29, 0.82 + 0.26 * skew);
-    float rough = sin(dot(position, vec3(4.6, 2.9, 3.5)) + 22.0 * particle.x);
-    vec3 local = position * scale * (0.93 + 0.28 * rough);
-    local.x += 0.27 * sin(dot(position, vec3(3.8, 8.2, 6.1)) + particle.x * 9.0);
+    vec3 scale = vec3(1.02 + 0.42 * particle.x, 0.79 - turf * 0.20, 0.84 + 0.24 * skew);
+    vec3 shell = crumb ? normal : position;
+    // A low, uneven fracture follows the mass. Large displacements of
+    // individual corners produce sharp spikes when seen against the sky.
+    float rough = sin(dot(shell, vec3(2.8, 2.1, 3.1)) + 22.0 * particle.x);
+    vec3 local = shell * scale * (0.94 + 0.115 * rough);
+    local.x += 0.11 * sin(dot(shell, vec3(2.8, 4.1, 3.1)) + particle.x * 9.0);
+    if (crumb) local *= 0.92;
     if (ribbon) {
       float tip = aRoot > 2.0 ? aRoot - 3.0 : aRoot - 1.0;
       local = position * vec3(scale.x, 1.0 + 0.35 * skew, scale.z);
@@ -192,12 +208,18 @@ const CLOD_VERTEX = /* glsl */ `
     float facing = dot(n, sun);
     float diffuse = ribbon ? 0.52 + 0.74 * abs(facing) : 0.31 + 0.96 * max(facing, 0.0);
     light = diffuse * (0.64 + particle.x * 0.70) * (0.64 + 0.36 * smoothstep(0.0, 0.13, offset.y));
-    crown = turf * (ribbon ? smoothstep(1.0, 1.63, aRoot) : 0.44 * smoothstep(0.19, 0.93, position.y));
-    if (aRoot > 2.0) crown = -0.60;
+    crown = turf * (ribbon ? smoothstep(1.0, 1.63, aRoot) : 0.68 * smoothstep(0.27, 0.95, shell.y));
+    if (ribbon && aRoot > 2.0) crown = -0.46;
     vec3 world = origin + offset + local * radius;
     vec3 halfVector = normalize(sun + normalize(cameraPosition - world));
     glint = wet * wet * (1.0 - turf) * 0.55 * pow(max(0.0, dot(n, halfVector)), 12.0);
-    gl_Position = projectionMatrix * viewMatrix * vec4(world, 1.0);
+    vec4 view = viewMatrix * vec4(world, 1.0);
+    if (crumb) {
+      // Depth against the core hides the far side of every aggregate.
+      view.xy += position.xy * vec2(1.0 + 0.23 * rough, 0.79) * position.z * radius;
+      materialPoint = shell * 0.33 + particle.x + position * 0.145;
+    }
+    gl_Position = projectionMatrix * view;
   }
 `;
 const CLOD_FRAGMENT = /* glsl */ `
@@ -221,11 +243,17 @@ const CLOD_FRAGMENT = /* glsl */ `
     if (splinter.z > 0.0) {
       // Round, shaded droplets on sand. On turf, fragments taper at the tip.
       vec2 p = splinter.xy;
-      p.x *= 1.0 + crown * (1.18 + 0.83 * p.y);
+      bool crumb = splinter.z > 1.5;
+      if (!crumb) p.x *= 1.0 + crown * (1.18 + 0.83 * p.y);
       float r2 = dot(p, p);
-      if (r2 > 0.71 + 0.35 * grain.r) discard;
+      float edge = crumb ? 0.78 + 0.96 * (grain.g - 0.5) + 0.44 * (grain.b - 0.5)
+                         : 0.62 + 0.43 * grain.r + 0.32 * (grain.g - 0.5);
+      if (r2 > edge) discard;
       reflection *= smoothstep(0.10, 0.86, p.y - 0.21 * p.x);
-      mottling *= 1.07 + 0.36 * p.y - 0.40 * r2;
+      mottling *= 1.15 + 0.46 * p.y - 0.44 * r2;
+    } else if (splinter.z == 0.0) {
+      // Pitted, shadowed seams between grains of compacted soil.
+      mottling *= 0.62 + 0.60 * smoothstep(0.19, 0.66, grain.b + 0.23 * grain.g);
     }
     gl_FragColor = vec4(color * light * mottling + reflection, 1.0);
     #include <tonemapping_fragment>
