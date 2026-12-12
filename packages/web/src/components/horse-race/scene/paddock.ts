@@ -547,32 +547,44 @@ export class Paddock {
     const standard = (params: THREE.MeshStandardMaterialParameters = {}) =>
       new THREE.MeshStandardMaterial({ color, roughness: 0.8, ...params });
     switch (name) {
-      case "PaddockTrack":
+      case "PaddockTrack": {
         // 赤茶のゴムチップ舗装。いつも馬が歩く所は擦れて少し明るい
-        material = addDetail(standard({ color: "#90776b", roughness: 0.85 }), {
+        const ring = new THREE.Vector4(PADDOCK_CENTER.x, PADDOCK_CENTER.z, this.shape.straightHalf, this.shape.radius);
+        material = addDetail(standard({ color: "#915e48", roughness: 0.85 }), {
           texture: this.texture("track", createPaddockTrackDetail),
           period: 3,
           space: "world",
-          color: `diffuseColor.rgb *= (0.75 + 0.5 * detail.r) * (0.92 + 0.16 * detail.g) * (1.0 - 0.25 * uWetness);`,
-          roughness: `roughnessFactor = mix(clamp(detail.b + 0.15, 0.55, 1.0), 0.35, uWetness * 0.7);`,
+          uniforms: { ...wet.uniforms, uRing: { value: ring } },
+          declarations: wet.declarations + "\nuniform vec4 uRing;",
+          color: `vec2 local = vDetailPos.xz * 3.0 - uRing.xy;
+            float lane = length(vec2(max(abs(local.x) - uRing.z, 0.0), local.y)) - uRing.w;
+            float weathering = texture(uDetail, vDetailPos * 0.137).r;
+            float worn = 1.0 - smoothstep(0.15, 1.65, abs(lane + 0.24 + 0.62 * (weathering - 0.5)));
+            float edge = 1.0 - smoothstep(0.0, 0.24, abs(abs(lane) - 3.0));
+            diffuseColor.rgb *= (0.63 + 0.74 * detail.r) * (0.86 + 0.26 * detail.g) * (1.0 - 0.33 * uWetness);
+            diffuseColor.rgb *= (0.92 + 0.32 * worn - 0.33 * edge) * (0.84 + 0.31 * weathering);
+            diffuseColor.rgb += vec3(0.012, 0.010, 0.007) * worn;`,
+          roughness: `roughnessFactor = mix(clamp(detail.b + 0.15 - 0.12 * worn, 0.55, 1.0), 0.3, uWetness * 0.82);`,
           bump: 0.002,
-          ...wet,
         });
         break;
+      }
       case "PaddockLawn":
         material = addDetail(standard({ color: "#607c3c", roughness: 0.9 }), {
           texture: this.texture("lawn", createPaddockLawnDetail),
-          uniforms: { uTurfPhoto: { value: this.track(loadGroundDetail("turf")) } },
-          declarations: "uniform sampler2D uTurfPhoto;",
+          uniforms: { ...wet.uniforms, uTurfPhoto: { value: this.track(loadGroundDetail("turf")) } },
+          declarations: wet.declarations + "\nuniform sampler2D uTurfPhoto;",
           period: 1.2,
           space: "world",
           color: `vec3 clippings = texture2D(uTurfPhoto, vDetailPos.xz * 0.48).rgb;
             float turfGrain = dot(clippings, vec3(0.21, 0.72, 0.07));
             diffuseColor.rgb *= clamp(0.68 + turfGrain * 2.0, 0.71, 1.27);
-            float mowing = smoothstep(-0.18, 0.18, sin(vDetailPos.x * 1.08 + vDetailPos.z * 0.3));
-            diffuseColor.rgb *= (0.83 + 0.16 * mowing) * (0.80 + 0.36 * detail.r);
-            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.25, 1.1, 0.6), detail.g * 0.6);`,
-          roughness: `roughnessFactor = clamp(0.85 + (detail.b - 0.5) * 0.2, 0.6, 1.0);`,
+            vec3 tufts = texture(uDetail, vDetailPos * 0.071).rgb;
+            float mowing = smoothstep(-0.17, 0.17, sin(vDetailPos.x * 1.08 + vDetailPos.z * 0.3 + tufts.r * 0.15));
+            diffuseColor.rgb *= (0.78 + 0.16 * mowing) * (0.80 + 0.36 * detail.r) * (0.74 + 0.52 * tufts.r);
+            diffuseColor.rgb *= mix(vec3(0.82, 1.04, 0.90), vec3(1.27, 1.06, 0.65), 0.48 * detail.g + 0.40 * tufts.g);
+            diffuseColor.rgb *= 1.0 - 0.3 * uWetness;`,
+          roughness: `roughnessFactor = clamp(0.85 + (detail.b - 0.5) * 0.2 - uWetness * 0.25, 0.5, 1.0);`,
           bump: 0.002,
         });
         break;
@@ -603,6 +615,13 @@ export class Paddock {
           // B は手すりの支柱や金具から流れて広がった錆のしみ。コンクリートに染みた錆は薄い茶色なので、控えめに混ぜる
           // （濃いオレンジで強く混ぜると、同じ形のしみが模様のように並んで見える）
           color: `diffuseColor.rgb *= (0.82 + 0.3 * detail.r) * (1.0 - 0.25 * detail.g);
+            vec2 slabs = vDetailPos.xz * vec2(1.25, 2.5);
+            vec2 pitch = max(fwidth(slabs), vec2(0.0001));
+            vec2 seam = abs(fract(slabs + 0.5) - 0.5) / pitch;
+            float line = max(exp(-seam.x * seam.x) * min(1.0, 0.007 / pitch.x),
+                             exp(-seam.y * seam.y) * min(1.0, 0.014 / pitch.y));
+            float shade = texture(uDetail, vec3(floor(slabs) * 0.17, 0.7)).g;
+            diffuseColor.rgb *= 0.94 + 0.12 * shade - 0.44 * line;
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.45, 0.32, 0.22), smoothstep(0.08, 0.8, detail.b) * 0.45);
             diffuseColor.rgb *= 1.0 - 0.3 * uWetness;`,
           roughness: `roughnessFactor = mix(roughnessFactor, 0.3, uWetness * 0.7);`,
@@ -677,7 +696,10 @@ export class Paddock {
         });
         break;
       case "Glass":
-        material = standard({ color: "#3a4a5a", roughness: 0.08, metalness: 0.6, transparent: true, opacity: 0.55 });
+        material = new THREE.MeshPhysicalMaterial({
+          color: "#284550", roughness: 0.085, metalness: 0.48, envMapIntensity: 0.88,
+          clearcoat: 1, clearcoatRoughness: 0.045, transparent: true, opacity: 0.78, depthWrite: false,
+        });
         break;
       case "Screen":
         material = this.board.material;
@@ -784,7 +806,7 @@ export class Paddock {
 /** 綱の点の数（綱に沿った分割）と、断面の角の数・太さ */
 const ROPE_POINTS = 9;
 const ROPE_SIDES = 5;
-const ROPE_RADIUS = 0.022;
+const ROPE_RADIUS = 0.014;
 const ROPE_CENTERS = Array.from({ length: ROPE_POINTS }, () => new THREE.Vector3());
 const ropeTangent = new THREE.Vector3();
 const ropeNormal = new THREE.Vector3();

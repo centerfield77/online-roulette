@@ -5,12 +5,12 @@ import { TRACK, COURSE_END, COURSE_START, FINISH_X, POND, STANDS, TRACK_HALF_WID
 import { createExtrasTextures } from "./extrasTextures";
 import type { ClothFlags } from "./clothFlag";
 import { createFlagDepthMaterial, createFlagMaterial, createFlagUniforms, type FlagUniforms } from "./flag";
-import { createCourseFlowers } from "./paddockFlowers";
+import { createCourseFlowers, createLeafTips } from "./paddockFlowers";
 import { createGateCrew } from "./gateCrew";
 import { loadModel, takeNode, type ModelNode, type ModelPart } from "./models";
 import { createConcreteMaterial } from "./props";
 import { createRustyMetalMaterial } from "./rust";
-import { BUMP_GLSL, COURSE_UNIFORMS_GLSL, type CourseUniforms } from "./surfaceCommon";
+import { BUMP_GLSL, COURSE_UNIFORMS_GLSL, SKY_GLSL, type CourseUniforms } from "./surfaceCommon";
 
 // コース全般の備品・車両・植栽・係員（JRA の競馬場で見かけるもの）。
 // Blender で作った public/models/course-extras.glb のノードを、シーン側のマテリアルに差し替えて置く。
@@ -130,6 +130,7 @@ const DETAIL_VERTEX = /* glsl */ `
     mat4 extraModel = modelMatrix;
   #endif
   vExtraWorld = (extraModel * vec4(transformed, 1.0)).xyz;
+  vExtraHeight = transformed.y;
   vExtraNormal = normalize(mat3(extraModel) * objectNormal);
 `;
 
@@ -139,20 +140,36 @@ const DETAIL_VERTEX = /* glsl */ `
  */
 const FOLIAGE = {
   color: /* glsl */ `
-    vec4 leafBroad = texture(uDetail, vExtraWorld / 2.0);
-    vec4 leafFine = texture(uDetail, vExtraWorld / 0.6 + 0.37);
-    float leafClump = mix(leafBroad.r, leafFine.r, 0.55);
-    float leafDepth = mix(leafBroad.b, leafFine.b, 0.5);
-    vec3 leafColor = diffuseColor.rgb * (0.8 + 0.5 * leafClump);
-    leafColor = mix(leafColor, leafColor * vec3(1.25, 1.3, 0.7), leafBroad.g * 0.5);
+    vec4 leafBroad = texture(uDetail, vExtraWorld / 4.8);
+    vec4 leafFine = texture(uDetail, vExtraWorld / 1.1 + 0.37);
+    float leafClump = mix(leafBroad.r, leafFine.r, 0.63);
+    float leafDepth = mix(leafBroad.b, leafFine.b, 0.65);
+    float crown = smoothstep(0.04, 1.65, vExtraHeight);
+    // Reuse the opaque centre of the last atlas tile on every face. Mirrored
+    // repeats keep the edges continuous as the projection turns around a shrub.
+    vec3 f = vExtraWorld * 1.17;
+    f += 0.13 * sin(f.yzx * 2.3) + 0.03 * leafBroad.rgb;
+    mat2 turn = mat2(0.8, -0.6, 0.6, 0.8);
+    vec2 sideX = abs(fract(turn * f.zy) * 2.0 - 1.0);
+    vec2 top = abs(fract(turn * f.xz) * 2.0 - 1.0);
+    vec2 sideZ = abs(fract(turn * f.xy) * 2.0 - 1.0);
+    vec3 blend = vExtraNormal * vExtraNormal;
+    blend /= max(dot(blend, vec3(1.0)), 0.001);
+    vec2 offset = vec2(0.806, 0.179), span = vec2(0.137, 0.157);
+    vec3 foliage = texture2D(map, offset + sideX * span).rgb * blend.x
+      + texture2D(map, offset + top * span).rgb * blend.y
+      + texture2D(map, offset + sideZ * span).rgb * blend.z;
+    vec3 leafColor = foliage * (0.74 + 0.38 * leafClump);
+    leafColor *= mix(vec3(0.31, 0.46, 0.58), vec3(0.69, 0.98, 1.04), crown);
+    leafColor *= mix(vec3(1.0), vec3(1.11, 1.13, 0.83), leafBroad.g);
     // 茂みの奥の隙間は光が届かず暗い
-    leafColor *= mix(0.6, 1.08, smoothstep(0.15, 0.75, leafDepth));
-    leafColor = mix(leafColor, vec3(0.42, 0.3, 0.14), leafFine.a * 0.6);
+    leafColor *= mix(0.83, 1.10, smoothstep(0.15, 0.75, leafDepth));
+    leafColor = mix(leafColor, vec3(0.26, 0.23, 0.065), leafFine.a * 0.24);
     // 濡れた葉は暗く、艶が出る
     leafColor *= 1.0 - 0.2 * uWetness;
     diffuseColor.rgb = leafColor;
-    float detailHeight = leafDepth * 0.08;
-    float detailPeriod = 0.6;
+    float detailHeight = leafDepth * 0.022 + foliage.g * 0.02;
+    float detailPeriod = 1.1;
   `,
   roughness: /* glsl */ `
     roughnessFactor = mix(0.9, 0.55, uWetness);
@@ -205,16 +222,20 @@ const createDetailMaterial = (
   parameters: THREE.MeshStandardMaterialParameters
 ) => {
   const material = new THREE.MeshStandardMaterial(parameters);
+  // onBeforeCompile closes over three distinct surface shaders.
+  material.customProgramCacheKey = () => chunks === FOLIAGE ? "course-foliage" : chunks === BAMBOO ? "course-bamboo" : "course-pavement";
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms, { uDetail: { value: detail } });
+    const varyings = "varying vec3 vExtraWorld;\nvarying vec3 vExtraNormal;\nvarying float vExtraHeight;\n";
     shader.vertexShader =
-      "varying vec3 vExtraWorld;\nvarying vec3 vExtraNormal;\n" +
+      varyings +
       shader.vertexShader.replace("#include <begin_vertex>", DETAIL_VERTEX);
     shader.fragmentShader =
-      "varying vec3 vExtraWorld;\nvarying vec3 vExtraNormal;\nuniform sampler3D uDetail;\n" +
+      varyings + "uniform sampler3D uDetail;\n" +
       COURSE_UNIFORMS_GLSL +
       BUMP_GLSL +
       shader.fragmentShader
+        .replace("#include <map_fragment>", chunks === FOLIAGE ? "" : "#include <map_fragment>")
         .replace("#include <color_fragment>", "#include <color_fragment>\n" + chunks.color)
         .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\n" + chunks.roughness)
         .replace("#include <normal_fragment_maps>", "#include <normal_fragment_maps>\n" + NORMAL_FROM_DETAIL);
@@ -222,9 +243,100 @@ const createDetailMaterial = (
   return material;
 };
 
-/** 生垣・低木の葉の材質（パドックの植え込みでも使う） */
-export const createFoliageMaterial = (uniforms: CourseUniforms, foliage: THREE.Data3DTexture, color = "#447f36") =>
-  createDetailMaterial(uniforms, foliage, FOLIAGE, { color, roughness: 0.9 });
+/** 生垣・低木の葉の材質。花壇と同じアトラスを参照する */
+export const createFoliageMaterial = (uniforms: CourseUniforms, foliage: THREE.Data3DTexture, map: THREE.Texture) =>
+  createDetailMaterial(uniforms, foliage, FOLIAGE, { map, roughness: 0.9 });
+
+/** Keep the painted panels, decals and glass in the same light as the sky. */
+function reflectVehicleSky(material: THREE.Material, uniforms: CourseUniforms, glass: boolean) {
+  const base = material.onBeforeCompile.bind(material);
+  const key = material.customProgramCacheKey();
+  material.customProgramCacheKey = () => key + "-vehicle";
+  material.onBeforeCompile = (shader, renderer) => {
+    base(shader, renderer);
+    Object.assign(shader.uniforms, uniforms, { uGlass: { value: glass ? 1 : 0 } });
+    shader.vertexShader = "varying float vPanelHeight;\n" + shader.vertexShader.replace("#include <begin_vertex>",
+      "#include <begin_vertex>\n vPanelHeight = position.y;");
+    shader.fragmentShader = "varying float vPanelHeight;\nuniform float uGlass;\n" + COURSE_UNIFORMS_GLSL + SKY_GLSL +
+      shader.fragmentShader.replace("#include <opaque_fragment>", /* glsl */ `
+        vec3 view = normalize(vViewPosition);
+        vec3 reflected = inverseTransformDirection(reflect(-view, normal), viewMatrix);
+        float rim = pow(1.0 - clamp(dot(view, normal), 0.0, 1.0), 4.0);
+        vec3 landscape = mix(vec3(0.068, 0.086, 0.048), skyColor(reflected), smoothstep(-0.16, 0.13, reflected.y));
+        float upper = smoothstep(1.7, 3.8, vPanelHeight);
+        float gloss = mix(0.036, 0.12 + upper * 0.26, uGlass) + rim * 0.33;
+        outgoingLight *= 0.57 + 0.43 * smoothstep(0.22, 2.55, vPanelHeight);
+        outgoingLight += landscape * gloss * (1.0 - roughnessFactor);
+        #include <opaque_fragment>
+      `);
+  };
+}
+
+/** Contact under parked vehicles remains visible beyond the sun's shadow map.
+ * Bake the patches into one mesh per layout, using the same terrain as the wheels. */
+function createVehicleShadows() {
+  const positions: number[] = [], patches: number[] = [], indices: number[] = [];
+  const vertex = new THREE.Vector3();
+  function patch(matrix: THREE.Matrix4, center: THREE.Vector3, length: number, width: number, strength: number, steps: number) {
+    const base = positions.length / 3;
+    for (let j = 0; j <= steps; j++) {
+      for (let i = 0; i <= steps; i++) {
+        const u = 2 * i / steps - 1, v = 2 * j / steps - 1;
+        vertex.set(center.x + u * length / 2, 0, center.z + v * width / 2).applyMatrix4(matrix);
+        positions.push(vertex.x, sceneryGroundY(vertex.x, vertex.z) + 0.012, vertex.z);
+        patches.push(u, v, strength);
+        if (i === steps || j === steps) continue;
+        const a = base + j * (steps + 1) + i, b = a + steps + 1;
+        indices.push(a, b, a + 1, a + 1, b, b + 1);
+      }
+    }
+  }
+  return {
+    add(tires: THREE.BufferGeometry, transforms: THREE.Matrix4[]) {
+      const bounds = tires.boundingBox!;
+      const size = bounds.getSize(new THREE.Vector3()), center = bounds.getCenter(new THREE.Vector3());
+      // The lowest tire vertices identify the tread contacts, including tandem axles.
+      const wheels: THREE.Vector3[] = [];
+      const vertices = tires.getAttribute("position");
+      for (let i = 0; i < vertices.count; i++) {
+        vertex.fromBufferAttribute(vertices, i);
+        if (vertex.y > bounds.min.y + 0.04) continue;
+        if (!wheels.some(wheel => wheel.distanceToSquared(vertex) < 0.45)) wheels.push(vertex.clone());
+      }
+      for (const matrix of transforms) {
+        patch(matrix, center, size.x + 3.1, size.z + 1.8, 0.47, 4);
+        for (const wheel of wheels) patch(matrix, wheel, 1.48, 1.18, 0.54, 1);
+      }
+    },
+    build() {
+      if (!positions.length) return null;
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+      geometry.setAttribute("patchData", new THREE.Float32BufferAttribute(patches, 3));
+      geometry.setIndex(indices);
+      const material = new THREE.ShaderMaterial({
+        transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetUnits: -2,
+        vertexShader: `
+          attribute vec3 patchData;
+          varying vec3 vPatch;
+          void main() {
+            vPatch = patchData;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }`,
+        fragmentShader: `
+          varying vec3 vPatch;
+          void main() {
+            vec2 p = vPatch.xy * vPatch.xy;
+            float alpha = vPatch.z * (1.0 - smoothstep(0.0, 0.97, dot(p, p)));
+            gl_FragColor = vec4(0.004, 0.006, 0.009, alpha);
+          }`,
+      });
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.renderOrder = -1;
+      return mesh;
+    },
+  };
+}
 
 /**
  * コース全般の備品を組み立てる。ジオメトリとマテリアルは使い回し、発走地点が変わったら距離で動くものだけを置き直す
@@ -450,7 +562,8 @@ export class CourseExtras {
       list.push(matrix);
       byNode.set(placement.node, list);
     }
-    const created: THREE.InstancedMesh[] = [];
+    const created: Array<{ dispose(): void }> = [];
+    const vehicleShadows = createVehicleShadows();
     for (const [name, matrices] of byNode) {
       const node = this.models.nodes.get(name);
       if (!node) continue;
@@ -470,7 +583,16 @@ export class CourseExtras {
       }
       for (const part of node.parts) {
         if (isCrew && part.materialName !== "Wood") continue;
+        if (part.materialName === "Tire") vehicleShadows.add(part.geometry, matrices);
         if (name === "FlowerBed" && (part.materialName === "Flower" || part.materialName === "Foliage")) continue;
+        if (part.materialName === "Foliage" && (name === "ShrubCluster" || name === "HedgeSegment" || name === "SteepleHedge")) {
+          const tips = this.track(createLeafTips(part.geometry, name === "ShrubCluster", seededRandom(937)));
+          const leaves = new THREE.InstancedMesh(tips.geometry, tips.material, matrices.length);
+          matrices.forEach((matrix, i) => leaves.setMatrixAt(i, matrix));
+          leaves.receiveShadow = true;
+          target.add(leaves);
+          created.push(leaves);
+        }
         const mesh = new THREE.InstancedMesh(part.geometry, this.material(name, part), matrices.length);
         matrices.forEach((m, i) => mesh.setMatrixAt(i, m));
         mesh.computeBoundingSphere();
@@ -479,6 +601,11 @@ export class CourseExtras {
         target.add(mesh);
         created.push(mesh);
       }
+    }
+    const shadows = vehicleShadows.build();
+    if (shadows) {
+      target.add(shadows);
+      created.push(shadows.geometry, shadows.material);
     }
     return created;
   }
@@ -521,7 +648,8 @@ export class CourseExtras {
   private material(node: ExtraNode, part: ModelPart): THREE.Material {
     const name = part.materialName;
     // 側面の塗装は車両ごとに絵が違う
-    const key = name.startsWith("Livery") ? `${node}:${name}` : name;
+    const vehicle = this.models.nodes.get(node)?.parts.some(p => p.materialName === "Tire");
+    const key = name.startsWith("Livery") ? `${node}:${name}` : vehicle ? `vehicle:${name}` : name;
     const cached = this.materials.get(key);
     if (cached) return cached;
     const isHorseAmbulance = node === "HorseAmbulance";
@@ -543,8 +671,7 @@ export class CourseExtras {
         material = createRustyMetalMaterial({ paint: "#9ea3a8", rust: 0.2, scale: 1.2, roughness: 0.5, metalness: 0.4 });
         break;
       case "Glass":
-        // 環境マップを使わないので、金属寄りにすると何も映らず真っ黒になる。空の色を薄く映した暗い青灰色にする
-        material = new THREE.MeshStandardMaterial({ color: "#3e5266", roughness: 0.12, metalness: 0.1 });
+        material = new THREE.MeshStandardMaterial({ color: vehicle ? "#293d48" : "#3e5266", roughness: 0.12, metalness: 0.1 });
         break;
       case "Tire":
         material = new THREE.MeshStandardMaterial({ color: "#1c1c1e", roughness: 0.92 });
@@ -562,10 +689,7 @@ export class CourseExtras {
         });
         break;
       case "Foliage":
-        material = createDetailMaterial(this.uniforms, this.textures.foliage, FOLIAGE, {
-          color: "#447f36",
-          roughness: 0.9,
-        });
+        material = createFoliageMaterial(this.uniforms, this.textures.foliage, this.flowers.material.map!);
         break;
       case "Bamboo":
         material = createDetailMaterial(this.uniforms, null, BAMBOO, { color: "#b7a160", roughness: 0.6 });
@@ -608,6 +732,7 @@ export class CourseExtras {
         // 人の肌・上着・ズボン・帽子は Blender 側の色をそのまま使う
         material = new THREE.MeshStandardMaterial({ color: part.color, roughness: 0.75 });
     }
+    if (vehicle && material instanceof THREE.MeshStandardMaterial) reflectVehicleSky(material, this.uniforms, name === "Glass");
     this.materials.set(key, this.track(material));
     return material;
   }

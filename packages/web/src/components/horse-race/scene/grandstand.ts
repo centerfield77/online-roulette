@@ -1,6 +1,9 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { createSpectatorGeometry, createCrowdMaterial, createFacadeMaterial, createRoofMaterial, createSeatMaterial } from "./stands";
+import {
+  addCrowdShadows, createCrowdVariants, createSpectatorGeometry, createCrowdMaterial,
+  createFacadeMaterial, createRoofMaterial, createSeatMaterial,
+} from "./stands";
 import { createConcreteMaterial } from "./props";
 import type { CourseUniforms } from "./surfaceCommon";
 import type { TicketThrow } from "./ticketShower";
@@ -36,13 +39,14 @@ export function createGrandstand(start: number, end: number, front: number, fini
   ];
   for (const deck of terraces) {
     const seats = own(createSeatMaterial({
-      start, front: deck.front, rowDepth, rowRise, seatSpacing: spacing, blockLength: 18, aisleWidth: 1.25,
+      start, front: deck.front, bottom: deck.bottom, rowDepth, rowRise, seatSpacing: spacing, blockLength: 18, aisleWidth: 1.25,
     }));
     for (let r = 0; r < deck.rows; r++) {
       const h = (r + 1) * rowRise;
       box(seats, center, deck.bottom + h / 2, deck.front - r * rowDepth, width, h, rowDepth + 0.01);
     }
     box(fascia, center, deck.bottom + 0.16, deck.front + 0.6, width + 0.4, 0.45, 0.24);
+    box(shade, center, deck.bottom + 0.42, deck.front + 0.58, width + 0.4, 0.07, 0.29);
     box(metal, center, deck.bottom + 1.28, deck.front + 0.6, width, 0.065, 0.075);
     for (let x = start + 1; x < end; x += 2.35) {
       box(metal, x, deck.bottom + 0.74, deck.front + 0.6, 0.055, 1.06, 0.065);
@@ -74,11 +78,14 @@ export function createGrandstand(start: number, end: number, front: number, fini
   for (const deck of terraces) {
     const depth = (deck.rows - 1) * rowDepth;
     const rise = (deck.rows - 1) * rowRise;
-    for (let x = start + 0.7; x < end; x += 18) {
-      box(metal, x, deck.bottom + 1.05 + rise / 2, deck.front - depth / 2,
+    for (let x = start + 0.625; x < end; x += 18) {
+      box(metal, x, deck.bottom + 1.36 + rise / 2, deck.front - depth / 2,
         0.065, 0.07, Math.hypot(depth, rise), Math.atan2(rise, depth));
-      for (let row = 0; row < deck.rows; row += 4) {
-        box(metal, x, deck.bottom + 0.73 + row * rowRise, deck.front - row * rowDepth, 0.05, 0.8, 0.05);
+      for (let row = 0; row < deck.rows; row++) {
+        const y = deck.bottom + row * rowRise, z = deck.front - row * rowDepth;
+        if (row % 4 === 0) box(metal, x, y + 0.94, z, 0.05, 0.85, 0.05);
+        // Half steps in the aisles, with a contrasting anti-slip nosing.
+        if (row > 0) box(concrete, x, y + rowRise * 0.25, z + rowDepth * 0.75, 1.25, rowRise * 0.50, rowDepth * 0.50);
       }
     }
   }
@@ -97,18 +104,21 @@ export function createGrandstand(start: number, end: number, front: number, fini
   const crowdUniforms = { uTime: { value: 0 }, uAmp: { value: 0.02 }, uFinishSeconds: { value: -100 } };
   const crowdMaterial = own(createCrowdMaterial(crowdUniforms));
   const positions: THREE.Matrix4[] = [], colors: THREE.Color[] = [];
+  const variants = createCrowdVariants();
   const phases: number[] = [], energies: number[] = [], throwsAt: number[] = [], throwers: TicketThrow[] = [];
-  const palette = ["#323a47","#292c28","#665748","#695953","#9b8267","#435367","#8b928b","#c6bba4","#ac6254","#577585","#d8d5c8"];
+  const palette = ["#526687","#46474a","#836947","#a74b5c","#cf9c50","#507c9c","#657861","#e9dbc9","#ba664a","#79b0c0","#ebe9dd"];
   const pose = new THREE.Object3D();
-  function fan(x: number, y: number, z: number, at = 1000) {
+  function fan(x: number, y: number, z: number, exposure: number, at = 1000) {
     const h = 0.98 + Math.random() * 0.20;
     pose.position.set(x, y + h, z);
-    pose.rotation.y = (Math.random() - 0.5) * 0.55;
+    pose.rotation.y = (Math.random() - 0.5) * 1.25;
     pose.scale.set(h * (0.84 + Math.random() * 0.3), h, h);
     pose.updateMatrix();
     positions.push(pose.matrix.clone());
     colors.push(new THREE.Color(palette[Math.floor(Math.random() * palette.length)]));
-    phases.push(Math.random() * Math.PI * 2);
+    const seed = Math.random();
+    variants.add(x, z, seed, exposure * (0.89 + 0.22 * seed));
+    phases.push(seed * Math.PI * 2);
     energies.push(0.3 + Math.random());
     throwsAt.push(at);
     if (at < 100) throwers.push({ x: x + 0.17, y: y + 1.48 * h, z: z + 0.12, at });
@@ -116,28 +126,31 @@ export function createGrandstand(start: number, end: number, front: number, fini
   for (const deck of terraces) {
     for (let row = 0; row < deck.rows; row++) {
       for (let along = spacing / 2; along < width; along += spacing) {
-        if (along % 18 < 1.25 || Math.random() > 0.81) continue;
+        if (along % 18 < 1.25 || Math.random() > 0.9) continue;
         const jitter = (Math.random() - 0.5) * 0.19;
         const seated = Math.random() < 0.62 ? 0.32 : 0;
         fan(start + along + jitter + (row % 2) * 0.13, deck.bottom + rowRise * (row + 1) - seated,
-          deck.front - row * rowDepth + (Math.random() - 0.5) * 0.24);
+          deck.front - row * rowDepth + (Math.random() - 0.5) * 0.24, (deck.bottom ? 0.61 : 0.96) - row * 0.029);
       }
     }
   }
+  const apronStart = positions.length;
   for (let line = 0; line < 3; line++) {
     for (let x = start + 1; x < end - 1; x += 0.71) {
       if (Math.random() < 0.15) continue;
       const off = x - finishX;
       const throws = off > -64 && off < 45 && Math.random() < 0.43;
       const release = -1.15 + Math.random() * 3.45 + Math.abs(off) * 0.004;
-      fan(x + (Math.random() - 0.5) * 0.23, 0.05, front + 2.6 + line * 1.38 + Math.random() * 0.48, throws ? release : 1000);
+      fan(x + (Math.random() - 0.5) * 0.23, 0.01, front + 2.6 + line * 1.38 + Math.random() * 0.48, 0.86 + 0.09 * line, throws ? release : 1000);
     }
   }
   person.setAttribute("aPhase", new THREE.InstancedBufferAttribute(new Float32Array(phases), 1));
+  person.setAttribute("aVariant", variants.attribute());
   person.setAttribute("aEnergy", new THREE.InstancedBufferAttribute(new Float32Array(energies), 1));
   person.setAttribute("aThrowAt", new THREE.InstancedBufferAttribute(new Float32Array(throwsAt), 1));
   const people = own(new THREE.InstancedMesh(person, crowdMaterial, positions.length));
   positions.forEach((m, i) => { people.setMatrixAt(i, m); people.setColorAt(i, colors[i]); });
+  addCrowdShadows(people, apronStart);
   group.add(people);
   return { group, crowdUniforms, throwers, dispose: () => resources.forEach(r => r.dispose()) };
 }

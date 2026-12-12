@@ -1,9 +1,10 @@
 import * as THREE from "three";
+import { createSceneryShade } from "./sceneryShade";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 import { COURSE_UNIFORMS_GLSL, NOISE_GLSL, SKY_GLSL, type CourseUniforms } from "./surfaceCommon";
 
 // スタンドまわりのシェーダー（座席の段・観客・背後のガラス張りの建物・屋根）。
-// どれも単純な箱やカプセルのままなので、汚れやムラは共有の 3D テクスチャ（noise3）をワールド座標で引き、
+// 汚れやムラは共有の 3D テクスチャ（noise3）をワールド座標で引き、
 // 座席や窓の並びのような規則的な模様だけを座標から計算する（hash21 は座席・窓ごとの乱数に使う）。
 
 const worldVaryingVertex = (name: string) => /* glsl */ `
@@ -23,6 +24,7 @@ export interface SeatOptions {
   start: number;
   /** 最前列の段の中心 z */
   front: number;
+  bottom: number;
   rowDepth: number;
   rowRise: number;
   /** 座席の間隔（観客の間隔と同じ） */
@@ -39,11 +41,12 @@ const SEAT_FRAGMENT = /* glsl */ `
     float along = p.x - uSeatStart;
     float block = floor(along / uBlockLength);
     float isAisle = step(along - block * uBlockLength, uAisleWidth);
-    // ブロックごとに座席の色を変える
-    vec3 seatColor = mod(block, 2.0) < 0.5 ? vec3(0.30, 0.12, 0.045) : vec3(0.055, 0.16, 0.115);
+    // 背もたれのくぼみ、折り畳み座面の影と艶。通路を除いて段の奥に陰が落ちる。
+    vec3 seatColor = mix(vec3(0.035, 0.106, 0.114), vec3(0.063, 0.17, 0.118), hash21(vec2(block, uSeatBottom)));
     float cell = fract(along / uSeatSpacing);
-    seatColor *= 0.9 + 0.2 * hash21(vec2(floor(along / uSeatSpacing), floor(p.z)));
-    float seatX = smoothstep(0.08, 0.12, cell) * (1.0 - smoothstep(0.88, 0.92, cell)) * (1.0 - isAisle);
+    float edge = abs(cell - 0.5);
+    seatColor *= 0.78 + 0.23 * hash21(vec2(floor(along / uSeatSpacing), floor(p.z))) + 0.29 * smoothstep(0.18, 0.39, edge);
+    float seatX = (1.0 - smoothstep(0.39, 0.44, edge)) * (1.0 - isAisle);
     // 段の前端からの位置（整数部が列、小数部が段の中の奥行き 0 = 前端）
     float rowCoord = (uSeatFront + uRowDepth * 0.5 - p.z) / uRowDepth;
 
@@ -51,21 +54,22 @@ const SEAT_FRAGMENT = /* glsl */ `
     float stain = noise3(p * 0.12).r * 0.6 + noise3(p * 0.9).g * 0.4;
     float drip = noise3(vec3(p.x * 0.7, p.y * 0.05, p.z * 0.7)).g;
     vec3 color = diffuseColor.rgb * (0.78 + 0.35 * stain) * (1.0 - 0.15 * smoothstep(0.55, 0.8, drip));
+    color *= mix(0.31, 0.88, isAisle);
     if (n.y > 0.5) {
       // 段の上: 座面
       float d = fract(rowCoord);
       float pan = smoothstep(0.3, 0.34, d) * (1.0 - smoothstep(0.92, 0.96, d));
-      color = mix(color, seatColor * 0.85, pan * seatX);
+      color = mix(color, seatColor * 0.85, pan * seatX) * (1.0 - 0.5 * smoothstep(0.46, 1.0, d));
     } else if (n.z > 0.5) {
-      // 段の立ち上がり: 1 つ前の列の背もたれ。最前列の壁にはチームカラーの帯を引く
+      // 段の立ち上がりは一つ前の列の背もたれ
       float row = floor(rowCoord + 0.5);
-      float yl = fract(p.y / uRowRise);
-      float back = (1.0 - smoothstep(0.82, 0.86, yl)) * step(0.5, row) * seatX;
-      color = mix(color, seatColor, back);
-      float band = step(row, 0.5) * smoothstep(0.55, 0.6, yl) * (1.0 - smoothstep(0.85, 0.9, yl));
-      color = mix(color, vec3(0.6, 0.45, 0.02), band);
+      float yl = fract((p.y - uSeatBottom) / uRowRise);
+      float crown = yl + 0.18 * smoothstep(0.25, 0.45, edge);
+      float back = (1.0 - smoothstep(0.81, 0.86, crown)) * step(0.5, row) * seatX;
+      color = mix(color, seatColor * (0.71 + 0.52 * smoothstep(0.64, 0.82, crown)), back);
+      color *= 0.52 + 0.48 * smoothstep(0.0, 0.45, yl);
     }
-    diffuseColor.rgb = color;
+    diffuseColor.rgb = color * (1.0 - 0.48 * smoothstep(1.8, 14.0, uSeatBottom + rowCoord));
   }
 `;
 
@@ -76,6 +80,7 @@ export const createSeatMaterial = (options: SeatOptions) => {
     Object.assign(shader.uniforms, noise3DUniform(), {
       uSeatStart: { value: options.start },
       uSeatFront: { value: options.front },
+      uSeatBottom: { value: options.bottom },
       uRowDepth: { value: options.rowDepth },
       uRowRise: { value: options.rowRise },
       uSeatSpacing: { value: options.seatSpacing },
@@ -86,7 +91,7 @@ export const createSeatMaterial = (options: SeatOptions) => {
       "varying vec3 vStandWorld;\nvarying vec3 vStandNormal;\n" +
       shader.vertexShader.replace("#include <begin_vertex>", worldVaryingVertex("Stand"));
     shader.fragmentShader =
-      "varying vec3 vStandWorld;\nvarying vec3 vStandNormal;\nuniform float uSeatStart;\nuniform float uSeatFront;\nuniform float uRowDepth;\nuniform float uRowRise;\nuniform float uSeatSpacing;\nuniform float uBlockLength;\nuniform float uAisleWidth;\n" +
+      "varying vec3 vStandWorld;\nvarying vec3 vStandNormal;\nuniform float uSeatStart;\nuniform float uSeatFront;\nuniform float uSeatBottom;\nuniform float uRowDepth;\nuniform float uRowRise;\nuniform float uSeatSpacing;\nuniform float uBlockLength;\nuniform float uAisleWidth;\n" +
       NOISE_GLSL +
       NOISE3D_GLSL +
       shader.fragmentShader.replace("#include <color_fragment>", "#include <color_fragment>\n" + SEAT_FRAGMENT);
@@ -103,6 +108,41 @@ export function createSpectatorGeometry() {
   const geometry = new THREE.PlaneGeometry(0.79, 1.56, 2, 4);
   geometry.translate(0, -0.22, 0);
   return geometry;
+}
+
+/** Keep the same face out of adjacent rows. Each 1 m cell stores a bit per atlas tile. */
+export function createCrowdVariants() {
+  const tiles = new Map<number, number>();
+  const values: number[] = [];
+  return {
+    add(x: number, z: number, seed: number, exposure: number) {
+      const key = Math.floor(x) + Math.floor(z) * 2048;
+      let used = 0;
+      for (let a = -1; a <= 1; a++) {
+        for (let b = -1; b <= 1; b++) used |= tiles.get(key + a + b * 2048) ?? 0;
+      }
+      let tile = Math.floor(seed * 16);
+      // An odd increment visits all 16 tiles, even if the first few are taken.
+      while (used !== 0xffff && (used & (1 << tile))) tile = (tile + 7) % 16;
+      tiles.set(key, (tiles.get(key) ?? 0) | (1 << tile));
+      values.push(tile, exposure);
+    },
+    attribute: () => new THREE.InstancedBufferAttribute(new Float32Array(values), 2),
+  };
+}
+
+/** A single batch of soft contact shadows under the standing spectators. */
+export function addCrowdShadows(people: THREE.InstancedMesh, first: number) {
+  const shadows = createSceneryShade(people.count - first, 0.53);
+  shadows.geometry.scale(1.04, 1, 0.75);
+  const matrix = new THREE.Matrix4();
+  for (let i = first; i < people.count; i++) {
+    people.getMatrixAt(i, matrix);
+    matrix.elements[13] -= matrix.elements[5] - 0.006;
+    shadows.setMatrixAt(i - first, matrix);
+  }
+  people.add(shadows);
+  people.addEventListener("dispose", () => shadows.dispose());
 }
 
 export interface CrowdUniforms {
@@ -123,29 +163,35 @@ export const createCrowdMaterial = (uniforms: CrowdUniforms) => {
       attribute float aPhase;
       attribute float aEnergy;
       attribute float aThrowAt;
+      attribute vec2 aVariant;
       uniform float uTime;
       uniform float uAmp;
       uniform float uFinishSeconds;
       varying vec3 vClothingTint;
-      varying float vFabric;
+      varying vec2 vFigure;
+      varying float vExposure;
     ` + shader.vertexShader
       .replace("#include <uv_vertex>", /* glsl */ `
         #include <uv_vertex>
-        float id = floor(fract(aPhase * 0.15915494) * 16.0);
+        float id = aVariant.x;
         float mirror = step(0.5, fract(aPhase * 5.17));
         float photoU = mix(uv.x, 1.0 - uv.x, mirror);
-        vMapUv = (vec2(mod(id, 4.0), 3.0 - floor(id * 0.25)) + vec2(photoU, uv.y)) * 0.25;
-        vFabric = smoothstep(0.12, 0.32, uv.y) * (1.0 - smoothstep(0.70, 0.84, uv.y));
+        vMapUv = (vec2(mod(id, 4.0), 3.0 - floor(id * 0.25)) + 0.007 + vec2(photoU, uv.y) * 0.986) * 0.25;
+        vFigure = uv;
+        vExposure = aVariant.y;
         vClothingTint = vec3(1.0);
         #ifdef USE_INSTANCING_COLOR
-          vClothingTint = vec3(0.83) + 0.38 * normalize(instanceColor + vec3(0.04));
+          vClothingTint = vec3(0.24) + 1.38 * sqrt(instanceColor);
         #endif
       `)
       .replace("#include <project_vertex>", /* glsl */ `
         mat4 world = modelMatrix * instanceMatrix;
         vec3 origin = world[3].xyz;
         vec2 sight = normalize(cameraPosition.xz - origin.xz + vec2(0.0001, 0.0));
-        vec2 right = vec2(sight.y, -sight.x);
+        // Retain some of the spectator's facing direction when the camera pans.
+        vec2 facing = normalize(world[2].xz);
+        vec2 axis = normalize(sight + facing * 0.36);
+        vec2 right = vec2(axis.y, -axis.x);
         float top = smoothstep(0.06, 0.82, uv.y);
         float sway = sin(uTime * (0.61 + 0.32 * aEnergy) + aPhase);
         float release = uFinishSeconds - aThrowAt;
@@ -153,13 +199,22 @@ export const createCrowdMaterial = (uniforms: CrowdUniforms) => {
         float arm = smoothstep(0.5, 0.91, photoU) * smoothstep(0.46, 0.7, uv.y);
         vec3 p = origin;
         p.xz += right * (position.x * length(world[0].xyz) + top * sway * (0.008 + 0.10 * uAmp));
-        p.xz += sight * (0.052 * (1.0 - 4.0 * pow(uv.x - 0.5, 2.0)) * top);
+        p.xz += axis * (0.27 * uv.x * (1.0 - uv.x) * top);
         p.y += position.y * length(world[1].xyz) + top * (max(sway, 0.0) * uAmp * aEnergy * 0.23 + cheer * (0.075 + arm * 0.22));
         vec4 mvPosition = viewMatrix * vec4(p, 1.0);
         gl_Position = projectionMatrix * mvPosition;
       `);
-    shader.fragmentShader = "varying vec3 vClothingTint;\nvarying float vFabric;\n" + shader.fragmentShader
-      .replace("#include <color_fragment>", "diffuseColor.rgb *= mix(vec3(1.0), vClothingTint, vFabric);");
+    shader.fragmentShader = "varying vec3 vClothingTint;\nvarying vec2 vFigure;\nvarying float vExposure;\n" + shader.fragmentShader
+      .replace("#include <color_fragment>", /* glsl */ `
+        // Retain the photographed face, shoes and cloth folds while varying the coats.
+        float fabric = smoothstep(0.15, 0.37, vFigure.y) * (1.0 - smoothstep(0.71, 0.84, vFigure.y));
+        float lightness = dot(diffuseColor.rgb, vec3(0.27, 0.63, 0.10));
+        vec3 coat = mix(diffuseColor.rgb, vec3(lightness), 0.57) * vClothingTint;
+        diffuseColor.rgb = mix(diffuseColor.rgb, coat, fabric);
+        float falloff = 0.48 + 0.52 * smoothstep(0.08, 0.88, vFigure.y);
+        vec3 skylight = mix(vec3(0.76, 0.88, 1.02), vec3(1.0, 0.99, 0.96), vExposure);
+        diffuseColor.rgb *= skylight * vExposure * falloff;
+      `);
   };
   return material;
 };
@@ -179,10 +234,12 @@ const FACADE_FRAGMENT = /* glsl */ `
   float frame = max(slab, mullion) * (1.0 - step(0.5, facadeN.y));
   float facadeGlass = (1.0 - frame) * (1.0 - step(0.5, facadeN.y));
   vec2 facadeCell = vec2(floor(facadeU / 2.2), floor(floorCoord));
-  // 夕方なので、ところどころの窓に暖かい明かりがつく（天井の照明なので窓の上側ほど明るい）
-  float facadeLit = step(hash21(facadeCell), 0.22) * (0.4 + 0.6 * hash21(facadeCell + 7.0))
-    * mix(0.35, 1.0, smoothstep(0.2, 0.95, floorFrac))
-    * (0.6 + 0.8 * noise3(vFacadeWorld * vec3(0.7, 0.3, 0.7)).g);
+  // 連続する区画ごとに照度を変え、天井灯をガラス越しに見せる。
+  float suite = hash21(vec2(floor(facadeCell.x / 3.0), facadeCell.y));
+  float fixture = smoothstep(0.71, 0.74, floorFrac) * (1.0 - smoothstep(0.78, 0.81, floorFrac))
+    * (1.0 - smoothstep(0.28, 0.32, abs(bayFrac - 0.5)));
+  float facadeLit = step(suite, 0.64) * (0.36 + 0.64 * hash21(facadeCell + 7.0))
+    * (0.09 * smoothstep(0.28, 0.86, floorFrac) + fixture * 0.96);
   // 床の帯・方立ての汚れ
   float facadeDirt = noise3(vFacadeWorld * 0.08).r * 0.6 + noise3(vFacadeWorld * 0.6).g * 0.4;
   diffuseColor.rgb = mix(vec3(0.04, 0.06, 0.08), vec3(0.55, 0.55, 0.53) * (0.75 + 0.35 * facadeDirt), frame);
@@ -193,11 +250,12 @@ const FACADE_FRAGMENT = /* glsl */ `
 const FACADE_OUTPUT = /* glsl */ `
   {
     vec3 viewDir = normalize(vFacadeWorld - cameraPosition);
-    float fresnel = 0.06 + 0.94 * pow(1.0 - max(dot(-viewDir, facadeN), 0.0), 5.0);
+    float fresnel = 0.15 + 0.85 * pow(1.0 - clamp(dot(-viewDir, facadeN), 0.0, 1.0), 5.0);
     // ガラスには空が映り、明かりのついた窓は中が透けて見える。ガラスごとのわずかな歪みで映り込みを揺らす
     vec3 wobble = (noise3(vFacadeWorld * 0.05).rgb - 0.5) * 0.06;
     vec3 reflected = skyColor(reflect(viewDir, normalize(facadeN + wobble))) * fresnel;
-    vec3 interior = vec3(1.0, 0.7, 0.4) * facadeLit * 0.45;
+    reflected += vec3(0.034, 0.062, 0.078) * (0.66 + 0.39 * suite + 0.31 * floorFrac);
+    vec3 interior = vec3(1.0, 0.81, 0.58) * facadeLit;
     outgoingLight = mix(outgoingLight, reflected + interior * (1.0 - fresnel), facadeGlass);
   }
 `;
@@ -233,13 +291,13 @@ const ROOF_FRAGMENT = /* glsl */ `
     vec3 color = diffuseColor.rgb;
     if (n.y < -0.5) {
       // 屋根の裏: 大梁（x 方向に 4 単位ごと）と母屋（z 方向に 1.5 単位ごと）、その間の天井板
-      float beam = 1.0 - smoothstep(0.04, 0.07, abs(fract(p.x / 4.0) - 0.5) * 2.0 - 0.9);
-      float purlin = 1.0 - smoothstep(0.02, 0.05, abs(fract(p.z / 1.5) - 0.5) * 2.0 - 0.92);
+      float beam = smoothstep(0.90, 0.96, abs(fract(p.x / 4.0) - 0.5) * 2.0);
+      float purlin = smoothstep(0.92, 0.96, abs(fract(p.z / 1.5) - 0.5) * 2.0);
       color *= 0.75 + 0.25 * noise3(p * 0.15).r;
       color = mix(color, vec3(0.3, 0.31, 0.33), max(beam, purlin * 0.7));
     } else if (n.y > 0.5) {
       // 屋根の上: 金属板の継ぎ目と、低い側へ流れる雨だれの汚れ
-      float seam = 1.0 - smoothstep(0.02, 0.05, abs(fract(p.x / 0.9) - 0.5) * 2.0 - 0.94);
+      float seam = smoothstep(0.94, 0.98, abs(fract(p.x / 0.9) - 0.5) * 2.0);
       float streak = noise3(vec3(p.x * 0.6, p.y, p.z * 0.04)).g;
       color *= (0.85 + 0.15 * streak) * (1.0 - seam * 0.15);
     }

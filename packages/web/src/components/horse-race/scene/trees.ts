@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { createSceneryShade } from "./sceneryShade";
 import type { CourseUniforms } from "./surfaceCommon";
 
 interface Area { x: number; z: number; halfX: number; halfZ: number }
@@ -18,11 +19,12 @@ export function createBoundaryTrees(paddock: Area, uniforms: CourseUniforms, det
     shader.vertexShader = `attribute vec2 variety;
       uniform float uTime;
       uniform float uWindStrength;
-      varying float vShade;\n` + shader.vertexShader
+      varying vec3 vShade;\n` + shader.vertexShader
       .replace("#include <uv_vertex>", `#include <uv_vertex>
         float u = mix(uv.x, 1.0 - uv.x, step(0.5, variety.y));
         vMapUv = (vec2(mod(variety.x, 2.0), 1.0 - floor(variety.x * 0.5)) + vec2(u, uv.y)) * 0.5;
-        vShade = (0.82 + 0.19 * variety.y) * mix(0.85, 1.03, uv.y);`)
+        vec3 tint = mix(vec3(0.82, 0.94, 1.06), vec3(1.14, 1.02, 0.85), variety.y);
+        vShade = tint * (0.88 + 0.18 * variety.y) * mix(0.42, 1.07, uv.y);`)
       .replace("#include <project_vertex>", `
         mat4 world = modelMatrix * instanceMatrix;
         vec3 p = world[3].xyz;
@@ -32,7 +34,7 @@ export function createBoundaryTrees(paddock: Area, uniforms: CourseUniforms, det
         p.y += (position.y - 0.017) * length(world[1].xyz);
         vec4 mvPosition = viewMatrix * vec4(p, 1.0);
         gl_Position = projectionMatrix * mvPosition;`);
-    shader.fragmentShader = "varying float vShade;\n" + shader.fragmentShader.replace("#include <color_fragment>",
+    shader.fragmentShader = "varying vec3 vShade;\n" + shader.fragmentShader.replace("#include <color_fragment>",
       "#include <color_fragment>\n diffuseColor.rgb *= vShade;");
   };
   let seed = 55614;
@@ -81,6 +83,31 @@ export function createBoundaryTrees(paddock: Area, uniforms: CourseUniforms, det
     const x = paddock.x - paddock.halfX - 9 + cluster * (paddock.halfX + 9) * 2 / 7 + (random() - 0.5) * 17;
     trees.push(makeTree(x, rear + 8 + random() * 17, true));
   }
+  // Mature canopies rise behind the gallery. Keep a lower belt by the plaza,
+  // and leave breaks along the sides instead of making a uniform green wall.
+  const count = detailed ? 48 : 32;
+  for (let i = 0; i < count; i++) {
+    const x = paddock.x + (i / count - 0.5) * 260 + random() * 6;
+    const tree = makeTree(x, rear + 21 + random() * 6, false);
+    const size = 1.28 + 0.23 * Math.sin(i * 0.82);
+    tree.height *= size;
+    tree.width *= size;
+    trees.push(tree);
+    for (const sign of [-1, 1]) {
+      if (i % 12 < 3) continue;
+      const side = paddock.x + sign * (paddock.halfX + 12 + random() * 24);
+      trees.push(makeTree(side, rear - i / count * 127 + random() * 9, random() < 0.51));
+    }
+  }
   makeBatch(trees, grove);
+  // The ground behind the paddock is level and visible through the entrance.
+  const shade = createSceneryShade(trees.length, 0.32);
+  const matrix = new THREE.Matrix4();
+  trees.forEach((tree, i) => {
+    const span = tree.width * 0.82;
+    shade.setMatrixAt(i, matrix.makeScale(span, 1, span * 0.92).setPosition(tree.x, 0.008, tree.z));
+  });
+  grove.add(shade);
+  resources.push(shade);
   return { perimeter, grove, dispose: () => resources.forEach(resource => resource.dispose()) };
 }

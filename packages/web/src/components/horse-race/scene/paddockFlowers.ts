@@ -16,8 +16,14 @@ function acquireFlowerMaterial() {
     texture.colorSpace = THREE.SRGBColorSpace;
     texture.anisotropy = 4;
     flowerMaterial = new THREE.MeshStandardMaterial({
-      map: texture, alphaTest: 0.40, side: THREE.DoubleSide, vertexColors: true, roughness: 0.92,
+      map: texture, alphaTest: 0.34, side: THREE.DoubleSide, vertexColors: true, roughness: 0.92,
     });
+    // The shared upward normals describe the entire crown. Turning them over
+    // on the reverse of each card creates black wedges as the camera moves.
+    flowerMaterial.onBeforeCompile = shader => {
+      shader.fragmentShader = shader.fragmentShader.replace("#include <normal_fragment_begin>",
+        "#include <normal_fragment_begin>\n normal *= faceDirection;");
+    };
   }
   owners++;
   return {
@@ -34,10 +40,10 @@ function acquireFlowerMaterial() {
 
 /** Two bent leaf clusters per plant read both along and across a flower bed.
  * Batch them into one mesh, with independent petal colours and variation. */
-function flowerGeometry(plants: Plant[]) {
+function flowerGeometry(plants: Plant[], planes = 2) {
   const positions: number[] = [], normals: number[] = [], colors: number[] = [], uv: number[] = [], indices: number[] = [];
   for (const plant of plants) {
-    for (let side = 0; side < 2; side++) {
+    for (let side = 0; side < planes; side++) {
       const angle = plant.phase + side * Math.PI / 2;
       const dx = Math.cos(angle), dz = Math.sin(angle);
       const start = positions.length / 3;
@@ -46,9 +52,10 @@ function flowerGeometry(plants: Plant[]) {
           const along = (k - 1) * plant.width * 0.5;
           const curve = (1 - Math.abs(k - 1)) * plant.width * 0.14 + h * plant.width * 0.10;
           positions.push(plant.x + along * dx - curve * dz, plant.y + h * plant.height, plant.z + along * dz + curve * dx);
-          normals.push(-dz * 0.26, 0.966, dx * 0.26);
-          const shade = plant.shade * (h ? 1 : 0.68);
-          colors.push(shade, shade, shade);
+          const lateral = (k - 1) * 0.28;
+          normals.push(-dz * 0.21 + lateral * dx, 0.94, dx * 0.21 + lateral * dz);
+          const shade = plant.shade * (h ? 1 : 0.32);
+          colors.push(shade * (h ? 1 : 0.84), shade, shade * (h ? 0.97 : 1.16));
           uv.push((plant.slot % 4 + 0.01 + 0.98 * k / 2) / 4, (1 - Math.floor(plant.slot / 4) + 0.02 + 0.96 * h) / 2);
         }
       }
@@ -64,6 +71,34 @@ function flowerGeometry(plants: Plant[]) {
   }
   geometry.setIndex(indices);
   return geometry;
+}
+
+/** Break up the smooth silhouette of the clipped shrubs. Sample the source
+ * triangles once per model and instance the result along with the hedge. */
+export function createLeafTips(source: THREE.BufferGeometry, shrub: boolean, random: () => number) {
+  const plants: Plant[] = [];
+  const position = source.getAttribute("position");
+  const triangle = new THREE.Triangle(), normal = new THREE.Vector3(), center = new THREE.Vector3();
+  const count = source.index?.count ?? position.count;
+  for (let i = 0; i < count; i += 3) {
+    triangle.a.fromBufferAttribute(position, source.index?.getX(i) ?? i);
+    triangle.b.fromBufferAttribute(position, source.index?.getX(i + 1) ?? i + 1);
+    triangle.c.fromBufferAttribute(position, source.index?.getX(i + 2) ?? i + 2);
+    triangle.getNormal(normal);
+    triangle.getMidpoint(center);
+    if (normal.y < (shrub ? -0.4 : 0.3) || center.y < 0.24) continue;
+    if (random() > triangle.getArea() * (shrub ? 12 : 2.7)) continue;
+    const width = (shrub ? 0.33 : 0.45) + random() * 0.19;
+    center.addScaledVector(normal, -0.13 * width);
+    plants.push({
+      x: center.x, y: center.y - width * 0.31, z: center.z, slot: 7, width,
+      height: width * (0.53 + random() * 0.21), shade: 0.46 + random() * 0.27,
+      phase: Math.atan2(-normal.x, normal.z) + (random() - 0.5) * 0.96,
+    });
+  }
+  const lease = acquireFlowerMaterial();
+  const geometry = flowerGeometry(plants, 1);
+  return { geometry, material: lease.material, dispose() { geometry.dispose(); lease.dispose(); } };
 }
 
 export function createPaddockFlowers(shape: StadiumShape, random: () => number, dense: boolean) {

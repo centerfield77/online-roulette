@@ -1,4 +1,4 @@
-import { createCrowdMaterial, createSpectatorGeometry, type CrowdUniforms } from "./stands";
+import { addCrowdShadows, createCrowdVariants, createCrowdMaterial, createSpectatorGeometry, type CrowdUniforms } from "./stands";
 import * as THREE from "three";
 
 // The viewing decks follow the back straight of the parade ring, curve round
@@ -23,26 +23,30 @@ export function createPaddockGallery(random: () => number) {
     facade.push(new THREE.Vector2(-27 - 40 * Math.sin(angle), 40 * Math.cos(angle)));
   }
   for (let x = -21.25; x <= 18; x += 5.75) facade.push(new THREE.Vector2(x, -40));
-  const viewers: Array<readonly [number, number, number, number]> = [];
+  const viewers: PaddockViewer[] = [];
   for (let i = 1; i < facade.length; i++) {
     const a = facade[i - 1], b = facade[i], w = a.distanceTo(b);
     const ux = (b.x - a.x) / w, uz = (b.y - a.y) / w;
     const cx = (a.x + b.x) / 2, cz = (a.y + b.y) / 2;
     // v points into the building, away from the ring.
     const vx = uz, vz = -ux;
+    // The outer edge of each curved bay is longer than its front. Stretch the
+    // back and the individual panes to meet at the radial joints.
+    const flare = cx < -27 ? 2 * Math.tan(Math.PI / 36) / w : 0;
     const box = (along: number, y: number, back: number, width: number, height: number, depth: number, tint: string, dest = shell) => {
       const base = dest.points.length / 3;
       color.set(tint);
       for (let v = 0; v < unitPosition.count; v++) {
-        const x = along + unitPosition.getX(v) * width, z = back - unitPosition.getZ(v) * depth;
+        const z = back - unitPosition.getZ(v) * depth;
+        const x = (along + unitPosition.getX(v) * width) * (1 + z * flare);
         const nx = unitNormal.getX(v), nz = -unitNormal.getZ(v), ny = unitNormal.getY(v);
         dest.points.push(cx + x * ux + z * vx, y + height * unitPosition.getY(v), cz + x * uz + z * vz);
         dest.normals.push(ux * nx + vx * nz, ny, uz * nx + vz * nz);
         // Diffuse skylight falls off under the cantilever. Leave the front fascia
         // sunlit, with a darker soffit and a reflection gradient across each pane.
         const recess = THREE.MathUtils.smoothstep(z - Math.floor(y / 4.45) * 1.15, 0.7, 6.0);
-        const shade = dest === windows ? 0.42 + (unitPosition.getY(v) + 0.5) * 0.63
-          : (1 - 0.25 * recess) * (ny < -0.5 ? 0.63 : 1);
+        const shade = dest === windows ? 0.24 + (unitPosition.getY(v) + 0.5) * 0.68
+          : (1 - 0.57 * recess) * (ny < -0.5 ? 0.43 : 1);
         dest.colors.push(color.r * shade, color.g * shade, color.b * shade);
       }
       for (let k = 0; k < unitIndex.count; k++) dest.indices.push(base + unitIndex.getX(k));
@@ -51,25 +55,40 @@ export function createPaddockGallery(random: () => number) {
     // The gallery recedes upwards so spectators at all three balustrades can see the ring.
     for (let floor = 0; floor < 3; floor++) {
       const y = floor * 4.45 + 0.12, setback = floor * 1.15;
-      box(0, y + 0.14, setback + 3.3, w + 0.22, 0.30, 7.1, "#b2aaa0");
-      box(0, y + 0.56, setback, w + 0.22, 0.72, 0.40, "#d3d1c9");
-      box(0, y + 0.97, setback - 0.02, w + 0.24, 0.09, 0.49, "#ebe7da");
-      box(0, y + 1.29, setback - 0.05, w + 0.18, 0.052, 0.08, "#a1aaa8");
+      box(0, y + 0.14, setback + 3.3, w + 0.04, 0.30, 7.1, "#9a9893");
       if (floor === 0 && portal) continue;
+      box(0, y + 0.56, setback, w, 0.72, 0.40, "#c0bdb3");
+      box(0, y + 0.34, setback - 0.21, w, 0.14, 0.06, "#344c4b");
+      box(0, y + 0.97, setback - 0.02, w + 0.04, 0.09, 0.49, "#ebe7da");
+      box(0, y + 1.29, setback - 0.05, w + 0.04, 0.052, 0.08, "#a1aaa8");
       box(-w * 0.5, y + 2.28, setback + 1.45, 0.43, 4.45, 0.57, "#d0cabe");
-      box(0, y + 2.29, setback + 5.74, w + 0.29, 4.25, 0.30, "#535952");
+      box(-w * 0.5, y + 0.94, setback + 1.45, 0.51, 1.31, 0.65, "#505958");
+      box(0, y + 2.29, setback + 5.74, w + 0.05, 4.25, 0.30, "#2f3b40");
+      box(0, y + 3.36, setback + 5.4, w, 0.08, 0.18, "#758186");
       for (let col = 0; col < 4; col++) {
         const offset = -w / 2 + (col + 0.5) * w / 4;
         const tint = ["#688081", "#526c72", "#71898b", "#607b82"][Math.floor(random() * 4)];
-        box(offset, y + 2.05, setback + 5.48, w / 4 - 0.08, 2.75, 0.07, tint, windows);
-        box(offset, y + 3.60, setback + 5.48, w / 4 - 0.08, 0.29, 0.07, "#839399", windows);
+        box(offset, y + 2.02, setback + 5.48, w / 4 - 0.08, 2.67, 0.07, tint, windows);
+        box(offset, y + 3.60, setback + 5.48, w / 4 - 0.08, 0.29, 0.07, "#495958", windows);
+        box(offset, y + 0.64, setback - 0.216, w / 4 - 0.04, 0.43, 0.048, "#acb7af");
         box(offset, y + 1.11, setback + 0.01, 0.04, 0.33, 0.04, "#a6a5a0");
       }
-      box(0, y + 4.11, setback + 3.2, w + 0.20, 0.30, 6.4, "#9d9b90");
-      for (let at = -w / 2 + 0.35; at < w / 2 - 0.22; at += 0.74 + random() * 0.32) {
-        if (random() < 0.21) continue;
-        const d = setback + 0.56 + random() * 0.48;
-        viewers.push([cx + ux * at + vx * d, y + 0.30, cz + uz * at + vz * d, Math.atan2(ux, uz)]);
+      box(0, y + 4.11, setback + 3.2, w, 0.30, 6.4, "#686e69");
+      box(0, y + 4.22, setback, w, 0.24, 0.23, "#c6c8bd");
+      // Turn the handrails at the exposed ends of each viewing deck.
+      if (i === 1 || i === facade.length - 1) {
+        const end = (i === 1 ? -1 : 1) * (w / 2 - 0.06);
+        box(end, y + 0.59, setback + 2.72, 0.12, 0.67, 5.5, "#aeb5b0");
+        box(end, y + 1.29, setback + 2.72, 0.08, 0.052, 5.5, "#818c8c");
+        for (let d = 0; d < 5.5; d += 1.32) box(end, y + 1.08, setback + d, 0.05, 0.38, 0.05, "#818c8c");
+      }
+      for (let row = 0; row < 2; row++) {
+        for (let at = -w / 2 + 0.42; at < w / 2 - 0.23; at += 0.65 + random() * 0.24) {
+          if (random() < (row ? 0.34 : 0.12)) continue;
+          const d = setback + 0.56 + row * 1.37 + random() * 0.39;
+          const x = at * (1 + flare * d);
+          viewers.push([cx + ux * x + vx * d, y + 0.29, cz + uz * x + vz * d, Math.atan2(ux, uz), row ? 0.4 : 0.72]);
+        }
       }
     }
     box(0, 13.50, 5.7, w + 0.45, 0.47, 9.1, "#d9d9d0");
@@ -91,7 +110,7 @@ export function createPaddockGallery(random: () => number) {
   return { group, viewers, materials: [concrete, glass] };
 }
 
-export type PaddockViewer = readonly [x: number, y: number, z: number, angle: number];
+export type PaddockViewer = readonly [x: number, y: number, z: number, angle: number, exposure?: number];
 
 /** The same photographic atlas serves the grandstand and the closer paddock rail. */
 export function createPaddockViewers(viewers: PaddockViewer[], random: () => number, uniforms: CrowdUniforms) {
@@ -102,18 +121,23 @@ export function createPaddockViewers(viewers: PaddockViewer[], random: () => num
   const energies = new Float32Array(viewers.length);
   const transform = new THREE.Object3D();
   const color = new THREE.Color();
-  viewers.forEach(([x, y, z], i) => {
+  const variants = createCrowdVariants();
+  viewers.forEach(([x, y, z, angle, exposure = 1], i) => {
     const height = (1.55 + random() * 0.34) / 1.56;
     transform.position.set(x, y + height, z);
-    transform.scale.setScalar(height);
+    transform.rotation.y = angle - Math.PI / 2 + (random() - 0.5) * 0.73;
+    transform.scale.set(height * (0.86 + random() * 0.24), height, height);
     transform.updateMatrix();
     mesh.setMatrixAt(i, transform.matrix);
-    mesh.setColorAt(i, color.setHSL(random(), 0.12 + random() * 0.28, 0.32 + random() * 0.50));
+    mesh.setColorAt(i, color.setHSL(random(), 0.16 + random() * 0.42, 0.11 + random() * 0.54));
+    variants.add(x, z, random(), exposure * (0.82 + random() * 0.27));
     phases[i] = random() * Math.PI * 2;
     energies[i] = random() * 0.35 + 0.18;
   });
   geometry.setAttribute("aPhase", new THREE.InstancedBufferAttribute(phases, 1));
+  geometry.setAttribute("aVariant", variants.attribute());
   geometry.setAttribute("aEnergy", new THREE.InstancedBufferAttribute(energies, 1));
   geometry.setAttribute("aThrowAt", new THREE.InstancedBufferAttribute(new Float32Array(viewers.length).fill(1000), 1));
+  addCrowdShadows(mesh, 0);
   return { mesh, material };
 }
