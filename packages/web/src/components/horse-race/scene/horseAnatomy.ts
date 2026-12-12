@@ -122,11 +122,12 @@ function fitNostrils(head: THREE.BufferGeometry, seed: number) {
       * THREE.MathUtils.smoothstep(h, -0.057, -0.021) * (1 + side * bias);
     if (!weight) continue;
     const wing = THREE.MathUtils.smoothstep(-u, -0.82, 0.75);
+    const arch = Math.exp(-(((u - 0.16) / 0.76) ** 2 + ((v - 0.51) / 0.49) ** 2));
     const rim = THREE.MathUtils.smoothstep(r, 0.30, 0.97);
     expanded.setXYZ(i,
       x + dx + weight * (0.009 * Math.min(0, u) + 0.002 * Math.max(0, u)),
-      h + weight * (0.009 * v + 0.004 * wing),
-      z + side * weight * (rim * (0.013 + 0.012 * wing) - 0.008));
+      h + weight * (0.008 * v + 0.004 * wing + 0.009 * arch),
+      z + side * weight * (rim * (0.013 + 0.012 * wing) - 0.008 + 0.006 * arch));
   }
   head.setAttribute("position", expanded).setAttribute("normal", normal.clone());
   head.computeVertexNormals();
@@ -185,18 +186,18 @@ export function headShape(seed = 0) {
   const brow = proportion(13) * 0.007;
   const nose = proportion(21) * 0.005;
   const head = contour([
-    [-0.090, 0.054, -0.09, 0.043], [-0.048, 0.132, -0.173, 0.11], [0.022, 0.171, -0.213, 0.147],
-    [0.104, 0.184 + brow, -0.239 - cheek, 0.169 + cheek],
-    [0.165, 0.183 + brow, -0.240 - cheek, 0.171 + cheek],
-    [EYE.x, 0.173 + brow, -0.216 - cheek, 0.166 + cheek],
-    [0.268, 0.163 + brow, -0.182 - cheek, 0.149 + cheek],
-    [0.309, 0.154, -0.158 - cheek, 0.132 + cheek],
-    [0.357, 0.138 + nose, -0.134, 0.115 + nose],
-    [0.408, 0.127 + nose, -0.123, 0.104 + nose],
-    [0.475, 0.111 + nose * 0.4, -0.117, 0.097 + nose],
-    [0.526, 0.102, -0.117, 0.098], [0.57, 0.096, -0.122, 0.107],
-    [0.588, 0.093, -0.139, 0.111 + nose * 0.23], [0.605, 0.089, -0.149, 0.116 + nose * 0.55],
-    [0.622, 0.084, -0.153, 0.117 + nose * 0.82], [0.64, 0.079, -0.151, 0.112 + nose],
+    [-0.090, 0.054, -0.09, 0.043], [-0.048, 0.132, -0.173, 0.11], [0.022, 0.171, -0.211, 0.147],
+    [0.104, 0.186 + brow, -0.248 - cheek, 0.169 + cheek],
+    [0.165, 0.186 + brow, -0.253 - cheek, 0.175 + cheek],
+    [EYE.x, 0.177 + brow, -0.234 - cheek, 0.170 + cheek],
+    [0.268, 0.166 + brow, -0.211 - cheek, 0.155 + cheek],
+    [0.309, 0.154, -0.184 - cheek, 0.142 + cheek],
+    [0.357, 0.138 + nose, -0.158, 0.124 + nose],
+    [0.408, 0.127 + nose, -0.136, 0.110 + nose],
+    [0.475, 0.111 + nose * 0.4, -0.120, 0.100 + nose],
+    [0.526, 0.103, -0.117, 0.099], [0.57, 0.099, -0.131, 0.107],
+    [0.588, 0.093, -0.148, 0.113 + nose * 0.23], [0.605, 0.089, -0.158, 0.117 + nose * 0.55],
+    [0.622, 0.084, -0.162, 0.119 + nose * 0.82], [0.64, 0.079, -0.157, 0.114 + nose],
     [0.68, 0.064, -0.12, 0.098 + nose],
     [0.707, 0.042, -0.074, 0.075], [0.718, 0.010, -0.067, 0.058], [0.722, -0.027, -0.054, 0.035],
   ], HEAD_SIDES, (x, y) => {
@@ -210,8 +211,9 @@ export function headShape(seed = 0) {
     // slimmer nasal bones. A shallow channel runs behind each ala.
     return 0.023 * muscle(x, y, 0.177, 0.147, 0.167, 0.039, -0.091)
       + 0.012 * muscle(x, y, 0.355, 0.106, 0.135, 0.027, -0.21)
-      + 0.022 * muscle(x, y, 0.15, -0.119, 0.117, 0.087, 0.42)
-      - 0.009 * muscle(x, y, 0.276, -0.103, 0.046, 0.064, 0.23)
+      + 0.026 * muscle(x, y, 0.156, -0.123, 0.11, 0.090, 0.33)
+      - 0.013 * muscle(x, y, 0.276, -0.111, 0.042, 0.065, 0.23)
+      + 0.010 * muscle(x, y, 0.342, -0.101, 0.094, 0.032, 0.27)
       - 0.006 * muscle(x, y, 0.459, 0.073, 0.112, 0.020, -0.17)
       + 0.01 * muscle(x, y, 0.351, 0.003, 0.104, 0.019, 0.13)
       + 0.009 * muscle(x, y, 0.429, -0.071, 0.163, 0.029, 0.01)
@@ -220,7 +222,8 @@ export function headShape(seed = 0) {
       - 0.009 * muscle(x, y, 0.592, 0.057, 0.085, 0.025, 0.14)
       + 0.009 * muscle(x, y, 0.672, -0.054, 0.056, 0.018, -0.03)
       + 0.012 * Math.exp(-(((nostril - 1.09) / 0.41) ** 2)) - 0.037 * Math.exp(-1.8 * nostril ** 2)
-      + 0.014 * muscle(x, y, 0.623, 0.053, 0.036, 0.018, -0.21)
+      + 0.011 * muscle(x, y, 0.623, 0.054, 0.036, 0.018, -0.21)
+      + 0.014 * muscle(x, y, 0.653, 0.027, 0.040, 0.012, -0.36)
       - 0.008 * muscle(x, y, 0.582, 0.025, 0.021, 0.016, -0.55)
       + lips * (0.008 * Math.exp(-(((split - 0.012) / 0.013) ** 2))
         + 0.011 * Math.exp(-(((split + 0.012) / 0.015) ** 2)) - 0.016 * Math.exp(-((split / 0.0067) ** 2)))

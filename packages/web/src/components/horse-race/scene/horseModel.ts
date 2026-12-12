@@ -190,6 +190,7 @@ export class HorseModel {
     this.neck.add(this.mane.crest);
     this.head.position.set(NECK_LENGTH, 0, 0);
     this.head.rotation.z = -1.6;
+    this.coatUniforms.uHeadToNeck.value = this.head.quaternion;
     this.neck.add(this.head);
     const face = fitHeadPortrait(headShape(seed), HEAD_SIDES);
     const surface = headSurface(face);

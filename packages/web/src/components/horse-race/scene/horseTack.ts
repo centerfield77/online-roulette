@@ -143,7 +143,14 @@ export function fitBridle(head: THREE.Group, face: Face, mesh: MeshFactory, leat
     // clears the moving throat. Its return meets the opposite strap below.
     const throat: Point[] = [[0.075, 0.04], [0.038, 0.002], [0.022, -0.04], [0.021, -0.088], [0.047, -0.145]]
       .map(([x, y]) => [x, y, face.flank(x, y) + 0.005]);
-    throat.push([0.093, -0.202, 0.139], [0.162, -0.233, 0.121], [0.198, -0.235, 0.081], [0.212, -0.232, -0.003]);
+    // Wrap under this horse's jaw rather than cutting through a deeper
+    // masseter. Give the loose return clearance below the chin.
+    for (const [x, angle] of [[0.071, 2.31], [0.112, 2.48], [0.154, 2.64],
+      [0.186, 2.80], [0.205, 2.97], [0.212, Math.PI]]) {
+      const { y, z } = face.rim(x, angle);
+      const lift = THREE.MathUtils.lerp(0.009, 0.017, THREE.MathUtils.smoothstep(angle, 2.31, Math.PI));
+      throat.push([x, y + lift * Math.cos(angle), angle === Math.PI ? -0.002 : z + lift * Math.sin(angle)]);
+    }
     head.add(mesh(stitchedStrap(throat, side, 0.008), leather));
     strapBuckle(head, mesh, iron, leather, throat, 2, side, 0.82);
 

@@ -11,6 +11,9 @@ it.each([0, 47, 3303216448, 0xffffffff])("keeps the jaw full below the eye and t
   const tip = head.getAttribute("position").getX(head.getAttribute("position").count - 1);
   expect(tip - EYE.x).toBeLessThan(0.50);
   expect(depth(EYE.x)).toBeGreaterThan(0.37);
+  expect(depth(0.309)).toBeGreaterThan(0.325);
+  expect(depth(0.408)).toBeGreaterThan(depth(0.475));
+  expect(depth(0.475)).toBeGreaterThan(depth(0.526));
   expect(depth(0.46)).toBeGreaterThan(0.221);
   expect(depth(0.61)).toBeGreaterThan(depth(0.46));
   expect(face.flank(EYE.x, 0)).toBeGreaterThan(face.flank(0.61, 0));
@@ -166,6 +169,32 @@ it("gives the throat a continuous line into the cheek without moving the mane", 
   }
   expect(last).toBeGreaterThan(0.064);
   geometry.dispose();
+});
+
+it.each([0, 0xffffffff])("keeps the leather return below both sides of the jaw, seed %i", seed => {
+  const head = new THREE.Group(), shape = headShape(seed), face = headSurface(shape);
+  const materials = [new THREE.MeshBasicMaterial(), new THREE.MeshBasicMaterial(), new THREE.MeshBasicMaterial()] as const;
+  fitBridle(head, face, (g, m) => new THREE.Mesh(g, m), ...materials);
+  const clearances: number[] = [];
+  for (const part of head.children) {
+    if (!(part instanceof THREE.Mesh)) continue;
+    const position = part.geometry.getAttribute("position");
+    if (part.material === materials[0]) {
+      let clearance = Infinity;
+      for (let i = 0; i < position.count; i++) {
+        const x = position.getX(i), y = position.getY(i);
+        if (x < 0.18 || x > 0.23 || y > -0.2 || Math.abs(position.getZ(i)) > 0.01) continue;
+        clearance = Math.min(clearance, face.rim(x, Math.PI).y - y);
+      }
+      if (Number.isFinite(clearance)) clearances.push(clearance);
+    }
+    part.geometry.dispose();
+  }
+  expect(clearances).toHaveLength(2);
+  expect(Math.min(...clearances)).toBeGreaterThan(0.003);
+  expect(Math.max(...clearances)).toBeLessThan(0.02);
+  for (const material of materials) material.dispose();
+  shape.dispose();
 });
 
 it("wraps both cheekpieces through the upper bit rings even with the reins removed", () => {

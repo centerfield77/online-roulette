@@ -35,6 +35,7 @@ export interface CoatUniforms {
   /** Nasal dilation resumes at the current stride after a replay cut. */
   uFlare: { value: number };
   uLid: { value: number };
+  uHeadToNeck: { value: THREE.Quaternion };
   /** 汗のツヤ 0..1 */
   uSweat: { value: number };
   /** 馬全体（root）のワールド行列の逆行列 */
@@ -60,6 +61,7 @@ export const createCoatUniforms = (fur: THREE.DataTexture, seed: number): CoatUn
   uGroom: { value: new THREE.Vector3((seed >>> 0) % 173 / 173, (seed >>> 7) % 109 / 109, (seed >>> 12) % 157 / 157) },
   uFlare: { value: 0 },
   uLid: { value: 0 },
+  uHeadToNeck: { value: new THREE.Quaternion() },
   uSweat: { value: coatDampness(seed) },
   uRootInverse: { value: new THREE.Matrix4() },
   uAccentA: { value: new THREE.Color() },
@@ -145,11 +147,36 @@ const COAT_VERTEX = /* glsl */ `
     flow = mix(1.46, mix(flow, 0.74, crest), smoothstep(0.68, 1.25, position.y));
     flow += 0.45 * sin(7.3 * position.x - 2.0 * position.y) * smoothstep(0.9, 1.44, position.y);
   #endif
+  #ifdef COAT_MUZZLE
+    flow = mix(1.55, flow, smoothstep(-0.02, 0.18, position.x + position.y * 0.13));
+  #endif
   vec3 fibre = vec3(cos(flow), sin(flow), 0.0);
   #ifdef USE_SKINNING
     fibre = mat3(skinMatrix) * fibre;
   #endif
   vHairFlow = mat3(modelViewMatrix) * fibre;
+`;
+
+// The throat and face are articulated separately. Blend the poll into
+// the elliptical neck at their actual overlap. Work in neck coordinates
+// so the transition follows the nod during a gallop and yaw at a walk.
+const POLL_NORMAL = /* glsl */ `
+  uniform vec4 uHeadToNeck;
+  vec3 turnHead(vec4 q, vec3 v) {
+    return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
+  }
+  vec3 pollNormal(vec3 p, vec3 sculpt) {
+    if (p.x > 0.093) return sculpt;
+    vec3 neck = turnHead(uHeadToNeck, p);
+    float back = clamp(-neck.x, 0.0, 0.30);
+    vec2 radii = vec2(0.134, 0.082) + back * vec2(0.29, 0.18);
+    vec2 section = (neck.yz + vec2(0.028 - 0.14 * back, 0.0)) / radii;
+    float overlap = (1.0 - smoothstep(0.97, 1.51, length(section)))
+      * (1.0 - smoothstep(0.005, 0.093, p.x));
+    vec3 axis = normalize(vec3(0.20, (0.1 / radii) * section));
+    vec3 target = turnHead(vec4(-uHeadToNeck.xyz, uHeadToNeck.w), axis);
+    return normalize(mix(sculpt, target, 0.96 * overlap));
+  }
 `;
 
 // Relief below the resolution of the skinned surface. The coordinates are
@@ -395,11 +422,13 @@ const COAT_COLOR = /* glsl */ `
       // grey muzzle and tear duct retain their natural, less saturated skin.
       vec4 plate = texture2D(uHorseFace, vFaceUv);
       float sideMask = smoothstep(0.12, 0.72, abs(vFaceNormal.z)) * plate.a;
-      sideMask *= smoothstep(-0.042, 0.13, vCoatPart.x) * smoothstep(-0.24, -0.10, vCoatPart.y);
+      float behindEar = 1.0 - smoothstep(0.01, 0.15, vCoatPart.x + 0.10 * vCoatPart.y);
+      sideMask *= (1.0 - behindEar) * smoothstep(-0.24, -0.10, vCoatPart.y);
       vec3 scale = clamp(plate.rgb / vec3(0.155, 0.062, 0.033), 0.065, 2.70);
       vec3 pigment = diffuseColor.rgb * mix(vec3(dot(scale, vec3(0.28, 0.54, 0.18))), scale, 0.42);
       pigment = mix(pigment, plate.rgb, 0.63 * muzzle);
       diffuseColor.rgb = mix(diffuseColor.rgb, pigment, sideMask);
+      diffuseColor.rgb *= 1.0 - 0.29 * behindEar;
       // The brow bone catches light over the thin, dark orbital skin.
       vec2 orbit = ${EYE_FRAME} * (vCoatPart.xy - vec2(${EYE.x}, ${EYE.y}));
       float lid = length(orbit / vec2(0.041, 0.023)) + 0.13 * abs(orbit.x * orbit.y) / 0.0008;
@@ -412,6 +441,19 @@ const COAT_COLOR = /* glsl */ `
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.012, 0.008, 0.008), 0.82 * socket);
       diffuseColor.rgb *= 1.0 - 0.60 * crease * socket - 0.24 * browLine - 0.34 * tear;
       raisedEdge = (0.0014 * crease - 0.0014 * browLine) * socket - 0.0016 * tear;
+      // The facial vessels cross the edge of the masseter and fork
+      // below the cheekbone. Let them disappear as the camera pulls out.
+      float x = vCoatPart.x;
+      float contour = (uGroom.z - 0.5) * 0.043 + 0.004 * sin(61.0 * x + 5.0 * uGroom.y)
+        + 0.0017 * sin(108.0 * x) + 0.002 * (hair - 0.5);
+      float cheekPath = vCoatPart.y + 0.122 - 0.35 * (x - 0.29) + contour;
+      float vessel = exp(-pow(abs(cheekPath) / 0.006, 2.0))
+        + 0.61 * exp(-pow(abs(cheekPath - 0.61 * (x - 0.37)) / 0.004, 2.0))
+          * smoothstep(0.37, 0.39, x) * (1.0 - smoothstep(0.40, 0.45, x));
+      vessel *= smoothstep(0.24, 0.31, x) * (1.0 - smoothstep(0.47, 0.55, x))
+        * smoothstep(0.055, 0.106, abs(vCoatPart.z)) * (1.0 - smoothstep(0.002, 0.009, length(fwidth(vCoatPart))));
+      raisedEdge += (0.00072 + 0.00134 * uGroom.x) * vessel;
+      diffuseColor.rgb *= 1.0 - 0.15 * vessel;
       // Local contact shadows under the noseband and the cheek strap.
       float cheekBand = abs(vCoatPart.y + 0.13 * vCoatPart.x - 0.01 - max(0.22 - vCoatPart.x, 0.0) * 0.27);
       float cheekRun = smoothstep(0.01, 0.10, vCoatPart.x) * (1.0 - smoothstep(0.47, 0.54, vCoatPart.x));
@@ -421,13 +463,14 @@ const COAT_COLOR = /* glsl */ `
         - 0.37 * cheekRun * (1.0 - smoothstep(0.008, 0.038, cheekBand));
       // Velvety muzzle, a damp alar rim and a deep, unlit nasal cavity.
       vec2 opening = nostrilAt(vCoatPart);
-      opening.y *= mix(1.34, 0.92, uFlare);
+      opening.y *= mix(1.45, 0.96, uFlare);
       opening.x += 0.11 * min(opening.y, 0.0);
       // The opening narrows towards the tip, leaving a soft overhang
       // where the mobile wing rolls back at the top of the nostril.
       opening.y *= 1.0 + 0.20 * clamp(opening.x, -1.0, 1.0);
-      opening.y += (1.0 - uFlare * 0.58) * 0.65 * exp(-4.3 * pow(abs(opening.x - 0.23), 2.0))
+      opening.y += (1.0 - uFlare * 0.62) * 0.74 * exp(-3.6 * pow(abs(opening.x - 0.23), 2.0))
         * smoothstep(-0.67, 0.33, opening.y);
+      opening.x += 0.16 * opening.y;
       float nostril = length(opening) + 0.096 * opening.x - 0.043 * clamp(opening.y * opening.y, 0.0, 1.5);
       // Stippled bare skin and a soft fold at the corner of the upper lip.
       float muzzleDetail = smoothstep(0.49, 0.59, vCoatPart.x)
@@ -440,10 +483,10 @@ const COAT_COLOR = /* glsl */ `
       cavity = 1.0 - smoothstep(0.71, 0.96, nostril);
       // Curl a thick, softly lit upper wing over the nasal passage. Its
       // trailing end all but disappears as the horse takes a full breath.
-      float fold = opening.y - 0.27 + 0.38 * opening.x + 0.17 * opening.x * opening.x;
-      innerFold = (1.0 - smoothstep(0.02, 0.38, abs(fold))) * smoothstep(-0.62, 0.24, opening.x)
-        * (1.0 - 0.42 * uFlare) * (0.77 + 0.45 * coatGrain.b);
-      raisedEdge += 0.004 * innerFold;
+      float fold = opening.y - 0.27 - 0.38 * uFlare + 0.38 * opening.x + 0.24 * opening.x * opening.x;
+      innerFold = (1.0 - smoothstep(0.01, 0.49, abs(fold))) * smoothstep(-0.82, 0.03, opening.x)
+        * (1.0 - 0.54 * uFlare) * (0.77 + 0.45 * coatGrain.b) * cavity;
+      raisedEdge += 0.005 * innerFold;
       float lip = smoothstep(0.51, 0.54, vCoatPart.x);
       float split = lipDistance(vCoatPart);
       // The upper lip folds in at its centre. A shallow groove runs down
@@ -469,8 +512,9 @@ const COAT_COLOR = /* glsl */ `
       diffuseColor.rgb *= 1.0 - 0.31 * pores - 0.28 * folds;
       raisedEdge += 0.0024 * alarRim - 0.00073 * mouth + 0.00055 * roll - 0.00034 * pores
         - 0.0017 * philtrum - 0.00063 * folds + 0.00076 * edge + 0.0016 * saliva;
-      sweatFilm = 0.42 * alarRim + saliva;
-      shine = (1.0 - cavity) * (1.0 - 0.52 * muzzle - 0.61 * socket + 0.24 * alarRim + 0.83 * roll + 0.72 * saliva);
+      sweatFilm = 0.42 * alarRim + saliva + 0.36 * behindEar * uSweat;
+      shine = (1.0 - cavity) * (1.0 - 0.52 * muzzle - 0.61 * socket + 0.24 * alarRim + 0.83 * roll + 0.72 * saliva)
+        * (1.0 - 0.49 * behindEar);
     #endif
     #if defined(COAT_BLAZE) || defined(COAT_STAR)
       // Follow the nasal bone in rest space. The star narrows below
@@ -560,7 +604,7 @@ const COAT_LIGHT = /* glsl */ `
   #endif
   #ifdef COAT_MUZZLE
     outgoingLight = mix(outgoingLight, vec3(0.0022, 0.0015, 0.0016) + 0.046 * outgoingLight
-      + vec3(0.060, 0.044, 0.040) * innerFold, cavity);
+      + (vec3(0.078, 0.052, 0.048) + 0.69 * outgoingLight) * innerFold, cavity);
   #endif
 `;
 
@@ -614,8 +658,8 @@ export const createCoatMaterial = (uniforms: CoatUniforms, options: CoatOptions)
     }
     if (options.facePlate) {
       shader.uniforms.uHorseFace = { value: options.facePlate };
-      shader.vertexShader = MUZZLE + "varying vec2 vFaceUv; varying vec3 vFaceNormal;\n" + shader.vertexShader.replace(
-        "#include <beginnormal_vertex>", "#include <beginnormal_vertex>\n vFaceUv = uv; vFaceNormal = objectNormal;"
+      shader.vertexShader = MUZZLE + POLL_NORMAL + "varying vec2 vFaceUv; varying vec3 vFaceNormal;\n" + shader.vertexShader.replace(
+        "#include <beginnormal_vertex>", "#include <beginnormal_vertex>\n vFaceUv = uv; vFaceNormal = objectNormal; objectNormal = pollNormal(position, objectNormal);"
       );
       shader.fragmentShader = MUZZLE + "uniform sampler2D uHorseFace; varying vec2 vFaceUv; varying vec3 vFaceNormal;\n" + shader.fragmentShader;
     }
