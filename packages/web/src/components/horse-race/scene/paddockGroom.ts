@@ -265,11 +265,20 @@ function torso(tailor: Tailor) {
   add(loft([[1.381, 0.070, -0.063, 0.089], [1.396, 0.079, -0.070, 0.092], [1.406, 0.075, -0.067, 0.081],
     [1.423, 0.065, -0.063, 0.068]], 22), trim);
   for (const s of [-1, 1]) {
+    // Fold the facing back into the collar band and shirt. A flat panel
+    // leaves daylight under the neckline, especially on the narrower build.
+    const side = s * width;
     const lapel = new THREE.BufferGeometry();
     lapel.setAttribute("position", new THREE.Float32BufferAttribute([
-      0.068, 1.416, 0.012 * s, 0.038, 1.421, 0.057 * s, 0.070, 1.376, 0.086 * s,
-      0.095, 1.329, 0.073 * s, 0.091, 1.359, 0.025 * s], 3));
+      0.068, 1.416, 0.012 * side, 0.038, 1.421, 0.057 * side, 0.061, 1.376, 0.086 * side,
+      0.097, 1.329, 0.073 * side, 0.084, 1.359, 0.025 * side,
+      0.057, 1.418, 0.012 * side, 0.028, 1.421, 0.057 * side, 0.049, 1.377, 0.086 * side,
+      0.089, 1.332, 0.073 * side, 0.073, 1.360, 0.025 * side], 3));
     const indices = [0, 1, 2, 0, 2, 4, 4, 2, 3];
+    for (let i = 0; i < 5; i++) {
+      const j = (i + 1) % 5;
+      indices.push(j, i, i + 5, j, i + 5, j + 5);
+    }
     lapel.setIndex(s > 0 ? indices : indices.reverse());
     lapel.computeVertexNormals();
     add(lapel, trim);
