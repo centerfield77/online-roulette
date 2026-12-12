@@ -71,6 +71,7 @@ it("varies the cheek, brow and bridge independently without moving the upper lip
 
 it("keeps the same leading nose contour through a gallop at the finish", () => {
   const head = headShape(), p = head.getAttribute("position");
+  const flare = head.morphAttributes.position![0];
   // Old leading edge, in the head frame. Sample actual vertices rather
   // than the tip of the centreline: the highest lip is not the foremost.
   const outline = [[0.68, 0.064], [0.689, 0.05758507], [0.698, 0.05024521], [0.707, 0.042]];
@@ -78,9 +79,37 @@ it("keeps the same leading nose contour through a gallop at the finish", () => {
     const angle = 0.4 + i * 0.01;
     const forward = (x: number, y: number) => x * Math.cos(angle) + y * Math.sin(angle);
     let furthest = -Infinity;
-    for (let j = 0; j < p.count; j++) furthest = Math.max(furthest, forward(p.getX(j), p.getY(j)));
+    let inhaling = -Infinity;
+    for (let j = 0; j < p.count; j++) {
+      furthest = Math.max(furthest, forward(p.getX(j), p.getY(j)));
+      inhaling = Math.max(inhaling, forward(p.getX(j) + flare.getX(j), p.getY(j) + flare.getY(j)));
+    }
     expect(furthest).toBeCloseTo(Math.max(...outline.map(([x, y]) => forward(x, y))), 6);
+    expect(inhaling).toBeCloseTo(furthest, 6);
   }
+  head.dispose();
+});
+
+it.each([0, 3303216448, 0xffffffff])("息を吸うと鼻翼が立ち上がり、鼻梁とハミは動かない（%i）", seed => {
+  const head = headShape(seed), p = head.getAttribute("position"), n = head.getAttribute("normal");
+  const movement = head.morphAttributes.position![0], turn = head.morphAttributes.normal![0];
+  const normal = new THREE.Vector3(), tilted = new THREE.Vector3();
+  const outward = [0, 0];
+  let fixed = 0, minDot = 1;
+  for (let j = 0; j < p.count; j++) {
+    const side = p.getZ(j) < 0 ? 0 : 1;
+    outward[side] = Math.max(outward[side], Math.sign(p.getZ(j)) * movement.getZ(j));
+    if (p.getX(j) <= BIT_RING.x || Math.abs(p.getZ(j)) < 0.036) {
+      fixed = Math.max(fixed, normal.fromBufferAttribute(movement, j).length());
+    }
+    normal.fromBufferAttribute(n, j);
+    tilted.fromBufferAttribute(turn, j).add(normal);
+    minDot = Math.min(minDot, normal.dot(tilted));
+  }
+  expect(fixed).toBe(0);
+  expect(Math.min(...outward)).toBeGreaterThan(0.012);
+  expect(minDot).toBeGreaterThan(0.4);
+  expect(minDot).toBeLessThan(0.95);
   head.dispose();
 });
 

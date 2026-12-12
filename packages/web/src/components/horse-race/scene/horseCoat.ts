@@ -127,11 +127,6 @@ const COAT_VERTEX = /* glsl */ `
     transformed.y -= expansion * 0.019;
   #endif
   #ifdef COAT_MUZZLE
-    // Widen the fleshy wing during inhalation without moving the bridge or bit.
-    vec2 alar = nostrilAt(position);
-    float flare = (uFlare - 0.45) * (1.0 - smoothstep(0.86, 1.88, length(alar)))
-      * smoothstep(0.028, 0.076, abs(position.z));
-    transformed += flare * vec3(0.011 * alar.x, 0.011 * alar.y, sign(position.z) * 0.007);
     transformed += jawMotion(position, uFlare);
   #endif
   #ifdef COAT_HORSE_SPACE
@@ -417,11 +412,12 @@ const COAT_COLOR = /* glsl */ `
         - 0.37 * cheekRun * (1.0 - smoothstep(0.008, 0.038, cheekBand));
       // Velvety muzzle, a damp alar rim and a deep, unlit nasal cavity.
       vec2 opening = nostrilAt(vCoatPart);
-      opening.y *= mix(1.42, 0.86, uFlare);
-      opening.x += 0.18 * min(opening.y, 0.0) * smoothstep(-0.87, 0.41, opening.x);
-      // The mobile wing closes down over the back corner of the nostril.
-      opening.y *= 1.0 + 0.25 * smoothstep(0.0, 0.96, opening.x);
-      opening.y += (1.0 - uFlare * 0.48) * 0.60 * exp(-4.3 * pow(abs(opening.x - 0.23), 2.0))
+      opening.y *= mix(1.34, 0.92, uFlare);
+      opening.x += 0.11 * min(opening.y, 0.0);
+      // The opening narrows towards the tip, leaving a soft overhang
+      // where the mobile wing rolls back at the top of the nostril.
+      opening.y *= 1.0 + 0.20 * clamp(opening.x, -1.0, 1.0);
+      opening.y += (1.0 - uFlare * 0.58) * 0.65 * exp(-4.3 * pow(abs(opening.x - 0.23), 2.0))
         * smoothstep(-0.67, 0.33, opening.y);
       float nostril = length(opening) + 0.096 * opening.x - 0.043 * clamp(opening.y * opening.y, 0.0, 1.5);
       // Stippled bare skin and a soft fold at the corner of the upper lip.
@@ -431,13 +427,13 @@ const COAT_COLOR = /* glsl */ `
       float alarRim = 1.0 - smoothstep(0.01, 0.27, abs(nostril - 1.05));
       float nose = smoothstep(0.51, 0.65, vCoatPart.x + 0.026 * (hair - 0.5));
       diffuseColor.rgb *= mix(vec3(1.0), vec3(0.43, 0.47, 0.56), nose);
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.067, 0.046, 0.044), 0.34 * alarRim);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.062, 0.041, 0.041), 0.42 * alarRim);
       cavity = 1.0 - smoothstep(0.71, 0.96, nostril);
       // Curl a thick, softly lit upper wing over the nasal passage. Its
       // trailing end all but disappears as the horse takes a full breath.
       float fold = opening.y - 0.27 + 0.38 * opening.x + 0.17 * opening.x * opening.x;
-      innerFold = (1.0 - smoothstep(0.02, 0.38, abs(fold))) * smoothstep(-0.69, 0.39, opening.x)
-        * (1.0 - 0.67 * uFlare) * (0.77 + 0.45 * coatGrain.b);
+      innerFold = (1.0 - smoothstep(0.02, 0.38, abs(fold))) * smoothstep(-0.62, 0.24, opening.x)
+        * (1.0 - 0.42 * uFlare) * (0.77 + 0.45 * coatGrain.b);
       raisedEdge += 0.004 * innerFold;
       float lip = smoothstep(0.51, 0.54, vCoatPart.x);
       float split = lipDistance(vCoatPart);
@@ -465,7 +461,7 @@ const COAT_COLOR = /* glsl */ `
       raisedEdge += 0.0024 * alarRim - 0.00073 * mouth + 0.00055 * roll - 0.00034 * pores
         - 0.0017 * philtrum - 0.00063 * folds + 0.00076 * edge + 0.0016 * saliva;
       sweatFilm = 0.42 * alarRim + saliva;
-      shine = (1.0 - cavity) * (1.0 - 0.52 * muzzle - 0.61 * socket + 0.69 * alarRim + 0.83 * roll + 0.72 * saliva);
+      shine = (1.0 - cavity) * (1.0 - 0.52 * muzzle - 0.61 * socket + 0.24 * alarRim + 0.83 * roll + 0.72 * saliva);
     #endif
     #ifdef COAT_BLAZE
       float white = abs(vCoatPart.z - 0.007 * sin(12.0 * vCoatPart.x) + 0.006 * (hair - 0.5));

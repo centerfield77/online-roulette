@@ -121,6 +121,7 @@ export class HorseModel {
   private readonly launchTarget = new THREE.Vector3();
   private idleTime = 0;
   private readonly coatUniforms: ReturnType<typeof createCoatUniforms>;
+  private readonly muzzle: THREE.Mesh;
   private disposed = false;
 
   constructor(readonly spec: HorseSpec) {
@@ -192,7 +193,8 @@ export class HorseModel {
     const surface = headSurface(face);
     const fringe = mesh(faceFringe(face, surface), eyeMat);
     fringe.castShadow = false;
-    this.head.add(mesh(face, faceMat), fringe, this.mane.forelock);
+    this.muzzle = mesh(face, faceMat);
+    this.head.add(this.muzzle, fringe, this.mane.forelock);
     const ironMat = this.track(new THREE.MeshStandardMaterial({ color: "#ccbea4", metalness: 0.63, roughness: 0.27 }));
     this.ears = this.track(new THREE.InstancedMesh(earShell(coat.body), earMat, 2));
     this.ears.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -334,6 +336,7 @@ export class HorseModel {
     this.coatUniforms.uFlare.value = THREE.MathUtils.lerp(
       0.12 + 0.10 * Math.sin(this.idleTime * 2),
       0.61 + 0.11 * effort + 0.28 * Math.sin(this.phase - 0.76), gallop);
+    this.muzzle.morphTargetInfluences![0] = this.coatUniforms.uFlare.value;
     if (!this.walking.active) this.poseEars(gallop);
     this.mane.update(dt, speed, this.phase, this.idleTime, newRacePose);
     frame.phase = this.phase;

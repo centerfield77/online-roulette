@@ -99,7 +99,48 @@ export const HEAD_SIDES = 56;
 export const EYE = { x: 0.232, y: 0.069, angle: 0.28 } as const;
 export const EYE_FRAME = `mat2(${Math.cos(EYE.angle)}, -${Math.sin(EYE.angle)}, ${Math.sin(EYE.angle)}, ${Math.cos(EYE.angle)})`;
 // Local coordinates shared by the sculpt, moving wing and shaded cavity.
-export const NOSTRIL = { x: 0.645, y: 0.014, slope: 0.065, rx: 0.052, ry: 0.035 } as const;
+export const NOSTRIL = { x: 0.645, y: 0.013, slope: -0.19, rx: 0.055, ry: 0.036 } as const;
+
+/** Lift the muscular rear wing and roll the thinner front edge inwards.
+ * Author both normals and positions in the same frame. This also moves
+ * the silhouette in the shadow and photo-finish passes. */
+function fitNostrils(head: THREE.BufferGeometry, seed: number) {
+  const position = head.getAttribute("position"), normal = head.getAttribute("normal");
+  const expanded = position.clone();
+  const { x, y, slope, rx, ry } = NOSTRIL;
+  const bias = ((seed >>> 17) % 83 / 82 - 0.5) * 0.14;
+  for (let i = 0; i < position.count; i++) {
+    const dx = position.getX(i) - x, h = position.getY(i), z = position.getZ(i);
+    if (Math.abs(dx) > 0.108 || h < -0.060) continue;
+    const u = dx / rx, v = (h - y - dx * slope) / ry;
+    const r = Math.hypot(u, v);
+    // The central ridge of the upper lip is stationary, including all
+    // vertices that can define the leading point as the head pitches.
+    const side = Math.sign(z);
+    const weight = (1 - THREE.MathUtils.smoothstep(r, 1.02, 1.88))
+      * THREE.MathUtils.smoothstep(Math.abs(z), 0.039, 0.078)
+      * THREE.MathUtils.smoothstep(h, -0.057, -0.021) * (1 + side * bias);
+    if (!weight) continue;
+    const wing = THREE.MathUtils.smoothstep(-u, -0.82, 0.75);
+    const rim = THREE.MathUtils.smoothstep(r, 0.30, 0.97);
+    expanded.setXYZ(i,
+      x + dx + weight * (0.009 * Math.min(0, u) + 0.002 * Math.max(0, u)),
+      h + weight * (0.009 * v + 0.004 * wing),
+      z + side * weight * (rim * (0.013 + 0.012 * wing) - 0.008));
+  }
+  head.setAttribute("position", expanded).setAttribute("normal", normal.clone());
+  head.computeVertexNormals();
+  const tilted = head.getAttribute("normal");
+  for (let i = 0; i < position.count; i++) {
+    expanded.setXYZ(i, expanded.getX(i) - position.getX(i), expanded.getY(i) - position.getY(i), expanded.getZ(i) - position.getZ(i));
+    tilted.setXYZ(i, tilted.getX(i) - normal.getX(i), tilted.getY(i) - normal.getY(i), tilted.getZ(i) - normal.getZ(i));
+  }
+  head.setAttribute("position", position).setAttribute("normal", normal);
+  head.morphTargetsRelative = true;
+  head.morphAttributes.position = [expanded];
+  head.morphAttributes.normal = [tilted];
+  return head;
+}
 
 /** Both lips are part of the head. The crease starts at the bit, curves up
  * slightly, then turns down around the end of the chin. */
@@ -143,7 +184,7 @@ export function headShape(seed = 0) {
   const cheek = proportion(4) * 0.008;
   const brow = proportion(13) * 0.007;
   const nose = proportion(21) * 0.005;
-  return contour([
+  const head = contour([
     [-0.090, 0.054, -0.09, 0.043], [-0.048, 0.132, -0.173, 0.11], [0.022, 0.171, -0.213, 0.147],
     [0.104, 0.184 + brow, -0.239 - cheek, 0.169 + cheek],
     [0.165, 0.183 + brow, -0.240 - cheek, 0.171 + cheek],
@@ -154,13 +195,15 @@ export function headShape(seed = 0) {
     [0.408, 0.127 + nose, -0.123, 0.104 + nose],
     [0.475, 0.111 + nose * 0.4, -0.117, 0.097 + nose],
     [0.526, 0.102, -0.117, 0.098], [0.57, 0.096, -0.122, 0.107],
-    [0.605, 0.089, -0.149, 0.116 + nose * 0.55], [0.64, 0.079, -0.151, 0.112 + nose],
+    [0.588, 0.093, -0.139, 0.111 + nose * 0.23], [0.605, 0.089, -0.149, 0.116 + nose * 0.55],
+    [0.622, 0.084, -0.153, 0.117 + nose * 0.82], [0.64, 0.079, -0.151, 0.112 + nose],
     [0.68, 0.064, -0.12, 0.098 + nose],
     [0.707, 0.042, -0.074, 0.075], [0.718, 0.010, -0.067, 0.058], [0.722, -0.027, -0.054, 0.035],
   ], HEAD_SIDES, (x, y) => {
     // The raised alar fold wraps around the hollow, above a soft upper lip.
     const dx = x - NOSTRIL.x;
-    const nostril = Math.hypot(dx / NOSTRIL.rx, (y - NOSTRIL.y - dx * NOSTRIL.slope) / NOSTRIL.ry);
+    const u = dx / NOSTRIL.rx, v = (y - NOSTRIL.y - dx * NOSTRIL.slope) / NOSTRIL.ry;
+    const nostril = Math.hypot(u + 0.11 * Math.min(v, 0), v * (1 + 0.20 * u));
     const split = y - mouthLine(x);
     const lips = THREE.MathUtils.smoothstep(x, 0.513, 0.55) * (1 - THREE.MathUtils.smoothstep(x, 0.682, 0.713));
     // Broad frontal plane between the eyes, transitioning to the two
@@ -176,8 +219,9 @@ export function headShape(seed = 0) {
       + 0.004 * muscle(x, y, 0.561, 0.025, 0.074, 0.043, -0.32)
       - 0.009 * muscle(x, y, 0.592, 0.057, 0.085, 0.025, 0.14)
       + 0.009 * muscle(x, y, 0.672, -0.054, 0.056, 0.018, -0.03)
-      + 0.015 * Math.exp(-(((nostril - 1.08) / 0.38) ** 2)) - 0.038 * Math.exp(-1.5 * nostril ** 2)
-      + 0.012 * muscle(x, y, 0.66, 0.031, 0.026, 0.014, -0.34)
+      + 0.012 * Math.exp(-(((nostril - 1.09) / 0.41) ** 2)) - 0.037 * Math.exp(-1.8 * nostril ** 2)
+      + 0.014 * muscle(x, y, 0.623, 0.053, 0.036, 0.018, -0.21)
+      - 0.008 * muscle(x, y, 0.582, 0.025, 0.021, 0.016, -0.55)
       + lips * (0.008 * Math.exp(-(((split - 0.012) / 0.013) ** 2))
         + 0.011 * Math.exp(-(((split + 0.012) / 0.015) ** 2)) - 0.016 * Math.exp(-((split / 0.0067) ** 2)))
       + 0.021 * muscle(x, y, EYE.x - 0.006, EYE.y + 0.032, 0.068, 0.028, 0.18)
@@ -186,6 +230,7 @@ export function headShape(seed = 0) {
       + 0.014 * muscle(x, y, 0.287, -0.013, 0.105, 0.02, -0.24)
       - 0.012 * muscle(x, y, 0.321, 0.033, 0.078, 0.04, -0.3);
   }, lipSection);
+  return fitNostrils(head, seed);
 }
 
 /** Sample actual vertices of the symmetric sculpt at assembly time. A band
