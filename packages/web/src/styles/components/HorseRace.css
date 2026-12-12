@@ -284,6 +284,12 @@
   border-radius: 0;
 }
 
+/* 全画面中は確定時に画面外の優勝カード・次走の新聞を組み直さない。
+   フルスクリーンを抜けると、その時点の戦績とオッズで表示する。 */
+.race-stage-wrap.is-fullscreen ~ :is(.race-winner, .race-bet-summary, .race-card) {
+  content-visibility: hidden;
+}
+
 .race-stage {
   position: absolute;
   inset: 0;

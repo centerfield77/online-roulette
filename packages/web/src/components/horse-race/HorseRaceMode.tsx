@@ -377,6 +377,8 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
     });
     const field = entries;
     const names = field.map((e) => e.name);
+    const order = race.order.map((i) => names[i]);
+    card.prepareNextRace(order);
     const thisRaceNumber = nextRaceNumber;
     const commentator = new Commentator(names);
 
@@ -458,7 +460,7 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
             card.recordRace({
               timestamp: Date.now(),
               distance,
-              order: race.order.map((i) => names[i]),
+              order,
             });
             onFinish?.(names[race.winner] ?? "");
             // 録画はニュースの終わりまで続ける（止めるのは beginNews の後）
@@ -733,10 +735,10 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
         </button>
 
         {/* 全画面ではステージの外の操作パネルが見えないので、出走とゲートに戻すをステージの上に出す（走っている間は映像の邪魔なので隠す） */}
-        {isFullscreen && !locked && !news && (
-          <div className="race-stage-actions">
+        {isFullscreen && !news && (
+          <div className="race-stage-actions" style={{ visibility: locked ? "hidden" : "visible" }}>
             {phase !== "idle" && (
-              <button type="button" className="race-reset-button" onClick={reset}>
+              <button type="button" className="race-reset-button" onClick={reset} disabled={locked}>
                 {t("race.reset")}
               </button>
             )}
