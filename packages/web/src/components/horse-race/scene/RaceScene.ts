@@ -1381,7 +1381,10 @@ export class RaceScene {
     if (this.finishPhotoPending) {
       this.finishPhotoPending = false;
       this.captureFinishStill();
-    } else if (this.finishStillState === "captured" && this.postFinishTime >= FINISH_HOLD_SECONDS) {
+    } else if (this.finishStillState === "captured" && this.completed) {
+      // The board reads the GPU texture directly. Wait for confirmation
+      // before copying and flipping the pixels for the news studio, so
+      // the readback cannot interrupt the pan following the winner.
       this.developFinishStill();
     }
   };
