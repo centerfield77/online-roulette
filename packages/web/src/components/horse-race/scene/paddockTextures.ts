@@ -1,3 +1,4 @@
+import type { Saddlecloth } from "./saddlecloth";
 import * as THREE from "three";
 import { drawAvatarBadge } from "./githubAvatar";
 
@@ -31,7 +32,7 @@ import { drawAvatarBadge } from "./githubAvatar";
  *    - kind = "jockeyRoom": 1600x192（10 x 1.2 単位）「騎手控室 JOCKEYS' ROOM」。
  *    - kind = "saddlingGate": 1600x240（6 x 0.9 単位）「装鞍所 SADDLING PADDOCK」。
  *    - UV: 0..1（正面から読める向き）。濃緑地に白文字、金色の二重縁取り。
- * 5. createZekkenTexture(number, name, color): 馬番・馬名入りゼッケン（256x192、CanvasTexture、sRGB）。
+ * 5. createZekkenTexture(number, name, design): 馬番・馬名入りゼッケン（512x384、CanvasTexture、sRGB）。
  *    - UV: 0..1（馬体側面に貼付、右側面はモデル側で UV 反転）。
  *    - 内容: 枠色ベース、縁のステッチ縫い目、布の綾織り目、中央上の白四角＆太字馬番、下部のカタカナ馬名。
  *
@@ -526,113 +527,65 @@ export const createPaddockSignTexture = (
 // 5. 馬番・馬名入りゼッケン (createZekkenTexture)
 // =============================================================================
 
-/**
- * 5. 馬の鞍の下に着けるゼッケン（馬番・馬名・枠色）用テクスチャを生成する。
- *
- * 【仕様】
- * - 解像度: 256 x 192（CanvasTexture）。
- * - 色空間: sRGB (THREE.SRGBColorSpace)。
- * - UV: 0..1（馬体側面にそのまま貼付。右側面はシーン側で鏡像反転される）。
- * - 描画内容:
- *   - 枠色の地（指定された color）
- *   - 外周の縫い目ステッチライン
- *   - 布らしいごく微細な綾織り（ツイル）テクスチャ
- *   - 布に直接印刷した大きな馬番
- *   - 下部の白太字の馬名（カタカナ最大 9 文字。長い場合は長体をかけて収める）
- */
-export const createZekkenTexture = (
-  number: number,
-  name: string,
-  color: string,
-  avatar?: CanvasImageSource
-): THREE.CanvasTexture => {
-  const WIDTH = 256;
-  const HEIGHT = 192;
-  const { canvas, ctx } = makeCanvas(WIDTH, HEIGHT);
-  const rng = createSeededRandom(number * 10007 + 389);
+/** 両側の布に同じ印刷を使う。競走条件やアバターが変わったときもテクスチャを再利用する。 */
+export function createZekkenTexture(number: number, name: string, design: Saddlecloth) {
+  const { canvas } = makeCanvas(512, 384);
+  const texture = toPaddockCanvasTexture(canvas);
+  texture.anisotropy = 4;
+  printZekken(texture, number, name, design);
+  return texture;
+}
 
-  // 1. 枠色の地塗り
-  ctx.fillStyle = color;
-  ctx.fillRect(0, 0, WIDTH, HEIGHT);
-
-  // 微細な布繊維ノイズ（質感向上）
-  for (let i = 0; i < 600; i += 1) {
-    const fx = rng() * WIDTH;
-    const fy = rng() * HEIGHT;
-    const isBright = rng() < 0.5;
-    ctx.fillStyle = isBright
-      ? "rgba(255, 255, 255, 0.04)"
-      : "rgba(0, 0, 0, 0.04)";
-    ctx.fillRect(fx, fy, 1, 1);
-  }
-
-  // 外枠のわずかな立体感（外周シャドウ・ハイライト）
-  ctx.fillStyle = "rgba(0, 0, 0, 0.18)";
-  ctx.fillRect(0, HEIGHT - 5, WIDTH, 5);
-  ctx.fillRect(WIDTH - 5, 0, 5, HEIGHT);
-  ctx.fillStyle = "rgba(255, 255, 255, 0.15)";
-  ctx.fillRect(0, 0, WIDTH, 4);
-  ctx.fillRect(0, 0, 4, HEIGHT);
-
-  // 2. 布らしい弱い綾織り目（45 度斜めのストライプと微小ノイズ）
-  // Why not: 全ピクセル走査を行わず、低不透明度の 45 度線と決定的ノイズを組み合わせることで
-  // 1 枚あたり 1ms 未満で高品質な織り目質感を再現する。
-  ctx.strokeStyle = "rgba(0, 0, 0, 0.05)";
-  ctx.lineWidth = 1;
-  const step = 4;
-  for (let x = -HEIGHT; x < WIDTH; x += step) {
-    ctx.beginPath();
-    ctx.moveTo(x, 0);
-    ctx.lineTo(x + HEIGHT, HEIGHT);
-    ctx.stroke();
-  }
-
-  // 3. 外周のステッチ（縫い目）
-  ctx.strokeStyle = "rgba(255, 255, 255, 0.35)";
-  ctx.lineWidth = 2;
-  ctx.setLineDash([5, 4]);
-  ctx.strokeRect(8, 8, WIDTH - 16, HEIGHT - 16);
-  ctx.setLineDash([]); // リセット
-
-  // 内側の薄い糸穴シャドウ
-  ctx.strokeStyle = "rgba(0, 0, 0, 0.20)";
-  ctx.lineWidth = 1;
-  ctx.strokeRect(9, 9, WIDTH - 18, HEIGHT - 18);
-
-  // 同じ枠色の布に直接馬番を刷る。白・黄系の布には黒インクを使う。
-  const ink = new THREE.Color(color).getHSL({ h: 0, s: 0, l: 0 });
-  const base = new THREE.Color(color);
-  ctx.fillStyle = ink.l > 0.78 || base.g * 0.715 + base.r * 0.213 + base.b * 0.072 > 0.48 ? "#18191c" : "#f6f3ed";
-  const numberInk = ctx.fillStyle;
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.font = `bold 105px ${SYSTEM_FONT_FAMILY}`;
-  ctx.fillText(String(number), WIDTH / 2, 75, WIDTH * 0.74);
-  if (avatar) drawAvatarBadge(ctx, avatar, 35, 66, 24);
-
-  // 5. 下部の馬名（カタカナ 9 文字まで）
-  // 枠色によらず明瞭に読めるよう、黒のドロップシャドウ/アウトライン付きの白文字で印字
-  const nameY = 148;
-  const maxNameWidth = WIDTH - 36; // 左右 18px マージン
-
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.font = `bold 32px ${SYSTEM_FONT_FAMILY}`;
-
-  // 文字幅を測定し、枠を超える場合は scale で長体をかけて収める
-  const measured = ctx.measureText(name);
+export function printZekken(
+  texture: THREE.CanvasTexture, number: number, name: string, design: Saddlecloth, avatar?: CanvasImageSource,
+) {
+  const ctx = (texture.image as HTMLCanvasElement).getContext("2d");
+  if (!ctx) return;
   ctx.save();
-  if (measured.width > maxNameWidth) {
-    const scaleFactor = maxNameWidth / measured.width;
-    ctx.translate(WIDTH / 2, nameY);
-    ctx.scale(scaleFactor, 1.0);
-    ctx.translate(-WIDTH / 2, -nameY);
+  ctx.scale(2, 2);
+  ctx.fillStyle = design.cloth;
+  ctx.fillRect(0, 0, 256, 192);
+
+  // 折り返しの縁。糸の明るい側と針穴の影を半ピクセルずらす。
+  ctx.strokeStyle = design.piping ?? "rgba(0,0,0,0.22)";
+  ctx.lineWidth = 2.5;
+  ctx.strokeRect(2, 2, 252, 188);
+  ctx.setLineDash([2.1, 1.4]);
+  ctx.lineWidth = 0.85;
+  for (const inset of [5, 8]) {
+    ctx.strokeStyle = "rgba(0,0,0,0.24)";
+    ctx.strokeRect(inset, inset, 256 - inset * 2, 192 - inset * 2);
+    ctx.strokeStyle = design.piping ?? "rgba(255,255,255,0.27)";
+    ctx.strokeRect(inset, inset + 0.5, 256 - inset * 2, 192 - inset * 2);
   }
+  ctx.setLineDash([]);
+  // 鞍の影を避けて少し下に印字。2 桁とアバターの組み合わせでも左右に余白を残す。
+  ctx.fillStyle = design.ink;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.font = '900 124px "Arial Black", "Helvetica Neue", Arial, sans-serif';
+  ctx.fillText(String(number), avatar ? 138 : 128, 78, avatar ? 137 : 158);
+  ctx.font = `800 36px ${SYSTEM_FONT_FAMILY}`;
+  ctx.fillText(name, 128, 153, 225);
+  if (avatar) drawAvatarBadge(ctx, avatar, 36, 69, 24);
 
-  ctx.fillStyle = numberInk;
-  ctx.fillText(name, WIDTH / 2, nameY);
-
+  // 織物の陰影は文字にも連続する。鞍の下から裾へ向かって反射光が増える。
+  const shade = ctx.createLinearGradient(121, 0, 128, 192);
+  shade.addColorStop(0, "rgba(9,5,14,0.63)");
+  shade.addColorStop(0.2, "rgba(18,10,20,0.14)");
+  shade.addColorStop(0.57, "rgba(24,12,14,0.02)");
+  shade.addColorStop(0.95, "rgba(255,243,221,0.035)");
+  shade.addColorStop(1, "rgba(9,5,14,0.24)");
+  ctx.fillStyle = shade;
+  ctx.fillRect(0, 0, 256, 192);
+  ctx.strokeStyle = "rgba(13,8,20,0.053)";
+  ctx.lineWidth = 0.5;
+  ctx.beginPath();
+  for (let x = -192; x < 256; x += 1.5) {
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x + 192, 192);
+  }
+  ctx.stroke();
   ctx.restore();
-
-  return toPaddockCanvasTexture(canvas);
-};
+  texture.needsUpdate = true;
+}

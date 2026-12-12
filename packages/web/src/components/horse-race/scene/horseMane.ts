@@ -43,14 +43,15 @@ function locks(seed: number, forelock: boolean) {
     for (let i = 0; i < count; i++) {
       const u = (i + 0.20 + 0.60 * random()) / count, span = Math.sin(u * Math.PI);
       const base = positions.length / 3;
-      const width = (forelock ? 0.12 : 1.12) * (wisps ? 0.14 : under ? 3.24 : 2.30) / count * (0.74 + random() * 0.53);
+      const poll = forelock ? 0 : THREE.MathUtils.smoothstep(u, 0.84, 1);
+      const width = (forelock ? 0.12 : 1.12) * (wisps ? 0.14 : under ? 3.24 : 2.30) / count * (0.74 + random() * 0.53) * (1 - 0.47 * poll);
       const twist = (random() - 0.5) * (wisps ? 1.82 : 1.03);
       const uvStart = 0.91 * random();
       const length = (under ? 0.77 : 1) * (0.81 + 0.36 * random() + 0.10 * Math.sin(u * 41.8 + side));
       const curl = (random() - 0.5) * (wisps ? 0.052 : 0.037);
       const phase = 18.9 * u + 1.38 * random() + 0.83 * side;
       const tint = (0.76 + 0.78 * random()) * (wisps ? 1.82 : 1);
-      const envelope = 0.39 + 0.58 * Math.sqrt(span) + 0.17 * u * u;
+      const envelope = (0.39 + 0.58 * Math.sqrt(span) + 0.17 * u * u) * (1 - 0.22 * poll);
       const loose = (wisps ? 0.24 + 0.76 * random() : 0.2 * random()) * (0.62 + 0.68 * u);
       // A lock of the same length wraps farther around the narrow poll.
       const fall = (side > 0 ? 1.09 : 0.97) * (0.81 + 0.85 * u) - 0.38 * loose;
@@ -67,9 +68,9 @@ function locks(seed: number, forelock: boolean) {
           if (forelock) {
             // The roots start between the ears. The centre parts over the
             // browband and separates into curled tips above the eyes.
-            const x = -0.083 + t * (0.176 + 0.058 * span) * length + 0.32 * ripple;
+            const x = -0.018 + t * (0.176 + 0.058 * span) * length + 0.32 * ripple;
             const z = (u - 0.5) * (0.063 + 0.059 * t) + across + 0.011 * t + curl * t * arch + 0.64 * ripple;
-            const y = 0.111 + 0.040 * t + 0.070 * arch - 1.7 * z * z + ridge + 0.29 * ripple;
+            const y = 0.132 + 0.040 * t + 0.070 * arch - 1.7 * z * z + ridge + 0.29 * ripple;
             positions.push(x, y + (wisps ? 0.021 : 0.009) * free, z);
             draft.push(-0.026 * free, 0.017 * free, -0.016 * free);
           } else {
@@ -85,7 +86,9 @@ function locks(seed: number, forelock: boolean) {
             const radius = THREE.MathUtils.lerp(a[3], b[3], f);
             const angle = fall * t * envelope * length;
             const lift = 0.002 + arch * ((under ? 0.029 : 0.051) + 0.013 * loose) * envelope + ridge + 0.38 * ripple;
-            positions.push(x, top - half * (1 - Math.cos(angle)) + lift + 0.019 * loose * free,
+            // Nest the last roots in the narrowing poll, including the
+            // coarser silhouette while the detailed skin is loading.
+            positions.push(x, top - 0.017 * poll * (1 - t) - half * (1 - Math.cos(angle)) + lift + 0.019 * loose * free,
               side * ((radius + 0.041) * Math.sin(angle) + t * 0.016 + ridge + 0.38 * ripple));
             draft.push(-(0.080 + 0.048 * loose) * free, (0.038 + 0.026 * loose) * free, -0.002 * side * free);
           }

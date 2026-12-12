@@ -18,6 +18,7 @@ import { PaddockTelop } from "./PaddockTelop";
 import { horseWeight, weightChange } from "../../utils/paddock";
 import { isValidLogin } from "../../utils/githubLogin";
 import { buildRaceNews, cueCardAt, type NewsSegment } from "../../utils/raceNews";
+import { saddleclothFor } from "./scene/saddlecloth";
 import type { NewsWallInfo, PaddockFocus, RaceScene, RaceTick } from "./scene/RaceScene";
 
 const COUNTDOWN_INTERVAL_MS = 720;
@@ -243,6 +244,11 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
 
   // ----- ターフビジョン -----
   // 1 日 12 レースの何レース目か。戦績の数から決め、確定後は走ったレースの番号のまま表示する
+  // レース名・格付けだけの変更では出走馬を作り直さず、ゼッケンの印刷だけを差し替える。
+  useEffect(() => {
+    sceneRef.current?.setSaddlecloth(saddleclothFor(raceGrade, raceName));
+  }, [fieldKey, raceGrade, raceName, sceneVersion]);
+
   const nextRaceNumber = (card.history.length % 12) + 1;
   const raceNumber = outcome?.raceNumber ?? nextRaceNumber;
   useEffect(() => {

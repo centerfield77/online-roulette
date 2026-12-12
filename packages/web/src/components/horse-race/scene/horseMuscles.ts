@@ -106,6 +106,23 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
       weights.setXYZW(i, Math.max(0, 1 - limb - neck), limb - shoulder, neck, shoulder);
     }
 
+    // Fill the throat up to the masseter. Work below the crest in neck
+    // coordinates so all three skins still meet the same mane and poll.
+    const along = (x - NECK_ROOT[0]) * cos + (y - NECK_ROOT[1]) * sin;
+    const height = (y - NECK_ROOT[1]) * cos - (x - NECK_ROOT[0]) * sin;
+    if (along > 0.22 && height < 0.118) {
+      const u = THREE.MathUtils.clamp((along - 0.22) / 0.50, 0, 1);
+      const v = THREE.MathUtils.clamp((0.118 - height) / 0.27, 0, 1);
+      const throat = 0.083 * u * u * (3 - 2 * u), lower = v * v * (3 - 2 * v);
+      const drop = throat * lower;
+      p.setXY(i, x + sin * drop, y - cos * drop);
+      const tangent = n.getX(i) * cos + n.getY(i) * sin;
+      const up = (n.getY(i) * cos - n.getX(i) * sin) / (1 + throat * 6 * v * (1 - v) / 0.27);
+      const forward = tangent + up * 0.083 * 6 * u * (1 - u) * lower / 0.50;
+      normal.set(forward * cos - up * sin, forward * sin + up * cos, n.getZ(i)).normalize();
+      n.setXYZ(i, normal.x, normal.y, normal.z);
+    }
+
     // Paired pectorals flank a shallow groove on the front of the chest.
     if (x > 0.73 && y < 1.88) {
       const front = THREE.MathUtils.clamp((x - 0.73) / 0.19, 0, 1);
@@ -116,7 +133,7 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
       const lift = pec + groove;
       const dy = -2 * h * lift / 0.19;
       const dz = -2 * (Math.sign(z) * side * pec / 0.094 + z * groove / (0.054 ** 2));
-      p.setX(i, x + fade * lift);
+      p.setX(i, p.getX(i) + fade * lift);
       const nx = n.getX(i) / (1 + 6 * front * (1 - front) * lift / 0.19);
       normal.set(nx, n.getY(i) - nx * fade * dy, n.getZ(i) - nx * fade * dz).normalize();
       n.setXYZ(i, normal.x, normal.y, normal.z);

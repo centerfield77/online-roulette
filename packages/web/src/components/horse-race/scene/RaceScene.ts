@@ -38,6 +38,7 @@ import { createRustyMetalMaterial } from "./rust";
 import { CLEAR_SKY, OVERCAST_SKY, overcastAmount } from "./surfaceCommon";
 import { loadGateModel, releaseGateDetail, StartingGate, type GateModel } from "./startingGate";
 import { createSignTexture } from "./textures";
+import type { Saddlecloth } from "./saddlecloth";
 import type { VisionInfo } from "./turfVision";
 import type { NewsSegment } from "../../../utils/raceNews";
 import { CameraOperator, type OperatorFrame } from "../../../utils/cameraOperator";
@@ -690,6 +691,10 @@ export class RaceScene {
   /** 会場の風（向きと強さ）。旗のなびき方・尻尾の流れ・芝と木の揺れが変わる */
   setWind(wind: RaceWind) {
     this.wind.set(wind);
+  }
+
+  setSaddlecloth(design: Saddlecloth) {
+    for (const horse of this.horses) horse.setSaddlecloth(design);
   }
 
   /** ターフビジョンに出すレースの情報（着順や時計はシーンがレースの進み具合から決める） */

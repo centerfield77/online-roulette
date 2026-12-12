@@ -80,32 +80,72 @@ export const neckShape = () => contour(NECK_SECTIONS, 30,
   (x, y) => 0.025 * muscle(x, y, 0.3, -0.035, 0.35, 0.05, 0.19));
 
 export const HEAD_SIDES = 56;
+export const EYE = { x: 0.205, y: 0.069 } as const;
+
+// Short poll to eye, broad masseter under the orbit, a lifted throat and
+// a distinct chin. Keep the bridge of the nose at the race's timing plane.
 export const headShape = () => contour([
-  [-0.14, 0.068, -0.057, 0.071], [-0.075, 0.145, -0.16, 0.125], [0.018, 0.164, -0.205, 0.15],
-  [0.09, 0.162, -0.208, 0.153], [0.13, 0.158, -0.194, 0.151], [0.18, 0.148, -0.164, 0.139],
-  [0.24, 0.132, -0.124, 0.121], [0.307, 0.119, -0.098, 0.102], [0.39, 0.107, -0.089, 0.095], [0.51, 0.084, -0.098, 0.106],
-  [0.57, 0.084, -0.112, 0.121], [0.605, 0.083, -0.12, 0.128], [0.64, 0.079, -0.128, 0.127],
-  [0.68, 0.064, -0.122, 0.117],
-  [0.707, 0.042, -0.103, 0.092], [0.718, 0.010, -0.085, 0.058], [0.722, -0.027, -0.058, 0.017],
+  [-0.090, 0.054, -0.09, 0.043], [-0.048, 0.132, -0.173, 0.11], [0.022, 0.171, -0.213, 0.147],
+  [0.104, 0.184, -0.239, 0.165], [0.149, 0.183, -0.234, 0.168], [EYE.x, 0.173, -0.206, 0.168],
+  [0.244, 0.163, -0.179, 0.155], [0.293, 0.151, -0.146, 0.136], [0.35, 0.139, -0.124, 0.118],
+  [0.408, 0.127, -0.116, 0.111], [0.475, 0.111, -0.114, 0.112], [0.526, 0.102, -0.117, 0.121],
+  [0.57, 0.096, -0.129, 0.127], [0.605, 0.089, -0.149, 0.134], [0.64, 0.079, -0.151, 0.133],
+  [0.68, 0.064, -0.132, 0.117],
+  [0.707, 0.042, -0.105, 0.092], [0.718, 0.010, -0.078, 0.058], [0.722, -0.027, -0.054, 0.017],
 ], HEAD_SIDES, (x, y) => {
   // The raised alar fold wraps around the hollow, above a soft upper lip.
   const nostril = Math.hypot((x - 0.636) / 0.055, (y - 0.016 - (x - 0.636) * 0.39) / 0.035);
-  return 0.027 * muscle(x, y, 0.078, -0.104, 0.118, 0.073, 0.37)
-    - 0.008 * muscle(x, y, 0.196, -0.088, 0.046, 0.064, 0.23)
-    + 0.005 * muscle(x, y, 0.299, -0.003, 0.107, 0.016, 0.14)
+  return 0.022 * muscle(x, y, 0.131, -0.119, 0.109, 0.083, 0.42)
+    - 0.009 * muscle(x, y, 0.255, -0.103, 0.046, 0.064, 0.23)
+    + 0.01 * muscle(x, y, 0.351, 0.003, 0.104, 0.019, 0.13)
+    + 0.009 * muscle(x, y, 0.429, -0.071, 0.163, 0.029, 0.01)
+    - 0.008 * muscle(x, y, 0.425, -0.046, 0.149, 0.023, -0.1)
+    + 0.004 * muscle(x, y, 0.561, 0.025, 0.074, 0.043, -0.32)
+    - 0.009 * muscle(x, y, 0.592, 0.057, 0.085, 0.025, 0.14)
+    + 0.006 * muscle(x, y, 0.672, -0.054, 0.056, 0.018, -0.03)
     + 0.011 * Math.exp(-(((nostril - 1.13) / 0.41) ** 2)) - 0.028 * Math.exp(-1.5 * nostril ** 2)
     - 0.011 * muscle(x, y, 0.633, -0.078, 0.115, 0.014, 0.02)
-    + 0.022 * muscle(x, y, 0.140, 0.086, 0.067, 0.026, -0.20)
-    + 0.009 * muscle(x, y, 0.132, 0.027, 0.056, 0.013, -0.19)
-    - 0.012 * muscle(x, y, 0.128, 0.057, 0.044, 0.018, -0.19)
-    + 0.009 * muscle(x, y, 0.24, -0.019, 0.13, 0.018, -0.24)
-    - 0.012 * muscle(x, y, 0.27, 0.02, 0.078, 0.04, -0.3);
+    + 0.022 * muscle(x, y, EYE.x + 0.012, EYE.y + 0.031, 0.067, 0.026, -0.20)
+    + 0.009 * muscle(x, y, EYE.x + 0.004, EYE.y - 0.03, 0.056, 0.013, -0.19)
+    - 0.012 * muscle(x, y, EYE.x, EYE.y, 0.044, 0.018, -0.19)
+    + 0.014 * muscle(x, y, 0.265, -0.013, 0.105, 0.02, -0.24)
+    - 0.012 * muscle(x, y, 0.304, 0.033, 0.078, 0.04, -0.3);
 });
+
+/** Sample actual vertices of the symmetric sculpt at assembly time. A band
+ * follows the circumference, a cheek strap follows width at a fixed height. */
+export function headSurface(head: THREE.BufferGeometry) {
+  const p = head.getAttribute("position"), last = p.count - HEAD_SIDES;
+  function slice(x: number) {
+    let row = 0;
+    while (row + HEAD_SIDES < last && x > p.getX(row + HEAD_SIDES)) row += HEAD_SIDES;
+    const u = THREE.MathUtils.inverseLerp(p.getX(row), p.getX(row + HEAD_SIDES), x);
+    const height = (j: number) => THREE.MathUtils.lerp(p.getY(row + j), p.getY(row + HEAD_SIDES + j), u);
+    const width = (j: number) => THREE.MathUtils.lerp(p.getZ(row + j), p.getZ(row + HEAD_SIDES + j), u);
+    return { height, width };
+  }
+  function flank(x: number, y: number) {
+    const { height, width } = slice(x);
+    if (y <= height(HEAD_SIDES / 2) || y >= height(0)) return 0;
+    let j = 0;
+    while (j + 1 < HEAD_SIDES / 2 && height(j + 1) > y) j++;
+    return THREE.MathUtils.mapLinear(y, height(j), height(j + 1), width(j), width(j + 1));
+  }
+  function rim(x: number, a: number) {
+    const { height, width } = slice(x);
+    const index = Math.acos(Math.cos(a)) * HEAD_SIDES / (2 * Math.PI);
+    const j = Math.min(Math.floor(index), HEAD_SIDES / 2 - 1);
+    const y = THREE.MathUtils.lerp(height(j), height(j + 1), index - j);
+    const z = THREE.MathUtils.lerp(width(j), width(j + 1), index - j) * Math.sign(Math.sin(a));
+    return { y, z };
+  }
+  return { flank, rim };
+}
 
 /** Close shots resolve the wet lid and the longer tactile hairs on the
  * chin. Pick their roots from the actual head sections so they stay
  * attached as the muzzle shape changes. Combine them with the bridle. */
-export function faceFringe(head: THREE.BufferGeometry) {
+export function faceFringe(head: THREE.BufferGeometry, surface: ReturnType<typeof headSurface>) {
   const pos = head.getAttribute("position");
   const points: number[] = [], uv: number[] = [], indices: number[] = [];
   let seed = 109;
@@ -125,8 +165,8 @@ export function faceFringe(head: THREE.BufferGeometry) {
     for (let i = 0; i < 37; i++) {
       const u = (i + rand()) / 37 * 2 - 1;
       const lid = Math.sqrt(1 - u * u);
-      hair(0.128 + u * 0.036, 0.057 - u * 0.007 + lid * 0.018,
-        side * (0.141 + 0.006 * lid), 0.012 * u + 0.003, -0.002 + rand() * 0.009,
+      const x = EYE.x + u * 0.036, y = EYE.y - u * 0.007 + lid * 0.018;
+      hair(x, y, side * (surface.flank(x, y) - 0.002), 0.012 * u + 0.003, -0.002 + rand() * 0.009,
         side * (0.018 + 0.018 * lid * rand()), 0.00068 + 0.00062 * rand());
     }
     for (let i = 0; i < 48; i++) {

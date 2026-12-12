@@ -1,7 +1,7 @@
 import * as THREE from "three";
-import { drapedCloth, earShell, faceFringe, HEAD_SIDES, headShape, hoof, oval, piping, NECK_ROOT } from "./horseAnatomy";
+import { drapedCloth, earShell, EYE, faceFringe, HEAD_SIDES, headShape, headSurface, hoof, oval, piping, NECK_ROOT } from "./horseAnatomy";
 import { HorseMane, groomedMane } from "./horseMane";
-import { batchRigidMeshes, fitBridle, fitSaddle, Reins, workedLeather } from "./horseTack";
+import { batchRigidMeshes, BIT_RING, fitBridle, fitSaddle, Reins, workedLeather } from "./horseTack";
 import { acquirePortraits, createRiderFace, fitHeadPortrait, polishedGlass } from "./horsePortraits";
 import { dressJockey, wovenFabric, type JockeyRig } from "./horseRider";
 import type { JockeyPoseInput } from "./jockeyPose";
@@ -13,7 +13,8 @@ import { SOLE_CENTER, SOLE_DEPTH, supportHoof } from "./hoofSupport";
 import { articulateHoof, GallopLeg } from "./horseGallop";
 import { gallopCadence, gallopElevation, gallopPhase, gallopPitch, HorseWalk } from "./horseGait";
 import { createNameLabelTexture, createSilkTexture } from "./textures";
-import { createZekkenTexture } from "./paddockTextures";
+import { saddleclothFor, type Saddlecloth } from "./saddlecloth";
+import { createZekkenTexture, printZekken } from "./paddockTextures";
 import {
   createAvatarBadgeTexture,
   createAvatarDecal,
@@ -94,6 +95,9 @@ function launchPose(keys: LaunchPose[], time: number, out: THREE.Vector3) {
 export class HorseModel {
   readonly root = new THREE.Group();
   readonly label: THREE.Sprite;
+  private readonly cloth: THREE.CanvasTexture;
+  private design = saddleclothFor("G1", "");
+  private avatar?: HTMLImageElement;
   private readonly body = new THREE.Group();
   private readonly neck = new THREE.Group();
   private readonly head = new THREE.Group();
@@ -134,7 +138,11 @@ export class HorseModel {
     const coatOptions = { color: coat.body, roughness: 0.64, metalness: 0, dapple: coatIndex === GREY_COAT };
     // 皮膚全体の毛並みは、関節を曲げる前の立ち姿に固定する。
     const bodyMat = this.track(createCoatMaterial(this.coatUniforms, {
-      ...coatOptions, space: "part", skin: { socks: (seed >>> 4) % 4, darkPoints: coatIndex === 0 || coatIndex === 2 },
+      ...coatOptions, space: "part",
+      skin: {
+        socks: (seed >>> 4) % 4, darkPoints: coatIndex === 0 || coatIndex === 2,
+        webbing: seed % 4, trim: spec.color,
+      },
     }));
     // 顔の白斑（なし・星・流星）。流星のときは額の星もつける
     const portraits = this.track(acquirePortraits());
@@ -157,9 +165,9 @@ export class HorseModel {
     const bootMat = this.track(workedLeather("#221d1b", 0.44));
     const skinMat = this.track(new THREE.MeshStandardMaterial({ color: "#bc8371", roughness: 0.79 }));
     // ゼッケン（JRA と同じく馬番と馬名）。パドックでは騎手がいないので、鞍の下の布がよく見える
-    const clothTex = this.track(createZekkenTexture(spec.number, spec.name, spec.color));
+    this.cloth = this.track(createZekkenTexture(spec.number, spec.name, this.design));
     const clothMat = this.track(
-      wovenFabric(new THREE.MeshStandardMaterial({ map: clothTex, roughness: 0.8, side: THREE.DoubleSide }), 0.32)
+      wovenFabric(new THREE.MeshStandardMaterial({ map: this.cloth, roughness: 0.8, side: THREE.DoubleSide }), 0.32)
     );
 
     const mesh = (geometry: THREE.BufferGeometry, material: THREE.Material) => {
@@ -180,7 +188,8 @@ export class HorseModel {
     this.head.rotation.z = -1.6;
     this.neck.add(this.head);
     const face = fitHeadPortrait(headShape(), HEAD_SIDES);
-    this.head.add(mesh(face, faceMat), mesh(faceFringe(face), leatherMat), this.mane.forelock);
+    const surface = headSurface(face);
+    this.head.add(mesh(face, faceMat), mesh(faceFringe(face, surface), leatherMat), this.mane.forelock);
     const ironMat = this.track(new THREE.MeshStandardMaterial({ color: "#ccbea4", metalness: 0.63, roughness: 0.27 }));
     this.ears = this.track(new THREE.InstancedMesh(earShell(coat.body), earMat, 2));
     this.ears.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -189,13 +198,16 @@ export class HorseModel {
     this.head.add(this.ears);
     for (const side of [-1, 1]) {
       const eye = mesh(oval(0.035, 0.019, 0.015), eyeMat);
-      eye.position.set(0.128, 0.057, side * 0.143);
-      eye.rotation.set(-0.12 * side, 0.23 * side, -0.19);
-      const lip = mesh(piping([[0.50, -0.072, side * 0.081], [0.594, -0.081, side * 0.096], [0.686, -0.079, side * 0.096], [0.718, -0.063, side * 0.054]], 0.004), leatherMat);
+      eye.position.set(EYE.x, EYE.y, side * (surface.flank(EYE.x, EYE.y) + 0.011));
+      eye.rotation.set(-0.24 * side, 0.30 * side, -0.19);
+      const lip = mesh(piping([0.52, 0.565, 0.602, 0.642, 0.67, 0.69, 0.706, 0.718].map(x => {
+        const y = BIT_RING.y + 0.024 * THREE.MathUtils.smoothstep(x, 0.665, 0.722);
+        return [x, y, side * surface.flank(x, y)];
+      }), 0.0035), leatherMat);
       eye.castShadow = false;
       this.head.add(eye, lip);
     }
-    fitBridle(this.head, mesh, leatherMat, ironMat, capMat);
+    fitBridle(this.head, surface, mesh, leatherMat, ironMat, capMat);
 
     this.tail = this.track(new HorseTail(spec.seed, coat.mane, portraits.hair));
     this.body.add(this.tail.mesh);
@@ -245,11 +257,17 @@ export class HorseModel {
     this.label.layers.set(1);
     this.root.add(this.label);
 
-    if (spec.login) void this.applyAvatar(spec.login, clothMat, this.rider.torso);
+    if (spec.login) void this.applyAvatar(spec.login, this.rider.torso);
+  }
+
+  setSaddlecloth(design: Saddlecloth) {
+    if (this.design === design) return;
+    this.design = design;
+    printZekken(this.cloth, this.spec.number, this.spec.name, design, this.avatar);
   }
 
   /** アバターが読めたら、ゼッケンを描き直し、勝負服の背中に貼り、毛色に斑を足す。読めなければ今の見た目のまま */
-  private async applyAvatar(login: string, clothMat: THREE.MeshStandardMaterial, jockeyTorso: THREE.Mesh) {
+  private async applyAvatar(login: string, jockeyTorso: THREE.Mesh) {
     let image: HTMLImageElement;
     try {
       image = await loadGitHubAvatar(login);
@@ -257,8 +275,8 @@ export class HorseModel {
       return;
     }
     if (this.disposed) return;
-    clothMat.map = this.track(createZekkenTexture(this.spec.number, this.spec.name, this.spec.color, image));
-    clothMat.needsUpdate = true;
+    this.avatar = image;
+    printZekken(this.cloth, this.spec.number, this.spec.name, this.design, image);
     // 背中（前傾した胴の -X 側）。上は頭の向き
     const material = this.track(createAvatarDecalMaterial());
     material.map = this.track(createAvatarBadgeTexture(image));
@@ -409,8 +427,8 @@ export class HorseModel {
       const side = i === 0 ? -1 : 1;
       const turn = this.walking.active ? this.walking.ears[i] :
         gallop * (0.44 + 0.14 * Math.sin(this.phase + 0.45 * side) + 0.26 * Math.sin(this.idleTime * 2.1 + side + this.spec.seed));
-      ear.position.set(-0.055, 0.106, side * 0.074);
-      ear.rotation.set(side * 0.31, -side * 0.39, 0.71 + 0.16 * side);
+      ear.position.set(0.012, 0.132, side * 0.086);
+      ear.rotation.set(side * 0.42, -side * 0.39, 0.65 + 0.16 * side);
       ear.rotateX(0.26 * side * turn);
       ear.rotateZ(0.20 * turn);
       ear.rotateY(-1.15 * side * turn);
@@ -522,7 +540,7 @@ export class HorseModel {
 
   /** 引き手が歩く左側（−Z）のハミ環。綱が口を横切らない位置へ結ぶ。 */
   bridlePosition(out: THREE.Vector3) {
-    return this.head.localToWorld(out.set(0.512, -0.102, -0.122));
+    return this.head.localToWorld(out.set(BIT_RING.x, BIT_RING.y - BIT_RING.radius, -BIT_RING.z));
   }
 
   setTailWind(world: THREE.Vector3) {

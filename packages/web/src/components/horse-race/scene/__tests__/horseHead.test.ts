@@ -1,0 +1,93 @@
+import * as THREE from "three";
+import { EYE, HEAD_SIDES, headShape, headSurface, NECK_ANGLE, NECK_ROOT, neckShape } from "../horseAnatomy";
+import { shapeRacehorse } from "../horseMuscles";
+import { BIT_RING, Reins } from "../horseTack";
+
+jest.mock("three/examples/jsm/utils/BufferGeometryUtils.js", () => ({}));
+
+it("keeps the jaw full below the eye and the short bridge narrower than the muzzle", () => {
+  const head = headShape(), face = headSurface(head);
+  const depth = (x: number) => face.rim(x, 0).y - face.rim(x, Math.PI).y;
+  const tip = head.getAttribute("position").getX(head.getAttribute("position").count - 1);
+  expect(tip - EYE.x).toBeLessThan(0.54);
+  expect(depth(EYE.x)).toBeGreaterThan(0.37);
+  expect(depth(0.46)).toBeGreaterThan(0.221);
+  expect(depth(0.61)).toBeGreaterThan(depth(0.46));
+  expect(face.flank(EYE.x, 0)).toBeGreaterThan(face.flank(0.61, 0));
+  expect(face.flank(0.61, 0)).toBeGreaterThan(face.flank(0.46, 0));
+  head.dispose();
+});
+
+it("keeps the same leading nose contour through a gallop at the finish", () => {
+  const head = headShape(), p = head.getAttribute("position");
+  // Old leading edge, in the head frame. Sample actual vertices rather
+  // than the tip of the centreline: the highest lip is not the foremost.
+  const outline = [[0.68, 0.064], [0.689, 0.05758507], [0.698, 0.05024521], [0.707, 0.042]];
+  for (let i = 0; i <= 70; i++) {
+    const angle = 0.4 + i * 0.01;
+    const forward = (x: number, y: number) => x * Math.cos(angle) + y * Math.sin(angle);
+    let furthest = -Infinity;
+    for (let j = 0; j < p.count; j++) furthest = Math.max(furthest, forward(p.getX(j), p.getY(j)));
+    expect(furthest).toBeCloseTo(Math.max(...outline.map(([x, y]) => forward(x, y))), 6);
+  }
+  head.dispose();
+});
+
+it("fits both sides of the brow, cheek and nose straps to the mesh between rows", () => {
+  const head = headShape(), face = headSurface(head);
+  for (const x of [0.064, 0.113, 0.265, 0.469, 0.489, 0.516]) {
+    for (let j = 0; j < HEAD_SIDES / 2; j++) {
+      const a = (j + 0.37) * 2 * Math.PI / HEAD_SIDES;
+      const right = face.rim(x, a), left = face.rim(x, -a);
+      expect(right.z).toBeGreaterThan(0);
+      expect(right.z).toBeCloseTo(-left.z, 6);
+      expect(right.z).toBeCloseTo(face.flank(x, right.y), 6);
+    }
+  }
+  head.dispose();
+});
+
+it("gives the throat a continuous line into the cheek without moving the mane", () => {
+  const geometry = neckShape().rotateZ(NECK_ANGLE).translate(...NECK_ROOT);
+  const p = geometry.getAttribute("position"), before = p.clone();
+  geometry.setAttribute("skinIndex", new THREE.Uint8BufferAttribute(p.count * 4, 4));
+  geometry.setAttribute("skinWeight", new THREE.Float32BufferAttribute(p.count * 4, 4));
+  shapeRacehorse(geometry);
+  const delta = new THREE.Vector3(), pos = new THREE.Vector3();
+  let last = 0;
+  for (let j = 0; j < p.count; j += 30) {
+    const displacement = (i: number) => delta.fromBufferAttribute(p, i).sub(pos.fromBufferAttribute(before, i)).length();
+    const throat = displacement(j + 15);
+    expect(displacement(j)).toBeLessThan(0.004);
+    expect(Math.abs(throat - last)).toBeLessThan(0.027);
+    last = throat;
+  }
+  expect(last).toBeGreaterThan(0.064);
+  geometry.dispose();
+});
+
+it("wraps both reins around the moving bit rings throughout head flexion", () => {
+  const leather = new THREE.MeshBasicMaterial(), reins = new Reins(leather);
+  const neck = new THREE.Group(), head = new THREE.Group();
+  neck.position.set(...NECK_ROOT);
+  head.position.x = 0.98;
+  neck.add(head);
+  const p = reins.mesh.geometry.getAttribute("position"), v = new THREE.Vector3();
+  for (const pitch of [-1.73, -1.5, -1.21]) {
+    neck.rotation.z = NECK_ANGLE;
+    head.rotation.z = pitch;
+    reins.pose(neck, head, [new THREE.Vector3(1.02, 2.1, -0.15), new THREE.Vector3(1.02, 2.1, 0.15)]);
+    for (const side of [-1, 1]) {
+      const centre = head.localToWorld(new THREE.Vector3(BIT_RING.x, BIT_RING.y, BIT_RING.z * side));
+      let nearest = Infinity;
+      for (let i = 0; i < p.count; i++) {
+        const distance = v.fromBufferAttribute(p, i).distanceTo(centre);
+        nearest = Math.min(nearest, distance);
+      }
+      expect(nearest).toBeLessThan(BIT_RING.radius);
+      expect(nearest).toBeGreaterThan(0.01);
+    }
+  }
+  reins.mesh.geometry.dispose();
+  leather.dispose();
+});

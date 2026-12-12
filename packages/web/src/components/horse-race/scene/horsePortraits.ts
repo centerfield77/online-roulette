@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
-import { maneTexture } from "./horseAnatomy";
+import { EYE, maneTexture } from "./horseAnatomy";
 
 /** All runners share the mane and portrait maps. The coat renders while the photographs load. */
 let users = 0;
@@ -30,10 +30,10 @@ export function acquirePortraits() {
 // Local X stations on the sculpt with the corresponding photographic outline,
 // and an interior anatomical landmark (eye, cheekbone, nostril or lip).
 const PROFILE = [
-  [-0.14, 0.002, 0.42, 0.93, 0.012, 0.66], [-0.075, 0.085, 0.269, 0.95, 0.03, 0.54],
-  [0.018, 0.214, 0.183, 0.988, 0.046, 0.47], [0.128, 0.350, 0.213, 0.981, 0.057, 0.411],
-  [0.24, 0.477, 0.292, 0.964, 0.03, 0.49], [0.39, 0.653, 0.354, 0.950, 0.006, 0.54],
-  [0.51, 0.774, 0.376, 0.916, 0.0, 0.533], [0.624, 0.924, 0.426, 0.913, 0.006, 0.566],
+  [-0.09, 0.002, 0.42, 0.93, 0.012, 0.66], [-0.012, 0.085, 0.269, 0.95, 0.03, 0.54],
+  [0.083, 0.214, 0.183, 0.988, 0.046, 0.47], [EYE.x, 0.350, 0.213, 0.981, EYE.y, 0.411],
+  [0.293, 0.477, 0.292, 0.964, 0.034, 0.49], [0.425, 0.653, 0.354, 0.950, 0.007, 0.54],
+  [0.53, 0.774, 0.376, 0.916, 0.0, 0.533], [0.624, 0.924, 0.426, 0.913, 0.006, 0.566],
   [0.68, 0.958, 0.456, 0.889, -0.015, 0.623], [0.722, 0.995, 0.593, 0.797, -0.045, 0.731],
 ];
 
@@ -129,7 +129,7 @@ export function polishedGlass(color: string, surface: "eye" | "goggle", lid = { 
     // Both eyes are batched into the head frame. The pupil follows the
     // eye socket, while reflected light travels across the cornea.
     shader.vertexShader = "varying vec2 vOrbit;\n" + shader.vertexShader.replace("#include <begin_vertex>",
-      "#include <begin_vertex>\n vOrbit = position.xy - vec2(0.128, 0.057);");
+      `#include <begin_vertex>\n vOrbit = position.xy - vec2(${EYE.x}, ${EYE.y});`);
     shader.fragmentShader = "uniform bool uEye; uniform float uLid; varying vec2 vOrbit;\n" + shader.fragmentShader.replace("#include <opaque_fragment>", `
       vec3 ray = inverseTransformDirection(reflect(-normalize(vViewPosition), normal), viewMatrix);
       float sky = smoothstep(-0.03, 0.14, ray.y) * (1.0 - 0.8 * smoothstep(0.2, 1.0, ray.y));
