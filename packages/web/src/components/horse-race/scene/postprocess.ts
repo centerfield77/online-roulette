@@ -781,6 +781,7 @@ const CINEMA_FRAGMENT = /* glsl */ `
   uniform highp sampler2D tDepth;
   uniform mat4 uProjectionInverse;
   uniform float uFocus;
+  uniform float uBacklight;
   uniform float uAmount;
   uniform bool uBroadcast;
   uniform float uAspect;
@@ -828,6 +829,12 @@ const CINEMA_FRAGMENT = /* glsl */ `
     color = mix(vec3(luma), color, 1.0 + uAmount * 0.18);
     color *= 1.0 + uAmount * (shadow * 0.24 - 0.10 - highlight * 0.27);
     if (uBroadcast) {
+      // Meter for a horse in open shade. Preserve the black point and
+      // highlights on the sky, saddle numbers and white breeches. Ease
+      // the correction away from the plane on which the operator focused.
+      float shade = smoothstep(0.003, 0.046, luma) * (1.0 - smoothstep(0.29, 0.91, luma));
+      float fill = uBacklight * shade * (1.0 - diffuse * 0.64);
+      color *= vec3(1.0) + fill * vec3(0.56, 0.49, 0.39);
       // Keep the shoulder of the response smooth on pale silks and rails.
       // The red channel in particular used to clip on sunlit chestnuts.
       float peak = max(color.r, max(color.g, color.b));
@@ -879,6 +886,7 @@ export class CinemaGradePass extends Pass {
         tDepth: { value: depth },
         uProjectionInverse: { value: camera.projectionMatrixInverse },
         uFocus: { value: 0 },
+        uBacklight: { value: 0 },
         uAmount: { value: 0 },
         uBroadcast: { value: false },
         uAspect: { value: 16 / 9 },
@@ -887,8 +895,9 @@ export class CinemaGradePass extends Pass {
     this.quad = new FullScreenQuad(this.material);
   }
 
-  setAmount(amount: number, broadcast: boolean, focusDistance: number) {
+  setAmount(amount: number, broadcast: boolean, focusDistance: number, backlight: number) {
     this.material.uniforms.uFocus.value = focusDistance;
+    this.material.uniforms.uBacklight.value = backlight;
     this.material.uniforms.uBroadcast.value = broadcast;
     this.material.uniforms.uAmount.value = amount;
   }

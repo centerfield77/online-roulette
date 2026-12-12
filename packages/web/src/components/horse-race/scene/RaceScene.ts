@@ -1735,8 +1735,13 @@ export class RaceScene {
     const cinemaTarget = this.replay ? 0.42 : 0.32;
     this.cinemaAmount += (cinemaTarget - this.cinemaAmount) * (1 - Math.exp(-realDt * 1.5));
     const broadcast = !this.isPaddockShot(this.shot);
-    this.cinema.setAmount(this.cinemaAmount, broadcast,
-      broadcast && this.shot !== "board" ? this.camera.position.distanceTo(this.lookAt) : 0);
+    const focus = broadcast && this.shot !== "board" ? this.camera.position.distanceTo(this.lookAt) : 0;
+    // 太陽に向いているほど手前の馬体に露出を合わせる。画面の平均輝度を
+    // 追う方式と違い、白いラチや紙吹雪が横切っても明るさが揺れない。
+    const sunAngle = focus > 0 ? (this.lookAt.dot(SUN_DIRECTION) - this.camera.position.dot(SUN_DIRECTION)) / focus : 0;
+    const backlight = THREE.MathUtils.smoothstep(sunAngle, 0.09, 0.63)
+      * THREE.MathUtils.smoothstep(this.sun.intensity, 0.95, 4);
+    this.cinema.setAmount(this.cinemaAmount, broadcast, focus, backlight);
   }
 
   /** コースの風を馬の尾と旗に渡す。尾は馬体に追従し、旗は布の物理でなびく。 */
