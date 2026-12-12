@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { fitCoatUV } from "./coatProjection";
-import { muscleTension, shapeRacehorse } from "./horseMuscles";
+import { muscleTension, rollUpperLeg, shapeRacehorse } from "./horseMuscles";
 import { loadModel } from "./models";
 import { MarchingCubes } from "three/addons/objects/MarchingCubes.js";
 import { mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
@@ -156,6 +156,8 @@ export function fitSkin(body: THREE.Group, neck: THREE.Group, legs: { shoulder: 
     horsesUsingFallback++;
   }
   const skin = new THREE.SkinnedMesh(detailed ?? fallback!, material);
+  // Keep the indices used by shapeRacehorse. Body and neck occupy 0–1,
+  // four three-link chains 2–13, shoulders 14–17, caps 18–21 and fetlocks 22–25.
   const joints = [body, neck, ...legs.flatMap(leg => [leg.upper, leg.lower, leg.foot]), ...legs.map(leg => leg.shoulder)];
   const bones = joints.map(joint => {
     const bone = new THREE.Bone();
@@ -171,6 +173,13 @@ export function fitSkin(body: THREE.Group, neck: THREE.Group, legs: { shoulder: 
     bones.push(cap);
     return cap;
   });
+  const fetlocks = legs.map(({ lower, foot }) => {
+    const cap = new THREE.Bone();
+    cap.position.copy(foot.position);
+    lower.add(cap);
+    bones.push(cap);
+    return cap;
+  });
   body.add(skin);
   body.updateWorldMatrix(true, true);
   skin.bind(new THREE.Skeleton(bones));
@@ -182,16 +191,19 @@ export function fitSkin(body: THREE.Group, neck: THREE.Group, legs: { shoulder: 
     skin,
     poseJoints(gallop: number) {
       for (let i = 0; i < caps.length; i++) {
-        const { upper, lower, load } = legs[i];
-        const half = lower.rotation.z * 0.5;
+        const { upper, lower, load, foot } = legs[i];
+        const roll = rollUpperLeg(bones[2 + 3 * i], UPPER_LENGTH, LIMBS[i].front, upper.rotation.z, gallop);
+        const half = (lower.rotation.z + roll) * 0.5;
         const cap = caps[i];
         cap.rotation.z = half;
         if (LIMBS[i].front) {
           // Roll the skin over the carpal bones as the cannon folds back.
           // Offset along the bisector so neither shaft gets any longer.
-          const arc = 0.017 * (1 - Math.cos(half));
+          const arc = 0.017 * (1 - Math.cos(half - roll));
           cap.position.set(arc * Math.cos(half), -UPPER_LENGTH + arc * Math.sin(half), 0);
         }
+        // The pastern counters body bank and adduction as well as pitch.
+        fetlocks[i].quaternion.identity().slerp(foot.quaternion, 0.5);
         skin.morphTargetInfluences![i] = gallop * muscleTension(LIMBS[i].front, upper.rotation.z, lower.rotation.z, load);
       }
     },
