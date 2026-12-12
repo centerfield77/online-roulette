@@ -138,7 +138,9 @@ export const LED_MODULE_GLSL = /* glsl */ `
     float hood = smoothstep(0.02, 0.50, uModuleCount.y - block.y);
     return matte * (0.50 + 0.50 * shade) * (0.58 + 0.42 * hood);
   }
-  vec3 applyLedModules(vec3 color, vec2 screenUv) {
+  // 発光面は映像と着順で共通。黒い遮光部は外光を反射し、点灯部からの
+  // レンズ内の散乱光はその上に重なる。継ぎ目で散乱光まで切らない。
+  vec3 applyLedModules(vec3 color, vec3 surround, vec2 screenUv) {
     vec2 block = screenUv * uModuleCount;
     vec4 module = texture2D(uLedModules, block / uModulesPerTile);
     float fine = 1.0 - smoothstep(0.06, 0.16, length(fwidth(block)));
@@ -155,18 +157,31 @@ export const LED_MODULE_GLSL = /* glsl */ `
     // 斜めからは発光部が奥のマスクに隠れ、カバーの反射が相対的に強くなる。
     float facing = smoothstep(0.2, 0.97, inversesqrt(1.0 + dot(vLedView.zw, vLedView.zw)));
     vec3 housing = panelLight(block, module) * (1.6 - 0.6 * facing);
-    return (housing + emit * (0.58 + 0.55 * facing)) * seam;
+    float gain = 0.58 + 0.55 * facing;
+    // Preserve the dark mask and the colour of the source. Moving a
+    // fraction of the light into the surround keeps flat fields uniform.
+    float scatter = 0.118 + 0.046 * uWetness;
+    vec3 light = gain * (emit * seam * (1.0 - scatter) + scatter * surround);
+    // A soft shoulder on the camera response preserves the difference
+    // between a sunlit white rail, a yellow number and a white glyph.
+    float peak = max(light.r, max(light.g, light.b));
+    float excess = max(0.0, peak - 0.78);
+    light *= (0.78 + excess / (1.0 + 2.1 * excess)) / max(0.78, peak);
+    return housing * seam * 0.68 + light;
   }
 `;
 
 const LED_FRAGMENT = /* glsl */ `
   {
-    // 発光部の周囲に出るにじみ。縮小済みのミップを使い、数字の輪郭は保つ。
-    vec3 glow = texture2D(map, vMapUv, 2.4).rgb;
+    // 主に文字の輪郭付近に広がり、一部が離れた暗部にも届く。
+    // 画素の投影幅に応じたミップを使い、ズーム時も輪郭は保つ。
+    vec3 nearLight = texture2D(map, vMapUv, 1.22).rgb;
+    vec3 farLight = texture2D(map, vMapUv, 2.58).rgb;
     // The video may not yet be available. Keep unlit glass across that
     // part of the screen instead of stretching the first column into it.
-    vec3 printed = (diffuseColor.rgb + 0.066 * glow) * step(0.0, vMapUv.x);
-    diffuseColor.rgb = applyLedModules(printed, vScreenUv);
+    float activePanel = step(0.0, vMapUv.x);
+    vec3 surround = mix(nearLight, farLight, 0.36) * activePanel;
+    diffuseColor.rgb = applyLedModules(diffuseColor.rgb * activePanel, surround, vScreenUv);
   }
 `;
 

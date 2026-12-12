@@ -101,21 +101,31 @@ const VIDEO_FRAGMENT = /* glsl */ `
   varying vec2 vUv;
   void main() {
     vec2 st = (vUv - 0.5) * uFrameScale + 0.5;
+    // The video render target and the finish photograph have no mipmaps.
+    // Integrate the lens surround symmetrically around the original ray.
+    // Keep the photo tags, centre line and nose positions on their exact UVs.
+    vec2 dx = dFdx(st), dy = dFdy(st);
+    vec2 x = 1.26 * dx + 0.52 * dy, y = 1.26 * dy - 0.52 * dx;
+    vec4 halo = 0.25 * (texture2D(uVideo, st-x) + texture2D(uVideo, st+x)
+      + texture2D(uVideo, st-y) + texture2D(uVideo, st+y));
     vec3 color;
     if (uStill) {
       // 入線写真は出力済みの sRGB バイト列でミップなし。縮小時は1画素内の4点を
       // 平均し、柵や芝の細い線がカメラの移動でちらつくのを抑える。
-      vec2 a = dFdx(st) * 0.25;
-      vec2 b = dFdy(st) * 0.25;
+      vec2 a = dx * 0.25;
+      vec2 b = dy * 0.25;
       vec4 samples = texture2D(uVideo, st-a-b) + texture2D(uVideo, st+a-b)
         + texture2D(uVideo, st-a+b) + texture2D(uVideo, st+a+b);
       color = sRGBTransferEOTF(samples * 0.25).rgb;
+      halo = sRGBTransferEOTF(halo);
     } else {
       color = texture2D(uVideo, st).rgb;
       vec4 overlay = texture2D(uOverlay, vUv);
       color = mix(color, overlay.rgb, overlay.a);
+      vec4 around = texture2D(uOverlay, vUv, 1.55);
+      halo.rgb = mix(halo.rgb, around.rgb, around.a);
     }
-    gl_FragColor = vec4(applyLedModules(color, vec2(vUv.x * uVideoShare, vUv.y)), 1.0);
+    gl_FragColor = vec4(applyLedModules(color, halo.rgb, vec2(vUv.x * uVideoShare, vUv.y)), 1.0);
     #include <colorspace_fragment>
   }
 `;
