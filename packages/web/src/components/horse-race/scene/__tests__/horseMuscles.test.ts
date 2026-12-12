@@ -23,6 +23,40 @@ it("tapers the forearm and preserves the tip of the hock on both sides", () => {
   skin.dispose();
 });
 
+it.each([-1, 1])("flattens the foreleg joints and follows the channel between tendon and cannon on side %i", side => {
+  const points: number[] = [];
+  const sample = (x: number, y: number, depth: number) => points.push(x, y, side * (0.225 + depth));
+  sample(0.62, 0.616, 0.063);
+  sample(0.62, 0.151, 0.055);
+  // Sample the same features along the sloping shaft in the bind pose.
+  for (const [y, channel] of [[0.24, 0.61], [0.37, 0.604], [0.49, 0.599]]) {
+    for (const offset of [-0.021, 0, 0.026]) sample(channel + offset, y, 0.033);
+  }
+  // A small patch on the sloping side of the tendon. Check the normal
+  // against the actual deformed tangents, including the taper at the ends.
+  const delta = 0.0002;
+  for (const dx of [0, -delta, delta]) sample(0.595 + dx, 0.254, 0.033);
+  for (const dy of [-delta, delta]) sample(0.595, 0.254 + dy, 0.033);
+  const p = new THREE.Float32BufferAttribute(points, 3);
+  const n = new THREE.Float32BufferAttribute(points.length, 3);
+  for (let i = 0; i < p.count; i++) n.setZ(i, side);
+  const skin = new THREE.BufferGeometry().setAttribute("position", p).setAttribute("normal", n)
+    .setAttribute("skinIndex", new THREE.Uint8BufferAttribute(p.count * 4, 4))
+    .setAttribute("skinWeight", new THREE.Float32BufferAttribute(p.count * 4, 4));
+  shapeRacehorse(skin);
+  expect(side * p.getZ(0)).toBeLessThan(0.285);
+  expect(side * p.getZ(1)).toBeLessThan(0.28);
+  for (const i of [2, 5, 8]) {
+    expect(side * (p.getZ(i) - p.getZ(i + 1))).toBeGreaterThan(0.002);
+    expect(side * (p.getZ(i + 2) - p.getZ(i + 1))).toBeGreaterThan(0.002);
+  }
+  const point = (i: number) => new THREE.Vector3().fromBufferAttribute(p, i);
+  const tangentX = point(13).sub(point(12)), tangentY = point(15).sub(point(14));
+  const expected = tangentX.cross(tangentY).normalize().multiplyScalar(side);
+  expect(new THREE.Vector3().fromBufferAttribute(n, 11).distanceTo(expected)).toBeLessThan(0.001);
+  skin.dispose();
+});
+
 it("blends the loaded hock into the tendon on the lower shaft", () => {
   const skin = new THREE.BufferGeometry();
   const p = new THREE.Float32BufferAttribute([-0.695, 0.537, 0.23, -0.585, 0.537, 0.23], 3);

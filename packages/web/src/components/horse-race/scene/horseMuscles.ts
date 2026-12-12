@@ -88,26 +88,28 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
       n.setXYZ(i, normal.x, normal.y, normal.z);
     }
     if (y < 0.81) {
-      // Retain the narrow waist of the cannon. The rounded fetlock and
-      // knee carry more volume, particularly to the rear of the hock.
-      const centreX = x > 0 ? 0.62 : -0.64;
-      const centreZ = Math.sign(z) * (x > 0 ? 0.225 : 0.23);
-      const knee = (y - 0.616) / 0.098, fetlock = (y - 0.151) / 0.039;
-      const swell = (x > 0 ? 0.079 : 0.066) * Math.exp(-knee * knee);
-      const joint = 0.112 * Math.exp(-fetlock * fetlock);
-      const shaft = (y - 0.364) / 0.118, waist = 0.071 * Math.exp(-shaft * shaft);
+      // The foreleg already has a broad carpus and fetlock in the rest
+      // mesh. Flatten the two caps, preserving the deeper hind hock.
+      const fore = x > 0;
+      const centreX = fore ? 0.62 : -0.64;
+      const centreZ = Math.sign(z) * (fore ? 0.225 : 0.23);
+      const kneeSpan = fore ? 0.068 : 0.098;
+      const knee = (y - 0.616) / kneeSpan, fetlock = (y - 0.151) / 0.039;
+      const swell = (fore ? -0.12 : 0.066) * Math.exp(-knee * knee);
+      const joint = (fore ? -0.043 : 0.112) * Math.exp(-fetlock * fetlock);
+      const shaft = (y - 0.364) / 0.118, waist = (fore ? 0.016 : 0.071) * Math.exp(-shaft * shaft);
       const width = 1 + swell + joint - waist;
-      const gradient = -2 * (knee * swell / 0.098 + fetlock * joint / 0.039 - shaft * waist / 0.118);
+      const gradient = -2 * (knee * swell / kneeSpan + fetlock * joint / 0.039 - shaft * waist / 0.118);
       const localX = x - centreX, localZ = z - centreZ;
       // Calcaneal tuber just above the hind hinge, accessory carpal bone
       // behind the fore knee. Both lie on the caudal edge of the joint.
       const rear = THREE.MathUtils.clamp(-localX / 0.063, 0, 1);
-      const ridge = (y - (x > 0 ? 0.646 : 0.666)) / 0.062;
-      const point = (x > 0 ? 0.009 : 0.019) * Math.exp(-ridge * ridge);
+      const ridge = (y - (fore ? 0.646 : 0.666)) / 0.062;
+      const point = (fore ? 0.007 : 0.019) * Math.exp(-ridge * ridge);
       // The tendon continues down the back of the cannon beyond the
       // projection of the joint, especially below the calcaneus.
       const run = (y - 0.537) / 0.092;
-      const tendon = (x > 0 ? 0.006 : 0.013) * Math.exp(-run * run);
+      const tendon = (fore ? 0.006 : 0.013) * Math.exp(-run * run);
       const depth = point + tendon;
       const profile = rear * rear * (3 - 2 * rear);
       const offsetX = depth * profile;
@@ -117,7 +119,7 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
       const offset = y - 0.625;
       const face = localX * Math.sign(x);
       if (Math.abs(offset) < 0.152) {
-        const leg = (x > 0 ? 2 : 0) + (z > 0 ? 1 : 0);
+        const leg = (fore ? 2 : 0) + (z > 0 ? 1 : 0);
         // The skin follows a longer arc over the joint than the tendon
         // on the inside. Spread compression over the two adjacent shafts
         // so the inner surface never folds into a single edge.
@@ -129,12 +131,30 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
         indices.setXYZW(i, 18 + leg, 2 + 3 * leg, 3 + 3 * leg, 0);
         weights.setXYZW(i, cap, upper, Math.max(0, 1 - cap - upper), 0);
       }
-      p.setX(i, centreX + localX * width - offsetX);
-      p.setZ(i, centreZ + localZ * width);
-      const nx = n.getX(i) / (width + 6 * rear * (1 - rear) * depth / 0.063);
-      const nz = n.getZ(i) / width;
-      const slopeX = gradient * localX + 2 * profile * (ridge * point / 0.062 + run * tendon / 0.092);
-      normal.set(nx, n.getY(i) - nx * slopeX - nz * gradient * localZ, nz).normalize();
+      let length = width, breadth = width, crossSlope = 0;
+      let slopeX = gradient * localX + 2 * profile * (ridge * point / 0.062 + run * tendon / 0.092);
+      let slopeZ = gradient * localZ;
+      if (fore && y > 0.112 && y < 0.68) {
+        // A flat dorsal face, a shallow channel, then the pair of flexor
+        // tendons on the back edge. Fade into the joints with zero slope.
+        const h = (y - 0.396) / 0.284;
+        const span = 1 - h ** 4, blend = span * span, falloff = -8 * h ** 3 * span / 0.284;
+        // The rear edge retreats toward the carpus in the bind pose.
+        const axis = localX + 0.012 * h;
+        const a = (axis + 0.038) / 0.016, b = (axis + 0.017) / 0.014, c = (axis - 0.009) / 0.02;
+        const flexor = 0.142 * Math.exp(-a * a), groove = -0.102 * Math.exp(-b * b), bone = 0.053 * Math.exp(-c * c);
+        const relief = flexor + groove + bone;
+        length += 0.092 * blend;
+        breadth += relief * blend;
+        slopeX += localX * 0.092 * falloff;
+        crossSlope = -2 * localZ * blend * (a * flexor / 0.016 + b * groove / 0.014 + c * bone / 0.02);
+        slopeZ += localZ * relief * falloff + crossSlope * 0.012 / 0.284;
+      }
+      p.setX(i, centreX + localX * length - offsetX);
+      p.setZ(i, centreZ + localZ * breadth);
+      const nz = n.getZ(i) / breadth;
+      const nx = (n.getX(i) - nz * crossSlope) / (length + 6 * rear * (1 - rear) * depth / 0.063);
+      normal.set(nx, n.getY(i) - nx * slopeX - nz * slopeZ, nz).normalize();
       n.setXYZ(i, normal.x, normal.y, normal.z);
       continue;
     }
