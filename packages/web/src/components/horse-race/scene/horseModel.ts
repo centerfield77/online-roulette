@@ -1,12 +1,13 @@
 import * as THREE from "three";
-import { drapedCloth, earShell, HEAD_SIDES, headShape, hoof, maneShape, oval, piping, NECK_ROOT } from "./horseAnatomy";
-import { HorseMane } from "./horseMane";
+import { drapedCloth, earShell, faceFringe, HEAD_SIDES, headShape, hoof, oval, piping, NECK_ROOT } from "./horseAnatomy";
+import { HorseMane, groomedMane } from "./horseMane";
 import { batchRigidMeshes, fitBridle, fitSaddle, Reins, workedLeather } from "./horseTack";
 import { acquirePortraits, createRiderFace, fitHeadPortrait } from "./horsePortraits";
 import { dressJockey, wovenFabric, type JockeyRig } from "./horseRider";
 import type { JockeyPoseInput } from "./jockeyPose";
 import { fitSkin, LIMBS, NECK_ANGLE, HIP_HEIGHT, UPPER_LENGTH, CANNON_LENGTH } from "./thoroughbredSkin";
 import { createCoatMaterial, createCoatUniforms, setCoatAccent, type CoatMarking } from "./horseCoat";
+import { acquireHorseFur } from "./horseFur";
 import { HorseTail } from "./horseTail";
 import { SOLE_CENTER, SOLE_DEPTH, supportHoof } from "./hoofSupport";
 import { gallopCadence, gallopElevation, gallopPitch, HorseWalk } from "./horseGait";
@@ -64,11 +65,14 @@ function polishedGlass(color: string, surface: "eye" | "goggle") {
         outgoingLight += vec3(0.9, 1.0, 1.11) * windowLight;
         vec3 pan = normalize(vViewPosition);
         vec2 catchlight = vec2(-0.004, 0.007) + 0.006 * pan.xy;
-        float glint = length((iris - catchlight) / vec2(0.0044, 0.0032));
-        outgoingLight += vec3(0.41, 0.51, 0.62) * exp(-glint * glint);
+        float glint = length((iris - catchlight) / vec2(0.0038, 0.0029));
+        outgoingLight += vec3(0.32, 0.39, 0.43) * exp(-glint * glint);
       } else {
         outgoingLight += vec3(0.064, 0.094, 0.135) * sky + vec3(0.056, 0.051, 0.047) * rail;
-        outgoingLight += vec3(0.068, 0.134, 0.15) * horizon + vec3(0.093, 0.058, 0.028) * edge;
+        float turf = smoothstep(-0.74, -0.24, ray.y) * (1.0 - smoothstep(-0.18, -0.086, ray.y));
+        float canopy = 1.0 - smoothstep(0.012, 0.066, abs(ray.y - 0.18 - 0.022 * sin(6.0 * ray.z)));
+        outgoingLight += vec3(0.059, 0.123, 0.14) * horizon + vec3(0.088, 0.052, 0.023) * edge;
+        outgoingLight += vec3(0.058, 0.066, 0.031) * turf + vec3(0.30, 0.35, 0.36) * canopy;
       }
       #if NUM_DIR_LIGHTS > 0
         vec3 sun = inverseTransformDirection(directionalLights[0].direction, viewMatrix);
@@ -158,7 +162,7 @@ export class HorseModel {
   private readonly footTarget = new THREE.Vector3();
   private readonly launchTarget = new THREE.Vector3();
   private idleTime = 0;
-  private readonly coatUniforms = createCoatUniforms();
+  private readonly coatUniforms = createCoatUniforms(this.track(acquireHorseFur()).texture);
   /** 汗のツヤ 0..1。走るほど増え、止まると引いていく */
   private sweat = 0;
   private disposed = false;
@@ -179,25 +183,10 @@ export class HorseModel {
     const portraits = this.track(acquirePortraits());
     const marking = MARKINGS[(seed >>> 9) % MARKINGS.length];
     const faceMat = this.track(createCoatMaterial(this.coatUniforms, { ...coatOptions, space: "part", marking, facePlate: portraits.horse }));
-    const maneMat = this.track(
-      new THREE.MeshStandardMaterial({ color: coat.mane, roughness: 0.8 })
-    );
-    const hairCards = this.track(new THREE.MeshPhysicalMaterial({
-      color: new THREE.Color(coat.mane).lerp(new THREE.Color(coat.body), 0.24).multiplyScalar(1.27),
-      vertexColors: true,
-      roughness: 0.72,
-      specularIntensity: 0.20,
-      sheen: 0.24,
-      sheenRoughness: 0.78,
-      sheenColor: new THREE.Color(coat.mane).lerp(new THREE.Color("#8b776b"), 0.55),
-      map: portraits.hair,
-      alphaTest: 0.18,
-      alphaToCoverage: true,
-      side: THREE.DoubleSide,
-    }));
+    const hairCards = this.track(groomedMane(coat.mane, coat.body, portraits.hair));
     const earMat = this.track(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.78, side: THREE.DoubleSide }));
     const hoofMat = this.track(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.56 }));
-    const leatherMat = this.track(workedLeather("#32201a", 0.48));
+    const leatherMat = this.track(workedLeather("#332018", 0.53));
     const eyeMat = this.track(polishedGlass("#16100e", "eye"));
     const accent = SILK_ACCENTS[(seed >>> 6) % SILK_ACCENTS.length];
     const silkTex = this.track(
@@ -206,7 +195,7 @@ export class HorseModel {
     const silkMat = this.track(
       wovenFabric(new THREE.MeshPhysicalMaterial({ map: silkTex, roughness: 0.59, sheen: 0.53, sheenColor: "#b5c0c8", sheenRoughness: 0.76 }))
     );
-    const capMat = this.track(wovenFabric(new THREE.MeshPhysicalMaterial({ color: spec.color, roughness: 0.61, sheen: 0.42, sheenRoughness: 0.72, sheenColor: "#c3c2be" }), 0.47));
+    const capMat = this.track(wovenFabric(new THREE.MeshPhysicalMaterial({ color: spec.color, roughness: 0.54, sheen: 0.51, sheenRoughness: 0.72, sheenColor: "#c3c2be" }), 0.14));
     const breechesMat = this.track(wovenFabric(new THREE.MeshStandardMaterial({ color: "#dedbd6", roughness: 0.81 })));
     const bootMat = this.track(workedLeather("#221d1b", 0.44));
     const skinMat = this.track(new THREE.MeshStandardMaterial({ color: "#bc8371", roughness: 0.79 }));
@@ -229,11 +218,12 @@ export class HorseModel {
     this.neck.rotation.z = NECK_ANGLE;
     this.body.add(this.neck);
     this.mane = new HorseMane(seed, hairCards);
-    this.neck.add(mesh(maneShape(), maneMat), this.mane.crest);
+    this.neck.add(this.mane.crest);
     this.head.position.set(0.98, 0, 0);
     this.head.rotation.z = -1.6;
     this.neck.add(this.head);
-    this.head.add(mesh(fitHeadPortrait(headShape(), HEAD_SIDES), faceMat), this.mane.forelock);
+    const face = fitHeadPortrait(headShape(), HEAD_SIDES);
+    this.head.add(mesh(face, faceMat), mesh(faceFringe(face), leatherMat), this.mane.forelock);
     const ironMat = this.track(new THREE.MeshStandardMaterial({ color: "#ccbea4", metalness: 0.63, roughness: 0.27 }));
     this.ears = this.track(new THREE.InstancedMesh(earShell(coat.body), earMat, 2));
     this.ears.instanceMatrix.setUsage(THREE.DynamicDrawUsage);

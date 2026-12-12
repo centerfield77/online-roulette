@@ -29,7 +29,7 @@ export function workedLeather(color: string, roughness: number) {
         vec3 dx = dFdx(-vViewPosition), dy = dFdy(-vViewPosition);
         vec3 tx = cross(dy, normal), ty = cross(normal, dx);
         float det = dot(dx, tx);
-        float h = (pores.r + 0.56 * pores.g) * 0.00075 * detail;
+        float h = (pores.r + 0.56 * pores.g) * 0.00057 * detail;
         normal = normalize(max(abs(det), 1e-12) * normal - sign(det) * (tx * dFdx(h) + ty * dFdy(h)));
       `);
   };
@@ -78,6 +78,11 @@ export function fitBridle(head: THREE.Group, mesh: MeshFactory, leather: THREE.M
     keeper.rotation.z = -0.13;
     keeper.scale.set(1.34, 1, 1);
     head.add(keeper);
+    const fastener = mesh(new THREE.SphereGeometry(0.006, 10, 6), iron);
+    fastener.position.set(0.259, -0.030, 0.145 * side);
+    head.add(fastener);
+    head.add(mesh(piping([[0.200, -0.023, 0.156 * side], [0.217, -0.024, 0.160 * side],
+      [0.239, -0.029, 0.150 * side]], 0.0027, 5), iron));
     const ring = mesh(new THREE.TorusGeometry(0.027, 0.0055, 8, 24), iron);
     ring.position.set(0.515, -0.078, 0.122 * side);
     head.add(ring);
@@ -132,6 +137,14 @@ function cutSaddle() {
     p.setXYZ(i, x, y, z);
   }
   flap.computeVertexNormals();
+  // The bound edge follows the cut of the skirt. Reuse the same sampled
+  // edge for both sides so the thin leather reads edge-on in a pan.
+  const rim: Point[] = [];
+  const sample = (i: number) => rim.push([p.getX(i), p.getY(i), p.getZ(i) + 0.001]);
+  for (let i = 1; i < 10; i++) sample(15 * i);
+  for (let i = 0; i < 15; i++) sample(150 + i);
+  for (let i = 9; i > 0; i--) sample(15 * i + 14);
+  const binding = piping(rim, 0.0046, 5);
 
   const { x, y, z } = STIRRUP_TREAD;
   const pitch = 0.28, yaw = 0.035;
@@ -162,7 +175,7 @@ function cutSaddle() {
   ], 16).applyQuaternion(orientation).translate(x, y, z);
   surface.forEach(piece => piece.geometry.dispose());
   material.dispose();
-  return { seat, welt, flap, strap, branches, tread };
+  return { seat, welt, flap, binding, strap, branches, tread };
 }
 let saddlePattern: ReturnType<typeof cutSaddle> | undefined;
 
@@ -181,7 +194,8 @@ export function fitSaddle(body: THREE.Group, mesh: MeshFactory, leather: THREE.M
   const pattern = saddlePattern ??= cutSaddle();
   body.add(mesh(pattern.seat.clone(), leather));
   for (const side of [-1, 1]) {
-    body.add(mesh(cutForSide(pattern.welt, side), leather), mesh(cutForSide(pattern.flap, side), leather), mesh(cutForSide(pattern.strap, side), leather),
+    body.add(mesh(cutForSide(pattern.welt, side), leather), mesh(cutForSide(pattern.flap, side), leather),
+      mesh(cutForSide(pattern.binding, side), leather), mesh(cutForSide(pattern.strap, side), leather),
       mesh(cutForSide(pattern.branches, side), iron), mesh(cutForSide(pattern.tread, side), iron));
   }
 }

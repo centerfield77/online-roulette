@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 import { maneTexture } from "./horseAnatomy";
 
 /** All runners share the mane and portrait maps. The coat renders while the photographs load. */
@@ -61,17 +62,28 @@ export function fitHeadPortrait(geometry: THREE.BufferGeometry, sides: number) {
 export function createRiderFace(map: THREE.Texture, portrait: number) {
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.79 });
   mat.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, noise3DUniform());
     shader.uniforms.uPortrait = { value: map };
     shader.uniforms.uHalf = { value: portrait };
     shader.vertexShader = "varying vec3 vSkull;\n" + shader.vertexShader.replace("#include <begin_vertex>",
       "#include <begin_vertex>\n vSkull = position;");
-    shader.fragmentShader = "uniform sampler2D uPortrait; uniform float uHalf; varying vec3 vSkull;\n" + shader.fragmentShader.replace(
+    shader.fragmentShader = NOISE3D_GLSL + "uniform sampler2D uPortrait; uniform float uHalf; varying vec3 vSkull;\n" + shader.fragmentShader.replace(
       "#include <color_fragment>", `
         #include <color_fragment>
         vec2 photoUv = vec2((uHalf + clamp(0.5 + vSkull.z * 4.80, 0.08, 0.92)) * 0.5, clamp(0.528 + (vSkull.y - 0.027) * 3.80, 0.015, 0.975));
         vec4 facial = texture2D(uPortrait, photoUv);
         float cheeks = smoothstep(0.009, 0.067, vSkull.x) * (1.0 - smoothstep(0.066, 0.087, abs(vSkull.z)));
         diffuseColor.rgb = mix(diffuseColor.rgb, facial.rgb, cheeks * step(0.01, dot(facial.rgb, vec3(1.0))));
+        // Under the visor and the padded lower gasket, the eyes and
+        // temples receive much less skylight than the projecting nose.
+        vec2 lens = (vec2(abs(vSkull.z), vSkull.y) - vec2(0.051, 0.029)) / vec2(0.049, 0.041);
+        float socket = 1.0 - smoothstep(0.78, 1.35, length(lens));
+        float brow = smoothstep(-0.018, 0.040, vSkull.y);
+        float stubble = smoothstep(0.036, 0.097, -vSkull.y) * smoothstep(-0.004, 0.051, vSkull.x);
+        float pores = noise3(vSkull * 8.3).g - 0.5;
+        diffuseColor.rgb *= (1.0 - 0.37 * socket - 0.28 * brow) * (1.0 + (0.18 + 0.31 * stubble) * pores);
+        diffuseColor.rgb *= mix(vec3(1.0), vec3(0.68, 0.78, 0.86), stubble);
+        diffuseColor.rgb *= 0.69 + 0.31 * smoothstep(-0.098, -0.043, vSkull.x);
       `);
   };
   return mat;

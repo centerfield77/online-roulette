@@ -7,6 +7,7 @@ import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 
 /** 1 頭ぶんの毛並みで共有するユニフォーム */
 export interface CoatUniforms {
+  uHorseFur: { value: THREE.DataTexture };
   /** Nasal dilation resumes at the current stride after a replay cut. */
   uFlare: { value: number };
   /** 汗のツヤ 0..1 */
@@ -19,7 +20,8 @@ export interface CoatUniforms {
   uAccent: { value: number };
 }
 
-export const createCoatUniforms = (): CoatUniforms => ({
+export const createCoatUniforms = (fur: THREE.DataTexture): CoatUniforms => ({
+  uHorseFur: { value: fur },
   uFlare: { value: 0 },
   uSweat: { value: 0 },
   uRootInverse: { value: new THREE.Matrix4() },
@@ -97,6 +99,7 @@ const COAT_VERTEX = /* glsl */ `
 // Relief below the resolution of the skinned surface. The coordinates are
 // taken before skinning, so the contours stretch with the shoulder and thigh.
 const COAT_RELIEF = /* glsl */ `
+  uniform sampler2D uHorseFur;
   #ifdef COAT_SKIN
     float ridge(vec2 p, vec2 radii, float slope) {
       p.x -= slope * p.y;
@@ -135,18 +138,31 @@ const COAT_RELIEF = /* glsl */ `
 `;
 
 const COAT_COLOR = /* glsl */ `
-  float along = vCoatPos.x + 0.30 * vCoatPos.y;
-  float across = vCoatPos.y - 0.38 * sin(1.8 * vCoatPos.x) + 0.12 * sin(2.7 * vCoatPos.y + vCoatPos.x);
-  vec4 coatGrain = noise3(vec3(along * 1.92, across * 11.5, vCoatPos.z * 8.8));
+  // Unposed coordinates prevent hairs sliding at full reach. Wrap over
+  // the top of the neck, sweep back on the flank, then turn down the legs.
+  vec3 pelt = vCoatPos;
+  float along = pelt.x + 0.26 * pelt.y + 0.31 * pelt.z;
+  float across = pelt.y - 0.15 * pelt.x + 0.56 * pelt.z;
+  #ifdef COAT_SKIN
+    across -= 0.046 * sin(6.8 * pelt.x + 0.68 * pelt.y) + 0.092 * sin(3.5 * pelt.x - 1.6 * pelt.y);
+    across -= 0.87 * max(0.0, pelt.x - 0.69);
+    float down = (1.0 - smoothstep(0.77, 1.24, pelt.y)) * smoothstep(0.29, 0.46, abs(pelt.x));
+    float limbX = pelt.x - (pelt.x < 0.0 ? -0.64 : 0.62);
+    across = mix(across, 0.91 - limbX + 0.74 * pelt.z, down);
+    along += down * (pelt.y - 1.0);
+  #else
+    across -= 0.018 * sin(16.0 * pelt.x - pelt.y);
+  #endif
   vec4 coatCloud = noise3(vCoatPos * vec3(0.84, 0.97, 1.07) + 0.37);
-  // Fine guard hairs blend into longer clusters over the middle distance.
-  vec3 hairField = vec3(along * 1.38, across * 5.7, vCoatPos.z * 4.1);
-  float comb = noise3(hairField + 0.19 * coatCloud.r).r;
-  float hair = mix(coatGrain.g, comb, 0.46);
+  vec4 coatGrain = noise3(vec3(along * 2.1, across * 6.8, pelt.z * 4.2));
+  vec2 fibreUV = vec2(along, across) * vec2(3.8, 4.7) + 0.11 * coatCloud.rg;
+  vec2 fibres = texture2D(uHorseFur, fibreUV).rg - 0.5;
+  float hair = clamp(0.53 * coatGrain.g + 0.47 * coatGrain.r + 0.60 * fibres.g, 0.0, 1.0);
   float shine = 1.0;
   float raisedEdge = 0.0;
   #ifdef COAT_MUZZLE
     float cavity = 0.0;
+    float innerFold = 0.0;
   #endif
   {
     // アイコンの色: 地の毛色を 2 色目へ大きく寄せ、なめらかなノイズの山に 1 色目の斑を乗せる。
@@ -157,7 +173,7 @@ const COAT_COLOR = /* glsl */ `
       diffuseColor.rgb = mix(diffuseColor.rgb, uAccentA, smoothstep(0.55, 0.65, spots) * 0.85 * uAccent);
     }
     // Grain, broad changes of pigment and the lighter tips never drift over the skin.
-    diffuseColor.rgb *= (0.76 + 0.44 * hair) * mix(vec3(0.65, 0.65, 0.71), vec3(1.35, 1.20, 1.12), coatCloud.r);
+    diffuseColor.rgb *= (0.68 + 0.62 * hair) * mix(vec3(0.65, 0.65, 0.71), vec3(1.35, 1.20, 1.12), coatCloud.r);
     diffuseColor.rgb *= mix(0.55, 1.0, smoothstep(-0.82, 0.55, vCoatUp));
     #ifdef COAT_DAPPLE
       // 芦毛のまだら: セル（Worley）の中心は明るく、縁は暗い輪になる
@@ -246,19 +262,26 @@ const COAT_COLOR = /* glsl */ `
       vec2 opening = nostrilAt(vCoatPart);
       opening.y *= mix(1.12, 0.95, uFlare);
       float nostril = length(opening) + 0.088 * opening.x - 0.063 * opening.y * opening.y;
+      // Stippled bare skin and a soft fold at the corner of the upper lip.
+      float pores = smoothstep(0.42, 0.73, coatGrain.b) * smoothstep(0.49, 0.59, vCoatPart.x);
       float alarRim = 1.0 - smoothstep(0.01, 0.27, abs(nostril - 1.05));
       float nose = smoothstep(0.51, 0.65, vCoatPart.x + 0.026 * (hair - 0.5));
       diffuseColor.rgb *= mix(vec3(1.0), vec3(0.43, 0.47, 0.56), nose);
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.076, 0.053, 0.050), 0.43 * alarRim);
-      cavity = 1.0 - smoothstep(0.57, 1.01, nostril);
+      cavity = 1.0 - smoothstep(0.42, 0.98, nostril);
+      float foldRadius = length(opening + vec2(0.12, 0.34));
+      innerFold = (1.0 - smoothstep(0.04, 0.23, abs(foldRadius - 0.49)))
+        * smoothstep(0.11, 0.75, -opening.y + 0.34 * opening.x);
       float lip = smoothstep(0.53, 0.59, vCoatPart.x) * (1.0 - smoothstep(0.678, 0.724, vCoatPart.x));
       float mouth = (1.0 - smoothstep(0.001, 0.012, abs(vCoatPart.y + 0.078))) * lip;
       diffuseColor.rgb *= 1.0 - 0.77 * mouth;
-      raisedEdge += 0.0013 * alarRim - 0.003 * mouth;
+      diffuseColor.rgb *= 1.0 - 0.24 * pores;
+      raisedEdge += 0.0013 * alarRim - 0.003 * mouth - 0.00027 * pores;
       shine = (1.0 - cavity) * (1.0 - 0.57 * muzzle - 0.61 * socket + 0.37 * alarRim);
     #endif
     #ifdef COAT_BLAZE
-      float brow = 1.0 - smoothstep(0.005, 0.03, abs(vCoatPart.z - 0.007 * sin(12.0 * vCoatPart.x)));
+      float white = abs(vCoatPart.z - 0.007 * sin(12.0 * vCoatPart.x) + 0.006 * (hair - 0.5));
+      float brow = 1.0 - smoothstep(0.011, 0.023, white + 0.021 * (coatGrain.r - 0.5) + 0.012 * (coatCloud.g - 0.5));
       float bridge = smoothstep(-0.035, 0.08, vCoatPart.x) * (1.0 - smoothstep(0.53, 0.65, vCoatPart.x));
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.84, 0.79, 0.70), brow * bridge * smoothstep(0.0, 0.055, vCoatPart.y));
     #endif
@@ -274,7 +297,7 @@ const COAT_COLOR = /* glsl */ `
 
 const COAT_ROUGHNESS = /* glsl */ `
   roughnessFactor += (coatCloud.r - 0.5) * 0.25 + (hair - 0.5) * 0.16;
-  roughnessFactor = clamp(roughnessFactor - shine * (0.125 + 0.078 * max(vCoatUp, 0.0) + 0.145 * uSweat), 0.315, 0.84);
+  roughnessFactor = clamp(roughnessFactor - shine * (0.107 + 0.054 * max(vCoatUp, 0.0) + 0.108 * uSweat), 0.365, 0.84);
 `;
 
 // Directional reflection on the short fibre tips. Normals and tangent share
@@ -291,18 +314,19 @@ const COAT_LIGHT = /* glsl */ `
     // lobe follows the lie of the hair as the neck and shoulder rotate.
     vec3 skyRay = inverseTransformDirection(reflect(-normalize(vViewPosition), normal), viewMatrix);
     float skyBand = smoothstep(0.02, 0.37, skyRay.y) * (1.0 - 0.74 * smoothstep(0.42, 0.96, skyRay.y));
-    float sunSheen = (0.016 + 0.042 * grazing) * strand * smoothstep(0.01, 0.83, dot(sunDir, normal));
-    float skySheen = (0.022 + 0.084 * grazing) * skyBand + 0.012 * max(0.0, vCoatUp);
+    float sunSheen = (0.019 + 0.052 * grazing) * strand * smoothstep(0.01, 0.83, dot(sunDir, normal));
+    float skySheen = (0.023 + 0.074 * grazing) * skyBand + 0.012 * max(0.0, vCoatUp);
 
     // Recover sun visibility from the already shadowed Lambert term. The
     // saddle and rider should block direct highlights as well as diffuse light.
     float key = dot(reflectedLight.directDiffuse, vec3(1.0)) / max(0.001, dot(diffuseColor.rgb, vec3(1.0)));
     float lit = smoothstep(0.01, 0.17, key);
     vec3 lustre = directionalLights[0].color * sunSheen * lit + vec3(0.78, 0.88, 1.0) * skySheen;
-    outgoingLight += lustre * shine * (0.13 + 0.86 * coatCloud.r + hair * 0.88) * (0.77 + 0.81 * uSweat);
+    outgoingLight += lustre * shine * (0.06 + 0.85 * coatCloud.r + hair * 0.97 + 0.27 * fibres.r) * (0.77 + 0.81 * uSweat);
   #endif
   #ifdef COAT_MUZZLE
-    outgoingLight = mix(outgoingLight, vec3(0.002, 0.0014, 0.0016) + 0.043 * outgoingLight, cavity);
+    outgoingLight = mix(outgoingLight, vec3(0.0022, 0.0015, 0.0016) + 0.046 * outgoingLight
+      + vec3(0.019, 0.010, 0.009) * innerFold, cavity);
   #endif
 `;
 
@@ -310,13 +334,13 @@ const COAT_NORMAL = /* glsl */ `
   vec3 ex = dFdx(-vViewPosition), ey = dFdy(-vViewPosition);
   vec3 by = cross(normal, ex), bx = cross(ey, normal);
   float det = dot(ex, bx);
-  float hairHeight = (hair + coatGrain.r * 0.4 + 0.94 * comb) * 0.00048 * shine + raisedEdge;
+  float hairHeight = ((0.00037 * coatGrain.r + 0.00016 * hair) + 0.00029 * fibres.r) * shine + raisedEdge;
   normal = normalize(max(abs(det), 1e-12) * normal - sign(det) * (dFdx(hairHeight) * bx + dFdy(hairHeight) * by));
 `;
 
 export const createCoatMaterial = (uniforms: CoatUniforms, options: CoatOptions) => {
   const material = new THREE.MeshPhysicalMaterial({
-    specularIntensity: 0.63,
+    specularIntensity: 0.58,
     sheen: 0.44,
     sheenRoughness: 0.65,
     sheenColor: new THREE.Color(options.color).lerp(new THREE.Color("#bba995"), 0.47),

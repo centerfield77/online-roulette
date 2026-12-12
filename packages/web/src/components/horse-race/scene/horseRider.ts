@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { contour, oval, piping, sweptForm } from "./horseAnatomy";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
+import { helmetCover, racingGoggle } from "./jockeyHeadgear";
 import { BREECHES_SIDES, makeBreeches } from "./jockeyBreeches";
 import { JockeyArticulation, type JockeyPoseInput, type JockeySide } from "./jockeyPose";
 
@@ -174,13 +175,7 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory) {
   const face = addShape(faceShape(), mat.face, [0.429, 0.54, 0]);
   face.rotation.z = -0.12;
   const helmetCenter: Point = [0.420, 0.593, 0];
-  const cap = addShape(contour([
-    [-0.130, 0.008, -0.025, 0.020], [-0.117, 0.057, -0.033, 0.055],
-    [-0.085, 0.106, -0.035, 0.092], [-0.030, 0.139, -0.022, 0.115],
-    [0.035, 0.137, -0.020, 0.114], [0.082, 0.109, -0.015, 0.103],
-    [0.116, 0.070, -0.007, 0.074], [0.133, 0.030, 0.001, 0.043],
-    [0.135, 0.020, 0.003, 0.010],
-  ], 32), mat.cap, helmetCenter);
+  const cap = addShape(helmetCover(), mat.cap, helmetCenter);
   const visor = addShape(contour([
     [0.034, 0.015, 0.002, 0.102], [0.084, 0.016, 0.001, 0.112],
     [0.133, 0.010, -0.002, 0.099], [0.166, 0.001, -0.008, 0.060],
@@ -196,20 +191,15 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory) {
   // visible against light-coloured caps in a head-on camera.
   const fittings: THREE.Object3D[] = [cap, visor,
     addShape(oval(0.016, 0.008, 0.015), mat.cap, [0.419, 0.732, 0]),
-    addShape(oval(0.115, 0.031, 0.103), mat.boot, [0.416, 0.590, 0])];
+    addShape(oval(0.124, 0.036, 0.113), mat.boot, [0.416, 0.590, 0])];
   for (const side of [-1, 1]) {
-    for (const direction of [-1, 1]) {
-      const stitch: Point[] = [];
-      for (let i = 0; i <= 10; i++) {
-        const angle = 1.42 * i / 10;
-        stitch.push([0.42 + direction * 0.092 * Math.sin(angle),
-          0.593 + 0.140 * Math.cos(angle), side * 0.077 * Math.sin(angle)]);
-      }
-      fittings.push(mesh(piping(stitch, 0.0014, 4), mat.cap));
+    const edge: Point[] = [];
+    for (let i = 0; i <= 20; i++) {
+      const a = Math.PI * i / 20;
+      edge.push([0.420 - 0.131 * Math.cos(a),
+        0.583 - 0.013 * Math.cos(a) - 0.005 * Math.sin(a) ** 2, side * 0.119 * Math.sin(a)]);
     }
-    fittings.push(mesh(piping([[0.305, 0.578, side * 0.038], [0.329, 0.578, side * 0.081],
-      [0.404, 0.585, side * 0.111], [0.49, 0.597, side * 0.108], [0.535, 0.607, side * 0.086],
-      [0.557, 0.611, side * 0.052], [0.563, 0.613, 0]], 0.0045), mat.boot));
+    fittings.push(mesh(piping(edge, 0.0034, 5), mat.boot));
   }
   for (const part of fittings) {
     part.position.add(head.position).sub(helmet.position);
@@ -222,16 +212,24 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory) {
     addShape(oval(0.020, 0.032, 0.012), mat.skin, side(0.404, 0.537, 0.083));
     p([side(0.414, 0.527, 0.092), side(0.418, 0.545, 0.094), side(0.401, 0.555, 0.095),
       side(0.386, 0.537, 0.093), side(0.398, 0.514, 0.092)], 0.004, mat.skin);
+    p([side(0.406, 0.529, 0.093), side(0.400, 0.539, 0.096), side(0.410, 0.543, 0.095)], 0.0036, mat.skin);
     p([side(0.319, 0.561, 0.051), side(0.345, 0.561, 0.076),
       side(0.379, 0.562, 0.086), side(0.383, 0.535, 0.082)], 0.012, mat.boot);
-    const lens = addShape(oval(0.017, 0.029, 0.052), mat.lens, side(0.508, 0.558, 0.048));
+    const goggle = racingGoggle(s);
+    const lens = addShape(goggle.lens, mat.lens, side(0.508, 0.558, 0.048));
     lens.rotation.y = -s * 0.56;
     lens.castShadow = false;
-    const rim = new THREE.TorusGeometry(0.041, 0.006, 6, 28).scale(1.24, 0.76, 1).rotateY(Math.PI / 2);
-    addShape(rim, mat.boot, side(0.507, 0.558, 0.048)).rotation.copy(lens.rotation);
+    addShape(goggle.gasket, mat.boot, side(0.508, 0.558, 0.048)).rotation.copy(lens.rotation);
     addShape(oval(0.008, 0.006, 0.004), mat.trim, side(0.473, 0.565, 0.100));
-    p([side(0.49, 0.562, 0.084), side(0.439, 0.565, 0.097), side(0.35, 0.577, 0.076)], 0.013, mat.boot);
-    p([side(0.380, 0.580, 0.093), side(0.390, 0.510, 0.090), side(0.438, 0.460, 0.081),
+    // Flat elastic, a folded keeper and the two snaps beside each lens.
+    head.add(mesh(sweptForm([
+      [0.488, 0.563, 0.085 * s, 0.014, 0.006], [0.465, 0.566, 0.099 * s, 0.014, 0.006],
+      [0.426, 0.570, 0.102 * s, 0.013, 0.004], [0.374, 0.572, 0.092 * s, 0.013, 0.004],
+      [0.335, 0.573, 0.071 * s, 0.013, 0.004],
+    ], 10), mat.boot));
+    addShape(oval(0.004, 0.004, 0.003), mat.trim, side(0.459, 0.566, 0.105));
+    p([side(0.441, 0.557, 0.101), side(0.441, 0.568, 0.106), side(0.444, 0.581, 0.102)], 0.0029, mat.trim);
+    p([side(0.374, 0.577, 0.095), side(0.390, 0.510, 0.090), side(0.438, 0.460, 0.081),
       side(0.457, 0.438, 0.052), side(0.463, 0.430, 0)], 0.007, mat.boot);
   }
 }
@@ -273,7 +271,7 @@ export function dressJockey(jockey: THREE.Group, mat: Materials, mesh: MeshFacto
  * sockets attached to the skull even when viewed from the other rail. */
 function faceShape() {
   const g = contour([
-    [-0.113, -0.008, -0.054, 0.026], [-0.102, 0.045, -0.084, 0.051], [-0.08, 0.073, -0.087, 0.067],
+    [-0.108, -0.016, -0.061, 0.023], [-0.100, 0.039, -0.084, 0.045], [-0.08, 0.069, -0.087, 0.062],
     [-0.061, 0.09, -0.082, 0.079], [-0.046, 0.099, -0.093, 0.082], [-0.031, 0.101, -0.097, 0.086],
     [-0.016, 0.104, -0.094, 0.088], [0.001, 0.103, -0.089, 0.091], [0.017, 0.102, -0.088, 0.091],
     [0.032, 0.106, -0.087, 0.09], [0.05, 0.106, -0.09, 0.086], [0.073, 0.089, -0.088, 0.082], [0.10, 0.071, -0.068, 0.066],
@@ -288,10 +286,12 @@ function faceShape() {
     const socket = feature(y, z, 0.026, 0.045, 0.014, 0.021), cheek = feature(y, z, -0.01, 0.056, 0.026, 0.023);
     const upperLip = feature(y, z, -0.049, 0.015, 0.005, 0.024), lowerLip = feature(y, z, -0.058, 0, 0.0055, 0.035);
     const mouth = feature(y, z, -0.054 + z * z * 2, 0, 0.0024, 0.037), nostril = feature(y, z, -0.021, 0.015, 0.0035, 0.007);
-    pos.setX(i, x + front * (0.023 * noseTip + 0.017 * bridge - 0.012 * socket + 0.012 * cheek + 0.009 * upperLip + 0.008 * lowerLip - 0.009 * mouth));
+    const smileLine = feature(y, z - 0.32 * (-y - 0.019), -0.04, 0.025, 0.024, 0.006);
+    const jaw = feature(y, z, -0.084, 0.017, 0.014, 0.041);
+    pos.setX(i, x + front * (0.004 * jaw - 0.003 * smileLine + 0.019 * noseTip + 0.017 * bridge - 0.012 * socket + 0.012 * cheek + 0.009 * upperLip + 0.008 * lowerLip - 0.009 * mouth));
     color.copy(flesh).lerp(stubble, front * THREE.MathUtils.smoothstep(-y, 0.042, 0.105) * 0.48);
     color.lerp(lips, front * Math.min(1, upperLip * 0.75 + lowerLip * 0.68 + mouth));
-    color.multiplyScalar(1 - front * (0.15 * socket + nostril * 0.52 + mouth * 0.37)); colors.push(color.r, color.g, color.b);
+    color.multiplyScalar(1 - front * (0.15 * socket + nostril * 0.67 + mouth * 0.50 + smileLine * 0.12)); colors.push(color.r, color.g, color.b);
   }
   g.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3)); g.computeVertexNormals(); return g;
 }
@@ -310,17 +310,17 @@ export function wovenFabric(material: THREE.MeshStandardMaterial, relief = 1) {
       float tension = 0.5 + 0.5 * sin(cp.x * 30.0 + cp.y * 16.0 + cp.z * 9.0);
       float fold = pow(0.5 + 0.5 * cos(wrinkles + 2.0 * tension), 5.0) * (0.18 + 0.82 * tension);
       fold *= uGather * (1.0 - smoothstep(0.5, 2.5, fwidth(wrinkles)));
-      float weave = (cp.x + cp.y * 0.4 + cp.z * 0.55) * 1350.0;
-      float visibility = 1.0 - smoothstep(0.35, 2.8, fwidth(weave));
-      diffuseColor.rgb *= 0.985 - 0.27 * fold + 0.12 * threads.r
-        + visibility * (0.075 * cos(weave) + 0.17 * threads.g);
+      // Filter the two thread directions in texture space, including
+      // the shoulder and the curved cap where a single projected weave aliases.
+      vec2 twill = noise3(cp * vec3(6.4, 8.1, 7.7)).rg - 0.5;
+      diffuseColor.rgb *= 0.978 - 0.20 * fold + 0.11 * threads.r + 0.21 * twill.g;
     `).replace('#include <normal_fragment_maps>', `
       #include <normal_fragment_maps>
       vec3 dx = dFdx(-vViewPosition), dy = dFdy(-vViewPosition);
       vec3 tx = cross(dy, normal), ty = cross(normal, dx);
       float det = dot(dx, tx);
       // Relief varies with the cut of the garment and fades to flat in a long shot.
-      float height = 0.0032 * fold + 0.00048 * threads.r + 0.00014 * visibility * cos(weave);
+      float height = 0.0029 * fold + 0.00024 * threads.r + 0.00022 * twill.r;
       normal = normalize(max(abs(det), 1e-12) * normal - sign(det) * (tx * dFdx(height) + ty * dFdy(height)));
     `);
   };

@@ -14,6 +14,13 @@ const contours: Relief[] = [
   [-0.852, 1.417, 0.101, 0.237, -0.28, 0.019],
   [-0.538, 1.168, 0.113, 0.187, -0.46, 0.016],
   [-0.427, 1.317, 0.086, 0.130, -0.58, -0.013],
+  [-0.562, 1.041, 0.071, 0.143, 0.45, 0.014],
+  [-0.711, 0.961, 0.057, 0.155, 0.06, 0.016],
+  [-0.655, 0.953, 0.044, 0.148, -0.08, -0.012],
+  // Serratus meeting the last ribs, above the abdominal tuck.
+  [-0.402, 1.205, 0.065, 0.114, -0.30, 0.018],
+  [-0.343, 1.226, 0.033, 0.087, -0.44, -0.008],
+  [-0.334, 1.160, 0.109, 0.049, -0.73, 0.012],
   // Blade of the scapula and the triangular triceps behind the shoulder.
   [0.605, 1.610, 0.106, 0.229, -0.60, 0.031],
   [0.503, 1.502, 0.047, 0.183, -0.43, -0.014],
@@ -21,11 +28,18 @@ const contours: Relief[] = [
   [0.681, 1.290, 0.097, 0.182, 0.53, 0.021],
   [0.742, 1.593, 0.065, 0.217, -0.56, -0.015],
   [0.833, 1.361, 0.080, 0.138, -0.32, 0.019],
+  [0.661, 0.959, 0.053, 0.147, 0.03, 0.012],
+  [0.595, 0.934, 0.031, 0.136, -0.12, -0.009],
+  [0.562, 0.972, 0.054, 0.156, -0.22, 0.010],
+  [0.772, 1.518, 0.051, 0.231, -0.36, -0.010],
+  [0.849, 1.476, 0.083, 0.164, -0.27, 0.016],
   // Splenius and jugular groove, tapering off under the jaw.
   [0.980, 1.960, 0.130, 0.210, 0.81, 0.021],
   [1.143, 1.876, 0.093, 0.216, 0.92, 0.021],
   [1.218, 1.839, 0.066, 0.215, 0.94, -0.016],
-  [1.277, 1.851, 0.064, 0.172, 0.85, 0.009],
+  [1.277, 1.851, 0.064, 0.172, 0.85, 0.015],
+  [1.033, 1.793, 0.057, 0.178, 0.93, -0.012],
+  [0.929, 1.834, 0.070, 0.189, 0.31, 0.014],
 ];
 
 /** Sculpt once on the shared mesh, preserving its smooth marching-cubes
@@ -40,7 +54,23 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
   const { smoothstep } = THREE.MathUtils;
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
-    if (y < 0.76) continue;
+    if (y < 0.81) {
+      // Retain the narrow waist of the cannon. The rounded fetlock and
+      // knee carry more volume, particularly to the rear of the hock.
+      const centreX = x > 0 ? 0.62 : -0.64;
+      const centreZ = Math.sign(z) * (x > 0 ? 0.225 : 0.23);
+      const knee = (y - 0.629) / 0.064, fetlock = (y - 0.151) / 0.039;
+      const swell = 0.145 * Math.exp(-knee * knee), joint = 0.18 * Math.exp(-fetlock * fetlock);
+      const width = 1 + swell + joint;
+      const gradient = -2 * (knee * swell / 0.064 + fetlock * joint / 0.039);
+      const localX = x - centreX, localZ = z - centreZ;
+      p.setX(i, centreX + localX * width);
+      p.setZ(i, centreZ + localZ * width);
+      const nx = n.getX(i) / width, nz = n.getZ(i) / width;
+      normal.set(nx, n.getY(i) - gradient * (nx * localX + nz * localZ), nz).normalize();
+      n.setXYZ(i, normal.x, normal.y, normal.z);
+      continue;
+    }
 
     // Across the sternum the left and right upper leg originally changed
     // over a single edge. Anchor the underside to the barrel, gradually

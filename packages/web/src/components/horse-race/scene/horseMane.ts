@@ -1,6 +1,34 @@
 import * as THREE from "three";
 import { NECK_SECTIONS } from "./horseAnatomy";
 
+/** The long axis of each lock follows the hair texture. Recover it
+ * after morphing so the travelling highlights follow the bend. */
+export function groomedMane(color: string, body: string, map: THREE.Texture) {
+  const material = new THREE.MeshPhysicalMaterial({
+    color: new THREE.Color(color).lerp(new THREE.Color(body), 0.18).multiplyScalar(1.48),
+    vertexColors: true, roughness: 0.67, specularIntensity: 0.24,
+    sheen: 0.26, sheenRoughness: 0.75,
+    sheenColor: new THREE.Color(color).lerp(new THREE.Color("#8b776b"), 0.48),
+    map, alphaTest: 0.23, alphaToCoverage: true, side: THREE.DoubleSide,
+  });
+  material.onBeforeCompile = shader => {
+    shader.fragmentShader = shader.fragmentShader.replace("#include <opaque_fragment>", `
+      #if NUM_DIR_LIGHTS > 0
+        vec3 axis = dFdx(vViewPosition) * dFdy(vMapUv.x) - dFdy(vViewPosition) * dFdx(vMapUv.x);
+        axis *= inversesqrt(max(dot(axis, axis), 1e-19));
+        vec3 halfVector = normalize(directionalLights[0].direction + normalize(vViewPosition));
+        float along = dot(axis, halfVector);
+        float shine = pow(clamp(1.0 - along * along, 0.0, 1.0), 15.0);
+        float value = dot(reflectedLight.directDiffuse, vec3(1.0)) / max(dot(diffuseColor.rgb, vec3(1.0)), 0.001);
+        outgoingLight += directionalLights[0].color * (0.004 + 0.018 * smoothstep(0.015, 0.2, value))
+          * shine * sampledDiffuseColor.r * (0.32 + 0.68 * vColor.r);
+      #endif
+      #include <opaque_fragment>
+    `);
+  };
+  return material;
+}
+
 // Lay root-to-tip ribbons over the crest, with a few narrower guard hairs
 // above the falling locks. Use the same texture as the tail, one strip per
 // lock. The four relative shapes are draft, two phases of a travelling wave
@@ -10,41 +38,44 @@ function locks(seed: number, forelock: boolean) {
   const draft: number[] = [], waveA: number[] = [], waveB: number[] = [], wind: number[] = [];
   const random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
 
-  function layer(side: number, count: number, wisps: boolean) {
-    const steps = 7, columns = wisps ? 1 : 2;
+  function layer(side: number, count: number, wisps: boolean, under = false) {
+    const steps = under ? 5 : wisps ? 6 : 8, columns = wisps || under ? 1 : 2;
     for (let i = 0; i < count; i++) {
       const u = (i + 0.20 + 0.60 * random()) / count, span = Math.sin(u * Math.PI);
       const base = positions.length / 3;
-      const width = (forelock ? 0.13 : 1.12) * (wisps ? 0.20 : 2.48) / count;
+      const width = (forelock ? 0.12 : 1.12) * (wisps ? 0.14 : 3.24) / count * (0.74 + random() * 0.53);
+      const twist = (random() - 0.5) * (wisps ? 1.82 : 1.03);
       const uvStart = 0.91 * random();
-      const length = 0.90 + 0.16 * random() + 0.085 * Math.sin(u * 53.1 + side);
-      const curl = (random() - 0.5) * (wisps ? 0.028 : 0.018);
-      const phase = 13.2 * u + 1.15 * random() + 0.73 * side;
-      const tint = (0.77 + 0.53 * random()) * (wisps ? 1.38 : 1);
+      const length = (under ? 0.77 : 1) * (0.81 + 0.36 * random() + 0.10 * Math.sin(u * 41.8 + side));
+      const curl = (random() - 0.5) * (wisps ? 0.052 : 0.037);
+      const phase = 18.9 * u + 1.38 * random() + 0.83 * side;
+      const tint = (0.76 + 0.78 * random()) * (wisps ? 1.82 : 1);
       const envelope = 0.39 + 0.58 * Math.sqrt(span) + 0.17 * u * u;
       const loose = (wisps ? 0.24 + 0.76 * random() : 0.2 * random()) * (0.62 + 0.68 * u);
       // A lock of the same length wraps farther around the narrow poll.
-      const fall = (side > 0 ? 1.12 : 1.01) * (0.66 + 1.04 * u) - 0.47 * loose;
+      const fall = (side > 0 ? 1.09 : 0.97) * (0.81 + 0.85 * u) - 0.38 * loose;
+      const sweep = (under ? 0.069 : 0.113) + 0.079 * random() + 0.026 * Math.sin(19 * u);
       for (let j = 0; j <= steps; j++) {
         const t = j / steps, arch = Math.sin(Math.PI * t);
         const free = t * t * envelope * length;
         const flutter = free * (wisps ? 1.38 : 0.76);
         for (let k = 0; k <= columns; k++) {
           const edge = k / columns - 0.5;
-          const across = edge * width * (1 - (wisps ? 0.77 : 0.61) * t * t);
-          const ridge = (1 - Math.abs(2 * edge)) * arch * 0.004;
+          const across = edge * width * (1 - 0.921 * t * t * t);
+          const ridge = (1 - (2 * edge) ** 2) * arch * 0.006 + across * twist * t;
+          const ripple = curl * Math.sin(7.8 * t + phase) * t;
           if (forelock) {
             // The roots start between the ears. The centre parts over the
             // browband and separates into curled tips above the eyes.
-            const x = -0.073 + t * (0.17 + 0.063 * span) * length;
-            const z = (u - 0.5) * (0.063 + 0.059 * t) + across + 0.026 * t + curl * t * arch;
-            const y = 0.124 + 0.026 * t + 0.058 * arch - 1.7 * z * z + ridge;
+            const x = -0.083 + t * (0.176 + 0.058 * span) * length + 0.32 * ripple;
+            const z = (u - 0.5) * (0.063 + 0.059 * t) + across + 0.011 * t + curl * t * arch + 0.64 * ripple;
+            const y = 0.111 + 0.040 * t + 0.070 * arch - 1.7 * z * z + ridge + 0.29 * ripple;
             positions.push(x, y + (wisps ? 0.021 : 0.009) * free, z);
-            draft.push(-0.014 * free, 0.015 * free, -0.012 * free);
+            draft.push(-0.026 * free, 0.017 * free, -0.016 * free);
           } else {
             // Sweep backwards along the neck and let the lower layer wrap
             // around the changing cross section instead of hanging in air.
-            const x = -0.111 + 1.071 * u + across - (0.175 - 0.115 * u) * envelope * t * length + curl * arch;
+            const x = -0.118 + 1.069 * u + across - (sweep - 0.078 * u) * envelope * t * length + curl * arch + ripple * 0.36;
             let index = 1;
             while (index < NECK_SECTIONS.length - 1 && x > NECK_SECTIONS[index][0]) index++;
             const a = NECK_SECTIONS[index - 1], b = NECK_SECTIONS[index];
@@ -53,20 +84,20 @@ function locks(seed: number, forelock: boolean) {
             const half = (top - THREE.MathUtils.lerp(a[2], b[2], f)) * 0.5;
             const radius = THREE.MathUtils.lerp(a[3], b[3], f);
             const angle = fall * t * envelope * length;
-            const lift = 0.014 + arch * (0.051 + 0.019 * loose) * envelope + ridge;
-            positions.push(x, top - half * (1 - Math.cos(angle)) + lift + 0.022 * loose * free,
-              side * ((radius + 0.014) * Math.sin(angle) + t * 0.012 + ridge));
-            draft.push(-(0.059 + 0.045 * loose) * free, (0.047 + 0.046 * loose) * free, -0.017 * side * free);
+            const lift = 0.002 + arch * ((under ? 0.029 : 0.051) + 0.013 * loose) * envelope + ridge + 0.38 * ripple;
+            positions.push(x, top - half * (1 - Math.cos(angle)) + lift + 0.019 * loose * free,
+              side * ((radius + 0.041) * Math.sin(angle) + t * 0.016 + ridge + 0.38 * ripple));
+            draft.push(-(0.080 + 0.048 * loose) * free, (0.038 + 0.026 * loose) * free, -0.002 * side * free);
           }
           const sway = flutter * (forelock ? 0.48 : 1);
-          const wave = phase - 1.27 * t;
+          const wave = phase - 2.88 * t;
           const tilt = Math.sin(wave) * sway, roll = Math.cos(wave) * sway;
-          waveA.push(0.014 * tilt, 0.036 * tilt, 0.015 * roll);
-          waveB.push(0.014 * roll, 0.036 * roll, -0.015 * tilt);
+          waveA.push(0.024 * tilt, 0.031 * tilt, 0.020 * roll);
+          waveB.push(0.024 * roll, 0.031 * roll, -0.020 * tilt);
           wind.push(0, 0.008 * side * free, (forelock ? 0.022 : 0.037) * free);
-          const light = tint * (0.54 + 0.72 * t + 0.29 * arch);
+          const light = (under ? 0.68 : 1) * tint * (0.47 + 0.87 * t + 0.36 * arch) * (1 - 0.61 * edge * edge);
           colors.push(light, light * 0.98, light * 0.95);
-          uvs.push(uvStart + k / columns * (wisps ? 0.013 : 0.048), 1 - t);
+          uvs.push(uvStart + k / columns * (wisps ? 0.009 : 0.039) + 0.002 * Math.sin(4.2 * t + phase), 1 - t);
           if (j < steps && k < columns) {
             const p = base + j * (columns + 1) + k, q = p + columns + 1;
             if (side > 0) indices.push(p, q, p + 1, p + 1, q, q + 1);
@@ -77,8 +108,9 @@ function locks(seed: number, forelock: boolean) {
     }
   }
   for (const side of forelock ? [1] : [-1, 1]) {
-    layer(side, forelock ? 14 : 34, false);
-    layer(side, forelock ? 9 : 41, true);
+    if (!forelock) layer(side, 26, false, true);
+    layer(side, forelock ? 17 : 41, false);
+    layer(side, forelock ? 17 : 57, true);
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));

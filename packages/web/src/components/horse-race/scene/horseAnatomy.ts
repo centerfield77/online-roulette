@@ -82,15 +82,17 @@ export const neckShape = () => contour(NECK_SECTIONS, 30,
 export const HEAD_SIDES = 56;
 export const headShape = () => contour([
   [-0.14, 0.068, -0.057, 0.071], [-0.075, 0.145, -0.16, 0.125], [0.018, 0.164, -0.205, 0.15],
-  [0.09, 0.162, -0.205, 0.153], [0.13, 0.158, -0.199, 0.151], [0.18, 0.152, -0.175, 0.139],
-  [0.24, 0.14, -0.134, 0.121], [0.39, 0.107, -0.089, 0.095], [0.51, 0.084, -0.098, 0.106],
+  [0.09, 0.162, -0.208, 0.153], [0.13, 0.158, -0.194, 0.151], [0.18, 0.148, -0.164, 0.139],
+  [0.24, 0.132, -0.124, 0.121], [0.307, 0.119, -0.098, 0.102], [0.39, 0.107, -0.089, 0.095], [0.51, 0.084, -0.098, 0.106],
   [0.57, 0.084, -0.112, 0.121], [0.605, 0.083, -0.12, 0.128], [0.64, 0.079, -0.128, 0.127],
   [0.68, 0.064, -0.122, 0.117],
   [0.707, 0.042, -0.103, 0.092], [0.718, 0.010, -0.085, 0.058], [0.722, -0.027, -0.058, 0.017],
 ], HEAD_SIDES, (x, y) => {
   // The raised alar fold wraps around the hollow, above a soft upper lip.
   const nostril = Math.hypot((x - 0.636) / 0.055, (y - 0.016 - (x - 0.636) * 0.39) / 0.035);
-  return 0.021 * muscle(x, y, 0.095, -0.107, 0.12, 0.07, 0.42)
+  return 0.027 * muscle(x, y, 0.078, -0.104, 0.118, 0.073, 0.37)
+    - 0.008 * muscle(x, y, 0.196, -0.088, 0.046, 0.064, 0.23)
+    + 0.005 * muscle(x, y, 0.299, -0.003, 0.107, 0.016, 0.14)
     + 0.011 * Math.exp(-(((nostril - 1.13) / 0.41) ** 2)) - 0.028 * Math.exp(-1.5 * nostril ** 2)
     - 0.011 * muscle(x, y, 0.633, -0.078, 0.115, 0.014, 0.02)
     + 0.022 * muscle(x, y, 0.140, 0.086, 0.067, 0.026, -0.20)
@@ -100,12 +102,50 @@ export const headShape = () => contour([
     - 0.012 * muscle(x, y, 0.27, 0.02, 0.078, 0.04, -0.3);
 });
 
-// The dense undercoat only fills the roots. The overlapping locks above it
-// provide the broken silhouette, including at a gallop.
-export const maneShape = () => contour([
-  [-0.22, 0.24, 0.16, 0.047], [-0.09, 0.326, 0.21, 0.055], [0.14, 0.355, 0.238, 0.060],
-  [0.36, 0.328, 0.215, 0.057], [0.64, 0.266, 0.17, 0.049], [0.8, 0.208, 0.14, 0.043], [0.985, 0.124, 0.07, 0.018],
-], 14);
+/** Close shots resolve the wet lid and the longer tactile hairs on the
+ * chin. Pick their roots from the actual head sections so they stay
+ * attached as the muzzle shape changes. Combine them with the bridle. */
+export function faceFringe(head: THREE.BufferGeometry) {
+  const pos = head.getAttribute("position");
+  const points: number[] = [], uv: number[] = [], indices: number[] = [];
+  let seed = 109;
+  const rand = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
+  function hair(x: number, y: number, z: number, dx: number, dy: number, dz: number, width: number) {
+    const i = points.length / 3;
+    points.push(x - width, y, z, x + width, y, z,
+      x + dx * 0.55 - width * 0.58, y + dy * 0.36, z + dz * 0.53,
+      x + dx * 0.55 + width * 0.58, y + dy * 0.36, z + dz * 0.53, x + dx, y + dy, z + dz);
+    uv.push(0, 1, 1, 1, 0, 0.5, 1, 0.5, 0.5, 0);
+    for (const [a, b, c] of [[0, 1, 2], [2, 1, 3], [2, 3, 4]]) {
+      if (dy * z < 0) indices.push(i + a, i + c, i + b);
+      else indices.push(i + a, i + b, i + c);
+    }
+  }
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 37; i++) {
+      const u = (i + rand()) / 37 * 2 - 1;
+      const lid = Math.sqrt(1 - u * u);
+      hair(0.128 + u * 0.036, 0.057 - u * 0.007 + lid * 0.018,
+        side * (0.141 + 0.006 * lid), 0.012 * u + 0.003, -0.002 + rand() * 0.009,
+        side * (0.018 + 0.018 * lid * rand()), 0.00068 + 0.00062 * rand());
+    }
+    for (let i = 0; i < 48; i++) {
+      const row = Math.floor((pos.count / HEAD_SIDES - 1) * (0.64 + 0.33 * rand()));
+      const section = Math.round(HEAD_SIDES * (0.281 + 0.18 * rand()));
+      const j = row * HEAD_SIDES + section;
+      if (pos.getY(j) > -0.032) continue;
+      const length = 0.011 + rand() ** 2 * 0.038;
+      hair(pos.getX(j), pos.getY(j), side * pos.getZ(j), length * (0.85 - rand()),
+        -length * 0.72, length * side * 0.78, 0.00036 + 0.0004 * rand());
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(points, 3));
+  g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(indices);
+  g.computeVertexNormals();
+  return g;
+}
 
 /** Limb stations are measured down the leg; their top/bottom values here
  * describe the forward and rear contour respectively before rotation. */
@@ -135,8 +175,8 @@ export const pastern = () => contour([
 // ring on the measured heel/toe plane used by the foot planting solver.
 export function hoof() {
   const g = contour([
-    [0.079, 0.093, 0.001, 0.045], [0.091, 0.105, -0.009, 0.054],
-    [0.105, 0.110, -0.012, 0.056], [0.149, 0.130, -0.018, 0.064],
+    [0.070, 0.086, -0.004, 0.043], [0.081, 0.094, -0.009, 0.050], [0.091, 0.100, -0.011, 0.055],
+    [0.105, 0.108, -0.012, 0.055], [0.149, 0.129, -0.018, 0.064],
     [0.163, 0.136, -0.017, 0.063], [0.166, 0.129, -0.015, 0.060],
     [0.171, 0.129, -0.014, 0.060], [0.173, 0.126, -0.012, 0.059],
   ], 20).rotateZ(-Math.PI / 2);
@@ -145,9 +185,9 @@ export function hoof() {
   const shade = new THREE.Color(), colors: number[] = [];
   for (let i = 0; i < p.count; i++) {
     const depth = -p.getY(i), angle = 2 * Math.PI * uv.getY(i);
-    const grain = 1 + 0.13 * Math.cos(7 * angle) + 0.09 * Math.cos(4 * angle);
+    const grain = 1 + 0.18 * Math.cos(7 * angle) + 0.13 * Math.cos(4 * angle) + 0.069 * Math.cos(depth * 310);
     shade.copy(wall).multiplyScalar(grain * (0.39 + 0.61 * THREE.MathUtils.smoothstep(depth, 0.085, 0.114)));
-    if (depth > 0.165) shade.copy(iron).multiplyScalar(depth > 0.172 ? 0.3 : 1);
+    if (depth > 0.165) shade.copy(iron).multiplyScalar(depth > 0.172 ? 0.18 : 0.62);
     colors.push(shade.r, shade.g, shade.b);
   }
   g.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
@@ -205,33 +245,63 @@ export function maneTexture() {
   return texture;
 }
 
-/** Both pinnae have a pointed rim, a convex rear and a recessed front. */
+/** A pinna has a muscular, round base. Above it, the cartilage folds
+ * forward around the concha, thinning to a dark recurved tip. Both
+ * surfaces and the fine inner tufts ride on one instance per ear. */
 export function earShell(coat: string) {
   const p: number[] = [], colors: number[] = [], uv: number[] = [], index: number[] = [];
-  const base = new THREE.Color(coat), inner = new THREE.Color("#211718"), c = new THREE.Color();
-  const rows = 21, cols = 20;
+  const base = new THREE.Color(coat), shadow = new THREE.Color("#201718"), c = new THREE.Color();
+  const hair = new THREE.Color("#b5987b"), rows = 22, cols = 24;
+  const { smoothstep } = THREE.MathUtils;
+  function shell(t: number, u: number, front: boolean) {
+    const span = Math.sin(Math.PI * t);
+    const width = 0.031 * span ** 0.79 + (1 - t) * 0.029 + 0.001;
+    const bowl = Math.sqrt(Math.max(0, 1 - u * u));
+    const roll = Math.exp(-(((Math.abs(u) - 0.78) / 0.17) ** 2));
+    const arc = 0.39 * (1 - t) + 0.83 * span ** 0.88;
+    const root = 1 - smoothstep(t, 0.15, 0.48);
+    const cup = front ? 0.047 * root - 0.035 * bowl ** 3 + 0.015 * roll : -0.053;
+    const x = -0.017 * t * t + 0.011 * span + arc * (bowl * cup + 0.011 * u * span);
+    return { x, y: 0.211 * t - 0.041, z: width * u + 0.008 * t * t - 0.011 * span, roll, bowl };
+  }
   for (const face of [0, 1]) for (let r = 0; r <= rows; r++) for (let col = 0; col <= cols; col++) {
     const t = r / rows, u = col / cols * 2 - 1;
-    const arc = Math.sin(Math.PI * t) ** 0.9;
-    const width = 0.034 * arc + (1 - t) * 0.024 + 0.001;
-    const rim = 1 - u * u;
-    const ridge = Math.exp(-(((Math.abs(u) - 0.79) / 0.13) ** 2));
-    const x = -0.025 * t * t + arc * (0.024 - (face ? 0.044 * rim * rim - 0.007 * ridge : 0.066 * rim));
-    p.push(x, 0.220 * t - 0.034, width * u); uv.push(col / cols, t);
-    c.copy(base).lerp(inner, face ? Math.min(0.98, 1.52 * rim * arc) : 0);
-    c.lerp(inner, 0.88 * THREE.MathUtils.smoothstep(t, 0.54, 1));
-    if (face) c.multiplyScalar(0.86 + 0.64 * ridge + 0.13 * Math.sin(41 * u + 3.7 * t));
-    else c.multiplyScalar(0.68 + 0.30 * arc * rim);
+    const { x, y, z, roll, bowl } = shell(t, u, face === 1);
+    p.push(x, y, z);
+    uv.push(col / cols, t);
+    c.copy(base).lerp(shadow, face ? smoothstep(bowl, 0.33, 0.91) * smoothstep(t, 0.23, 0.56) : 0.16);
+    c.lerp(shadow, 0.88 * smoothstep(t, 0.55, 0.94));
+    if (face) c.lerp(hair, 0.12 * roll * Math.sin(t * Math.PI));
+    c.multiplyScalar((0.46 + 0.51 * smoothstep(t, 0.19, 0.42)) * (1 + 0.083 * Math.sin(15 * u + 9 * t)));
     colors.push(c.r, c.g, c.b);
     if (r < rows && col < cols) {
       const a = (face * (rows + 1) + r) * (cols + 1) + col, b = a + cols + 1;
       if (face) index.push(a, b, a + 1, a + 1, b, b + 1); else index.push(a, a + 1, b, a + 1, b + 1, b);
     }
   }
+  let seed = 82;
+  const rand = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
+  for (const side of [-1, 1]) for (let i = 0; i < 86; i++) {
+    const t = 0.23 + 0.62 * rand(), u = side * (0.57 + 0.32 * rand());
+    const { x, y, z } = shell(t, u, true);
+    const len = (0.012 + 0.026 * rand()) * (1 - t * t), w = 0.00043 + rand() * 0.00068;
+    const a = p.length / 3;
+    p.push(x - 0.001, y, z - w, x + 0.001, y, z + w,
+      x - 0.004 + len * 0.09, y + len, z - side * len * (0.31 + rand() * 0.41));
+    c.copy(shadow).lerp(hair, rand() ** 2 * (1 - t) * 0.58);
+    for (let k = 0; k < 3; k++) {
+      colors.push(c.r, c.g, c.b);
+      uv.push(0.5 * (1 + u), t);
+    }
+    index.push(a, a + 2, a + 1);
+  }
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.Float32BufferAttribute(p, 3));
   g.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
-  g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(index); g.computeVertexNormals(); return g;
+  g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(index);
+  g.computeVertexNormals();
+  return g;
 }
 
 /** A varying elliptical section swept along a curved centreline. Used for
