@@ -361,6 +361,7 @@ export class RaceScene {
   private mounting = false;
   /** パドックの寄りと入場のカットのカメラマン（フレーミング・ズーム・ピントを手で合わせる） */
   private readonly paddockOperator = new CameraOperator();
+  private paddockStation = 0;
   /** カットで入ったら、カメラマンは最初から合わせた所から始める */
   private paddockOperatorSnap = true;
   /** カメラマンが追っている馬の 1 フレーム前の位置と、歩く速さ */
@@ -914,9 +915,10 @@ export class RaceScene {
         return;
       }
     }
-    // 寄りから次の馬へは、同じカメラのまま手で振って移す（パドックの中継カメラは台数が少ない）。全景からはカットで寄る
-    const isPanning = this.shot === "paddockFollow";
+    // 同じ三脚から隣の馬へ振れるときだけパンする。芝生を横切る大移動はカットでつなぐ。
     this.paddockFocus = sorted[this.paddockFollowIndex];
+    const isPanning = this.shot === "paddockFollow" && this.paddockStation === this.followStation(this.paddockFocus)
+      && this.paddockSubjectPrev.distanceTo(this.paddockFocus.root.position) < 16;
     this.setShot("paddockFollow", !isPanning, true);
     if (isPanning) this.paddockOperator.retarget();
     this.notifyPaddockFocus({ number: this.paddockFocus.spec.number, entering: false });
@@ -1720,7 +1722,7 @@ export class RaceScene {
       shutter: 0.06 + 0.10 * this.paddockPanAmount,
       focusDistance: this.paddockOperator.focusDistance,
       focusRange: Math.max(1.9, distance * 0.055),
-      maxCoc: 0.0045,
+      maxCoc: 0.007,
     });
   }
 
@@ -1732,15 +1734,29 @@ export class RaceScene {
   /** カットの画角（パドックの寄りと入場は、カメラマンが合わせたズーム） */
   private shotFov(shot: Shot) {
     if (this.isBroadcastShot(shot)) return this.broadcastFov;
-    if (this.isOperatedShot(shot)) return this.paddockOperator.fov;
+    // 馬がこちらに近づくときも、ズーム操作の遅れで蹄が画面から切れないようにする。
+    // パンの途中は次の馬ではなく、現在レンズが向いている位置で画角を制限する。
+    if (shot === "paddockFollow") {
+      const halfHeight = Math.max(1.83, 2.20 / this.camera.aspect);
+      const distance = this.cameraBase.distanceTo(this.lookAt);
+      const safeFov = THREE.MathUtils.radToDeg(2 * Math.atan2(halfHeight, distance));
+      return Math.max(this.paddockOperator.fov, safeFov);
+    }
+    if (shot === "paddockEntry") return this.paddockOperator.fov;
     return this.styleFov(shot);
+  }
+
+  /** 内側の芝生に置いた3台から、引き手と馬が斜め前から見える位置を選ぶ。 */
+  private followStation(horse: HorseModel) {
+    const ahead = horse.root.position.x - PADDOCK_CENTER.x + 16 * Math.cos(horse.root.rotation.y);
+    return THREE.MathUtils.clamp(Math.round(ahead / 24), -1, 1) * 24;
   }
 
   /** カメラマンに渡す、今の馬とカメラの様子 */
   private operatorFrame(horse: HorseModel, camera: THREE.Vector3): OperatorFrame {
     const p = horse.root.position;
-    // 寄りは馬の体（高さ 2.4・長さ 2.4）が画面の高さの半分ほど、入場は通路ごと少し広めに見える画角
-    const halfHeight = this.shot === "paddockEntry" ? 4.6 : 3.4;
+    // 蹄と耳の上下に歩く余白を残す。縦長の画面では馬体と引き手の横幅を優先。
+    const halfHeight = this.shot === "paddockEntry" ? 4.6 : Math.max(1.94, 2.28 / this.camera.aspect);
     const distance = camera.distanceTo(p);
     return {
       subject: p,
@@ -1954,10 +1970,8 @@ export class RaceScene {
         const p = horse.root.position;
         const c = PADDOCK_CENTER;
         if (this.shot === "paddockFollow") {
-          // 手前（走路側）の段々の上の中継カメラから、馬を追って振り、望遠で寄る。
-          // カメラマンはほぼ同じ所に立ったまま振る（馬の動きに合わせて少しだけ横へ歩く）
-          const radius = this.paddock?.stadium.radius ?? 18;
-          this.desiredPos.set(c.x + THREE.MathUtils.clamp(p.x - c.x, -30, 30) * 0.3, 6.5, c.z - (radius + 15.5));
+          if (this.paddockOperatorSnap) this.paddockStation = this.followStation(horse);
+          this.desiredPos.set(c.x + this.paddockStation, 5.25, c.z);
         } else {
           // 入口の通路の横から、入ってくる馬を迎える
           const gate = this.paddock?.entranceGate(this.paddockTmp) ?? this.paddockTmp.copy(c);
@@ -1971,7 +1985,7 @@ export class RaceScene {
           this.paddockOperator.snap(this.operatorFrame(horse, this.desiredPos));
         }
         const aim = this.paddockOperator.aim;
-        this.desiredLook.set(aim.x, aim.y, aim.z);
+        this.desiredLook.set(aim.x, aim.y - (this.shot === "paddockFollow" ? 0.08 : 0), aim.z);
         break;
       }
       case "board": {
