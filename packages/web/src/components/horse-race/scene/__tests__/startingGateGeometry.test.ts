@@ -1,6 +1,42 @@
 import * as THREE from "three";
 import { gateStaffLayout } from "../gateStaffLayout";
 import { axleHeight, axleOffset, gateWheel } from "../gateWheel";
+import { gateLeaf, GATE_PIN } from "../startingGateDoor";
+
+// The Three addons are ESM-only. Square corners conservatively enclose the
+// fillets, and only the merged positions matter for clearance.
+jest.mock("three/examples/jsm/geometries/RoundedBoxGeometry.js", () => ({
+  RoundedBoxGeometry: class extends THREE.BoxGeometry {
+    constructor(d: number, h: number, w: number) { super(d, h, w); }
+  },
+}));
+jest.mock("three/examples/jsm/utils/BufferGeometryUtils.js", () => ({
+  mergeGeometries(parts: THREE.BufferGeometry[]) {
+    const positions = parts.flatMap(g => Array.from(g.getAttribute("position").array));
+    return new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  },
+}));
+
+it.each([1.7, 0.9])("keeps each swinging leaf clear of adjacent and opposing doors at %f m pitch", pitch => {
+  const scale = pitch / 1.7;
+  const pin = GATE_PIN.lateral * scale;
+  for (const side of [-1, 1]) {
+    const leaf = gateLeaf(side);
+    const p = leaf.getAttribute("position");
+    let nearest = Infinity, farthest = -Infinity;
+    for (let i = 0; i < p.count; i++) {
+      // From the shared post towards the stall centre, distance during the
+      // quarter turn is pin + z cos(a) - x sin(a). Bound both arcs at once.
+      const x = p.getX(i), z = side * scale * p.getZ(i);
+      nearest = Math.min(nearest, pin - Math.hypot(Math.min(0, z), Math.max(0, x)));
+      farthest = Math.max(farthest, pin + Math.hypot(Math.max(0, z), Math.min(0, x)));
+    }
+    leaf.dispose();
+    expect(nearest).toBeGreaterThan(0);
+    expect(farthest).toBeGreaterThan(nearest);
+    expect(farthest).toBeLessThan(pitch / 2);
+  }
+});
 
 it("seats the tyre on the ground around the existing end-frame hub", () => {
   const tyre = gateWheel();

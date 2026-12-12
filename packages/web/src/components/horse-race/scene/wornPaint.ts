@@ -15,6 +15,7 @@ const WORN_VERTEX = /* glsl */ `
   #endif
   vWornWorld = (wornModel * vec4(transformed, 1.0)).xyz;
   vWornNormal = normalize(mat3(wornModel) * objectNormal);
+  vGateFrame = position.xy;
 `;
 
 const WORN_COLOR = /* glsl */ `
@@ -33,6 +34,17 @@ const WORN_COLOR = /* glsl */ `
   vec3 wornRust = mix(vec3(0.45, 0.16, 0.06), vec3(0.14, 0.06, 0.03), wornDetail.g);
   wornRust = mix(vec3(0.32, 0.32, 0.33), wornRust, smoothstep(0.15, 0.5, wornDetail.g));
   diffuseColor.rgb = mix(wornPaint, wornRust, wornChip);
+  // The partition posts below the truss do not receive the same sky as
+  // the end frame. Use gate-local metres so the shade follows the apparatus.
+  float underBeam = smoothstep(2.45, 3.43, vGateFrame.y);
+  float inside = 1.0 - smoothstep(-1.9, 2.32, vGateFrame.x);
+  float foot = 1.0 - smoothstep(0.12, 0.83, vGateFrame.y + 0.23 * wornGrime);
+  float rail = min(abs(vGateFrame.y - 1.84), abs(vGateFrame.y - 2.72));
+  float collar = 1.0 - smoothstep(0.03, 0.105, rail);
+  float lower = (1.0 - smoothstep(3.45, 3.72, vGateFrame.y));
+  float occlusion = lower * (0.32 * underBeam + 0.34 * inside + 0.17 * collar + 0.27 * foot);
+  diffuseColor.rgb *= vec3(1.0) - vec3(1.0, 0.98, 0.94) * occlusion;
+  diffuseColor.rgb *= mix(vec3(1.0), vec3(0.93, 0.85, 0.66), foot * wornGrime);
 `;
 
 const WORN_ROUGHNESS = /* glsl */ `
@@ -75,10 +87,10 @@ export const createWornPaintMaterial = (options: WornPaintOptions) => {
       uWear: { value: options.wear },
     });
     shader.vertexShader =
-      "varying vec3 vWornWorld;\nvarying vec3 vWornNormal;\n" +
+      "varying vec3 vWornWorld;\nvarying vec3 vWornNormal;\nvarying vec2 vGateFrame;\n" +
       shader.vertexShader.replace("#include <begin_vertex>", WORN_VERTEX);
     shader.fragmentShader =
-      "varying vec3 vWornWorld;\nvarying vec3 vWornNormal;\nuniform sampler3D uWornDetail;\nuniform float uWornScale;\nuniform float uWear;\n" +
+      "varying vec3 vWornWorld;\nvarying vec3 vWornNormal;\nvarying vec2 vGateFrame;\nuniform sampler3D uWornDetail;\nuniform float uWornScale;\nuniform float uWear;\n" +
       NOISE3D_GLSL +
       BUMP_GLSL +
       shader.fragmentShader

@@ -3,7 +3,7 @@ import { centroidColors } from "./centroidColors";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { loadModel, takeNode, type ModelNode } from "./models";
 import { createGateDetail, type GateDetail } from "./gateTextures";
-import { gateLeaf } from "./startingGateDoor";
+import { gateLeaf, GATE_PIN } from "./startingGateDoor";
 import { createWornPaintMaterial } from "./wornPaint";
 import { axleHeight, axleOffset, gateWheel } from "./gateWheel";
 import { createSceneryShade } from "./sceneryShade";
@@ -213,10 +213,10 @@ export class StartingGate {
         break;
       case "GateWhite":
         material = createWornPaintMaterial({
-          paint: "#f2f2ee",
+          paint: "#d8d9d0",
           // 白い扉や柱はこまめに塗り直されるので、剥がれは小さく少なめ
           wear: 0.045,
-          roughness: 0.4,
+          roughness: 0.53,
           metalness: 0.12,
           detail: getGateDetail(),
           scale: 1.1,
@@ -235,9 +235,11 @@ export class StartingGate {
           shader.fragmentShader = shader.fragmentShader.replace("#include <emissivemap_fragment>", `
             #include <emissivemap_fragment>
             // A bright reflector centre behind a darker glass shoulder.
-            float lens = max(0.0, dot(normal, normalize(vViewPosition)));
-            totalEmissiveRadiance *= 0.09 + 0.95 * pow(lens, 3.6);
-            totalEmissiveRadiance.g += 0.061 * totalEmissiveRadiance.r * pow(lens, 18.0);
+            float lens = clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0);
+            // A red perimeter and a brighter ring behind the convex cover.
+            float ring = 1.0 - smoothstep(0.018, 0.108, abs(lens - 0.83));
+            totalEmissiveRadiance *= 0.065 + 0.63 * pow(lens, 3.6) + 0.35 * ring;
+            totalEmissiveRadiance.g += 0.059 * totalEmissiveRadiance.r * pow(lens, 18.0);
           `);
         };
         this.applyLamp(material as THREE.MeshStandardMaterial);
@@ -329,10 +331,13 @@ export class StartingGate {
       [model.doorLeft, model.openAngles.left],
       [model.doorRight, model.openAngles.right],
     ];
-    const steel = this.track(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.49, metalness: 0.28 }));
+    const steel = this.track(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.51, metalness: 0.22 }));
+    steel.onBeforeCompile = centroidColors;
     for (const [node, openAngle] of doors) {
-      const hinges = lanes.map((z) => new THREE.Vector3(node.origin.x, node.origin.y, z + node.origin.z * scaleZ));
-      const geometry = this.track(gateLeaf(Math.sign(openAngle)));
+      const side = Math.sign(openAngle);
+      const hinges = lanes.map((z) => new THREE.Vector3(node.origin.x + GATE_PIN.forward, node.origin.y,
+        z + (node.origin.z + side * GATE_PIN.lateral) * scaleZ));
+      const geometry = this.track(gateLeaf(side));
       const mesh = this.track(new THREE.InstancedMesh(geometry, steel, lanes.length));
       mesh.castShadow = mesh.receiveShadow = true;
       mesh.frustumCulled = false;
@@ -391,9 +396,26 @@ export class StartingGate {
       add("GateRubber", new THREE.TorusGeometry(0.077, 0.009, 5, 20).rotateY(Math.PI/2),
         STALL_FRONT + 0.202, 3.21, z);
       for (const y of [3.63, 4.11]) bolt(STALL_FRONT + 0.115, y, z, 0.016);
-      for (const y of [0.86, 2.16, 2.68]) steel(STALL_FRONT + 0.052, y, z, 0.066, 0.071, 0.147);
+      steel(STALL_FRONT + 0.052, 2.68, z, 0.066, 0.071, 0.147);
+      // Forks hold both moving barrels without crossing their sweep.
+      const span = 2 * GATE_PIN.lateral * laneWidth / MODULE_PITCH + 0.08;
+      for (const y of GATE_PIN.heights) {
+        for (const dy of [-0.132, 0.132]) {
+          steel(STALL_FRONT + 0.097, y + dy, z, 0.091, 0.049, 0.05);
+          steel(STALL_FRONT + GATE_PIN.forward, y + dy, z, 0.046, 0.049, span);
+        }
+      }
     }
-    for (const z of lanes) steel(STALL_FRONT + 0.064, 3.73, z, 0.074, 0.632, 0.48);
+    for (const z of lanes) {
+      steel(STALL_FRONT - 0.014, 4.22, z, 0.075, 0.092, laneWidth);
+      steel(STALL_FRONT + 0.064, 3.73, z, 0.074, 0.632, 0.48);
+      // Folded top edge and mounts behind each enamel number plate.
+      steel(STALL_FRONT + 0.117, 4.052, z, 0.137, 0.03, 0.51);
+      for (const side of [-1, 1]) {
+        steel(STALL_FRONT + 0.05, 4.103, z + side * 0.154, 0.071, 0.13, 0.063);
+        bolt(STALL_FRONT + 0.092, 4.124, z + side * 0.154, 0.016);
+      }
+    }
     this.group.add(wheels, feet);
   }
 
@@ -435,9 +457,10 @@ export class StartingGate {
     lanes.forEach((laneZ) => {
       for (const dir of [-1, 1]) {
         const pivot = new THREE.Group();
-        pivot.position.set(STALL_FRONT - 0.25, 1.35, laneZ + dir * (laneWidth / 2 - 0.05));
+        pivot.position.set(STALL_FRONT + GATE_PIN.forward, 1.35,
+          laneZ + dir * (laneWidth / 2 - GATE_PIN.lateral * laneWidth / MODULE_PITCH));
         const door = add(new THREE.BoxGeometry(0.06, 1.1, laneWidth / 2 - 0.08), whiteMat, pivot);
-        door.position.z = -dir * (laneWidth / 4 - 0.02);
+        door.position.set(0.089 - GATE_PIN.forward, 0, -dir * (laneWidth / 4 - GATE_PIN.lateral * laneWidth / MODULE_PITCH));
         this.group.add(pivot);
         this.simpleDoors.push({ pivot, dir });
       }
@@ -492,7 +515,9 @@ export class StartingGate {
   private apply() {
     const eased = 1 - Math.pow(1 - this.openAmount, 3);
     for (const { pivot, dir } of this.simpleDoors) {
-      pivot.rotation.y = dir * eased * 1.75;
+      // Match the model even when it loads in the middle of the start:
+      // the simple pivot's sign denotes its side, not its swing direction.
+      pivot.rotation.y = -dir * eased * Math.PI / 2;
     }
     const scale = new THREE.Vector3();
     for (const { mesh, hinges, openAngle, scaleZ } of this.modelDoors) {

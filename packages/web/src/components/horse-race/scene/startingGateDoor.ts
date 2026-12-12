@@ -2,12 +2,16 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 
-// The hinge is the origin of each half-door. In the closed position the
-// leaf extends towards the centre of its stall (+Z for the left hinge).
+// Each post carries two separate hinge pins. A shared pivot would swap
+// adjacent leaves through one another as they open. Dimensions are measured
+// from the centre of the partition before adapting the stall pitch.
+export const GATE_PIN = { forward: 0.145, lateral: 0.084, heights: [0.83, 2.18] } as const;
+
+// The closed leaf extends towards the stall centre (+Z for the left hinge).
 // Bake the colours and occlusion into a single mesh for each instanced leaf.
 export function gateLeaf(side: number) {
   const pieces: THREE.BufferGeometry[] = [];
-  const trim = "#b9bdb8", frame = "#737e80", dark = "#343a3c", seal = "#242929";
+  const trim = "#a4aba7", frame = "#667070", dark = "#303636", seal = "#242929";
 
   const part = (geometry: THREE.BufferGeometry, color: string, x: number, y: number, z: number) => {
     const g = geometry.index ? geometry.toNonIndexed() : geometry;
@@ -18,7 +22,8 @@ export function gateLeaf(side: number) {
     const p = g.getAttribute("position");
     const colors = new Float32Array(p.count * 3);
     for (let i = 0; i < p.count; i++) {
-      const shade = 0.67 + 0.33 * THREE.MathUtils.smoothstep(p.getX(i), 0.05, 0.133);
+      const shade = (0.53 + 0.47 * THREE.MathUtils.smoothstep(p.getX(i), 0.05, 0.143))
+        * (0.79 + 0.21 * THREE.MathUtils.smoothstep(p.getY(i), 0.55, 1.72));
       colors.set([base.r * shade, base.g * shade, base.b * shade], 3 * i);
     }
     g.setAttribute("color", new THREE.BufferAttribute(colors, 3));
@@ -34,19 +39,41 @@ export function gateLeaf(side: number) {
 
   // Pressed steel surround, rubber edge and two hinge collars.
   for (const z of [0.085, 0.788]) box(0.089, 1.532, z, 0.105, 2.02, 0.065, trim, 0.018);
-  box(0.067, 1.522, 0.826, 0.087, 2.10, 0.041, seal, 0.018);
-  for (const y of [0.83, 2.18]) {
-    box(0.051, y, 0.054, 0.122, 0.126, 0.152, frame, 0.016);
-    part(new THREE.CylinderGeometry(0.053, 0.053, 0.195, 10), trim, 0, y, 0);
-    fastener(y, 0.092, 0.022, dark);
+  // The leading corner describes an arc slightly wider than the closed
+  // leaf. Leave clearance even for a narrow stall and its opposing seal.
+  box(0.101, 1.522, 0.817, 0.064, 2.10, 0.033, seal, 0.016);
+  for (const y of GATE_PIN.heights) {
+    box(0.111, y, 0.107, 0.09, 0.127, 0.11, frame, 0.013);
+    part(new THREE.CylinderGeometry(0.036, 0.036, 0.216, 12), trim, GATE_PIN.forward, y, GATE_PIN.lateral);
+    for (const end of [-1, 1]) {
+      part(new THREE.CylinderGeometry(0.039, 0.039, 0.024, 12), dark,
+        GATE_PIN.forward, y + end * 0.091, GATE_PIN.lateral);
+    }
   }
   for (const y of [0.563, 1.245, 1.582, 2.396, 2.515]) {
     box(0.09, y, 0.435, 0.114, 0.062, 0.699, trim, 0.014);
   }
-  // Recessed kick pad, corrugated liner and a replaceable white crossbar.
-  box(0.072, 0.906, 0.436, 0.067, 0.64, 0.65, dark, 0.033);
-  for (let i = 0; i < 11; i++) box(0.11, 0.906, 0.153 + i * 0.056, 0.014, 0.57, 0.026, "#535c5e");
-  box(0.095, 1.414, 0.435, 0.093, 0.275, 0.666, "#efeee8", 0.016);
+  // JSS50 lower mesh (https://j-s-s.jp/history.html). Clip the diagonals
+  // at the surround and alternate depth so the wire casts real shadows.
+  const steps = 10, height = 0.63, width = 0.65;
+  for (const slope of [-1, 1]) {
+    for (let j = 1 - steps; j < steps; j++) {
+      const run = 1 - Math.abs(j) / steps;
+      const length = Math.hypot(height, width) * run;
+      const wire = new THREE.BoxGeometry(0.009, 0.012, length);
+      wire.rotateX(-side * slope * Math.atan2(height, width));
+      part(wire, slope > 0 ? "#343b39" : "#454c4b", 0.085 + slope * 0.0045,
+        0.905 + j * height / (2 * steps), 0.436 - slope * j * width / (2 * steps));
+    }
+  }
+  for (const y of [0.593, 1.214]) box(0.088, y, 0.434, 0.073, 0.035, 0.66, dark);
+  for (const z of [0.121, 0.749]) box(0.087, 0.906, z, 0.073, 0.65, 0.029, dark);
+  // A pressed return at the edges of the white plate and a latch shoe.
+  box(0.087, 1.414, 0.435, 0.093, 0.275, 0.666, "#d4d5ca", 0.016);
+  for (const y of [1.291, 1.534]) box(0.13, y, 0.435, 0.024, 0.02, 0.657, trim);
+  box(0.143, 1.415, 0.767, 0.037, 0.173, 0.111, frame, 0.012);
+  box(0.159, 1.415, 0.796, 0.033, 0.078, 0.093, dark);
+  for (const y of [1.366, 1.463]) fastener(y, 0.744, 0.016, trim);
   box(0.084, 2.461, 0.435, 0.117, 0.129, 0.64, frame);
   box(0.15, 2.459, 0.436, 0.016, 0.091, 0.356, seal);
   for (const z of [0.164, 0.706]) {
@@ -59,5 +86,5 @@ export function gateLeaf(side: number) {
   for (let i = 0; i < 5; i++) box(0.078, 1.727 + 0.133 * i, 0.435, 0.018, 0.012, 0.645, dark);
   const merged = mergeGeometries(pieces)!;
   pieces.forEach(g => g.dispose());
-  return merged;
+  return merged.translate(-GATE_PIN.forward, 0, -side * GATE_PIN.lateral);
 }
