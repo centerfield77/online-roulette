@@ -24,8 +24,8 @@ export const gallopPitch = (phase: number, speedFraction: number) =>
 
 // The poll moves down and forward as the horse reaches. The jaw opens
 // the angle to the neck, so the nose follows rather than diving in an arc.
-export const RACE_NECK = 0.625;
-export const RACE_FACE = -0.735;
+export const RACE_NECK = 0.556;
+export const RACE_FACE = -0.724;
 
 /** Both ears sweep back under drive. One occasionally swivels out,
  * independently of the stride. Use the unwrapped phase for replay cuts. */
@@ -57,8 +57,10 @@ export class GallopCarriage {
     const settle = MathUtils.lerp(0.88, RACE_NECK + this.height, race);
     // Peak reach follows the shoulder, with a smaller second pulse as
     // the leading foot unloads. The trunk rotates under a steadier head.
-    this.neck = settle + runOut * 0.084 - extend * 0.066 + fraction * (
-      (0.073 + 0.025 * extend) * Math.cos(p - 0.91) - 0.021 * Math.cos(p * 2 + 0.09)
+    const lift = Math.cos(p - 0.91);
+    const reach = race * (1 - runOut) * (1 - lift) * 0.5;
+    this.neck = settle + runOut * (0.084 + race * 0.069) - extend * 0.044 - 0.028 * reach + fraction * (
+      (0.073 + 0.025 * extend) * lift - 0.021 * Math.cos(p * 2 + 0.09)
     );
     const face = RACE_FACE + this.poll + extend * 0.052
       - fraction * (0.031 * Math.cos(p - 0.41) + 0.045 * Math.sin(p - 0.86));

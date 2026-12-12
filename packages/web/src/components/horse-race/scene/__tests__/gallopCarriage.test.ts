@@ -21,6 +21,20 @@ it("extends through the stride without dipping the face as far as the neck", () 
   }
 });
 
+it("reaches forward at cruising speed and lifts the poll again in the run-out", () => {
+  for (const seed of [12, 4115619848, 4077630024]) {
+    const carriage = new GallopCarriage(seed);
+    const pollHeight = (phase: number, runOut: number) => {
+      carriage.pose(phase, 1, 0.2, runOut);
+      return NECK_LENGTH * Math.sin(carriage.neck + gallopPitch(phase, 1));
+    };
+    const reach = Math.PI + 0.91;
+    expect(pollHeight(reach, 0)).toBeLessThan(0.43);
+    expect(pollHeight(reach, 1) - pollHeight(reach, 0)).toBeGreaterThan(0.12);
+    expect(pollHeight(0.91, 0) - pollHeight(reach, 0)).toBeGreaterThan(0.23);
+  }
+});
+
 it("uses the foremost point of the actual lip, even when the head pitches", () => {
   const mesh = headShape(), p = mesh.getAttribute("position");
   const horse = new GallopCarriage(3303216448);

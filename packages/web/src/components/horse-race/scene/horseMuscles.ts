@@ -252,12 +252,17 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
     if (along > 0.22 && height < 0.118) {
       const u = THREE.MathUtils.clamp((along - 0.22) / 0.50, 0, 1);
       const v = THREE.MathUtils.clamp((0.118 - height) / 0.27, 0, 1);
-      const throat = 0.083 * u * u * (3 - 2 * u), lower = v * v * (3 - 2 * v);
+      // Taper below the windpipe, keeping the slope continuous at both
+      // ends. Differentiate the same profile for the coat highlights.
+      const arch = 4 * u * (1 - u);
+      const throat = 0.082 * u * u * (3 - 2 * u) - 0.015 * arch * arch;
+      const slope = 0.082 * 6 * u * (1 - u) - 0.015 * 8 * arch * (1 - 2 * u);
+      const lower = v * v * (3 - 2 * v);
       const drop = throat * lower;
       p.setXY(i, x + sin * drop, y - cos * drop);
       const tangent = n.getX(i) * cos + n.getY(i) * sin;
       const up = (n.getY(i) * cos - n.getX(i) * sin) / (1 + throat * 6 * v * (1 - v) / 0.27);
-      const forward = tangent + up * 0.083 * 6 * u * (1 - u) * lower / 0.50;
+      const forward = tangent + up * slope * lower / 0.50;
       normal.set(forward * cos - up * sin, forward * sin + up * cos, n.getZ(i)).normalize();
       n.setXYZ(i, normal.x, normal.y, normal.z);
     }
