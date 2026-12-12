@@ -1,5 +1,28 @@
 import * as THREE from "three";
-import { addTerraceSpectators } from "../paddockSpectators";
+import { addTerraceSpectators, spectatorGeometry } from "../paddockSpectators";
+
+it("keeps both hands on the folded paper when the spectator raises or lowers it", () => {
+  const geometry = spectatorGeometry("paper", true, "race");
+  const position = geometry.getAttribute("position");
+  const lift = geometry.getAttribute("lift");
+  const surface = geometry.getAttribute("surface");
+  for (const phase of [0, 0.5, 1]) {
+    const paper: THREE.Vector3[] = [], hands: THREE.Vector3[] = [];
+    for (let i = 0; i < position.count; i++) {
+      const part = surface.getW(i);
+      if (part !== 8 && part !== 9) continue;
+      const point = new THREE.Vector3().fromBufferAttribute(position,i)
+        .addScaledVector(new THREE.Vector3().fromBufferAttribute(lift,i),phase);
+      (part === 8 ? paper : hands).push(point);
+    }
+    for (const side of [-1, 1]) {
+      const edge = paper.filter(v => v.x*side > 0.18);
+      const gap = Math.min(...edge.flatMap(p => hands.map(h => h.distanceTo(p))));
+      expect(gap).toBeLessThan(0.019);
+    }
+  }
+  geometry.dispose();
+});
 
 function buildCrowd() {
   const crowd = new THREE.InstancedMesh(new THREE.PlaneGeometry(), new THREE.MeshBasicMaterial(), 1);

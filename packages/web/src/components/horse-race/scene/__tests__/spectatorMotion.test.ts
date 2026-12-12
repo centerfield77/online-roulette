@@ -1,4 +1,23 @@
-import { gestures, sampleRaceViewer, type Gesture } from "../spectatorMotion";
+import { assignRaceLooks, gestures, sampleRaceViewer, type Gesture } from "../spectatorMotion";
+
+it("avoids repeating faces and jackets across rows even when the random choices coincide", () => {
+  const people = Array.from({length: 12}, (_,i) => ({
+    x: 0.7 * (i % 4), z: Math.floor(i / 4) * 1.4, gesture: "camera" as const,
+    energy: 0.3, phase: 0, yaw: 0, throwAt: 1000,
+  }));
+  const looks = [...assignRaceLooks(people, 28, () => 0).values()];
+  expect(new Set(looks.map(v => v.face)).size).toBe(12);
+  expect(new Set(looks.map(v => v.coat)).size).toBe(12);
+});
+
+it("reuses the most distant face after exhausting a limited portrait set", () => {
+  const people = Array.from({length: 8}, (_,i) => ({
+    x: 0.7 * i, z: 0, gesture: "coat" as const, energy: 0.3, phase: 0, yaw: 0, throwAt: 1000,
+  }));
+  const faces = [...assignRaceLooks(people, 28, () => 0).values()].map(v => v.face);
+  expect(new Set(faces.slice(0,5)).size).toBe(5);
+  expect(faces.slice(5)).toEqual(faces.slice(0,3));
+});
 
 function sample(gesture: Gesture, time: number, x: number, finish = -100, phase = 0) {
   const pose = new Float32Array(4), expression = new Float32Array(4);

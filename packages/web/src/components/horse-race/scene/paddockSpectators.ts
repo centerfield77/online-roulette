@@ -113,19 +113,21 @@ export function spectatorGeometry(style: Outfit | "cheer" | "clap", detailed = f
     const shoulder = new THREE.Vector3(side * 0.19, 1.336, lean);
     const collar = new THREE.Vector3(side * 0.159, detailed ? 1.372 : 1.392, lean * 0.91);
     const path = (e: THREE.Vector3, w: THREE.Vector3) => {
-      const cuff = detailed ? w.clone().lerp(e, 0.038) : w;
-      return [collar, shoulder, shoulder.clone().lerp(e, 0.8), e, e.clone().lerp(w, 0.29), cuff];
+      const cuff = detailed ? w.clone().lerp(e, 0.018) : w;
+      return [collar, shoulder, shoulder.clone().lerp(e, 0.8), e, e.clone().lerp(w, 0.29),
+        e.clone().lerp(w, 0.73), e.clone().lerp(w, 0.84), e.clone().lerp(w, 0.89), cuff];
     };
     const rest = path(elbow, wrist);
     const active = path(elbow.clone().add(elbowMove), wrist.clone().add(handMove));
     const start = positions.length;
     form("#ffffff", 7, detailed ? 9 : 6, [0,0,0,0.047,0.057], [0,1,0,0.078,0.088],
       [0,2,0,0.072,0.084], [0,3,0,0.072,0.076,0.76],
-      [0,4,0,0.067,0.075], [0,5,0,detailed ? 0.038 : 0.046,detailed ? 0.04 : 0.05,0.68]);
+      [0,4,0,0.067,0.075], [0,5,0,0.054,0.062], [0,6,0,0.059,0.064,0.89],
+      [0,7,0,0.045,0.051,0.51], [0,8,0,0.043,0.046,0.83]);
     const tangent = new THREE.Vector3(), depth = new THREE.Vector3(), width = new THREE.Vector3();
     function sample(path: THREE.Vector3[], i: number, out: THREE.Vector3) {
       const k = positions[i+1];
-      tangent.subVectors(path[Math.min(k+1, 5)], path[Math.max(k-1, 0)]).normalize();
+      tangent.subVectors(path[Math.min(k+1, path.length-1)], path[Math.max(k-1, 0)]).normalize();
       depth.set(0, -tangent.z, tangent.y).normalize();
       width.crossVectors(tangent, depth);
       out.copy(path[k]).addScaledVector(width, positions[i]).addScaledVector(depth, positions[i+2]);
@@ -152,17 +154,24 @@ export function spectatorGeometry(style: Outfit | "cheer" | "clap", detailed = f
       // Flatten the palm across the clap. For a cheer, the four fingers
       // curl over the knuckles with the thumb crossing their tips.
       const span = clap ? 0.019 : 0.039;
-      form("#c58d70", 9, 8, [x,y-0.029,z,0.029,0.026,0.48],
-        [x,y+0.003,z+0.004,span*0.72,0.025,0.52], [x,y+0.045,z+0.012,span,clap ? 0.041 : 0.027,0.82],
-        [x,y+0.073,z+0.014,span*0.84,clap ? 0.034 : 0.02,0.75]);
+      form("#ca9476", 9, 10, [x,y-0.023,z-0.023,0.024,0.025,0.55],
+        [x,y-0.009,z,clap ? 0.02 : 0.028,0.03,0.64],
+        [x,y+0.011,z+0.004,span*0.86,0.032,0.76],
+        [x,y+0.033,z+0.009,span*1.05,clap ? 0.039 : 0.029,0.94],
+        [x,y+0.055,z+0.013,span,clap ? 0.041 : 0.027,0.91],
+        [x,y+0.073,z+0.014,span*0.84,clap ? 0.036 : 0.023,0.77]);
       for (let i = 0; i < 4; i++) {
         const offset = 0.019 * (i - 1.5);
         if (clap) {
           const d = z + offset + 0.014;
           const tip = y + [0.148, 0.159, 0.149, 0.128][i];
-          sweep("#dfaa89", 9, 5, [x,y+0.046,d,0.012,0.011,0.72],
-            [x-side*0.006,y+0.097,d+0.008,0.009,0.009], [x-side*0.012,tip-0.007,d+0.018+offset*0.2,0.008,0.008],
-            [x-side*0.013,tip,d+0.019+offset*0.2,0.004,0.004]);
+          const bend = side * (0.009+0.0017*i);
+          sweep("#d8a382", 9, 6, [x,y+0.048,d,0.012,0.011,0.72],
+            [x+0.001*side,y+0.078,d+0.006,0.01,0.009,0.92],
+            [x-bend*0.26,y+0.102,d+0.011,0.0095,0.009,1.06],
+            [x-bend*0.35,y+0.107,d+0.012,0.0084,0.0083,0.83],
+            [x-bend,tip-0.007,d+0.018+offset*0.2,0.008,0.008],
+            [x-bend-0.003*side,tip,d+0.019+offset*0.2,0.004,0.004]);
         } else {
           const u = x + side * offset, h = y + 0.091 - 0.002 * i * i;
           sweep("#d8a181", 9, 5, [u,y+0.047,z+0.008,0.011,0.012,0.74],
@@ -171,7 +180,10 @@ export function spectatorGeometry(style: Outfit | "cheer" | "clap", detailed = f
         }
       }
       if (clap) sweep("#cf9879", 9, 6, [x,y+0.021,z,0.017,0.014],
-        [x+side*0.006,y+0.046,z-0.031,0.012,0.013], [x,y+0.085,z-0.036,0.008,0.008]);
+        [x-side*0.006,y+0.044,z-0.023,0.014,0.015],
+        [x-side*0.011,y+0.06,z-0.035,0.011,0.011],
+        [x-side*0.021,y+0.076,z-0.043,0.009,0.01],
+        [x-side*0.024,y+0.084,z-0.045,0.005,0.005]);
       else sweep("#dca388", 9, 6, [x-side*0.017,y+0.014,z+0.023,0.018,0.018],
         [x-side*0.033,y+0.035,z+0.049,0.014,0.014], [x-side*0.019,y+0.05,z+0.063,0.013,0.012],
         [x+side*0.007,y+0.056,z+0.062,0.008,0.009]);
@@ -309,8 +321,15 @@ export function spectatorGeometry(style: Outfit | "cheer" | "clap", detailed = f
     [0,1.596,head,0.091,0.101], [0,1.638,head-0.004,0.088,0.101],
     [0,1.664,head-0.019,0.063,0.07]);
   for (const side of [-1, 1]) {
-    form("#bd8a6a", 0, 5, [0.087*side,1.541,head-0.01,0.011,0.016],
-      [0.092*side,1.578,head,0.013,0.024], [0.087*side,1.599,head,0.009,0.018]);
+    form("#c18970", 0, detailed ? 8 : 5, [0.088*side,1.544,head-0.004,0.006,0.008,0.76],
+      [0.091*side,1.557,head-0.002,0.011,0.014,0.89],
+      [0.093*side,1.578,head-0.004,0.012,0.017,0.69],
+      [0.092*side,1.596,head-0.009,0.009,0.015],
+      [0.089*side,1.601,head-0.011,0.006,0.007]);
+    if (detailed) sweep("#d69d7c", 0, 5, [0.101*side,1.563,head-0.013,0.003,0.003,0.68],
+      [0.104*side,1.584,head-0.017,0.003,0.004],
+      [0.101*side,1.596,head-0.006,0.003,0.004],
+      [0.099*side,1.589,head+0.006,0.003,0.003]);
   }
   if (detailed) {
     // The crown narrows into the nape. Separate tapered locks break up
@@ -395,7 +414,15 @@ export function spectatorGeometry(style: Outfit | "cheer" | "clap", detailed = f
       form("#434954", 10, 8, [x,1.181,0.333,0.043,0.012], [x,1.329,0.339,0.043,0.012]);
     } else form("#384048", 0, 6, [x,1.181,0.333,0.052,0.021], [x,1.329,0.339,0.052,0.021]);
   } else if (paper) {
-    form("#e2dfd2", 8, 4, [0,1.157,0.315,0.192,0.022], [0,1.332,0.404,0.196,0.022]);
+    // Fold round the spine and let the upper corners curl towards the reader.
+    const first = positions.length;
+    form("#e2dfd2", 8, 12, [0,1.157,0.315,0.192,0.002], [0,1.239,0.357,0.194,0.002],
+      [0,1.332,0.404,0.196,0.002]);
+    for (let j = first; j < positions.length; j += 3) {
+      const edge = Math.abs(positions[j]) / 0.196;
+      positions[j+2] += (1-edge) * 0.026 - (positions[j+1] - 1.239) * edge * edge * 0.16;
+      positions[j+1] -= (1-edge) * 0.008;
+    }
   }
   shiftGrip(prop);
   const geometry = new THREE.BufferGeometry();

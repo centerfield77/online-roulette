@@ -101,7 +101,6 @@ export const createSeatMaterial = (options: SeatOptions) => {
 
 // ----- 観客 -----
 
-// The racing terraces add twelve standing figures to the sixteen shared spectators.
 // The gently bowed mesh keeps its volume at oblique angles. Feet stay planted,
 // while the upper body can lean and the shoulder can rise at a ticket release.
 export function createSpectatorGeometry() {
@@ -112,10 +111,10 @@ export function createSpectatorGeometry() {
 
 /** Keep distinctive gestures further apart than quiet poses, even when there
  * are more people than tiles in three adjacent rows. Only used during setup. */
-export function createCrowdVariants(race = false) {
+export function createCrowdVariants() {
   type Spot = { x: number; y: number; z: number; tile: number; mirror: number };
   const cells = new Map<number, Spot[]>();
-  const count = race ? 28 : 16;
+  const count = 28;
   const distance = new Float32Array(count), reverse = new Uint8Array(count);
   const values: number[] = [];
   return {
@@ -136,13 +135,13 @@ export function createCrowdVariants(race = false) {
       }
       let tile = 0, best = -1;
       for (let i = 0; i < count; i++) {
-        // Both strides are coprime to their respective atlas counts.
-        const id = (Math.floor(seed * count) + (race ? 11 : 7) * i) % count;
+        // Step through both sheets with a stride coprime to the total.
+        const id = (Math.floor(seed * count) + 11 * i) % count;
         const gesture = id === 4 || id === 11 || id === 13 || id === 15;
-        const prominent = race && (id === 6 || id === 10 || id === 21 || id === 27);
+        const prominent = id === 6 || id === 10 || id === 21 || id === 27;
         const score = distance[id] * (gesture ? 0.34 : prominent ? 0.52 : 1);
         if (score > best) { best = score; tile = id; }
-        if (best >= (race ? 13 : 8)) break;
+        if (best >= 13) break;
       }
       const mirror = distance[tile] < 25 ? reverse[tile] : Number(seed < 0.5);
       const spot = {x, y, z, tile, mirror};
@@ -176,17 +175,40 @@ export interface CrowdUniforms {
   uField?: { value: THREE.Vector2 };
 }
 
-export const createCrowdMaterial = (uniforms: CrowdUniforms, supporters?: THREE.Texture) => {
-  const map = new THREE.TextureLoader().load(`${import.meta.env.BASE_URL}textures/race/spectators.webp`);
-  map.colorSpace = THREE.SRGBColorSpace;
-  map.anisotropy = 4;
-  const material = new THREE.MeshBasicMaterial({ map, alphaTest: 0.32, side: THREE.DoubleSide });
+// Paddock and course can coexist during the transition. Keep one copy of
+// each atlas until both materials have been released.
+function loadCrowdSheet(name: string) {
+  const sheet = new THREE.TextureLoader().load(`${import.meta.env.BASE_URL}textures/race/${name}.webp`);
+  sheet.colorSpace = THREE.SRGBColorSpace;
+  sheet.anisotropy = 4;
+  return sheet;
+}
+let sheets: { map: THREE.Texture; supporters: THREE.Texture; uses: number } | undefined;
+
+export const createCrowdMaterial = (uniforms: CrowdUniforms & Partial<Pick<CourseUniforms, "uSunDir" | "uCloudCover">>) => {
+  const atlas = sheets ??= { map: loadCrowdSheet("spectators"), supporters: loadCrowdSheet("stand-supporters"), uses: 0 };
+  atlas.uses++;
+  const material = new THREE.MeshBasicMaterial({ map: atlas.map, alphaTest: 0.32, side: THREE.DoubleSide });
   material.customProgramCacheKey = () => uniforms.uField ? "grandstand" : "paddock-gallery";
-  material.addEventListener("dispose", () => map.dispose());
+  function release() {
+    material.removeEventListener("dispose", release);
+    if (--atlas.uses > 0) return;
+    atlas.map.dispose();
+    atlas.supporters.dispose();
+    sheets = undefined;
+  }
+  material.addEventListener("dispose", release);
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
-    if (supporters) shader.uniforms.uSupporters = { value: supporters };
-    shader.vertexShader = (uniforms.uField ? "#define TRACK_FIELD\n" : "") + /* glsl */ `
+    shader.uniforms.uSupporters = { value: atlas.supporters };
+    const crowdVarying = /* glsl */ `
+      varying vec3 vClothingTint;
+      centroid varying vec2 vFigure;
+      varying float vExposure;
+      varying float vSupporter;
+      varying vec4 vRelief;
+    `;
+    shader.vertexShader = (uniforms.uField ? "#define TRACK_FIELD\n" : "") + crowdVarying + /* glsl */ `
       attribute float aPhase;
       attribute float aEnergy;
       #ifndef TRACK_FIELD
@@ -197,31 +219,29 @@ export const createCrowdMaterial = (uniforms: CrowdUniforms, supporters?: THREE.
       uniform float uAmp;
       uniform float uFinishSeconds;
       #ifdef TRACK_FIELD
-        varying float vSupporter;
+        uniform vec2 uField;
+        uniform vec3 uSunDir;
+        uniform float uCloudCover;
       #endif
-      varying vec3 vClothingTint;
-      varying vec2 vFigure;
-      varying float vExposure;
     ` + shader.vertexShader
       .replace("#include <uv_vertex>", /* glsl */ `
         #include <uv_vertex>
         float id = aVariant.x;
         float photoU = mix(uv.x, 1.0 - uv.x, aVariant.z);
         vMapUv = (vec2(mod(id, 4.0), 3.0 - floor(id * 0.25)) + 0.007 + vec2(photoU, uv.y) * 0.986) * 0.25;
-        #ifdef TRACK_FIELD
-          // Rows differ in height. Only the first three rows of the
-          // second sheet contain full figures with visible shoes.
-          vSupporter = step(16.0, id);
-          float photoWidth = 1.0;
-          if (id >= 16.0) {
-            vec2 range = id < 20.0 ? vec2(8.0,507.0) : id < 24.0 ? vec2(518.0,1013.0) : vec2(1023.0,1458.0);
-            photoWidth = 433.0 / (range.y - range.x);
-            vMapUv.x = (mod(id, 4.0) + mix(0.012, 0.988, photoU)) * 0.25;
-            vMapUv.y = 1.0 - mix(range.y, range.x, uv.y) / 1774.0;
-          } else {
-            vMapUv.y = (3.0 - floor(id * 0.25) + 0.0215 + 0.973 * uv.y) * 0.25;
-          }
-        #endif
+        // Rows differ in height. Only the first three rows of the
+        // second sheet contain full figures with visible shoes.
+        vSupporter = step(16.0, id);
+        float photoWidth = 1.0;
+        if (id >= 16.0) {
+          vec2 range = id < 20.0 ? vec2(8.0,507.0) : id < 24.0 ? vec2(518.0,1013.0) : vec2(1023.0,1458.0);
+          photoWidth = 433.0 / (range.y - range.x);
+          vMapUv.x = (mod(id, 4.0) + mix(0.012, 0.988, photoU)) * 0.25;
+          vMapUv.y = 1.0 - mix(range.y, range.x, uv.y) / 1774.0;
+        } else {
+          vMapUv.y = (3.0 - floor(id * 0.25) + 0.0215 + 0.973 * uv.y) * 0.25;
+        }
+        if (id == 10.0 || id == 3.0) vSupporter = -1.0;
         vFigure = uv;
         vExposure = aVariant.y;
         vClothingTint = vec3(1.0);
@@ -237,19 +257,26 @@ export const createCrowdMaterial = (uniforms: CrowdUniforms, supporters?: THREE.
         vec2 facing = normalize(world[2].xz);
         vec2 across = vec2(facing.y, -facing.x);
         float top = smoothstep(0.06, 0.82, uv.y);
-        float width = (0.83 + 0.17 * abs(dot(facing, sight))) * length(world[0].xyz);
+        float width = (0.83 + 0.17 * abs(dot(facing, sight))) * length(world[0].xyz) * photoWidth;
         vec3 p = origin;
+        float scan = sin(uTime * (0.42 + 0.18 * aEnergy) + aPhase * 1.7);
+        float sway = sin(uTime * (0.61 + 0.32 * aEnergy) + aPhase);
+        vec2 sunshine = vec2(-0.64,-0.58);
         #ifdef TRACK_FIELD
-          // Seated spectators and the upper gallery retain a stable pose.
-          // Moving heads, gestures and ticket throws belong to the 3D rows.
-          float scan = sin(aPhase * 1.7);
-          width *= photoWidth;
-          vExposure *= 0.91 + 0.26 * fract(5.0 * aEnergy) + 0.15 * dot(facing, vec2(-0.65, -0.58));
+          // Lean into the approach, then turn with the field. Different
+          // spectators pick up different horses in the pack.
+          vec2 target = uField - origin.xz - vec2(3.5 + 11.0 * aEnergy + 1.5 * sin(3.27*aPhase), 0.0);
+          float attention = 1.0 - smoothstep(34.0,133.0,length(target));
+          float urge = attention * (0.52 + 0.48 * aEnergy);
+          float follow = dot(across,target) / max(13.0,length(target));
+          scan = mix(0.41 * scan, follow, urge);
+          p.xz += top * (across * (0.026 * sway + 0.038 * scan) + facing * (0.111 * urge));
+          float call = sin(uTime * (6.1 + 3.2 * aEnergy) + aPhase);
+          p.y += top * (0.045 + uAmp * call * 0.29) * urge;
+          sunshine = uSunDir.xz * (1.0 - 0.81*uCloudCover);
+          vExposure *= 0.91 + 0.26 * fract(5.0 * aEnergy) + 0.15 * dot(facing, sunshine);
           vClothingTint *= 0.59 + 0.91 * fract(aPhase * 13.7);
-          if (id == 10.0 || id == 3.0) vSupporter = -1.0;
         #else
-          float scan = sin(uTime * (0.42 + 0.18 * aEnergy) + aPhase * 1.7);
-          float sway = sin(uTime * (0.61 + 0.32 * aEnergy) + aPhase);
           float release = uFinishSeconds - aThrowAt;
           float cheer = smoothstep(-0.38, -0.04, release) * (1.0 - smoothstep(0.14, 0.84, release));
           float arm = smoothstep(0.5, 0.91, photoU) * smoothstep(0.46, 0.7, uv.y);
@@ -258,6 +285,9 @@ export const createCrowdMaterial = (uniforms: CrowdUniforms, supporters?: THREE.
         #endif
         vec2 axis = normalize(sight + facing * 0.52 + across * (0.12 * scan));
         vec2 right = vec2(axis.y, -axis.x);
+        float headX = id == 13.0 ? 0.78 : id == 12.0 ? 0.375 : id == 11.0 ? 0.43 : 0.5;
+        float headY = id == 8.0 || id == 11.0 ? 0.83 : 0.912;
+        vRelief = vec4(mix(headX, 1.0-headX, aVariant.z), headY, dot(right,sunshine), fract(aPhase*39.1));
         float lean = top * (0.12 + 0.09 * sin(aPhase * 3.0) + 0.085 * scan);
         p.xz += right * position.x * width;
         p.xz += facing * lean + across * top * 0.027 * scan;
@@ -267,37 +297,40 @@ export const createCrowdMaterial = (uniforms: CrowdUniforms, supporters?: THREE.
         vec4 mvPosition = viewMatrix * vec4(p, 1.0);
         gl_Position = projectionMatrix * mvPosition;
       `);
-    shader.fragmentShader = "varying vec3 vClothingTint;\nvarying vec2 vFigure;\nvarying float vExposure;\n" + shader.fragmentShader
+    shader.fragmentShader = crowdVarying + "uniform sampler2D uSupporters;\n" + shader.fragmentShader
+      .replace("#include <map_fragment>", `
+        diffuseColor *= vSupporter > 0.5 ? texture2D(uSupporters, vMapUv) : texture2D(map, vMapUv);
+      `)
       .replace("#include <color_fragment>", /* glsl */ `
         // Retain the photographed face, shoes and cloth folds while varying the coats.
-        float fabric = smoothstep(0.15, 0.37, vFigure.y) * (1.0 - smoothstep(0.71, 0.84, vFigure.y));
+        vec2 face = (vFigure - vRelief.xy) * vec2(7.3,12.5);
+        float head = 1.0 - smoothstep(0.74,1.2,length(face));
+        float skin = smoothstep(0.044,0.13,diffuseColor.r-diffuseColor.b);
+        float fabric = smoothstep(0.14, 0.36, vFigure.y) * (1.0 - smoothstep(0.77, 0.91, vFigure.y));
+        fabric *= (1.0-head) * (1.0 - 0.90*skin);
         float lightness = dot(diffuseColor.rgb, vec3(0.27, 0.63, 0.10));
         vec3 coat = mix(diffuseColor.rgb, vec3(lightness), 0.78) * vClothingTint;
-        #ifdef STAND_FABRICS
-          float cap = step(vSupporter, -0.5) * smoothstep(0.916, 0.953, vFigure.y);
-          float bright = smoothstep(0.39, 0.64, lightness);
-          vec3 textile = max(vec3(0.16), vClothingTint);
-          vec3 dye = mix(vec3(1.0), textile, 0.71) * (0.46 + 0.54 * textile);
-          // Lift dyed wool out of shadow without tinting white form guides.
-          float wool = smoothstep(0.003,0.045,lightness) * (1.0 - smoothstep(0.08,0.36,lightness));
-          coat += textile * textile * (0.063 * wool);
-          coat = mix(coat, diffuseColor.rgb * dye, bright);
-          diffuseColor.rgb *= mix(vec3(1.0), dye * 0.78, cap);
-        #endif
+        float cap = step(vSupporter, -0.5) * smoothstep(0.916, 0.953, vFigure.y);
+        float bright = smoothstep(0.39, 0.64, lightness);
+        vec3 textile = max(vec3(0.16), vClothingTint);
+        vec3 dye = mix(vec3(1.0), textile, 0.71) * (0.46 + 0.54 * textile);
+        // Lift dyed wool out of shadow without tinting white form guides.
+        float wool = smoothstep(0.003,0.045,lightness) * (1.0 - smoothstep(0.08,0.36,lightness));
+        coat += textile * textile * (0.063 * wool);
+        coat = mix(coat, diffuseColor.rgb * dye, bright);
+        diffuseColor.rgb *= mix(vec3(1.0), dye * 0.78, cap);
         diffuseColor.rgb = mix(diffuseColor.rgb, coat, fabric);
         float falloff = 0.48 + 0.52 * smoothstep(0.08, 0.88, vFigure.y);
         vec3 skylight = mix(vec3(0.76, 0.88, 1.02), vec3(1.0, 0.99, 0.96), vExposure);
-        float edgeLight = smoothstep(0.62, 0.89, vFigure.y) * smoothstep(0.57, 0.93, vFigure.x);
-        diffuseColor.rgb *= skylight * vExposure * falloff * (0.92 + 0.34 * edgeLight);
+        // Round the face separately from the shoulders. The cheek catching
+        // the sun switches sides as the camera pans across the stand.
+        float across = mix((vFigure.x-0.5)*2.7,face.x,head);
+        float rim = smoothstep(0.1,0.9,across*vRelief.z) * smoothstep(0.57,0.94,vFigure.y);
+        float chin = (1.0-smoothstep(0.5,1.2,length(face+vec2(0.0,1.02))));
+        float bounce = 1.03 + 0.19*across*vRelief.z - 0.16*across*across - 0.32*chin;
+        diffuseColor.rgb *= mix(vec3(1.0),mix(vec3(0.81,0.73,0.68),vec3(1.14,1.13,1.11),vRelief.w),head);
+        diffuseColor.rgb *= skylight * vExposure * falloff * (bounce + 0.29 * rim);
       `);
-    if (supporters) {
-      // Both sheets are sRGB alpha cutouts. Keep a single material and
-      // fetch just the selected portrait for each fragment.
-      shader.fragmentShader = "#define STAND_FABRICS\nuniform sampler2D uSupporters;\nvarying float vSupporter;\n" +
-        shader.fragmentShader.replace("#include <map_fragment>", `
-          diffuseColor *= vSupporter > 0.5 ? texture2D(uSupporters, vMapUv) : texture2D(map, vMapUv);
-        `);
-    }
   };
   return material;
 };

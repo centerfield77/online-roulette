@@ -246,14 +246,12 @@ export function createGrandstand(start: number, end: number, front: number, fini
 
   const person = own(createSpectatorGeometry());
   const crowdUniforms = {
+    uSunDir: uniforms.uSunDir, uCloudCover: uniforms.uCloudCover,
     uTime: { value: 0 }, uAmp: { value: 0.02 }, uFinishSeconds: { value: -100 }, uField: { value: new THREE.Vector2() },
   };
-  const supporters = own(new THREE.TextureLoader().load(`${import.meta.env.BASE_URL}textures/race/stand-supporters.webp`));
-  supporters.colorSpace = THREE.SRGBColorSpace;
-  supporters.anisotropy = 4;
-  const crowdMaterial = own(createCrowdMaterial(crowdUniforms, supporters));
+  const crowdMaterial = own(createCrowdMaterial(crowdUniforms));
   const positions: THREE.Matrix4[] = [], colors: THREE.Color[] = [];
-  const variants = createCrowdVariants(true);
+  const variants = createCrowdVariants();
   const phases: number[] = [], energies: number[] = [], throwers: TicketThrow[] = [];
   const palette = ["#526687","#46474a","#917960","#a74b5c","#cf9c50","#507c9c","#77896a","#e9dbc9",
     "#ba664a","#79b0c0","#ebe9dd","#95a7b3","#b2a99b","#e3b0a6","#c9b689","#dee0d7","#aac4ca"];
@@ -279,7 +277,10 @@ export function createGrandstand(start: number, end: number, front: number, fini
       const phase = (seed * 19 % 1) * Math.PI * 2;
       const gesture = throws ? (seed < 0.61 ? "clap" : "cheer") : gestures[Math.floor(seed * 157) % gestures.length];
       nearby.push({
-        x, z, terraceY: y, energy, phase, yaw: pose.rotation.y * 1.29, gesture, throwAt: at,
+        // A ticket thrower at the front rail needs the same fingers and
+        // silhouette as the person immediately beside them.
+        x, z, terraceY: y === apronY && z > front + 4 ? undefined : y,
+        energy, phase, yaw: pose.rotation.y * 1.29, gesture, throwAt: at,
       });
       if (throws) throwers.push({ x: x + 0.32, y: y + 1.87, z: z + 0.22, at });
       return;
@@ -345,7 +346,7 @@ export function createGrandstand(start: number, end: number, front: number, fini
   // Keep the infield spectators in their own, independently culled batch.
   // A view from the stand toward the infield need not submit the grandstand.
   const terrace = own(createSpectatorGeometry());
-  const visitors = createCrowdVariants(true);
+  const visitors = createCrowdVariants();
   const upstairs: THREE.Matrix4[] = [];
   const shades: THREE.Color[] = [], times: number[] = [], motion: number[] = [];
   let state = 411;
