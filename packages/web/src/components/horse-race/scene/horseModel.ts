@@ -538,11 +538,16 @@ export class HorseModel {
       // shoulder lets the foreleg straighten under the load while the
       // reciprocal hind mechanism keeps a visible bend in the hock.
       const fold = Math.sin(Math.PI * gait.swing) ** 2;
-      const aimX = leg.hipX + reach * (leg.front ? 0.274 : 0.27) + fold * (leg.front ? 0.028 : -0.045);
-      const aimY = HIP_HEIGHT + fold * (leg.front ? 0.071 : -0.02);
+      // When the hind foot trails the hip, open the hock behind the
+      // pelvis. Keeping the same bend as in stance pulls the hock up
+      // into the thigh and stretches the hamstring horizontally.
+      const trailing = leg.front ? 0 : THREE.MathUtils.smootherstep(leg.hipX - x, 0.28, 1.16);
+      const aimX = leg.hipX + reach * (leg.front ? 0.274 : 0.27)
+        + fold * (leg.front ? 0.028 : -0.045) + 0.166 * trailing;
+      const aimY = HIP_HEIGHT + fold * (leg.front ? 0.071 : -0.02) - 0.147 * trailing;
       const swing = THREE.MathUtils.smoothstep(gait.swing, leg.front ? 0 : 0.18, leg.front ? 0.25 : 0.58) *
         (1 - THREE.MathUtils.smoothstep(gait.swing, leg.front ? 0.474 : 0.61, leg.front ? 0.782 : 0.967));
-      const extension = leg.front ? 0.094 : 0.36 + 0.25 * gait.load;
+      const extension = leg.front ? 0.094 : 0.36 + 0.25 * gait.load - 0.219 * trailing;
       const full = Math.sqrt(upperLength ** 2 + lowerLength ** 2 + 2 * upperLength * lowerLength * Math.cos(extension));
       const distance = Math.hypot(aimX - x, aimY - y);
       // Smooth minimum keeps the hock from snapping at full extension.

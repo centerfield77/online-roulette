@@ -7,6 +7,25 @@ const speed = 17;
 const cadence = gallopCadence(speed / 16, 211);
 const tau = Math.PI * 2;
 
+it("keeps the hind hoof low behind the body and folds it higher on recovery", () => {
+  const gait = new GallopLeg();
+  const stance = gallopStance(false, speed);
+  for (const leading of [false, true]) {
+    const sample = (t: number) => {
+      gait.sample(false, leading, stance + t * (1 - stance), speed, cadence, 0);
+      return { toe: gait.toeX, height: gait.target.y, ankle: gait.target.x };
+    };
+    const push = sample(0), trail = sample(0.22), fold = sample(0.56);
+    const stanceLength = speed * stance / cadence;
+    const reach = (push.toe - trail.toe) / stanceLength;
+    expect(reach).toBeGreaterThan(0.28);
+    expect(reach).toBeLessThan(0.35);
+    expect(trail.height).toBeGreaterThan(0.18);
+    expect(trail.height).toBeLessThan(fold.height - 0.10);
+    expect(Math.abs(fold.ankle)).toBeLessThan(0.16);
+  }
+});
+
 it("飛節に合わせて膝を畳み、足先の位置を変えずに太ももを骨盤の周りで回す", () => {
   const upper = new Group(), hock = new Group(), thigh = new Group();
   upper.position.set(-0.78, 1.27, 0.23);
