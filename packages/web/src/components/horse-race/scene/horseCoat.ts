@@ -291,23 +291,29 @@ const COAT_COLOR = /* glsl */ `
     diffuseColor.rgb *= (0.79 + 0.42 * hair) * mix(vec3(0.79, 0.78, 0.80), vec3(1.26, 1.15, 1.06), coatCloud.r);
     diffuseColor.rgb *= mix(0.55, 1.0, smoothstep(-0.82, 0.55, vCoatUp));
     #ifdef COAT_DAPPLE
-      // 芦毛のまだら: セル（Worley）の中心は明るく、縁は暗い輪になる
-      vec4 cells = noise3(vCoatPos * vec3(1.28, 1.57, 1.40) + 0.06 * coatCloud.rgb + uGroom);
-      float radius = cells.b + 0.30 * (coatGrain.r - 0.5);
-      float dapple = 1.0 - smoothstep(0.17, 0.56, radius);
-      float ring = 1.0 - smoothstep(0.0, 0.19, abs(radius - 0.53));
-      // Broken dark borders on the rump give way to smaller, paler
-      // flecks near the withers. The face has much finer, shorter hair.
-      float fleck = 0.25 * (hair - 0.5) + 0.24 * (coatGrain.g - 0.5);
-      float pattern = (0.38 * dapple - 0.19 * ring) * smoothstep(0.22, 0.67, coatCloud.g);
+      // Pigment breaks into larger islands on the quarters. Bend their
+      // edges along the lay of the hair instead of drawing closed rings.
+      float fleck = 0.28 * (hair - 0.5) + 0.23 * (coatGrain.g - 0.5);
+      float pepper = smoothstep(0.55, 0.76, 0.50 * coatGrain.r + 0.50 * coatGrain.g - 0.37 * guard.r);
+      vec3 greyTint = mix(vec3(0.84, 0.925, 1.01), vec3(1.02, 1.0, 0.953), coatCloud.r);
       #ifdef COAT_SKIN
-        float grey = smoothstep(0.61, 1.43, vCoatPart.y + 0.09 * cells.r);
-        pattern *= 1.32 - 0.83 * smoothstep(-0.68, 0.72, vCoatPart.x);
-        diffuseColor.rgb *= mix(0.23, 1.06, grey);
+        float quarters = 1.0 - smoothstep(-0.59, 0.82, pelt.x);
+        vec3 lay = vec3(pelt.x + 0.10 * across, pelt.y - 0.21 * pelt.x, pelt.z);
+        vec3 warp = (coatCloud.rgb - 0.5) * vec3(0.108, 0.127, 0.079);
+        vec4 cells = noise3(lay * vec3(1.23, 1.69, 1.44) * (0.91 + 0.23 * uGroom.y) + warp + uGroom);
+        float radius = cells.b + 0.27 * (coatGrain.r - 0.5) + 0.17 * (cells.g - 0.5);
+        float pale = 1.0 - smoothstep(0.11, 0.60, radius);
+        float edge = smoothstep(0.28, 0.61, radius) * smoothstep(0.20, 0.66, cells.r);
+        float islands = (0.46 * pale - 0.47 * edge)
+          * (0.47 + 0.73 * quarters) * smoothstep(0.11, 0.67, coatCloud.g);
+        float silver = smoothstep(0.55, 1.49, pelt.y + 0.13 * (cells.r - 0.47) + 0.11 * (coatCloud.g - 0.5));
+        float soot = (1.0 - silver) * (0.34 + 0.46 * coatCloud.g);
+        greyTint *= mix(vec3(1.0), vec3(0.66, 0.79, 0.925), soot);
+        float pattern = mix(0.20, 1.0, silver) * (1.0 + islands + fleck - pepper * (0.17 + 0.31 * soot));
       #else
-        pattern *= 0.19;
+        float pattern = 0.98 + fleck - pepper * 0.14;
       #endif
-      diffuseColor.rgb *= vec3(0.96, 0.99, 1.01) * (0.95 + pattern + fleck);
+      diffuseColor.rgb *= greyTint * max(0.045, pattern);
     #endif
     #ifdef COAT_SKIN
       // The loins and gaskin have warm short hair, while the shoulder seam and
@@ -705,7 +711,14 @@ const COAT_LIGHT = /* glsl */ `
       #endif
       surface *= smoothstep(-0.20, 0.16, vCoatUp);
       float lustrous = surface * (0.53 + 0.47 * dark) * (0.61 + 0.72 * uGroom.y);
-      ambient += vec3(0.81, 0.91, 1.0) * streak * lustrous * (0.045 + 0.024 * grazing);
+      // Tight glints ride on aligned guard hairs, offset from the wider
+      // reflection of the undercoat. Resolve to the broad lobe at distance.
+      float alignment = smoothstep(0.19, 0.79, coatCloud.g + 0.46 * coatRelief);
+      float split = layHeight - 0.094 + 0.115 * (coatGrain.r - 0.5);
+      float tips = exp2(-split * split / (0.19 * width * width));
+      float resolved = 1.0 - smoothstep(0.012, 0.055, length(fwidth(vCoatPart)));
+      float shortHair = mix(streak, tips * 1.95, alignment * 0.57 * resolved);
+      ambient += vec3(0.81, 0.91, 1.0) * shortHair * lustrous * (0.052 + 0.024 * grazing);
       #ifdef COAT_SKIN
         ambient *= vOpenSky;
       #endif
