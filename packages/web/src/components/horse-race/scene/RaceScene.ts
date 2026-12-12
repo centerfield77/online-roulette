@@ -1,7 +1,6 @@
 import * as THREE from "three";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import { Pass } from "three/examples/jsm/postprocessing/Pass.js";
-import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { runningStyleFor, winnerTime, type RaceSimulation } from "@tainakanchu/roulette-core";
@@ -206,15 +205,13 @@ export class RaceScene {
   private daylight = createDaylightProbe(SUN_DIRECTION);
   private readonly camera = new THREE.PerspectiveCamera(42, 16 / 9, 0.45, 3000);
   private readonly composer: EffectComposer;
+  private readonly raceImage = new THREE.WebGLRenderTarget(1, 1, {
+    type: THREE.HalfFloatType, samples: 4, depthTexture: new THREE.DepthTexture(1, 1),
+  });
   private readonly bloom: UnrealBloomPass;
   private readonly fog: DepthFogPass;
   private readonly blur: CinematicBlurPass;
   /** 馬群の位置（モーションブラーで、馬群が 1 フレームに進んだ分を求める） */
-  private readonly previousFieldCenter = new THREE.Vector3();
-  private readonly fieldCenter = new THREE.Vector3();
-  private readonly fieldMin = new THREE.Vector3();
-  private readonly fieldMax = new THREE.Vector3();
-  private readonly fieldDelta = new THREE.Vector3();
   private readonly flare: LensFlarePass;
   private readonly sun: THREE.DirectionalLight;
   private readonly hemisphere = new THREE.HemisphereLight("#c9e1ff", "#807059", 0.76);
@@ -385,8 +382,9 @@ export class RaceScene {
   constructor(private readonly container: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: "high-performance" });
     const smallScreen = Math.min(window.innerWidth, window.innerHeight) < 600;
-    // ポストプロセスがあるので解像度は控えめにして、その分 MSAA で輪郭をきれいにする
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, smallScreen ? 1.5 : 2));
+    // 等倍のPC画面でも手綱や格子をサブピクセルで拾う。追加分はフルHD相当まで。
+    const scale = smallScreen ? 1 : Math.min(1.5, 1920 / window.innerWidth, 1080 / window.innerHeight);
+    this.renderer.setPixelRatio(Math.min(Math.max(scale, window.devicePixelRatio), smallScreen ? 1.5 : 2));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -435,24 +433,24 @@ export class RaceScene {
     this.courseEquipment.add(this.courseMarks);
     this.courseEquipment.add(this.dust.points);
 
-    const target = new THREE.WebGLRenderTarget(1, 1, {
-      type: THREE.HalfFloatType,
-      samples: 4,
-      // 深度フォグとレンズフレアの遮蔽判定で使う（MSAA の深度も解決される）
-      depthTexture: new THREE.DepthTexture(1, 1),
-    });
-    this.composer = new EffectComposer(this.renderer, target);
-    this.composer.addPass(new RenderPass(this.scene, this.camera));
-    const programFeed = new Pass();
-    programFeed.needsSwap = false;
-    programFeed.render = (renderer, _write, read) => {
+    // MSAA と深度は立体を描く時だけ必要。全画面の加工は解決済みの色と
+    // 元の深度を読み、色だけのバッファ2枚を交互に使う。
+    this.composer = new EffectComposer(this.renderer, new THREE.WebGLRenderTarget(1, 1, {
+      type: THREE.HalfFloatType, depthBuffer: false,
+    }));
+    const scenePass = new Pass();
+    scenePass.needsSwap = false;
+    scenePass.setSize = (width, height) => this.raceImage.setSize(width, height);
+    scenePass.render = renderer => {
+      renderer.setRenderTarget(this.raceImage);
+      renderer.render(this.scene, this.camera);
       if (this.shot !== "finish" || !this.environment.vision.showsVideo || this.time - this.lastProgramFeedTime < 1 / 25) return;
-      this.environment.vision.copyBroadcast(renderer, read);
+      this.environment.vision.copyBroadcast(renderer, this.raceImage);
       this.lastProgramFeedTime = this.time;
     };
-    this.composer.addPass(programFeed);
+    this.composer.addPass(scenePass);
     // 霧はブルームより前にかけて、霞んだ遠景が光りすぎないようにする
-    this.fog = new DepthFogPass(this.camera, {
+    this.fog = new DepthFogPass(this.camera, this.raceImage, {
       color: CLEAR_SKY.horizon,
       sunColor: "#ffd9a6",
       sunDirection: sunDir,
@@ -463,9 +461,9 @@ export class RaceScene {
       weather: this.environment.uniforms,
     });
     this.composer.addPass(this.fog);
-    const fog = this.fog;
+    const depth = this.raceImage.depthTexture!;
     // ぶれとぼけは霧をかけた後、ブルームの前（ぼけた明るい所がブルームで自然ににじむように）
-    this.blur = new CinematicBlurPass(this.camera, () => fog.sceneDepth, smallScreen ? 10 : 16);
+    this.blur = new CinematicBlurPass(this.camera, depth, smallScreen ? 10 : 16);
     this.composer.addPass(this.blur);
     this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.12, 0.38, 1.02);
     this.composer.addPass(this.bloom);
@@ -474,7 +472,7 @@ export class RaceScene {
       sunDirection: sunDir,
       tint: "#ffe2b8",
       intensity: 0.27,
-      depth: () => fog.sceneDepth,
+      depth: () => depth,
     });
     this.composer.addPass(this.flare);
     // 色調とレンズの周辺減光。馬名ラベルは後から描く
@@ -663,15 +661,23 @@ export class RaceScene {
     // 天気は馬場状態に合わせる。渋るほど雲が厚く、日差しが弱く、空からの光が増え、湿った空気で霞む
     const lerp = THREE.MathUtils.lerp;
     const overcast = overcastAmount(wetness);
-    this.sun.intensity = lerp(3.35, 0.65, overcast);
-    this.hemisphere.intensity = lerp(0.76, 1.12, overcast);
-    this.scene.environmentIntensity = lerp(0.32, 0.25, overcast);
+    this.updateDaylight();
     this.fog.setDensityScale(1 + wetness * 0.6);
     this.fog.setColors(
       new THREE.Color(CLEAR_SKY.horizon).lerp(new THREE.Color(OVERCAST_SKY.horizon), overcast),
       new THREE.Color("#ffd9a6").lerp(new THREE.Color("#c4c7cb"), overcast)
     );
     this.flare.setIntensityScale(lerp(1, 0.08, overcast));
+  }
+
+  private updateDaylight() {
+    const paddock = this.isPaddockShot(this.shot);
+    const cloudy = overcastAmount(GOING_WETNESS[this.going]);
+    const lerp = THREE.MathUtils.lerp;
+    // 開けた走路では、曇天でも空全体から反射光が回り込む。
+    this.sun.intensity = paddock ? lerp(3.35, 0.65, cloudy) : lerp(3.72, 0.95, cloudy);
+    this.hemisphere.intensity = paddock ? lerp(0.76, 1.12, cloudy) : lerp(0.98, 1.54, cloudy);
+    this.scene.environmentIntensity = paddock ? lerp(0.32, 0.25, cloudy) : lerp(0.43, 0.39, cloudy);
   }
 
   /** 会場の風（向きと強さ）。旗のなびき方・尻尾の流れ・芝と木の揺れが変わる */
@@ -1089,6 +1095,7 @@ export class RaceScene {
     this.studio?.dispose();
     this.paddock?.dispose();
     this.composer.dispose();
+    this.raceImage.dispose();
     releaseNoise3D();
     this.renderer.dispose();
     this.renderer.domElement.remove();
@@ -1281,6 +1288,7 @@ export class RaceScene {
     if (this.shot === shot && !force) return;
     if (this.shot === "pullUp" && shot !== "pullUp") this.camera.clearViewOffset();
     this.shot = shot;
+    this.updateDaylight();
     this.shotTime = 0;
     // パドック中継のカットの長さ。寄りは、手で振って次の馬に収まるまで（2 秒ほど）を含める
     if (this.isPaddockShot(shot)) {
@@ -1657,10 +1665,10 @@ export class RaceScene {
     }
     this.updateCamera(realDt);
     this.updateVideoCamera(realDt);
-    this.updateBlur();
+    this.updateBlur(realDt);
     const cinemaTarget = this.replay ? 0.42 : 0.32;
     this.cinemaAmount += (cinemaTarget - this.cinemaAmount) * (1 - Math.exp(-realDt * 1.5));
-    this.cinema.setAmount(this.cinemaAmount);
+    this.cinema.setAmount(this.cinemaAmount, !this.isPaddockShot(this.shot));
   }
 
   /** コースの風を馬の尾と旗に渡す。尾は馬体に追従し、旗は布の物理でなびく。 */
@@ -1676,42 +1684,25 @@ export class RaceScene {
 
   /**
    * ぶれとぼけの設定。ピントは注視点に合わせ、寄りのカットほど背景を大きくぼかす。
-   * 馬群の範囲と進んだ分を渡して、カメラが追う馬をぶらさないようにする
    */
-  private updateBlur() {
-    const n = this.horses.length;
-    this.fieldMin.setScalar(Infinity);
-    this.fieldMax.setScalar(-Infinity);
-    this.fieldCenter.set(0, 0, 0);
-    for (const horse of this.horses) {
-      const p = horse.root.position;
-      this.fieldMin.min(p);
-      this.fieldMax.max(p);
-      this.fieldCenter.add(p);
-    }
-    this.fieldCenter.divideScalar(Math.max(1, n));
-    // 周回中は馬群がZ方向にも動き、坂では高さも変わる。
-    this.fieldMin.addScalar(-2.3);
-    this.fieldMax.addScalar(2.3);
-    this.fieldMax.y += 1.4;
-    this.fieldDelta.subVectors(this.fieldCenter, this.previousFieldCenter);
-    if (!this.running || this.fieldDelta.lengthSq() > 100) this.fieldDelta.set(0, 0, 0);
-    this.previousFieldCenter.copy(this.fieldCenter);
-    this.blur.setField(this.fieldMin, this.fieldMax, this.fieldDelta);
-
+  private updateBlur(dt: number) {
+    const paddock = this.isPaddockShot(this.shot);
+    const moving = this.running || !!this.replay;
+    this.blur.setRunners(moving ? this.horses : [], dt);
+    const focusDistance = this.camera.position.distanceTo(this.lookAt);
+    this.fog.setClearDistance(paddock ? 50 : THREE.MathUtils.clamp(focusDistance * 0.86, 50, 215));
     if (this.isOperatedShot(this.shot)) {
       this.updatePaddockFocus();
       return;
     }
-    const focusDistance = this.camera.position.distanceTo(this.lookAt);
-    const closeUp = this.shot === "winner" || this.shot === "gate" || this.shot === "idle" || this.shot === "board";
-    // 望遠でも馬群の厚みをピントの範囲内に残し、遠くの建物や手前の柵だけをぼかす。
+    const close = this.shot === "winner" || this.shot === "gate" || this.shot === "idle"
+      || this.shot === "backstretchClose" || this.shot === "finish";
     const telephoto = 1 - THREE.MathUtils.smoothstep(this.camera.fov, 5, 26);
     this.blur.setSettings({
-      shutter: this.running ? 0.11 : 0.06,
+      shutter: moving ? 0.48 : 0.06,
       focusDistance,
-      focusRange: Math.max(closeUp ? 1.8 : 5, focusDistance * (closeUp ? 0.1 : 0.16)),
-      maxCoc: this.shot === "board" ? 0.001 : closeUp ? 0.004 : 0.001 + 0.0026 * telephoto,
+      focusRange: Math.max(close ? 3 : 5, focusDistance * (close ? 0.065 : 0.14)),
+      maxCoc: this.shot === "board" ? 0.001 : close ? 0.0075 : 0.001 + 0.0043 * telephoto,
     });
   }
 
@@ -2051,7 +2042,7 @@ export class RaceScene {
     targetVelocity(this.desiredLook, this.prevDesiredLook, this.desiredLookVelocity);
     if (this.isBroadcastShot(this.shot)) {
       this.cameraBase.copy(this.desiredPos);
-      this.lookAt.lerp(this.desiredLook, 1 - Math.exp(-dt * 12));
+      this.lookAt.lerp(this.desiredLook, 1 - Math.exp(-dt * 21));
     } else {
       // 臨界減衰のバネで追う（行き過ぎず、動き出しと止まりがなめらか）。
       // 狙いの動く速さも合わせて追うので、一定の速さで走る馬群には遅れずに付いていく（速さを合わせないと 2 × 速さ ÷ ω だけ遅れる）
@@ -2098,8 +2089,8 @@ export class RaceScene {
     // zooming shadow camera makes thin rails and bridles shimmer during pans.
     const shadow = this.sun.shadow;
     const extent = this.shot === "paddockWide" ? 78 :
-      this.isOperatedShot(this.shot) || this.shot === "winner" ? 16 :
-        this.shot === "gate" || this.shot === "start" || this.shot === "backstretchClose" ? 24 : 42;
+      this.isOperatedShot(this.shot) || this.shot === "winner" || this.shot === "backstretchClose" ? 16 :
+        this.shot === "gate" || this.shot === "start" || this.shot === "finish" ? 22 : 42;
     if (shadow.camera.right !== extent) {
       shadow.camera.right = shadow.camera.top = extent;
       shadow.camera.left = shadow.camera.bottom = -extent;

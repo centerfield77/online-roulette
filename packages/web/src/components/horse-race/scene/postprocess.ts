@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { MAX_HORSES } from "@tainakanchu/roulette-core";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 import { CLOUD_GLSL, type CourseUniforms } from "./surfaceCommon";
 import { FullScreenQuad, Pass } from "three/examples/jsm/postprocessing/Pass.js";
@@ -131,17 +132,16 @@ export interface DepthFogOptions {
 /**
  * シーンの深度バッファから距離と高さを求めてかける霧。
  * three.js 標準の Fog と違い、高さで濃さが変わり、太陽方向は明るく色づく。
- * 入力の readBuffer に depthTexture が付いている必要がある。
+ * シーンの色と深度を独立したレンダーターゲットから読む。
  */
 export class DepthFogPass extends Pass {
-  /** 直近に描いたシーンの深度。レンズフレアの遮蔽判定に使う */
-  sceneDepth: THREE.DepthTexture | null = null;
   private readonly material: THREE.ShaderMaterial;
   private readonly quad: FullScreenQuad;
   private readonly baseDensity: number;
 
   constructor(
     private readonly camera: THREE.PerspectiveCamera,
+    private readonly sceneImage: THREE.WebGLRenderTarget,
     options: DepthFogOptions
   ) {
     super();
@@ -180,6 +180,10 @@ export class DepthFogPass extends Pass {
     this.material.uniforms.uSunColor.value.set(sunColor);
   }
 
+  setClearDistance(distance: number) {
+    this.material.uniforms.uStart.value = distance;
+  }
+
   /** 霧の濃さを基準値の何倍にするか */
   setDensityScale(scale: number) {
     this.material.uniforms.uDensity.value = this.baseDensity * scale;
@@ -188,13 +192,10 @@ export class DepthFogPass extends Pass {
   render(
     renderer: THREE.WebGLRenderer,
     writeBuffer: THREE.WebGLRenderTarget,
-    readBuffer: THREE.WebGLRenderTarget
   ) {
-    this.sceneDepth = readBuffer.depthTexture;
     const u = this.material.uniforms;
-    u.tDiffuse.value = readBuffer.texture;
-    u.tDepth.value = readBuffer.depthTexture;
-    // RenderPass の描画でカメラ行列は今フレームのものに更新済み
+    u.tDiffuse.value = this.sceneImage.texture;
+    u.tDepth.value = this.sceneImage.depthTexture;
     u.uProjectionInverse.value.copy(this.camera.projectionMatrixInverse);
     u.uCameraWorld.value.copy(this.camera.matrixWorld);
     u.uCameraPos.value.setFromMatrixPosition(this.camera.matrixWorld);
@@ -415,14 +416,16 @@ export class LensFlarePass extends Pass {
 // ----- モーションブラーと被写界深度 -----
 const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
   uniform sampler2D tColor;
-  uniform sampler2D tDepth;
+  uniform highp sampler2D tDepth;
   uniform mat4 uProjectionInverse;
   uniform mat4 uCameraWorld;
   uniform mat4 uPrevViewProjection;
   uniform vec3 uCameraPos;
   uniform vec3 uFieldMin;
   uniform vec3 uFieldMax;
-  uniform vec3 uFieldDelta;
+  uniform int uCount;
+  uniform vec4 uRunner[${MAX_HORSES}];
+  uniform vec4 uDelta[${MAX_HORSES}];
   uniform float uShutter;
   uniform float uMaxMotion;
   uniform float uFocusDistance;
@@ -444,20 +447,37 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
     return uMaxCoc * smoothstep(0.0, 0.62, outside);
   }
 
+  // 馬ごとの向きに沿って軌跡を戻す。間を透かして見える芝やラチは
+  // カメラのパンだけで流れ、コーナーや追い越しでも各馬の速度は独立する。
+  vec3 runnerTravel(vec3 world) {
+    if (uCount == 0 || any(lessThan(world, uFieldMin)) || any(greaterThan(world, uFieldMax))) return vec3(0.0);
+    for (int i = 0; i < ${MAX_HORSES}; ++i) {
+      if (i >= uCount) break;
+      vec3 p = world - uRunner[i].xyz;
+      if (p.y <= 0.025 || p.y >= 2.95) continue;
+      vec2 axis = vec2(uRunner[i].w, uDelta[i].w);
+      vec2 d = p.xz - axis * clamp(dot(p.xz, axis), -1.65, 1.82);
+      float side = dot(d, d);
+      if (side < 0.44) {
+        float mask = (1.0 - smoothstep(0.25, 0.44, side)) * smoothstep(0.025, 0.092, p.y);
+        return uDelta[i].xyz * mask;
+      }
+    }
+    return vec3(0.0);
+  }
+
   void main() {
     float depth = texture2D(tDepth, vUv).x;
     vec3 world = worldAt(vUv, depth);
     bool sky = depth >= 1.0;
 
     // 動きのベクトル: 今の位置を 1 フレーム前のカメラで写した位置との差。
-    // 馬群の範囲の点は馬群と一緒に動いているので、馬群が進んだ分を戻してから写す（カメラが追う馬はぶれない）。
     // 空は無限遠なので、方向だけを写す（w = 0）
     vec4 prevClip;
     if (sky) {
       prevClip = uPrevViewProjection * vec4(normalize(world - uCameraPos), 0.0);
     } else {
-      bool inField = all(greaterThan(world, uFieldMin)) && all(lessThan(world, uFieldMax));
-      prevClip = uPrevViewProjection * vec4(inField ? world - uFieldDelta : world, 1.0);
+      prevClip = uPrevViewProjection * vec4(world - runnerTravel(world), 1.0);
     }
     vec2 prevUv = prevClip.xy / prevClip.w * 0.5 + 0.5;
     vec2 velocity = (vUv - prevUv) * uShutter;
@@ -486,9 +506,14 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
       float sampleDepth = texture2D(tDepth, sampleUv).x;
       // 手前にあるピントの合ったもの（馬など）が、奥のぼけた背景へにじみ出さないようにする
       float weight = 1.0;
-      if (sampleDepth < depth && radius > 0.0) {
+      if (sampleDepth < depth) {
+        // Also reject sharp foreground edges when the background is panning
+        // inside the focus plane. Ignore sub-metre changes along the track.
+        float dz = 2.0 * (sampleDepth - depth) * uProjectionInverse[2][3] * uFocusDistance * uFocusDistance;
+        float occlusion = smoothstep(0.4, 1.6, dz);
         float sampleCoc = cocAt(sampleDepth);
-        weight = clamp(sampleCoc / radius, 0.0, 1.0);
+        float blur = max(max(radius, abs(along) * motion), 0.00001);
+        weight = mix(1.0, min(1.0, sampleCoc / blur), occlusion);
       }
       sum += texture2D(tColor, sampleUv).rgb * weight;
       weightSum += weight;
@@ -497,16 +522,8 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
   }
 `;
 
-const COPY_FRAGMENT = /* glsl */ `
-  uniform sampler2D tColor;
-  varying vec2 vUv;
-  void main() {
-    gl_FragColor = texture2D(tColor, vUv);
-  }
-`;
-
 export interface BlurSettings {
-  /** シャッターを開けている割合（1 フレームの何割の動きをぶれにするか） */
+  /** 露光時間を 1/60 秒単位で指定する */
   shutter: number;
   /** ピントを合わせる距離（ワールド単位） */
   focusDistance: number;
@@ -519,27 +536,26 @@ export interface BlurSettings {
 /**
  * カメラの動きによるモーションブラーと、被写界深度のぼけ。
  * 深度からワールド座標を求め、1 フレーム前のカメラで写した位置との差で、ぶれの向きと長さを出す。
- * 動くものは馬群だけなので、馬群の範囲（setField で渡す箱）にある点は馬群の進んだ分を差し引いて、カメラが追う馬をぶらさない。
- * 入力のシーンの深度を読みながら同じレンダーターゲットに書くことはできないので、自分のターゲットに描いてから入力へ写し戻す
+ * 馬ごとに前回の描画から進んだ距離を差し引く。
  */
 export class CinematicBlurPass extends Pass {
   private readonly material: THREE.ShaderMaterial;
-  private readonly copyMaterial: THREE.ShaderMaterial;
   private readonly quad: FullScreenQuad;
-  private readonly target: THREE.WebGLRenderTarget;
   private readonly prevViewProjection = new THREE.Matrix4();
   private readonly viewProjection = new THREE.Matrix4();
   private hasPrevious = false;
+  private readonly positions = Array.from({ length: MAX_HORSES }, () => new THREE.Vector4());
+  private readonly previous = this.positions.map(() => new THREE.Vector3());
+  private readonly travel = this.positions.map(() => new THREE.Vector4());
+  private elapsed = 0;
+  private shutter = 0;
 
   constructor(
     private readonly camera: THREE.PerspectiveCamera,
-    private readonly depth: () => THREE.Texture | null,
+    private readonly depth: THREE.Texture,
     samples: number
   ) {
     super();
-    // 入力（霧をかけた後の色）にそのまま書き戻すので、バッファの入れ替えはしない
-    this.needsSwap = false;
-    this.target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
     this.material = new THREE.ShaderMaterial({
       vertexShader: FULLSCREEN_VERTEX,
       fragmentShader: BLUR_FRAGMENT(samples),
@@ -554,88 +570,92 @@ export class CinematicBlurPass extends Pass {
         uCameraPos: { value: new THREE.Vector3() },
         uFieldMin: { value: new THREE.Vector3(1e9, 1e9, 1e9) },
         uFieldMax: { value: new THREE.Vector3(-1e9, -1e9, -1e9) },
-        uFieldDelta: { value: new THREE.Vector3() },
+        uCount: { value: 0 },
+        uRunner: { value: this.positions },
+        uDelta: { value: this.travel },
         uShutter: { value: 0.5 },
-        uMaxMotion: { value: 0.015 },
+        uMaxMotion: { value: 0.024 },
         uFocusDistance: { value: 20 },
         uFocusRange: { value: 8 },
         uMaxCoc: { value: 0 },
         uAspect: { value: 1 },
       },
     });
-    this.copyMaterial = new THREE.ShaderMaterial({
-      vertexShader: FULLSCREEN_VERTEX,
-      fragmentShader: COPY_FRAGMENT,
-      depthTest: false,
-      depthWrite: false,
-      uniforms: { tColor: { value: this.target.texture } },
-    });
     this.quad = new FullScreenQuad(this.material);
-  }
-
-  setSize(width: number, height: number) {
-    this.target.setSize(width, height);
   }
 
   /** ピントとシャッター（毎フレーム、カメラのカットに合わせて変える） */
   setSettings(settings: BlurSettings) {
     const u = this.material.uniforms;
-    u.uShutter.value = settings.shutter;
+    this.shutter = settings.shutter;
     u.uFocusDistance.value = settings.focusDistance;
     u.uFocusRange.value = Math.max(0.5, settings.focusRange);
     u.uMaxCoc.value = settings.maxCoc;
   }
 
-  /** 馬群のいる範囲と、1 フレームで進んだ分（その範囲の点はカメラと一緒に動いているものとして扱う） */
-  setField(min: THREE.Vector3, max: THREE.Vector3, delta: THREE.Vector3) {
+  setRunners(horses: ReadonlyArray<{ root: THREE.Object3D }>, dt: number) {
     const u = this.material.uniforms;
-    u.uFieldMin.value.copy(min);
-    u.uFieldMax.value.copy(max);
-    u.uFieldDelta.value.copy(delta);
+    const count = Math.min(horses.length, MAX_HORSES);
+    if (u.uCount.value !== count) this.markCut();
+    u.uCount.value = count;
+    this.elapsed += dt;
+    if (count === 0) return;
+    const min: THREE.Vector3 = u.uFieldMin.value.setScalar(Infinity);
+    const max: THREE.Vector3 = u.uFieldMax.value.setScalar(-Infinity);
+    for (let i = 0; i < count; i++) {
+      const { position: p, rotation } = horses[i].root;
+      this.positions[i].set(p.x, p.y, p.z, Math.cos(rotation.y));
+      this.travel[i].w = -Math.sin(rotation.y);
+      min.min(p);
+      max.max(p);
+    }
+    min.addScalar(-2.4);
+    max.addScalar(3);
   }
 
   /** カメラが切り替わった直後は前のフレームとの差が意味をなさないので、ぶれをつけない */
   markCut() {
     this.hasPrevious = false;
+    this.elapsed = 0;
   }
 
   render(
     renderer: THREE.WebGLRenderer,
-    _writeBuffer: THREE.WebGLRenderTarget,
+    writeBuffer: THREE.WebGLRenderTarget,
     readBuffer: THREE.WebGLRenderTarget
   ) {
-    const depth = this.depth();
     this.viewProjection.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
     const u = this.material.uniforms;
     if (!this.hasPrevious) {
       // Camera and subject must both start at rest in the new shot.
       this.prevViewProjection.copy(this.viewProjection);
-      u.uFieldDelta.value.set(0, 0, 0);
     }
+    // Compare rendered poses, even when several simulation steps occurred
+    // between frames. Keep the same exposure time at 30, 60 and 120 Hz.
+    for (let i = 0; i < u.uCount.value; i++) {
+      const p = this.positions[i], prev = this.previous[i], delta = this.travel[i];
+      if (!this.hasPrevious) prev.set(p.x, p.y, p.z);
+      delta.set(p.x - prev.x, p.y - prev.y, p.z - prev.z, delta.w);
+      prev.set(p.x, p.y, p.z);
+    }
+    u.uShutter.value = this.shutter / Math.max(0.5, this.elapsed * 60);
+    this.elapsed = 0;
     u.tColor.value = readBuffer.texture;
-    u.tDepth.value = depth;
+    u.tDepth.value = this.depth;
     u.uProjectionInverse.value.copy(this.camera.projectionMatrixInverse);
     u.uCameraWorld.value.copy(this.camera.matrixWorld);
     u.uPrevViewProjection.value.copy(this.prevViewProjection);
     u.uCameraPos.value.setFromMatrixPosition(this.camera.matrixWorld);
     u.uAspect.value = this.camera.aspect;
-    if (depth) {
-      this.quad.material = this.material;
-      renderer.setRenderTarget(this.target);
-      this.quad.render(renderer);
-      this.quad.material = this.copyMaterial;
-      renderer.setRenderTarget(readBuffer);
-      this.quad.render(renderer);
-    }
+    renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer);
+    this.quad.render(renderer);
     this.prevViewProjection.copy(this.viewProjection);
     this.hasPrevious = true;
   }
 
   dispose() {
     this.material.dispose();
-    this.copyMaterial.dispose();
     this.quad.dispose();
-    this.target.dispose();
   }
 }
 
@@ -677,6 +697,7 @@ export class LayerOverlayPass extends Pass {
 const CINEMA_FRAGMENT = /* glsl */ `
   uniform sampler2D tDiffuse;
   uniform float uAmount;
+  uniform bool uBroadcast;
   uniform float uAspect;
   varying vec2 vUv;
 
@@ -704,6 +725,15 @@ const CINEMA_FRAGMENT = /* glsl */ `
     float highlight = smoothstep(0.52, 2.5, luma);
     color = mix(vec3(luma), color, 1.0 + uAmount * 0.18);
     color *= 1.0 + uAmount * (shadow * 0.24 - 0.10 - highlight * 0.27);
+    if (uBroadcast) {
+      // Diffuse daylight, with a soft black point in the shaded coat. Keep
+      // waxy grass highlights paler and warmer than the roots of the turf.
+      float foliage = smoothstep(0.01, 0.115, color.g - max(color.r, color.b));
+      color = mix(color, vec3(dot(color, weights)), foliage * (0.085 + 0.1 * highlight));
+      color.r += foliage * color.g * 0.065;
+      color += vec3(0.0032, 0.0033, 0.004) * shadow;
+      color *= mix(vec3(0.99, 1.0, 1.024), vec3(1.045, 1.021, 0.997), smoothstep(0.05, 0.55, luma));
+    }
     // 周辺減光（横長の画面に合わせた楕円）
     vec2 v = centered * vec2(uAspect, 1.0) / uAspect;
     color *= mix(1.0, 1.0 - smoothstep(0.25, 0.75, length(v) * 1.1), 0.55 * uAmount);
@@ -729,13 +759,15 @@ export class CinemaGradePass extends Pass {
       uniforms: {
         tDiffuse: { value: null },
         uAmount: { value: 0 },
+        uBroadcast: { value: false },
         uAspect: { value: 16 / 9 },
       },
     });
     this.quad = new FullScreenQuad(this.material);
   }
 
-  setAmount(amount: number) {
+  setAmount(amount: number, broadcast = false) {
+    this.material.uniforms.uBroadcast.value = broadcast;
     this.material.uniforms.uAmount.value = amount;
   }
 
