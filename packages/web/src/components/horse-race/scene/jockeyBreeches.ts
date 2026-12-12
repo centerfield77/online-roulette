@@ -5,6 +5,10 @@ import type { JockeyArticulation } from "./jockeyPose";
  * these counts equal lets the pelvic panel use the real garment boundaries. */
 export const BREECHES_SIDES = 28;
 
+// The waistband sits above the hip on the spine. The pelvis must keep
+// its own volume under the tucked jacket even at full forward flexion.
+export const JACKET_HEM: [number, number, number, number] = [-0.142, 0.103, -0.073, 0.139];
+
 /** A single indexed trouser shell. The lower rim of the pelvis opens into
  * two legs at one shared crotch seam, much like the gusset in riding breeches. */
 export function makeBreeches(
@@ -51,30 +55,38 @@ export function makeBreeches(
 
   const seatProfile = (i: number) => {
     const a = 2 * Math.PI * i / sides, rear = Math.cos(a), lateral = Math.sin(a);
-    return new THREE.Vector3(hip.x + 0.022 - 0.095 * rear + 0.016 * Math.abs(lateral),
-      hip.y - 0.032 - 0.056 * rear + 0.018 * Math.abs(lateral), hip.z + 0.158 * lateral);
+    return new THREE.Vector3(hip.x + 0.001 - 0.116 * rear + 0.018 * lateral * lateral,
+      hip.y - 0.043 - 0.058 * rear + 0.019 * lateral * lateral, hip.z + 0.181 * lateral);
   };
   // Just below the hem, follow the torso axis before rounding over the hips.
   // Otherwise the outer thigh can double back across the side of the jacket
   // when the rider lies almost horizontal over the withers.
   let last = ring(i => {
     v.fromBufferAttribute(garment, i);
-    v.y -= 0.012;
-    return vertex(v.applyMatrix4(torsoMatrix), chestBone, chestBone, 0, 0.22);
+    v.y -= 0.014;
+    v.x *= 1.018;
+    v.z *= 1.035;
+    return vertex(v.applyMatrix4(torsoMatrix), chestBone, chestBone, 0, 0.10);
   });
   sew(hem, last, true);
   const welt = last;
   // Shape the gluteal mass as one continuous ring from the outset. Its back
   // projects behind the waistband while its front tapers toward the groin.
-  for (let row = 1; row <= 5; row++) {
-    const t = row / 5, curve = Math.sin(Math.PI * t);
+  for (let row = 1; row <= 8; row++) {
+    const t = row / 8, curve = Math.sin(Math.PI * t);
     const next = ring(i => {
-      const a = 2 * Math.PI * i / sides, rear = Math.cos(a);
+      const a = 2 * Math.PI * i / sides, c = Math.cos(a);
+      // Roll smoothly from the back into each side. A clamped cosine
+      // leaves a visible ridge directly above the outseam.
+      const rear = 0.48 * (c + Math.sqrt(c * c + 0.16));
       v.lerpVectors(at(welt[i]), seatProfile(i), t);
-      v.x -= curve * (0.010 + 0.052 * Math.max(rear, 0));
-      v.y += curve * (0.007 + 0.018 * Math.max(rear, 0));
-      v.z += curve * 0.013 * Math.sin(a);
-      return vertex(v, chestBone, pelvisBone, THREE.MathUtils.smootherstep(t, 0, 1));
+      v.x -= curve * (0.019 + 0.094 * rear) * (1.23 - 0.46 * t);
+      v.y += curve * (0.007 + (0.084 - 0.046 * t) * rear);
+      v.z += curve * 0.024 * Math.sin(a);
+      // Only the waistband follows lumbar rotation. The broad seat panels
+      // remain on the pelvis when the jockey rises after the finish.
+      const pelvicWeight = 1 - (1 - t) ** 2.4;
+      return vertex(v, chestBone, pelvisBone, pelvicWeight, 0.42);
     });
     sew(last, next, true);
     last = next;
@@ -103,7 +115,7 @@ export function makeBreeches(
     });
     const starts = opening.map(at);
     const ends = starts.map((_, i) => new THREE.Vector3().fromBufferAttribute(pos, i));
-    const controls = ends.map(end => end.clone().addScaledVector(thighAxis, -0.095));
+    const controls = ends.map(end => end.clone().addScaledVector(thighAxis, -0.060));
     for (let row = 1; row < 6; row++) {
       const t = row / 6, u = 1 - t;
       const next = ring(i => {
@@ -134,7 +146,7 @@ export function makeBreeches(
   }
   const active = movable.flatMap((amount, index) => amount > 0 ? [index] : []);
   const nextPositions = positions.slice();
-  for (let iteration = 0; iteration < 24; iteration++) {
+  for (let iteration = 0; iteration < 12; iteration++) {
     for (const i of active) {
       let x = 0, y = 0, z = 0;
       for (const j of neighbours[i]) {

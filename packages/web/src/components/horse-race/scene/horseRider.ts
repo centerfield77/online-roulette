@@ -4,7 +4,7 @@ import { contour, oval, piping, sweptForm } from "./horseAnatomy";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 import { helmetCover, racingGoggle } from "./jockeyHeadgear";
 import type { createRiderFace } from "./horsePortraits";
-import { BREECHES_SIDES, makeBreeches } from "./jockeyBreeches";
+import { BREECHES_SIDES, JACKET_HEM, makeBreeches } from "./jockeyBreeches";
 import { JockeyArticulation, type JockeyPoseInput, type JockeySide } from "./jockeyPose";
 
 type Point = [x: number, y: number, z: number];
@@ -203,8 +203,8 @@ function fitBootAndGlove(limb: JockeySide, mat: Materials, mesh: MeshFactory, se
 
 function makeJacket(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory) {
   const torso = mesh(contour([
-    [-0.24, 0.076, -0.073, 0.108], [-0.19, 0.102, -0.084, 0.138],
-    [-0.13, 0.107, -0.098, 0.134], [-0.045, 0.134, -0.110, 0.144],
+    JACKET_HEM, [-0.132, 0.109, -0.077, 0.143], [-0.115, 0.114, -0.082, 0.142],
+    [-0.093, 0.112, -0.083, 0.138], [-0.045, 0.134, -0.105, 0.144],
     [0.065, 0.151, -0.117, 0.163], [0.15, 0.134, -0.111, 0.174], [0.19, 0.108, -0.097, 0.156],
     [0.235, 0.059, -0.068, 0.072],
   ], BREECHES_SIDES).rotateZ(Math.PI / 2), mat.silk);
@@ -216,11 +216,12 @@ function makeJacket(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory) 
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
     const around = (i % BREECHES_SIDES) / BREECHES_SIDES;
-    atlas.setXY(i, around, 0.405 + 0.59 * THREE.MathUtils.clamp((y + 0.24) / 0.475, 0, 1));
-    const waist = Math.exp(-(((y + 0.135) / 0.064) ** 2));
+    const height = THREE.MathUtils.clamp((y - JACKET_HEM[0]) / (0.235 - JACKET_HEM[0]), 0, 1);
+    atlas.setXY(i, around, 0.405 + 0.59 * height);
+    const waist = Math.exp(-(((y + 0.096) / 0.063) ** 2));
     const underArm = Math.exp(-(((y - 0.083) / 0.085) ** 2)) * Math.abs(z) * 5.1;
     const scapula = Math.exp(-(((y - 0.044) / 0.139) ** 2)) * THREE.MathUtils.smoothstep(-x, 0, 0.12);
-    const crease = Math.sin(y * 103 + z * 30 + x * 15) * (0.002 + 0.009 * waist)
+    const crease = Math.sin(y * 103 + z * 30 + x * 15) * (0.002 + 0.005 * waist)
       + 0.008 * underArm * Math.sin(115 * y - 37 * x + 1.3 * Math.cos(32 * z))
       + scapula * (0.006 * Math.cos(35 * y + 44 * Math.abs(z)) - 0.009 * Math.exp(-((z * 27) ** 2)));
     pos.setXYZ(i, x + normals.getX(i) * crease, y + normals.getY(i) * crease, z + normals.getZ(i) * crease);

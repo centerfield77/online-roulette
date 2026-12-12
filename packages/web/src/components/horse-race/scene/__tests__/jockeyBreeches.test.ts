@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { contour, sweptForm } from "../horseAnatomy";
-import { BREECHES_SIDES, makeBreeches } from "../jockeyBreeches";
+import { BREECHES_SIDES, JACKET_HEM, makeBreeches } from "../jockeyBreeches";
 import { JockeyArticulation, type JockeyPoseInput } from "../jockeyPose";
 
 function components(neighbours: Map<number, number[]>) {
@@ -52,9 +52,9 @@ function inspectSurface(geometry: THREE.BufferGeometry) {
 function dressedRider() {
   const rider = new THREE.Group();
   const rig = new JockeyArticulation(rider, 47);
-  rig.pose({ phase: 0, speed: 8.2, effort: 0.3, bodyLift: 0, bodyPitch: 0, neckPitch: 0.78 });
+  rig.pose({ phase: 0, speed: 11, effort: 0.45, bodyLift: 0, bodyPitch: 0, neckPitch: 0.78 });
   const torso = new THREE.Mesh(contour([
-    [-0.24, 0.076, -0.073, 0.108], [-0.13, 0.107, -0.098, 0.134],
+    JACKET_HEM, [-0.132, 0.109, -0.077, 0.143],
   ], BREECHES_SIDES).rotateZ(Math.PI / 2));
   torso.position.y = 0.278;
   torso.scale.set(1.03, 1.23, 1.05);
@@ -90,6 +90,7 @@ const poses: [string, JockeyPoseInput][] = [
   ["直線の前傾", gallop],
   ["コーナー", { ...gallop, phase: 4, turnLean: 0.15 }],
   ["入線後の減速", { ...gallop, speed: 6, runOut: 0.8 }],
+  ["パドックの常歩", { ...gallop, speed: 0, effort: 0, raceElapsed: undefined }],
 ];
 
 describe("騎手の上着とキュロットの縫い目", () => {
@@ -119,5 +120,19 @@ describe("騎手の上着とキュロットの縫い目", () => {
       return Math.min(...vertices.map(point => point.distanceTo(hem)));
     });
     expect(Math.max(...gaps)).toBeLessThan(1e-5);
+  });
+
+  it.each(poses)("%sでも腰の後ろに左右の腿をつなぐ厚みが残る", (_, input) => {
+    rig.pose(input);
+    rider.updateMatrixWorld(true);
+    const seat = new THREE.Box3();
+    const point = new THREE.Vector3();
+    for (let i = 0; i < trousers.geometry.getAttribute("position").count; i++) {
+      trousers.getVertexPosition(i, point).sub(rig.hips.position);
+      if (point.x < -0.025) seat.expandByPoint(point);
+    }
+    expect(seat.min.x).toBeLessThan(-0.11);
+    expect(seat.max.y - seat.min.y).toBeGreaterThan(0.155);
+    expect(seat.max.z - seat.min.z).toBeGreaterThan(0.24);
   });
 });
