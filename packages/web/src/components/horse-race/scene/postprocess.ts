@@ -586,6 +586,8 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
 export interface BlurSettings {
   /** 露光時間を 1/60 秒単位で指定する */
   shutter: number;
+  /** 馬群を追うパンでは、手前を横切るラチと遠景の流れを分ける */
+  tracking: boolean;
   /** ピントを合わせる距離（ワールド単位） */
   focusDistance: number;
   /** ピントが合って見える範囲の半分の幅。これだけ外れると一番ぼける */
@@ -611,6 +613,7 @@ export class CinematicBlurPass extends Pass {
   private readonly limbs = new LimbMotion();
   private elapsed = 0;
   private shutter = 0;
+  private tracking = false;
   private readonly sampling = new LiveSampling();
   temporalSampling = false;
 
@@ -656,6 +659,7 @@ export class CinematicBlurPass extends Pass {
   setSettings(settings: BlurSettings) {
     const u = this.material.uniforms;
     this.shutter = settings.shutter;
+    this.tracking = settings.tracking;
     u.uFocusDistance.value = settings.focusDistance;
     u.uFocusRange.value = Math.max(0.5, settings.focusRange);
     u.uMaxCoc.value = settings.maxCoc;
@@ -713,8 +717,7 @@ export class CinematicBlurPass extends Pass {
     u.tHistory.value = this.sampling.previous ?? null;
     u.uHasHistory.value = this.hasPrevious && !!this.sampling.previous && this.elapsed > 0 && this.elapsed < 0.065;
     u.uShutter.value = this.hasPrevious ? this.shutter / Math.max(0.5, this.elapsed * 60) : 0;
-    u.uTracking.value = this.hasPrevious && u.uCount.value > 0
-      ? THREE.MathUtils.smoothstep(this.shutter, 0.31, 0.56) : 0;
+    u.uTracking.value = this.tracking && this.hasPrevious && u.uCount.value > 0 ? 1 : 0;
     this.elapsed = 0;
     u.tColor.value = readBuffer.texture;
     u.tDepth.value = this.depth;

@@ -22,9 +22,9 @@ it.each([10, 16])("追走中の露光は描画間隔に追従し、カット時�
     getUpperBodyPose() {},
     getHoofPosition(i: number, p: THREE.Vector3) { return p.set(i, 0, 0); },
   };
-  const draw = (dt: number, shutter = 0.56, runners = [horse]) => {
+  const draw = (dt: number, shutter = 0.56, runners = [horse], tracking = true) => {
     camera.updateMatrixWorld();
-    pass.setSettings({ shutter, focusDistance: 70, focusRange: 5, maxCoc: 0.009 });
+    pass.setSettings({ shutter, tracking, focusDistance: 70, focusRange: 5, maxCoc: 0.009 });
     pass.setRunners(runners, dt);
     pass.render(renderer, buffer, buffer);
   };
@@ -51,7 +51,10 @@ it.each([10, 16])("追走中の露光は描画間隔に追従し、カット時�
   expect(u.uPrevViewProjection.value).toEqual(
     new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
   );
-  draw(1 / 60, 0.31);
+  draw(1 / 60, 0.23);
+  expect(u.uTracking.value).toBe(1);
+  expect(u.uShutter.value).toBeCloseTo(0.23);
+  draw(1 / 60, 0.31, [horse], false);
   expect(u.uTracking.value).toBe(0);
   draw(1 / 60, 0.56, []);
   expect(u.uShutter.value).toBe(0);

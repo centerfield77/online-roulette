@@ -1762,10 +1762,14 @@ export class RaceScene {
     const close = this.shot === "winner" || this.shot === "gate" || this.shot === "idle"
       || this.shot === "backstretchClose" || this.shot === "headOn" || this.shot === "home" || this.shot === "finish";
     const telephoto = 1 - THREE.MathUtils.smoothstep(this.camera.fov, 5, 26);
-    // 入線後の寄りはシャッターを速くし、後ろの観客の動きも読み取れる程度に絞る。
+    // 画面内の馬の大きさに合わせて露光を変える。寄りでは首を振る瞬間も
+    // 目やハミが読めるようにし、引きでは馬場の流れを残す。
     const portrait = this.shot === "winner";
+    const fieldHeight = 2 * focusDistance * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) * 0.5);
+    const exposure = 0.23 + 0.24 * THREE.MathUtils.smoothstep(fieldHeight, 3.8, 13);
     this.blur.setSettings({
-      shutter: !moving ? 0.06 : portrait ? 0.31 : 0.56,
+      shutter: !moving ? 0.06 : portrait ? 0.31 : exposure,
+      tracking: moving && !portrait && this.shot !== "board",
       focusDistance,
       focusRange: Math.max(close ? 3 : 5, focusDistance * (close ? 0.065 : 0.14)),
       maxCoc: this.shot === "board" ? 0.0045 : portrait ? 0.0035 : close ? 0.0092 : 0.001 + 0.0043 * telephoto,
@@ -1783,6 +1787,7 @@ export class RaceScene {
       : this.camera.position.distanceTo(this.lookAt);
     this.blur.setSettings({
       shutter: 0.06 + 0.10 * this.paddockPanAmount,
+      tracking: false,
       focusDistance: this.paddockOperator.focusDistance,
       focusRange: Math.max(1.9, distance * 0.055),
       maxCoc: 0.007,
