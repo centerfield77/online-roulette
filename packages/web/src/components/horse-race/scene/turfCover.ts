@@ -6,6 +6,15 @@ export const MOWING_GLSL = /* glsl */ `
   vec3 turfPatch(vec2 xz) {
     return noise3(vec3(xz * 0.086, 0.32 + dot(xz, vec2(0.031, 0.017)))).rgb;
   }
+  // The first runners often pass a metre off the inside rail. Protect
+  // just the verge beneath it, on both the grass mesh and the cut surface.
+  float turfMargin(float lateralFraction, float growth) {
+    return 1.0 - smoothstep(0.924 + 0.024 * (growth - 0.5), 0.996, abs(lateralFraction));
+  }
+  float racingTraffic(float lateralMetres, float growth) {
+    float lane = lateralMetres + (growth - 0.5) * 0.78;
+    return 0.14 + 0.67 * smoothstep(-6.0, 6.5, lane) + 0.19 * smoothstep(7.8, 11.0, lane);
+  }
   float mowingLight(vec2 xz) {
     float across = xz.x + 0.106 * xz.y + 0.48 * sin(xz.y * 0.039);
     float band = sin(across * 6.283185 / uStripePeriod);
@@ -51,13 +60,14 @@ export const TURF_COVER_GLSL = MOWING_GLSL + /* glsl */ `
     // Dense, closely cut grass has a shared root colour. Preserve the
     // photographed fibres without amplifying every island of noise.
     vec3 base = blades * vec3(0.57, 0.82, 0.86) + grain * vec3(0.058, 0.077, 0.10);
-    // When several blades share a pixel, keep the change in hue from
-    // a greener root to a dry tip but attenuate the contrast between them.
+    // Once several blades share a pixel the mip chain has already
+    // averaged their colour. Keep the larger cool/dry patches distinct.
     float broad = smoothstep(0.008, 0.12, length(fwidth(xz)));
-    base = mix(base, vec3(0.115, 0.205, 0.056), 0.13 + 0.25 * broad);
-    base *= 1.0 + 0.36 * (density - 0.5) + 0.12 * (stubble.r - 0.5);
-    base *= mix(vec3(0.97, 0.99, 1.04), vec3(1.13, 1.04, 0.90), dry);
-    base *= (0.93 + 0.14 * growth.g) * mowingLight(xz);
+    vec3 roots = mix(vec3(0.066, 0.162, 0.047), vec3(0.156, 0.192, 0.046), dry);
+    base = mix(base, roots, 0.12 + 0.10 * broad);
+    base *= 1.0 + 0.49 * (density - 0.5) + 0.24 * (stubble.r - 0.5);
+    base *= mix(vec3(0.78, 0.94, 1.06), vec3(1.14, 1.015, 0.77), dry);
+    base *= (0.89 + 0.20 * growth.g) * mowingLight(xz);
     // Short cut fibres catch the sun when viewed against the nap. Scatter
     // light along the local lay of the grass on both sides of the rail.
     vec2 lay = (stubble - 0.5) + 0.57 * (patchiness - 0.5);
