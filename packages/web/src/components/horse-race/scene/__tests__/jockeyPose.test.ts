@@ -134,6 +134,35 @@ describe("騎手の支持とバランス", () => {
     }
   });
 
+  it("追い込むと馬の首に沿って伏せ、拳を送り切っても肘が伸びず、引いても膝に触れない", () => {
+    const pitchAtCruise: number[] = [];
+    for (const seed of [3303216448, 4115619848, 4077630024]) {
+      const rider = new JockeyArticulation(new THREE.Group(), seed);
+      const carriage = new GallopCarriage(seed);
+      const faceHeight: number[] = [], elbows: number[] = [];
+      rider.pose({ phase: 0, speed: 17, effort: 0.2, bodyLift: 0, bodyPitch: 0, neckPitch: 0.63, raceElapsed: 15 });
+      pitchAtCruise.push(rider.head.rotation.z);
+      for (let i = 0; i < 48; i++) {
+        const phase = Math.PI * i / 24;
+        carriage.pose(phase, 1, 1, 0);
+        rider.pose({ phase, speed: 17, effort: 1, bodyLift: gallopElevation(phase, 1),
+          bodyPitch: gallopPitch(phase, 1), neckPitch: carriage.neck, raceElapsed: 60 });
+        const centre = v.set(0.086, 0.115, 0).applyQuaternion(rider.head.quaternion).add(rider.head.position);
+        faceHeight.push(centre.y - rider.hips.position.y);
+        for (const side of rider.sides) {
+          const elbow = side.elbow.position;
+          const angle = v.subVectors(side.shoulder.position, elbow).angleTo(side.wrist.clone().sub(elbow));
+          elbows.push(THREE.MathUtils.radToDeg(angle));
+          expect(elbow.distanceTo(side.knee.position)).toBeGreaterThan(0.115);
+        }
+      }
+      expect(Math.max(...faceHeight)).toBeLessThan(0.07);
+      expect(Math.max(...elbows)).toBeLessThan(110);
+      expect(span(elbows)).toBeGreaterThan(15);
+    }
+    expect(span(pitchAtCruise)).toBeGreaterThan(0.08);
+  });
+
   it("発馬で拳を前に送り、入線後は徐々に上体を起こす。リプレイでも同じ姿勢に戻る", () => {
     const rider = new JockeyArticulation(new THREE.Group(), 723);
     const frame: JockeyPoseInput = {

@@ -264,7 +264,11 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory, see
   function addShape(g: THREE.BufferGeometry, m: THREE.Material, position: Point) {
     const part = mesh(g, m); part.position.set(...position); head.add(part); return part;
   }
-  const face = addShape(faceShape(seed), mat.face, [0.429, 0.54, 0]);
+  // The relief and shader share the same jaw width, lip tension and chin
+  // projection. The texture underneath can vary without moving the features.
+  const features = mat.face.features.value;
+  features.set(((seed >>> 5) % 19 - 9) / 9, ((seed >>> 7) % 107 - 53) / 53, ((seed >>> 21) % 63 - 31) / 31);
+  const face = addShape(faceShape(features), mat.face, [0.429, 0.54, 0]);
   face.rotation.z = -0.12;
   const helmetCenter: Point = [0.420, 0.593, 0];
   const cap = addShape(helmetCover(), mat.cap, helmetCenter);
@@ -341,8 +345,9 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory, see
     ], 10), mat.boot));
     addShape(oval(0.004, 0.004, 0.003), mat.trim, side(0.459, 0.566, 0.105));
     p([side(0.441, 0.557, 0.101), side(0.441, 0.568, 0.106), side(0.444, 0.581, 0.102)], 0.0029, mat.trim);
-    p([side(0.374, 0.577, 0.095), side(0.390, 0.510, 0.090), side(0.438, 0.460, 0.081),
-      side(0.457, 0.438, 0.052), side(0.463, 0.430, 0)], 0.007, mat.boot);
+    const drop = features.z * 0.006, fit = features.x * 0.006;
+    p([side(0.374, 0.577, 0.095), side(0.390, 0.510, 0.090), side(0.438, 0.460, 0.081 + fit),
+      side(0.457, 0.438 - drop, 0.052 + fit), side(0.463, 0.430 - drop, 0)], 0.007, mat.boot);
     // A short second strap stabilises the helmet behind the ear.
     p([side(0.330, 0.562, 0.079), side(0.347, 0.513, 0.075),
       side(0.389, 0.482, 0.075), side(0.425, 0.474, 0.084)], 0.0058, mat.boot);
@@ -389,14 +394,15 @@ export function dressJockey(jockey: THREE.Group, mat: Materials, mesh: MeshFacto
     // sleeve. Evaluate from the stride itself to make replays deterministic.
     const flexion = Math.sin(input.phase - 0.43 + rig.sides[0].elbow.position.y * 0.13);
     mat.silk.strain.value.set(exertion * (0.45 + 0.55 * input.effort) * flexion, exertion * draw);
-    mat.face.breath.value = exertion * (0.19 + 0.39 * input.effort + 0.42 * draw);
+    const parting = 0.5 + 0.5 * mat.face.features.value.y;
+    mat.face.breath.value = exertion * (0.05 + 0.34 * parting + 0.23 * input.effort + draw * (0.11 + 0.27 * parting));
   }
   return {torso, hands: rig.hands, pose, dispose: () => skeleton.dispose()};
 }
 
 /** Front relief and pigment on a single face keep the mouth, nostrils and eye
  * sockets attached to the skull even when viewed from the other rail. */
-function faceShape(seed: number) {
+function faceShape(features: THREE.Vector3) {
   const g = contour([
     [-0.108, -0.016, -0.061, 0.023], [-0.100, 0.039, -0.084, 0.045], [-0.08, 0.069, -0.087, 0.062],
     [-0.061, 0.09, -0.082, 0.079], [-0.046, 0.099, -0.093, 0.082], [-0.031, 0.101, -0.097, 0.086],
@@ -405,8 +411,7 @@ function faceShape(seed: number) {
   ], 58).rotateZ(Math.PI / 2);
   const pos = g.getAttribute("position"), colors: number[] = [];
   const color = new THREE.Color(), flesh = new THREE.Color("#c68f7e"), lips = new THREE.Color("#875149"), stubble = new THREE.Color("#997c73");
-  const boneWidth = ((seed >>> 5) % 19 - 9) / 9;
-  const mouthSet = ((seed >>> 12) % 17 - 8) / 8;
+  const { x: boneWidth, y: mouthSet, z: projection } = features;
   const feature = (y: number, z: number, cy: number, cz: number, sy: number, sz: number) => Math.exp(-(((y - cy) / sy) ** 2 + ((z - cz) / sz) ** 2));
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), y = pos.getY(i), z = Math.abs(pos.getZ(i));
@@ -417,10 +422,10 @@ function faceShape(seed: number) {
     const mouth = feature(y, z, -0.054 + z * z * 2, 0, 0.0036, 0.037), nostril = feature(y, z, -0.021, 0.015, 0.0035, 0.007);
     const smileLine = feature(y, z - 0.32 * (-y - 0.019), -0.04, 0.025, 0.024, 0.006);
     const jaw = feature(y, z, -0.084, 0.017, 0.014, 0.041);
-    pos.setX(i, x + front * (0.005 * jaw - 0.003 * smileLine + 0.017 * noseTip + 0.015 * bridge - 0.012 * socket + 0.012 * cheek + 0.007 * upperLip + 0.006 * lowerLip - 0.005 * mouth - 0.002 * nostril));
+    pos.setX(i, x + front * ((0.006 + projection * 0.008) * jaw - 0.003 * smileLine + (0.017 + 0.003 * boneWidth) * noseTip + 0.015 * bridge - 0.012 * socket + 0.012 * cheek + 0.007 * upperLip + 0.006 * lowerLip - 0.005 * mouth - 0.002 * nostril));
     const lower = THREE.MathUtils.smoothstep(-y, 0.012, 0.076);
-    pos.setZ(i, pos.getZ(i) * (1 + 0.062 * boneWidth * lower));
-    pos.setY(i, y + 0.0034 * mouthSet * lower * front);
+    pos.setZ(i, pos.getZ(i) * (1 + 0.13 * boneWidth * lower));
+    pos.setY(i, y + front * (0.0025 * mouthSet * lower - 0.009 * projection * THREE.MathUtils.smoothstep(-y, 0.064, 0.10)));
     color.copy(flesh).lerp(stubble, front * THREE.MathUtils.smoothstep(-y, 0.042, 0.105) * 0.48);
     color.lerp(lips, front * Math.min(1, upperLip * 0.75 + lowerLip * 0.68 + mouth));
     color.multiplyScalar(1 - front * (0.15 * socket + nostril * 0.67 + mouth * 0.50 + smileLine * 0.12)); colors.push(color.r, color.g, color.b);
