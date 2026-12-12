@@ -36,6 +36,7 @@ export interface CoatUniforms {
   uFlare: { value: number };
   uLid: { value: number };
   uHeadToNeck: { value: THREE.Quaternion };
+  uSand: { value: THREE.Vector2 };
   /** 汗のツヤ 0..1 */
   uSweat: { value: number };
   /** 馬全体（root）のワールド行列の逆行列 */
@@ -62,6 +63,7 @@ export const createCoatUniforms = (fur: THREE.DataTexture, seed: number): CoatUn
   uFlare: { value: 0 },
   uLid: { value: 0 },
   uHeadToNeck: { value: new THREE.Quaternion() },
+  uSand: { value: new THREE.Vector2() },
   uSweat: { value: coatDampness(seed) },
   uRootInverse: { value: new THREE.Matrix4() },
   uAccentA: { value: new THREE.Color() },
@@ -393,6 +395,25 @@ const COAT_COLOR = /* glsl */ `
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.37, 0.30, 0.22), 0.60 * lather);
       shine = (1.0 - max(girth, withers)) * (1.0 - 0.48 * saddleEdge - 0.36 * inner);
 
+      // Pale dust gathers at the fetlocks. In wet going, heavier drops
+      // cling to the fronts of the cannons and reach the lower chest.
+      // Use bind coordinates, never the rotating leg's world height.
+      if (uSand.x > 0.0) {
+        float wet = uSand.y;
+        vec4 spatter = noise3(vCoatPart * vec3(4.6, 3.2, 4.6) + uGroom);
+        float low = 1.0 - smoothstep(0.08, 0.81, vCoatPart.y + 0.28 * (coatCloud.g - 0.5));
+        float facing = smoothstep(0.61, 0.93, vCoatPart.x);
+        float splash = (0.40 + 0.60 * facing) * (1.0 - smoothstep(0.68, 1.55, vCoatPart.y));
+        float spots = 1.0 - smoothstep(0.08, 0.25, spatter.b + 0.18 * (hair - 0.5) - 0.092 * spatter.a);
+        float dust = low * (0.24 + 0.63 * spatter.r + 0.21 * hair);
+        float stuck = uSand.x * min(0.94, dust + spots * (0.20 + 0.77 * wet) * splash);
+        vec3 sand = mix(vec3(0.34, 0.232, 0.136), vec3(0.095, 0.058, 0.036), wet);
+        diffuseColor.rgb = mix(diffuseColor.rgb, sand * (0.48 + spatter.g), stuck);
+        raisedEdge += 0.0016 * stuck * spots;
+        shine *= 1.0 - stuck * (0.93 - 0.51 * wet);
+        sweatFilm += stuck * wet * 0.6;
+      }
+
       // A breast collar follows the skinned chest from the saddle to the sternum.
       // The recessed seam and padded leather lip share the horse's bind pose.
       if (uWebbing < 1.5) {
@@ -650,7 +671,7 @@ export const createCoatMaterial = (uniforms: CoatUniforms, options: CoatOptions)
       shader.vertexShader = "uniform float uFlare; attribute vec3 coatProjection; attribute vec3 neckProjection;\n"
         + coatVarying + COAT_SHADE_VERTEX + shader.vertexShader.replace(
           "#include <project_vertex>", "vOpenSky = coatSky(transformed, normalize(objectNormal));\n#include <project_vertex>");
-      shader.fragmentShader = "uniform sampler2D uCoatImage; uniform sampler2D uNeckImage; varying float vOpenSky;\n"
+      shader.fragmentShader = "uniform vec2 uSand; uniform sampler2D uCoatImage; uniform sampler2D uNeckImage; varying float vOpenSky;\n"
         + coatVarying + shader.fragmentShader.replace("#include <aomap_fragment>", COAT_INDIRECT);
       shader.uniforms.uSocks = { value: options.skin.socks };
       shader.uniforms.uWebbing = { value: options.skin.webbing };

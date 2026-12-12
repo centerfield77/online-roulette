@@ -231,6 +231,12 @@ export function raceSurfaceAt(surface: TrackSurface, path: CoursePath, s: number
   return path === DIRT_CHUTE && s < DIRT_1200_TURF_END ? "turf" : surface;
 }
 
+/** Distance on sand, including the run-out. The chute starts on turf. */
+export function dirtMetresRun(surface: TrackSurface, path: CoursePath, start: number, s: number) {
+  if (surface !== "dirt") return 0;
+  return Math.max(0, s - (path === DIRT_CHUTE ? Math.max(start, DIRT_1200_TURF_END) : start));
+}
+
 export const TURF_2200_CHUTE = new StartChute(NAKAYAMA_OUTER, FINISH_S - 297, 76);
 export const TURF_2000_CHUTE = new StartChute(NAKAYAMA_INNER, FINISH_S - 297, 48);
 

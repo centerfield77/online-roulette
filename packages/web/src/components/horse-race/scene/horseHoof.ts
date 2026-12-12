@@ -89,16 +89,16 @@ export function hoof() {
 
 // Keep all four hooves in one instanced draw. Grow the horn streaks down
 // the tapered wall in hoof space so they stay put during breakover.
-export function hoofMaterial(socks: number) {
+export function hoofMaterial(socks: number, sand: { value: THREE.Vector2 }) {
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.56 });
   const varying = "varying vec4 vHoof; varying float vStocking;\n";
   material.onBeforeCompile = shader => {
-    Object.assign(shader.uniforms, noise3DUniform(), { uSocks: { value: socks } });
+    Object.assign(shader.uniforms, noise3DUniform(), { uSocks: { value: socks }, uSand: sand });
     shader.vertexShader = varying + "uniform float uSocks; attribute float plate;\n" + shader.vertexShader.replace(
       "#include <begin_vertex>", `#include <begin_vertex>
         vHoof = vec4(position, plate);
         vStocking = step(float(gl_InstanceID) + 0.5, uSocks);`);
-    shader.fragmentShader = varying + NOISE3D_GLSL + shader.fragmentShader
+    shader.fragmentShader = varying + "uniform vec2 uSand;\n" + NOISE3D_GLSL + shader.fragmentShader
       .replace("#include <color_fragment>", `#include <color_fragment>
         vec3 p = vHoof.xyz;
         float depth = -p.y;
@@ -109,12 +109,14 @@ export function hoofMaterial(socks: number) {
         float stain = noise3(p * 2.7).r;
         float bands = sin(770.0 * (depth + 0.059 * p.x) + 2.6 * stain);
         float wall = (1.0 - vHoof.w) * smoothstep(0.043, 0.055, length(axis));
-        float mud = smoothstep(0.139, 0.177, depth + 0.058 * (stain - 0.5) + 0.014 * (grit.g - 0.5));
+        float mud = smoothstep(0.139, 0.177, depth + uSand.x * 0.041 + 0.058 * (stain - 0.5) + 0.014 * (grit.g - 0.5));
         float metal = vHoof.w * (1.0 - 0.58 * mud);
         diffuseColor.rgb *= 1.0 + wall * vStocking * vec3(0.87, 0.69, 0.41);
         diffuseColor.rgb *= 0.64 + 0.68 * stain
           + detail * (wall * (0.64 * stria + 0.071 * bands) + 0.48 * (grit.g - 0.5));
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.091, 0.066, 0.036) * (grit.g + 0.5), mud * 0.54);
+        vec3 dust = mix(vec3(0.29, 0.20, 0.12), vec3(0.062, 0.040, 0.027), uSand.y);
+        vec3 soil = mix(vec3(0.091, 0.066, 0.036), dust, uSand.x);
+        diffuseColor.rgb = mix(diffuseColor.rgb, soil * (grit.g + 0.5), mud * 0.54);
       `)
       .replace("#include <metalnessmap_fragment>", "#include <metalnessmap_fragment>\nmetalnessFactor = 0.68 * metal;")
       .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor += 0.18 * mud - 0.21 * metal + 0.16 * (stain - 0.5);");

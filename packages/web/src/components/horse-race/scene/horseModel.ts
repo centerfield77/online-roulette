@@ -149,7 +149,7 @@ export class HorseModel {
     const faceMat = this.track(createCoatMaterial(this.coatUniforms, { ...coatOptions, space: "part", marking, facePlate: portraits.horse }));
     const hairCards = this.track(groomedMane(coat.mane, coat.body, portraits.hair, this.maneContact));
     const earMat = this.track(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.78, side: THREE.DoubleSide }));
-    const hoofMat = this.track(hoofMaterial(socks));
+    const hoofMat = this.track(hoofMaterial(socks, this.coatUniforms.uSand));
     const leatherMat = this.track(workedLeather("#332018", 0.53));
     const eyeMat = this.track(polishedGlass("#16100e", "eye", this.coatUniforms.uLid, this.coatUniforms.uFlare));
     const { cloth, trim: accent } = racingColours(spec.color, SILK_ACCENTS[(seed >>> 6) % SILK_ACCENTS.length]);
@@ -312,6 +312,12 @@ export class HorseModel {
     return item;
   }
 
+  // Evaluate from the track coordinate on every cut, including replays.
+  setKickback(metresOnSand: number, wetness: number) {
+    const coverage = 1 - Math.exp(-metresOnSand * (0.0034 + 0.0016 * wetness));
+    this.coatUniforms.uSand.value.set(coverage * (0.54 + 0.46 * wetness), wetness);
+  }
+
   /**
    * @param dt 経過秒
    * @param speed 前進速度（ワールド単位/秒）
@@ -320,6 +326,7 @@ export class HorseModel {
    * @param distance ゲートからの走行距離。リプレイでも同じ時刻・位置で同じ脚が接地する
    */
   update(dt: number, speed: number, effort = 0, raceElapsed?: number, turnLean = 0, runOut = 0, distance?: number) {
+    if (distance === undefined) this.coatUniforms.uSand.value.set(0, 0);
     const gallopTime = raceElapsed !== undefined && raceElapsed >= 0 ? raceElapsed : undefined;
     const newRacePose = gallopTime !== undefined && (this.lastRaceTime < 0 || gallopTime < this.lastRaceTime);
     // Bank around the line of hoof support. The rider's small shift in

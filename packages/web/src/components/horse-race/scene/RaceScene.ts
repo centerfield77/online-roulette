@@ -6,7 +6,7 @@ import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { runningStyleFor, winnerTime, type RaceSimulation } from "@tainakanchu/roulette-core";
 import { liveResolution } from "../../../utils/raceResolution";
 import { RaceField } from "../../../utils/raceField";
-import { racePathFor, runningPathFor, raceSurfaceAt, NAKAYAMA_DIRT, type CoursePath, TURF_HALF_WIDTH, DIRT_HALF_WIDTH } from "../../../utils/trackPath";
+import { racePathFor, runningPathFor, raceSurfaceAt, dirtMetresRun, NAKAYAMA_DIRT, type CoursePath, TURF_HALF_WIDTH, DIRT_HALF_WIDTH } from "../../../utils/trackPath";
 import type { TrackGoing, TrackSurface } from "../../../utils/raceCourse";
 import {
   createEnvironment,
@@ -1447,6 +1447,7 @@ export class RaceScene {
       const runOut = THREE.MathUtils.smootherstep(x + HORSE_NOSE_REACH - FINISH_X, 0, 65);
       const effort = THREE.MathUtils.lerp(0.2, Math.max(0, 1 - rank / 4), drive) * (1 - runOut);
       horse.groundGrade = gradeAt(this.runningPath, x, z, this.trackAhead);
+      horse.setKickback(dirtMetresRun(this.surface, this.path, this.startX, x), GOING_WETNESS[this.going]);
       horse.finishAlignment = 1 - THREE.MathUtils.smootherstep(Math.abs(raw - FINISH_X), 0.48, 7.5);
       horse.update(Math.min(dt, 0.12), this.speeds[i], effort, raw > FINISH_X ? undefined : elapsed, turnLean, runOut, x - this.startX);
       if (horse.hoofStrikes && this.speeds[i] > 1.5) {

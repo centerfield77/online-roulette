@@ -7,6 +7,7 @@ import {
   racePathFor,
   runningPathFor,
   raceSurfaceAt,
+  dirtMetresRun,
   tracksideOffset,
   type CoursePath,
 } from "../trackPath";
@@ -115,6 +116,17 @@ describe("中山Aコースの距離とスタンド通過", () => {
     const sand = path.pointAt(FINISH_S - distance + 125);
     expect(nearestCoursePoint(start.x, start.z).section.surface).toBe("turf");
     expect(nearestCoursePoint(sand.x, sand.z).section.surface).toBe("dirt");
+  });
+
+  it("砂を踏んだ距離から芝の発走区間を除き、入線後も走った分だけ加える", () => {
+    const distance = 1200;
+    const path = racePathFor("dirt", distance);
+    const start = FINISH_S - distance;
+    expect(dirtMetresRun("dirt", path, start, start + 78)).toBe(0);
+    expect(dirtMetresRun("dirt", path, start, start + 88)).toBeCloseTo(10);
+    expect(dirtMetresRun("dirt", path, start, FINISH_S + 5)).toBeCloseTo(distance - 78 + 5);
+    expect(dirtMetresRun("turf", NAKAYAMA_OUTER, start, FINISH_S)).toBe(0);
+    expect(dirtMetresRun("dirt", NAKAYAMA_DIRT, start, start + 1)).toBeCloseTo(1);
   });
 
   it("全54設定でハロン棒・発走委員台・塔の占める範囲を芝・砂・引込線の外に取れる", () => {
