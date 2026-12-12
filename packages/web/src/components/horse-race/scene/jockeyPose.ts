@@ -78,6 +78,7 @@ export class JockeyArticulation {
   readonly bones: THREE.Bone[];
   private readonly balance: number;
   private readonly beat: number;
+  private readonly leadingSide: number;
 
   constructor(owner: THREE.Group, seed: number) {
     this.hips = joint(owner, "hips");
@@ -89,6 +90,7 @@ export class JockeyArticulation {
     this.bones = [this.hips, this.chest, ...this.sides.flatMap(s => [s.hip, s.knee, s.ankle, s.shoulder, s.elbow])];
     this.balance = ((seed >>> 6) % 109) / 108 - 0.5;
     this.beat = ((seed >>> 2) % 71) / 70 - 0.5;
+    this.leadingSide = (seed >>> 11) & 1 ? -1 : 1;
     this.pose({ phase: 0, speed: 0, effort: 0, bodyLift: 0, bodyPitch: 0, neckPitch: 0.95 });
   }
 
@@ -106,6 +108,12 @@ export class JockeyArticulation {
     const cycle = gallop * (raceElapsed === undefined ? 1 : smootherstep(t, 0.56, 1.05));
     const lean = clamp(turnLean, -0.16, 0.16);
     const reach = cycle * Math.sin(p + 0.55);
+    // A rider sends one fist forward a little ahead of the other. On a
+    // bend the rider shortens the inside rein as the horse turns. The
+    // shoulders, not the whole pelvis, follow that asymmetric contact.
+    const impulse = Math.sin(p - 0.52 + this.beat * 0.35);
+    const lead = ride * (this.leadingSide * cycle * ((0.14 + 0.68 * drive) * impulse + 0.12) - 2.35 * lean);
+    const check = cycle * ease * Math.sin(0.17 * p + this.beat * 5.0);
     const hip = this.hips.position;
     // The stirrups rise with the saddle. The knees and ankles shorten on the
     // upstroke, leaving the rider's mass comparatively quiet above the irons.
@@ -121,13 +129,15 @@ export class JockeyArticulation {
     const back = lerp(0.99, 0.162, ride) + this.balance * (0.055 + 0.095 * ride)
       - 0.078 * drive - 0.108 * breakaway + 0.043 * firstLanding - 0.76 * bodyPitch
       + cycle * (0.032 + 0.078 * drive) * Math.sin(p - 1.12);
-    this.chest.rotation.set(lean * 0.94, 0, back - Math.PI / 2, "XYZ");
+    // Rotate about the rider's spine before folding it forward. A yaw in the
+    // horse's frame would swing both shoulders past the grip on the inside.
+    this.chest.rotation.set(lean * 0.94, 0.059 * lead, back - Math.PI / 2, "XZY");
     // The neck reaches out of the collar, while the skull pivots at its base to
     // keep the eyes on the course even as the shoulders fold towards the mane.
     this.nape.position.set(0.015, 0.567, 0).applyQuaternion(this.chest.quaternion).add(hip);
     this.nape.rotation.set(lean * 0.48, 0, -0.04 - 0.48 * ride - 0.085 * drive - 0.76 * bodyPitch);
-    this.head.rotation.set(lean * 0.28, -lean * 0.34,
-      -0.045 - 0.095 * ride - 0.82 * bodyPitch + cycle * 0.017 * Math.sin(p - 1.8));
+    this.head.rotation.set(lean * 0.28 - 0.020 * lead, -lean * 0.34 + 0.077 * check,
+      -0.045 - 0.095 * ride - 0.82 * bodyPitch + cycle * (0.017 + 0.037 * drive) * Math.sin(p - 1.8));
     this.head.position.copy(skullBase).applyQuaternion(this.nape.quaternion).add(this.nape.position)
       .sub(direction.copy(skullBase).applyQuaternion(this.head.quaternion));
 
@@ -158,12 +168,13 @@ export class JockeyArticulation {
       // Low hands follow the base of the rocking neck. The rider's forearm
       // opens on the drive, then takes the contact back through a bent elbow.
       const send = 0.49 + 0.26 * breakaway
-        + cycle * (0.18 + 0.23 * drive) * Math.sin(p - 0.52 + s * this.beat * 0.18);
+        + cycle * (0.18 + 0.23 * drive) * Math.sin(p - 0.52 + s * this.beat * 0.18)
+        + s * 0.076 * lead;
       limb.grip.position.set(
         lerp(0.51, lerp(0.70 + 0.016 * this.balance, crestX, send), ride),
-        lerp(2.205, lerp(1.968, crestY, send), ride) + 0.08 * rising,
+        lerp(2.205, lerp(1.968, crestY, send), ride) + 0.08 * rising - s * 0.008 * lead,
         s * lerp(0.180, 0.123, ride) + 0.060 * lean);
-      limb.grip.rotation.set(0, s * 0.10, -0.11 + 0.11 * reach - 0.06 * drive);
+      limb.grip.rotation.set(0.10 * lead, s * 0.10, -0.11 + 0.11 * reach - 0.06 * drive);
       limb.wrist.set(-0.064, 0.012, s * 0.004).applyQuaternion(limb.grip.quaternion).add(limb.grip.position);
       hinge(limb.shoulder, limb.elbow, limb.wrist, 0.274, 0.253, s * elbowWidth + lean * 0.16, -1, limb.grip.position);
     }

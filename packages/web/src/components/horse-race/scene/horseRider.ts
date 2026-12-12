@@ -8,8 +8,9 @@ import { BREECHES_SIDES, makeBreeches } from "./jockeyBreeches";
 import { JockeyArticulation, type JockeyPoseInput, type JockeySide } from "./jockeyPose";
 
 type Point = [x: number, y: number, z: number];
-type Materials = Record<"silk" | "trim" | "cap" | "breeches" | "boot" | "skin" | "lens", THREE.Material> & {
+type Materials = Record<"trim" | "cap" | "breeches" | "boot" | "shaft" | "skin" | "lens", THREE.Material> & {
   face: ReturnType<typeof createRiderFace>;
+  silk: ReturnType<typeof wovenFabric>;
 };
 type MeshFactory = (g: THREE.BufferGeometry, m: THREE.Material) => THREE.Mesh;
 
@@ -27,14 +28,52 @@ function section(a: THREE.Vector3, b: THREE.Vector3, t: number, depth: number, w
   return { centre: new THREE.Vector3().lerpVectors(a, b, t), depth, width, distal };
 }
 
+/** Duplicate only the wrap column, after averaging the normals. Otherwise
+ * the last triangle of each ring interpolates across the entire print.
+ * Keep all original indices, especially the hem used to sew the trousers. */
+function openPrintSeam(geometry: THREE.BufferGeometry, sides: number) {
+  const rows = geometry.getAttribute("position").count / sides;
+  const offset = rows * sides;
+  const index = geometry.getIndex()!;
+  for (let i = 0; i < index.count; i += 3) {
+    let wraps = false;
+    for (let j = i; j < i + 3; j++) if (index.getX(j) % sides === sides - 1) wraps = true;
+    if (!wraps) continue;
+    for (let j = i; j < i + 3; j++) {
+      const k = index.getX(j);
+      if (k % sides === 0) index.setX(j, offset + k / sides);
+    }
+  }
+  for (const [name, attribute] of Object.entries(geometry.attributes)) {
+    const n = attribute.itemSize;
+    const TypedArray = attribute.array instanceof Uint16Array ? Uint16Array : Float32Array;
+    const array = new TypedArray((offset + rows) * n);
+    array.set(attribute.array);
+    for (let row = 0; row < rows; row++) {
+      const first = n * row * sides;
+      array.copyWithin((offset + row) * n, first, first + n);
+      if (name === "uv") array[(offset + row) * n] = 1;
+    }
+    geometry.setAttribute(name, new THREE.BufferAttribute(array, n));
+  }
+}
+
+const LIMB_SIDES = 20;
+
 /** One sewn shell spans a hinge. Weights change through the elbow or knee fold,
  * so the two segments stay joined even in the tightest part of the stride. */
 function articulatedCloth(stations: CrossSection[], proximal: number, distal: number, cut: "sleeve" | "breeches" | "boot") {
-  const sides = cut === "breeches" ? BREECHES_SIDES : 20;
+  const sides = cut === "breeches" ? BREECHES_SIDES : LIMB_SIDES;
   const hinge = cut === "sleeve" ? 0.49 : cut === "breeches" ? 0.53 : 0.77;
   const g = sweptForm(stations.map(({centre, depth, width}) => [centre.x, centre.y, centre.z, depth, width]), sides);
   const indices: number[] = [], weights: number[] = [];
   const uv = g.getAttribute("uv");
+  // Stations cluster around joints. Measure printed bands in metres so that
+  // a hoop never collapses into a stripe when it crosses the bent elbow.
+  const length = [0];
+  for (let i = 1; i < stations.length; i++) {
+    length.push(length[i - 1] + stations[i].centre.distanceTo(stations[i - 1].centre));
+  }
   const positions = g.getAttribute("position"), normals = g.getAttribute("normal");
   for (let i = 0; i < uv.count; i++) {
     const t = (1 - uv.getY(i)) * (stations.length - 1);
@@ -48,18 +87,25 @@ function articulatedCloth(stations: CrossSection[], proximal: number, distal: nu
     const f = t / (stations.length - 1);
     const compression = Math.exp(-(((f - hinge) / 0.19) ** 2));
     const wrinkle = Math.sin(t * 2.46 + 1.8 * Math.sin(a + 0.43 * t)) * compression;
-    const pleat = (0.0026 * wrinkle + 0.0014 * Math.sin(a * 7 + 1.3 * t)) * Math.sin(f * Math.PI);
+    const turnback = Math.cos(t * 3.54 + 1.8 * Math.cos(a - 0.31 * t));
+    const ridge = cut === "sleeve" ? 0.0058 : cut === "breeches" ? 0.0044 : 0.0031;
+    const pleat = (ridge * (wrinkle + 0.45 * turnback * compression)
+      + 0.0019 * Math.sin(a * 7 + 1.3 * t)) * Math.sin(f * Math.PI);
     positions.setXYZ(i, positions.getX(i) + normals.getX(i) * pleat,
       positions.getY(i) + normals.getY(i) * pleat, positions.getZ(i) + normals.getZ(i) * pleat);
-    if (cut === "sleeve") uv.setY(i, 0.004 + 0.386 * uv.getY(i));
+    if (cut === "sleeve") {
+      const distance = THREE.MathUtils.lerp(length[row], length[row + 1], t - row);
+      uv.setY(i, 0.390 - 0.386 * distance / length[length.length - 1]);
+    }
   }
   g.computeVertexNormals();
   g.setAttribute("skinIndex", new THREE.Uint16BufferAttribute(indices, 4));
   g.setAttribute("skinWeight", new THREE.Float32BufferAttribute(weights, 4));
+  if (cut === "sleeve") openPrintSeam(g, sides);
   return g;
 }
 
-function fitClothes(rig: JockeyArticulation, limb: JockeySide) {
+function fitClothes(rig: JockeyArticulation, limb: JockeySide, seed: number) {
   const {hip, knee, ankle, shoulder, elbow, wrist} = limb;
   const h = hip.position, k = knee.position, a = ankle.position;
   const s = shoulder.position, e = elbow.position;
@@ -71,11 +117,28 @@ function fitClothes(rig: JockeyArticulation, limb: JockeySide) {
   ], rig.bones.indexOf(hip), rig.bones.indexOf(knee), "breeches");
   const shaft = articulatedCloth([
     section(k, a, 0.151, 0.063, 0.062), section(k, a, 0.165, 0.068, 0.066),
-    section(k, a, 0.193, 0.065, 0.064), section(k, a, 0.225, 0.061, 0.061),
-    section(k, a, 0.38, 0.067, 0.061), section(k, a, 0.56, 0.058, 0.052),
+    section(k, a, 0.180, 0.067, 0.065), section(k, a, 0.206, 0.063, 0.062),
+    section(k, a, 0.335, 0.066, 0.062), section(k, a, 0.348, 0.067, 0.063),
+    section(k, a, 0.365, 0.065, 0.061), section(k, a, 0.443, 0.065, 0.059),
+    section(k, a, 0.56, 0.058, 0.052), section(k, a, 0.685, 0.05, 0.047),
     section(k, a, 0.78, 0.044, 0.042), section(k, a, 0.91, 0.042, 0.041, 0.10),
     section(k, a, 1, 0.042, 0.044, 0.75), section(k, a, 1.07, 0.037, 0.040, 1),
   ], rig.bones.indexOf(knee), rig.bones.indexOf(ankle), "boot");
+  // Smooth box calf below a heavier turnover of grained leather. The
+  // coloured top, the welt and the back seam all deform with this one skin.
+  const shaftUv = shaft.getAttribute("uv");
+  const shaftDye = new THREE.Color("#1b181a");
+  const turnover = new THREE.Color(["#272224", "#562629", "#291e1e", "#151e31"][(seed >>> 9) & 3]);
+  const dye = new THREE.Color(), welt = new THREE.Color("#897769"), pigment: number[] = [];
+  for (let i = 0; i < shaftUv.count; i++) {
+    const ring = Math.floor(i / LIMB_SIDES);
+    const meridian = shaftUv.getX(i);
+    dye.copy(ring < 16 ? turnover : shaftDye);
+    if (ring === 3 || ring === 15) dye.lerp(welt, 0.27);
+    if (ring === 5 || ring === 17 || meridian === 0.5) dye.multiplyScalar(0.49);
+    pigment.push(dye.r, dye.g, dye.b);
+  }
+  shaft.setAttribute("color", new THREE.Float32BufferAttribute(pigment, 3));
   const yoke = section(s, e, -0.145, 0.033, 0.032);
   yoke.centre.z *= 0.72;
   // Ease the fabric around the elbow. The inside of a sharp miter would
@@ -95,7 +158,7 @@ function fitClothes(rig: JockeyArticulation, limb: JockeySide) {
   return {thigh, shaft, arm};
 }
 
-function fitBootAndGlove(limb: JockeySide, mat: Materials, mesh: MeshFactory) {
+function fitBootAndGlove(limb: JockeySide, mat: Materials, mesh: MeshFactory, seed: number) {
   const {tread, grip, side} = limb;
   // The ball of the foot is (0,0,0). The sole is tangent to the top of the
   // iron there; flexion takes place about this point, including at the break.
@@ -119,15 +182,21 @@ function fitBootAndGlove(limb: JockeySide, mat: Materials, mesh: MeshFactory) {
     [-0.028, 0.016, 0, 0.032, 0.040], [0.003, 0.017, 0, 0.026, 0.039],
     [0.018, 0.006, 0, 0.020, 0.036],
   ]);
-  grip.add(mesh(glove, mat.boot));
+  const gloveLeather = seed & 0x1000 ? mat.breeches : mat.boot;
+  grip.add(mesh(glove, gloveLeather));
+  // Raised metacarpals catch the sky when the fist turns into the neck.
+  for (let i = 0; i < 3; i++) {
+    const z = (i - 1) * 0.015;
+    grip.add(mesh(piping([s(-0.057, 0.042, z), s(-0.032, 0.048, z), s(-0.010, 0.045, z)], 0.0025, 5), gloveLeather));
+  }
   grip.add(mesh(sweptForm([[-0.080, 0.015, 0, 0.035, 0.035], [-0.063, 0.013, 0, 0.036, 0.036]]), mat.trim));
   for (let i = 0; i < 4; i++) {
     const z = -0.025 + 0.014 * i;
     grip.add(mesh(piping([s(0.002, 0.020, z), s(0.022, 0.011, z), s(0.023, -0.006, z),
-      s(0.012, -0.016, z), s(-0.006, -0.011, z)], 0.0072), mat.boot));
+      s(0.012, -0.016, z), s(-0.006, -0.011, z)], 0.0075), gloveLeather));
   }
   grip.add(mesh(piping([s(-0.037, 0.023, -0.027), s(-0.014, 0.030, -0.042),
-    s(0.004, 0.017, -0.031), s(0.009, 0.008, -0.023)], 0.010), mat.boot));
+    s(0.004, 0.017, -0.031), s(0.009, 0.008, -0.023)], 0.010), gloveLeather));
 }
 
 function makeJacket(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory) {
@@ -144,15 +213,18 @@ function makeJacket(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory) 
   const atlas = torso.geometry.getAttribute("uv");
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
-    const around = THREE.MathUtils.euclideanModulo(Math.atan2(z, -x) / (2 * Math.PI), 1);
+    const around = (i % BREECHES_SIDES) / BREECHES_SIDES;
     atlas.setXY(i, around, 0.405 + 0.59 * THREE.MathUtils.clamp((y + 0.24) / 0.475, 0, 1));
     const waist = Math.exp(-(((y + 0.135) / 0.064) ** 2));
     const underArm = Math.exp(-(((y - 0.083) / 0.085) ** 2)) * Math.abs(z) * 5.1;
-    const crease = Math.sin(y * 103 + z * 30 + x * 15) * (0.002 + 0.006 * waist)
-      + 0.005 * underArm * Math.sin(115 * y - 37 * x + 1.3 * Math.cos(32 * z));
+    const scapula = Math.exp(-(((y - 0.044) / 0.139) ** 2)) * THREE.MathUtils.smoothstep(-x, 0, 0.12);
+    const crease = Math.sin(y * 103 + z * 30 + x * 15) * (0.002 + 0.009 * waist)
+      + 0.008 * underArm * Math.sin(115 * y - 37 * x + 1.3 * Math.cos(32 * z))
+      + scapula * (0.006 * Math.cos(35 * y + 44 * Math.abs(z)) - 0.009 * Math.exp(-((z * 27) ** 2)));
     pos.setXYZ(i, x + normals.getX(i) * crease, y + normals.getY(i) * crease, z + normals.getZ(i) * crease);
   }
   torso.geometry.computeVertexNormals();
+  openPrintSeam(torso.geometry, BREECHES_SIDES);
   const collar = mesh(contour([
     [-0.038, 0.084, -0.078, 0.084], [0.002, 0.078, -0.076, 0.083],
     [0.033, 0.074, -0.072, 0.077], [0.040, 0.076, -0.074, 0.079],
@@ -162,7 +234,7 @@ function makeJacket(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory) 
   return torso;
 }
 
-function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory) {
+function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory, seed: number) {
   const head = new THREE.Group();
   head.position.set(-0.343, -0.425, 0);
   rig.head.add(head);
@@ -192,7 +264,7 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory) {
   function addShape(g: THREE.BufferGeometry, m: THREE.Material, position: Point) {
     const part = mesh(g, m); part.position.set(...position); head.add(part); return part;
   }
-  const face = addShape(faceShape(), mat.face, [0.429, 0.54, 0]);
+  const face = addShape(faceShape(seed), mat.face, [0.429, 0.54, 0]);
   face.rotation.z = -0.12;
   const helmetCenter: Point = [0.420, 0.593, 0];
   const cap = addShape(helmetCover(), mat.cap, helmetCenter);
@@ -206,10 +278,22 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory) {
     brim.setY(i, brim.getY(i) + 0.004 - 0.016 * (brim.getZ(i) / 0.112) ** 2);
   }
   visor.geometry.computeVertexNormals();
-  visor.rotation.z = cap.rotation.z = -0.015;
+  visor.rotation.z = -0.018 - 0.014 * ((seed >>> 7) % 4);
+  cap.rotation.z = -0.015;
+  // The dark piping and returned cloth follow the projecting lip, rather
+  // than drawing a black line straight across the field of view.
+  const peak: Point[] = [];
+  for (let i = -16; i <= 16; i++) {
+    const a = i * Math.PI / 32;
+    const x = 0.083 + 0.094 * Math.cos(a);
+    const z = 0.110 * Math.sin(a);
+    const y = 0.005 - 0.008 * Math.cos(a) - 0.016 * (z / 0.112) ** 2 + visor.rotation.z * x;
+    peak.push([x, y, z]);
+  }
   // Woven panels meet at the covered button. The lining and piping remain
   // visible against light-coloured caps in a head-on camera.
   const fittings: THREE.Object3D[] = [cap, visor,
+    addShape(piping(peak, 0.0022, 5), mat.boot, helmetCenter),
     addShape(oval(0.016, 0.008, 0.015), mat.cap, [0.419, 0.732, 0]),
     addShape(oval(0.124, 0.036, 0.113), mat.boot, [0.416, 0.590, 0])];
   for (const side of [-1, 1]) {
@@ -233,6 +317,10 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory) {
   for (const s of [-1, 1]) {
     const side = (x: number, y: number, z: number): Point => [x, y, s * z];
     const p = (points: Point[], radius: number, m: THREE.Material) => head.add(mesh(piping(points, radius), m));
+    // Cropped hair runs down behind the ear and into the nape.
+    addShape(oval(0.048, 0.035, 0.031), mat.boot, side(0.357, 0.543, 0.042)).rotation.z = 0.29;
+    p([side(0.379, 0.574, 0.080), side(0.408, 0.56, 0.085), side(0.430, 0.548, 0.089),
+      side(0.428, 0.532, 0.088)], 0.008, mat.boot);
     addShape(oval(0.020, 0.032, 0.012), mat.skin, side(0.404, 0.537, 0.083));
     p([side(0.414, 0.527, 0.092), side(0.418, 0.545, 0.094), side(0.401, 0.555, 0.095),
       side(0.386, 0.537, 0.093), side(0.398, 0.514, 0.092)], 0.004, mat.skin);
@@ -272,14 +360,14 @@ export function dressJockey(jockey: THREE.Group, mat: Materials, mesh: MeshFacto
   // standing rider's crease into the neutral shape.
   rig.pose({phase: 0, speed: 11, effort: 0.45, bodyLift: 0, bodyPitch: 0, neckPitch: 0.78});
   const torso = makeJacket(rig, mat, mesh);
-  fitHead(rig, mat, mesh);
+  fitHead(rig, mat, mesh, seed);
   const clothes = rig.sides.map(limb => {
-    fitBootAndGlove(limb, mat, mesh);
-    return fitClothes(rig, limb);
+    fitBootAndGlove(limb, mat, mesh, seed);
+    return fitClothes(rig, limb, seed);
   });
   jockey.updateWorldMatrix(true, true);
   const skeleton = new THREE.Skeleton(rig.bones);
-  for (const [key, material] of [["thigh", mat.breeches], ["shaft", mat.boot], ["arm", mat.silk]] as const) {
+  for (const [key, material] of [["thigh", mat.breeches], ["shaft", mat.shaft], ["arm", mat.silk]] as const) {
     const halves = clothes.map(side => side[key]);
     const g = key === "thigh" ? makeBreeches(rig, torso, halves) : mergeGeometries(halves)!;
     halves.forEach(part => part.dispose());
@@ -297,6 +385,10 @@ export function dressJockey(jockey: THREE.Group, mat: Materials, mesh: MeshFacto
     rig.pose(input);
     const exertion = THREE.MathUtils.smoothstep(input.speed, 2.5, 15);
     const draw = 0.5 + 0.5 * Math.sin(input.phase * 0.37 + (seed % 41));
+    // Shoulder rotation pulls the jacket tight while the elbow gathers the
+    // sleeve. Evaluate from the stride itself to make replays deterministic.
+    const flexion = Math.sin(input.phase - 0.43 + rig.sides[0].elbow.position.y * 0.13);
+    mat.silk.strain.value.set(exertion * (0.45 + 0.55 * input.effort) * flexion, exertion * draw);
     mat.face.breath.value = exertion * (0.19 + 0.39 * input.effort + 0.42 * draw);
   }
   return {torso, hands: rig.hands, pose, dispose: () => skeleton.dispose()};
@@ -304,7 +396,7 @@ export function dressJockey(jockey: THREE.Group, mat: Materials, mesh: MeshFacto
 
 /** Front relief and pigment on a single face keep the mouth, nostrils and eye
  * sockets attached to the skull even when viewed from the other rail. */
-function faceShape() {
+function faceShape(seed: number) {
   const g = contour([
     [-0.108, -0.016, -0.061, 0.023], [-0.100, 0.039, -0.084, 0.045], [-0.08, 0.069, -0.087, 0.062],
     [-0.061, 0.09, -0.082, 0.079], [-0.046, 0.099, -0.093, 0.082], [-0.031, 0.101, -0.097, 0.086],
@@ -313,6 +405,8 @@ function faceShape() {
   ], 58).rotateZ(Math.PI / 2);
   const pos = g.getAttribute("position"), colors: number[] = [];
   const color = new THREE.Color(), flesh = new THREE.Color("#c68f7e"), lips = new THREE.Color("#875149"), stubble = new THREE.Color("#997c73");
+  const boneWidth = ((seed >>> 5) % 19 - 9) / 9;
+  const mouthSet = ((seed >>> 12) % 17 - 8) / 8;
   const feature = (y: number, z: number, cy: number, cz: number, sy: number, sz: number) => Math.exp(-(((y - cy) / sy) ** 2 + ((z - cz) / sz) ** 2));
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), y = pos.getY(i), z = Math.abs(pos.getZ(i));
@@ -324,6 +418,9 @@ function faceShape() {
     const smileLine = feature(y, z - 0.32 * (-y - 0.019), -0.04, 0.025, 0.024, 0.006);
     const jaw = feature(y, z, -0.084, 0.017, 0.014, 0.041);
     pos.setX(i, x + front * (0.005 * jaw - 0.003 * smileLine + 0.017 * noseTip + 0.015 * bridge - 0.012 * socket + 0.012 * cheek + 0.007 * upperLip + 0.006 * lowerLip - 0.005 * mouth - 0.002 * nostril));
+    const lower = THREE.MathUtils.smoothstep(-y, 0.012, 0.076);
+    pos.setZ(i, pos.getZ(i) * (1 + 0.062 * boneWidth * lower));
+    pos.setY(i, y + 0.0034 * mouthSet * lower * front);
     color.copy(flesh).lerp(stubble, front * THREE.MathUtils.smoothstep(-y, 0.042, 0.105) * 0.48);
     color.lerp(lips, front * Math.min(1, upperLip * 0.75 + lowerLip * 0.68 + mouth));
     color.multiplyScalar(1 - front * (0.15 * socket + nostril * 0.67 + mouth * 0.50 + smileLine * 0.12)); colors.push(color.r, color.g, color.b);
@@ -331,12 +428,17 @@ function faceShape() {
   g.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3)); g.computeVertexNormals(); return g;
 }
 
+const fabricDepth = { cap: 0.14, silk: 1, breeches: 1, saddlecloth: 0.32 };
+
 /** Filtered twill and folds read at paddock distance and average out in a wide shot. */
-export function wovenFabric(material: THREE.MeshStandardMaterial, relief = 1) {
+export function wovenFabric(material: THREE.MeshStandardMaterial, cut: keyof typeof fabricDepth) {
+  const relief = fabricDepth[cut];
+  material.customProgramCacheKey = () => "woven-" + cut;
+  const strain = new THREE.Uniform(new THREE.Vector2());
   material.onBeforeCompile = shader => {
-    Object.assign(shader.uniforms, noise3DUniform(), { uGather: { value: relief } });
-    shader.vertexShader = 'varying vec3 vClothPoint;\n' + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vClothPoint = position;');
-    shader.fragmentShader = NOISE3D_GLSL + 'uniform float uGather; varying vec3 vClothPoint;\n' + shader.fragmentShader.replace('#include <color_fragment>', `
+    Object.assign(shader.uniforms, noise3DUniform(), { uGather: { value: relief }, uStrain: strain });
+    shader.vertexShader = 'varying vec2 vPanel; varying vec3 vClothPoint;\n' + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vPanel = uv; vClothPoint = position;');
+    shader.fragmentShader = '#define WEAVE_' + cut.toUpperCase() + '\n' + NOISE3D_GLSL + 'uniform float uGather; uniform vec2 uStrain; varying vec2 vPanel; varying vec3 vClothPoint;\n' + shader.fragmentShader.replace('#include <color_fragment>', `
       #include <color_fragment>
       vec3 cp = vClothPoint;
       vec2 threads = noise3(cp * vec3(3.7, 9.1, 4.3)).rg - 0.5;
@@ -356,14 +458,56 @@ export function wovenFabric(material: THREE.MeshStandardMaterial, relief = 1) {
       // the shoulder and the curved cap where a single projected weave aliases.
       vec2 twill = noise3(cp * vec3(6.4, 8.1, 7.7)).rg - 0.5;
       diffuseColor.rgb *= 0.978 - 0.25 * fold - 0.27 * pinch + 0.13 * threads.r + 0.25 * twill.g;
-      #ifdef USE_MAP
-        // Occlusion from the cantle and skirt on the top edge of the
-        // number cloth. Sleeves and jacket use the full gathering depth.
-        if (uGather < 0.5) {
-          float cantle = smoothstep(1.64, 1.80, cp.y) * smoothstep(-0.54, -0.32, cp.x);
-          float flap = smoothstep(0.00, 0.13, cp.x) * smoothstep(1.51, 1.68, cp.y);
-          diffuseColor.rgb *= 1.0 - 0.44 * max(cantle, flap);
-        }
+      float ridge = 0.0;
+      #ifdef WEAVE_SADDLECLOTH
+        // Occlusion from the cantle and skirt on the number cloth.
+        float cantle = smoothstep(1.64, 1.80, cp.y) * smoothstep(-0.54, -0.32, cp.x);
+        float flap = smoothstep(0.00, 0.13, cp.x) * smoothstep(1.51, 1.68, cp.y);
+        diffuseColor.rgb *= 1.0 - 0.44 * max(cantle, flap);
+      #elif defined(WEAVE_SILK)
+        // Tension fans radiate from the sleeve head and the tucked waist.
+        // Follow the cut panels, including the cloth attached to the elbow.
+        float jacket = step(0.40, vMapUv.y);
+        float along = mix((0.39 - vMapUv.y) * 2.591, (vMapUv.y - 0.405) * 1.695, jacket);
+        float angle = vMapUv.x * 6.2831853;
+        float side = abs(sin(angle));
+        float elbow = 1.0 - smoothstep(0.0, 0.28, abs(along - 0.54));
+        float waist = 1.0 - smoothstep(0.06, 0.58, along);
+        float gathering = mix(0.26 + 0.68 * elbow, 0.18 + 0.62 * waist + 0.33 * side, jacket);
+        float tensionPull = uStrain.x * (1.0 - 2.0 * jacket);
+        // The cuff and collar are sewn shut. Only the loose span responds
+        // to the hand returning, so folds cannot scroll over either edge.
+        float slack = sin(3.14159265 * along);
+        float arc = along * 53.0 + slack * (1.9 * tensionPull + 0.71 * uStrain.y)
+          + 3.0 * sin(2.0 * angle + along * 6.5) + sin(angle + along * 24.0)
+          + 0.57 * sin(5.0 * angle + along * 16.0);
+        float gate = (1.0 - smoothstep(0.85, 2.8, fwidth(arc))) * gathering;
+        float pleat = gate * pow(0.5 + 0.5 * cos(arc), 4.0);
+        ridge = pleat - 0.60 * gate * pow(0.5 + 0.5 * cos(arc - 1.9), 3.0);
+        float shade = jacket * smoothstep(0.03, 0.11, cp.x) * (0.26 + 0.22 * side);
+        float join = along - 0.139 - 0.054 * cos(angle);
+        float aa = max(0.001, fwidth(join));
+        float seam = (1.0 - jacket) * (1.0 - smoothstep(0.0, 0.005 + aa, abs(join))) * min(1.0, 0.008 / aa);
+        shade += 0.35 * seam;
+        diffuseColor.rgb *= (1.0 - shade) * (1.0 - 0.34 * pleat + 0.11 * gate * sin(arc));
+      #elif defined(WEAVE_BREECHES)
+        // Damp cotton at the knee. Filter the paired outseam before it
+        // becomes sub-pixel, keeping the white fabric clean in a long shot.
+        // White gloves share this cotton but have no flat trouser panel.
+        float leg = step(0.45, cp.y);
+        float knee = smoothstep(0.285, 0.411, vPanel.x) * leg;
+        float outside = smoothstep(0.105, 0.167, abs(cp.z));
+        float panel = leg * outside * (1.0 - knee) * smoothstep(-0.022, 0.054, vPanel.x);
+        float seam = vPanel.y + 0.008 * sin(13.5 * vPanel.x) - 0.015;
+        float edge = abs(abs(seam) - 0.004);
+        float aa = max(0.00025, fwidth(seam));
+        float welt = (1.0 - smoothstep(0.0, 0.0018 + aa, edge)) * min(1.0, 0.0028 / aa);
+        float tab = (1.0 - smoothstep(0.025, 0.029, abs(vPanel.x - 0.093)))
+          * (1.0 - smoothstep(0.006, 0.009, abs(seam - 0.017)));
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.033, 0.045, 0.067), panel * tab);
+        diffuseColor.rgb *= (1.0 - 0.39 * panel * welt)
+          * (1.0 - 0.32 * leg * (1.0 - outside)) * (1.0 - knee * (0.20 + 0.19 * threads.g));
+        ridge = -0.36 * panel * welt;
       #endif
     `).replace('#include <roughnessmap_fragment>', `
       #include <roughnessmap_fragment>
@@ -374,9 +518,9 @@ export function wovenFabric(material: THREE.MeshStandardMaterial, relief = 1) {
       vec3 tx = cross(dy, normal), ty = cross(normal, dx);
       float det = dot(dx, tx);
       // Relief varies with the cut of the garment and fades to flat in a long shot.
-      float height = 0.0036 * fold - 0.0040 * pinch + 0.00024 * threads.r + 0.00022 * twill.r;
+      float height = -0.0055 * ridge + 0.0036 * fold - 0.0040 * pinch + 0.00024 * threads.r + 0.00022 * twill.r;
       normal = normalize(max(abs(det), 1e-12) * normal - sign(det) * (tx * dFdx(height) + ty * dFdy(height)));
     `);
   };
-  return material;
+  return Object.assign(material, { strain });
 }

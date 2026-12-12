@@ -12,7 +12,7 @@ import { HorseTail } from "./horseTail";
 import { SOLE_CENTER, SOLE_DEPTH, supportHoof } from "./hoofSupport";
 import { articulateHoof, GallopLeg } from "./horseGallop";
 import { gallopCadence, gallopElevation, gallopPhase, gallopPitch, HorseWalk } from "./horseGait";
-import { createNameLabelTexture, createSilkTexture } from "./textures";
+import { createNameLabelTexture, createSilkTexture, racingColours } from "./textures";
 import { saddleclothFor, type Saddlecloth } from "./saddlecloth";
 import { createZekkenTexture, printZekken } from "./paddockTextures";
 import {
@@ -153,21 +153,25 @@ export class HorseModel {
     const hoofMat = this.track(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.56 }));
     const leatherMat = this.track(workedLeather("#332018", 0.53));
     const eyeMat = this.track(polishedGlass("#16100e", "eye", this.coatUniforms.uLid));
-    const accent = SILK_ACCENTS[(seed >>> 6) % SILK_ACCENTS.length];
+    const { cloth, trim: accent } = racingColours(spec.color, SILK_ACCENTS[(seed >>> 6) % SILK_ACCENTS.length]);
     const silkTex = this.track(
-      createSilkTexture(spec.color, seed >>> 3, accent)
+      createSilkTexture(cloth, seed >>> 3, accent)
     );
-    const silkMat = this.track(
-      wovenFabric(new THREE.MeshPhysicalMaterial({ map: silkTex, roughness: 0.59, sheen: 0.53, sheenColor: "#b5c0c8", sheenRoughness: 0.76 }))
-    );
-    const capMat = this.track(wovenFabric(new THREE.MeshPhysicalMaterial({ color: spec.color, roughness: 0.54, sheen: 0.51, sheenRoughness: 0.72, sheenColor: "#c3c2be" }), 0.14));
-    const breechesMat = this.track(wovenFabric(new THREE.MeshStandardMaterial({ color: "#dedbd6", roughness: 0.81 })));
+    const silkMat = this.track(wovenFabric(new THREE.MeshPhysicalMaterial({
+      map: silkTex, roughness: 0.51, sheen: 0.61, sheenColor: "#c2cad7", sheenRoughness: 0.52,
+    }), "silk"));
+    const capMat = this.track(wovenFabric(new THREE.MeshPhysicalMaterial({
+      color: spec.color, roughness: 0.54, sheen: 0.51, sheenRoughness: 0.72, sheenColor: "#c3c2be",
+    }), "cap"));
+    const breechesMat = this.track(wovenFabric(new THREE.MeshStandardMaterial({ color: "#e4e1da", roughness: 0.81 }), "breeches"));
     const bootMat = this.track(workedLeather("#221d1b", 0.44));
+    const shaftMat = this.track(workedLeather("#ffffff", 0.39));
+    shaftMat.vertexColors = true;
     const skinMat = this.track(new THREE.MeshStandardMaterial({ color: "#bc8371", roughness: 0.79 }));
     // ゼッケン（JRA と同じく馬番と馬名）。パドックでは騎手がいないので、鞍の下の布がよく見える
     this.cloth = this.track(createZekkenTexture(spec.number, spec.name, this.design));
     const clothMat = this.track(
-      wovenFabric(new THREE.MeshStandardMaterial({ map: this.cloth, roughness: 0.8, side: THREE.DoubleSide }), 0.32)
+      wovenFabric(new THREE.MeshStandardMaterial({ map: this.cloth, roughness: 0.8, side: THREE.DoubleSide }), "saddlecloth")
     );
 
     const mesh = (geometry: THREE.BufferGeometry, material: THREE.Material) => {
@@ -234,9 +238,10 @@ export class HorseModel {
     for (const side of [-1, 1]) this.body.add(mesh(drapedCloth(side), clothMat));
     this.body.add(this.jockey);
     this.rider = this.track(dressJockey(this.jockey, {
-      silk: silkMat, trim: this.track(new THREE.MeshStandardMaterial({ color: accent, roughness: 0.68 })), cap: capMat, breeches: breechesMat, boot: bootMat, skin: skinMat,
+      silk: silkMat, trim: this.track(new THREE.MeshStandardMaterial({ color: accent, roughness: 0.68 })),
+      cap: capMat, breeches: breechesMat, boot: bootMat, shaft: shaftMat, skin: skinMat,
       face: this.track(createRiderFace(portraits.rider, (seed >>> 10) % 2)),
-      lens: this.track(polishedGlass("#211a15", "goggle")),
+      lens: this.track(polishedGlass(["#211a15", "#172629", "#311d0d", "#11141b"][(seed >>> 11) % 4], "goggle")),
     }, mesh, seed));
     this.reins = new Reins(leatherMat);
     this.body.add(this.reins.mesh);

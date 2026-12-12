@@ -107,6 +107,31 @@ describe("騎手の支持とバランス", () => {
     }
   });
 
+  it("追い出しでは肩と拳を交互に送り、背中をひねっても両拳は肩幅の内側を保つ", () => {
+    for (const seed of [47, 1442, 3303216448]) {
+      const rider = new JockeyArticulation(new THREE.Group(), seed);
+      const roll: number[] = [], send: number[] = [];
+      for (let frame = 0; frame < 48; frame++) {
+        const phase = frame * Math.PI / 24;
+        rider.pose({ phase, speed: 17, effort: 1, bodyLift: gallopElevation(phase, 1),
+          bodyPitch: gallopPitch(phase, 1), neckPitch: 0.745 + 0.094 * Math.cos(phase - 0.36), raceElapsed: 60 });
+        const [l, r] = rider.sides;
+        roll.push(l.shoulder.position.y - r.shoulder.position.y);
+        send.push(l.grip.position.x - r.grip.position.x);
+        expect(l.grip.position.z).toBeGreaterThan(l.shoulder.position.z);
+        expect(r.grip.position.z).toBeLessThan(r.shoulder.position.z);
+        for (const side of rider.sides) {
+          expect(side.elbow.position.distanceTo(side.wrist)).toBeCloseTo(0.253, 4);
+          expect(side.tread.position.z).toBe(side.side * STIRRUP_TREAD.z);
+        }
+      }
+      expect(span(roll)).toBeGreaterThan(0.015);
+      expect(Math.min(...send)).toBeLessThan(-0.003);
+      expect(Math.max(...send)).toBeGreaterThan(0.003);
+      expect(span(send)).toBeLessThan(0.09);
+    }
+  });
+
   it("発馬で拳を前に送り、入線後は徐々に上体を起こす。リプレイでも同じ姿勢に戻る", () => {
     const rider = new JockeyArticulation(new THREE.Group(), 723);
     const frame: JockeyPoseInput = {

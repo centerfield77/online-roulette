@@ -20,7 +20,7 @@ export function makeBreeches(
     const id = positions.length / 3;
     positions.push(p.x, p.y, p.z);
     movable.push(relax);
-    uv.push(0, 0); // The breeches material uses object-space woven fabric.
+    uv.push(0, 0);
     bones.push(bone, second, 0, 0);
     weights.push(1 - blend, blend, 0, 0);
     return id;
@@ -146,6 +146,19 @@ export function makeBreeches(
       nextPositions[offset + 2] = THREE.MathUtils.lerp(positions[offset + 2], z / count, t);
     }
     for (const i of active) for (let k = 0; k < 3; k++) positions[3 * i + k] = nextPositions[3 * i + k];
+  }
+  // Flat pattern coordinates in metres. The outseam is tangent to the
+  // thigh, not to the world, and stays stitched through the flexed pose.
+  const axes = rig.sides.map(limb => new THREE.Vector2(
+    limb.knee.position.x - limb.hip.position.x, limb.knee.position.y - limb.hip.position.y,
+  ).normalize());
+  for (let i = 0; i < positions.length / 3; i++) {
+    const which = positions[3 * i + 2] < 0 ? 0 : 1;
+    const origin = rig.sides[which].hip.position;
+    const dx = positions[3 * i] - origin.x, dy = positions[3 * i + 1] - origin.y;
+    const axis = axes[which];
+    uv[2 * i] = dx * axis.x + dy * axis.y;
+    uv[2 * i + 1] = dy * axis.x - dx * axis.y;
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));

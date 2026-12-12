@@ -54,8 +54,26 @@ export const createTurfTexture = (
 export const createGroundTexture = (repeat: [number, number]) =>
   createTurfTexture("#4f7a35", "#5a8740", repeat, 1);
 
-/** The upper part of the atlas wraps the jacket. The sleeve panels have their
- * own colours and bands, with a narrow cuff at the wrist. */
+/** The helmet carries the runner's original colour. Use a deeper dye on the
+ * cloth, and a contrasting second silk so light cap colours do not read as
+ * an all-white jacket in the sun. */
+export function racingColours(color: string, accent: string) {
+  const cloth = new THREE.Color(color);
+  const {h, s, l} = cloth.getHSL({ h: 0, s: 0, l: 0 }, THREE.SRGBColorSpace);
+  if (s > 0.24 && l > 0.32) {
+    cloth.setHSL(h, Math.min(0.85, s * 0.92), Math.min(l, 0.41 + 0.16 * (l - 0.50)), THREE.SRGBColorSpace);
+  }
+  const luminance = (c: THREE.Color) => c.r * 0.213 + c.g * 0.715 + c.b * 0.072;
+  const y = luminance(cloth), other = luminance(new THREE.Color(accent));
+  const contrast = (Math.max(y, other) + 0.05) / (Math.min(y, other) + 0.05);
+  return {
+    cloth: "#" + cloth.getHexString(),
+    trim: contrast >= 2.5 ? accent : y > 0.22 ? "#14223a" : "#f5efdf",
+  };
+}
+
+/** The body wraps from the centre back over the side seams to the centre front.
+ * Each sleeve runs from the shoulder to the elastic cuff on the same atlas. */
 export const createSilkTexture = (color: string, pattern: number, accent: string) => {
   const size = 512, waist = 309;
   const { canvas, ctx } = makeCanvas(size, size);
@@ -69,12 +87,17 @@ export const createSilkTexture = (color: string, pattern: number, accent: string
     for (const [x, y] of coords.slice(1)) ctx.lineTo(x, y);
     ctx.closePath(); ctx.fill();
   };
-  switch (pattern % 6) {
+  const star = (cx: number, cy: number, r: number) => panel(Array.from({length: 10}, (_, i) => {
+    const a = Math.PI * i / 5, d = r * (i % 2 ? 0.42 : 1);
+    return [cx + d * Math.sin(a), cy - d * Math.cos(a)];
+  }));
+  switch ((pattern ^ (pattern >>> 13)) % 10) {
     case 0: // A continuous sash across the chest and back.
       panel([[-16, 36], [0, 2], [256, 242], [512, 2], [528, 36], [256, 310]]);
       break;
     case 1:
-      ctx.fillRect(0, 100, size, 53); ctx.fillRect(0, 164, size, 15);
+      ctx.fillRect(0, 103, size, 65);
+      ctx.fillRect(0, 184, size, 21);
       break;
     case 2:
       for (let x = -64; x < size; x += 128) {
@@ -89,25 +112,65 @@ export const createSilkTexture = (color: string, pattern: number, accent: string
         panel([[x, 48], [x + 128, 154], [x + 256, 48], [x + 256, 109], [x + 128, 221], [x, 109]]);
       }
       break;
-    default:
+    case 5:
       for (let row = 0; row < 4; row++) for (let col = row % 2; col < 8; col += 2) {
         ctx.fillRect(col * 64, row * 78, 64, 78);
       }
+      break;
+    case 6:
+      for (const x of [0, 256, 512]) star(x, 149, 101);
+      break;
+    case 7:
+      for (let x = -32; x < size; x += 128) ctx.fillRect(x, 0, 64, waist);
+      break;
+    case 8:
+      for (let row = 0; row < 3; row++) for (let col = 0; col < 6; col++) {
+        ctx.beginPath(); ctx.arc(19 + col * size / 6 + row % 2 * 42, 52 + row * 98, 25, 0, 2 * Math.PI); ctx.fill();
+      }
+      break;
+    case 9:
+      ctx.fillRect(0, 0, size, 70);
+      for (const x of [0, 256, 512]) {
+        panel([[x - 96, 53], [x + 96, 53], [x, 179]]);
+      }
+      break;
   }
-  // Topstitching follows the real side seams independently of the printed motif.
-  for (const x of [128, 384]) {
-    ctx.fillStyle = "rgba(20,14,21,0.15)"; ctx.fillRect(x - 2, 0, 3, waist);
-    ctx.fillStyle = "rgba(255,247,230,0.3)";
-    for (let y = 3; y < waist; y += 6) ctx.fillRect(x + 2, y, 1, 3);
-  }
+  // Side panels, lapped zip front, and a tucked waist.
+  const seam = (x: number, y: number, h: number) => {
+    ctx.fillStyle = "rgba(20,14,21,0.20)"; ctx.fillRect(x - 2, y, 3, h);
+    ctx.fillStyle = "rgba(255,247,230,0.38)";
+    for (let i = 3; i < h; i += 6) ctx.fillRect(x + 2, y + i, 1, 3);
+  };
+  for (const x of [128, 384]) seam(x, 0, waist);
+  seam(253, 0, waist); seam(261, 0, waist);
+  const shade = ctx.createLinearGradient(0, 0, 0, waist);
+  shade.addColorStop(0, "rgba(12,9,14,0.5)");
+  shade.addColorStop(0.17, "rgba(22,12,18,0.0)");
+  shade.addColorStop(0.67, "rgba(22,12,18,0.0)");
+  shade.addColorStop(1, "rgba(23,13,27,0.38)");
+  ctx.fillStyle = shade; ctx.fillRect(0, 0, size, waist);
   ctx.restore();
+
   const contrastSleeve = ((pattern >>> 4) & 1) === 0;
   ctx.fillStyle = contrastSleeve ? accent : color;
   ctx.fillRect(0, waist, size, size - waist);
   ctx.fillStyle = contrastSleeve ? color : accent;
-  ctx.fillRect(0, waist + 58, size, 25);
-  if (pattern & 2) ctx.fillRect(0, waist + 93, size, 19);
-  ctx.fillRect(0, 484, size, 28);
+  const sleeve = (pattern >>> 15) % 6;
+  if (sleeve === 0) {
+    for (const x of [128, 384]) ctx.fillRect(x - 52, waist, 104, 200);
+  } else if (sleeve === 1) {
+    for (const x of [128, 384]) star(x, waist + 46, 38);
+    ctx.fillRect(0, waist + 147, size, 17);
+  } else if (sleeve === 2) {
+    for (let i = 0; i < 3; i++) ctx.fillRect(0, waist + 37 + 45 * i, size, 22);
+  } else if (sleeve !== 3) {
+    ctx.fillRect(0, waist + 58, size, 25);
+    if (sleeve === 4) ctx.fillRect(0, waist + 93, size, 19);
+  }
+  ctx.fillRect(0, 490, size, 22);
+  ctx.fillStyle = "rgba(6,6,17,0.33)";
+  ctx.fillRect(0, 489, size, 2);
+  seam(256, waist, 200);
   const texture = toTexture(canvas);
   texture.wrapS = THREE.RepeatWrapping;
   return texture;
