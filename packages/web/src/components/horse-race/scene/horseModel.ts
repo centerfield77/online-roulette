@@ -10,6 +10,7 @@ import type { JockeyPoseInput } from "./jockeyPose";
 import { fitSkin, LIMBS, NECK_ANGLE, HIP_HEIGHT, UPPER_LENGTH, CANNON_LENGTH } from "./thoroughbredSkin";
 import { coatDampness, createCoatMaterial, createCoatUniforms, horseBlink, racingCoat, setCoatAccent, type CoatMarking } from "./horseCoat";
 import { acquireHorseFur } from "./horseFur";
+import { blinkerCups, raceGear } from "./raceGear";
 import { HorseTail } from "./horseTail";
 import type { UpperBodyPose } from "./limbMotion";
 import { SOLE_CENTER, SOLE_DEPTH, supportHoof } from "./hoofSupport";
@@ -137,7 +138,8 @@ export class HorseModel {
 
     const portraits = this.track(acquirePortraits());
     const socks = (seed >>> 4) % 4;
-    const coatOptions = { color: coat.body, roughness: 0.64, metalness: 0, dapple: coat.dapple };
+    const gear = raceGear(seed);
+    const coatOptions = { color: coat.body, roughness: 0.64, metalness: 0, dapple: coat.dapple, gear };
     // 皮膚全体の毛並みは、関節を曲げる前の立ち姿に固定する。
     const bodyMat = this.track(createCoatMaterial(this.coatUniforms, {
       ...coatOptions, space: "part",
@@ -215,6 +217,21 @@ export class HorseModel {
       this.head.add(eye);
     }
     fitBridle(this.head, surface, mesh, leatherMat, ironMat, capMat);
+    if (gear.hood) {
+      const guard = this.track(new THREE.MeshStandardMaterial({ roughness: 0.48, vertexColors: true }));
+      guard.onBeforeCompile = centroidColors;
+      this.head.add(mesh(blinkerCups(surface), guard));
+      // The snaps are part of the same rigid batch as the bridle buckles.
+      for (const side of [-1, 1]) {
+        for (const [x, y] of [[0.147, 0.060], [0.314, 0.065]]) {
+          const snap = mesh(new THREE.SphereGeometry(0.0049, 10, 6), ironMat);
+          snap.position.set(x, y, side * (surface.flank(x, y) + 0.002));
+          snap.rotation.set(-0.40 * side, (x > EYE.x ? 0.52 : -0.15) * side, 0);
+          snap.scale.z = 0.59;
+          this.head.add(snap);
+        }
+      }
+    }
 
     this.tail = this.track(new HorseTail(spec.seed, coat.mane, portraits.hair));
     this.body.add(this.tail.mesh);

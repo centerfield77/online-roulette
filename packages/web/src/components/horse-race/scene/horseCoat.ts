@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { EYE, EYE_FRAME, MOUTH_GLSL, NOSTRIL } from "./horseAnatomy";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 import { CoatShade, COAT_INDIRECT, COAT_SHADE_VERTEX } from "./coatShade";
+import { BANDAGE, HOOD, WRAP_GLSL, type raceGear } from "./raceGear";
 
 // An individual can have a coppery or smoky coat within the same colour
 // family. Mix in linear light, then use the same tint on the ears and mane.
@@ -97,6 +98,7 @@ export interface CoatOptions {
   metalness?: number;
   /** 芦毛のまだら */
   dapple: boolean;
+  gear: ReturnType<typeof raceGear>;
   /**
    * 模様を引く座標。"horse" は馬の体の座標（部品をまたいでつながる）、
    * "part" は部品自身の座標（大きく振れる脚に使う。体の座標だと脚の振りで模様が滑って見える）
@@ -125,6 +127,7 @@ const COAT_VERTEX = /* glsl */ `
   #ifdef COAT_SKIN
     vCoatUV = coatProjection;
     vNeckUV = neckProjection;
+    transformed.xz += normal.xz * (0.006 * smoothstep(-0.014, 0.017, bandageEdge(position)));
     // Expand the exposed last ribs a little on inhalation. The girth and
     // top of the saddlecloth are fixed, as are the UVs and the leg roots.
     vec2 ribs = (position.xy - vec2(-0.12, 1.187)) / vec2(0.32, 0.211);
@@ -257,6 +260,7 @@ const COAT_COLOR = /* glsl */ `
   vec2 fibres = mix(texture2D(uHorseFur, fibreUV).rg - 0.5, guard, 0.44);
   float hair = clamp(0.53 * coatGrain.g + 0.47 * coatGrain.r + 0.60 * fibres.g, 0.0, 1.0);
   float shine = 1.0;
+  float fabric = 0.0;
   float sweatFilm = 0.0;
   float coatRelief = 0.0;
   float raisedEdge = 0.0;
@@ -402,6 +406,7 @@ const COAT_COLOR = /* glsl */ `
       lather *= nearSkin * sweatFilm * smoothstep(0.51, 0.76, coatGrain.g + 0.19 * fibres.r);
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.37, 0.30, 0.22), 0.60 * lather);
       shine = (1.0 - max(girth, withers)) * (1.0 - 0.48 * saddleEdge - 0.36 * inner);
+      ${BANDAGE}
 
       // Pale dust gathers at the fetlocks. In wet going, heavier drops
       // cling to the fronts of the cannons and reach the lower chest.
@@ -596,6 +601,9 @@ const COAT_COLOR = /* glsl */ `
       paleHair *= 1.0 - 0.32 * smoothstep(0.52, 0.65, alongFace);
       diffuseColor.rgb = mix(diffuseColor.rgb, paleHair, coverage);
     #endif
+    #ifdef COAT_MUZZLE
+      ${HOOD}
+    #endif
     // Damp locks absorb diffuse light locally. Dry hair between them
     // keeps its colour, even at the end of a long race.
     diffuseColor.rgb *= 1.0 - 0.29 * sweatFilm;
@@ -607,6 +615,7 @@ const COAT_ROUGHNESS = /* glsl */ `
   roughnessFactor += (coatCloud.r - 0.5) * 0.11 + (hair - 0.5) * 0.14;
   roughnessFactor = clamp(roughnessFactor - shine * (0.047 + 0.027 * max(vCoatUp, 0.0) + 0.177 * sweatFilm), 0.39, 0.84);
   roughnessFactor = mix(roughnessFactor, 0.30, fitting);
+  roughnessFactor = mix(roughnessFactor, 0.81, fabric);
 `;
 
 // Directional reflection on the short fibre tips. Normals and tangent share
@@ -724,7 +733,8 @@ export const createCoatMaterial = (uniforms: CoatUniforms, options: CoatOptions)
       Object.assign(shader.uniforms, shade);
       shader.uniforms.uCoatImage = { value: options.skin.coat };
       shader.uniforms.uNeckImage = { value: options.skin.neck };
-      const coatVarying = "varying vec3 vCoatUV; varying vec3 vNeckUV;\n";
+      const coatVarying = WRAP_GLSL + "varying vec3 vCoatUV; varying vec3 vNeckUV;\n";
+      shader.uniforms.uWrap = { value: new THREE.Vector2(+options.gear.fore, +options.gear.hind) };
       shader.vertexShader = "uniform float uFlare; attribute vec3 coatProjection; attribute vec3 neckProjection;\n"
         + coatVarying + COAT_SHADE_VERTEX + shader.vertexShader.replace(
           "#include <project_vertex>", "vOpenSky = coatSky(transformed, normalize(objectNormal), position);\n#include <project_vertex>");
@@ -735,11 +745,12 @@ export const createCoatMaterial = (uniforms: CoatUniforms, options: CoatOptions)
       shader.uniforms.uTrim = { value: new THREE.Color(options.skin.trim) };
     }
     if (options.facePlate) {
+      shader.uniforms.uHood = { value: +options.gear.hood };
       shader.uniforms.uHorseFace = { value: options.facePlate };
       shader.vertexShader = MUZZLE + POLL_NORMAL + "varying vec2 vFaceUv; varying vec3 vFaceNormal;\n" + shader.vertexShader.replace(
         "#include <beginnormal_vertex>", "#include <beginnormal_vertex>\n vFaceUv = uv; vFaceNormal = objectNormal; objectNormal = pollNormal(position, objectNormal);"
       );
-      shader.fragmentShader = MUZZLE + "uniform sampler2D uHorseFace; varying vec2 vFaceUv; varying vec3 vFaceNormal;\n" + shader.fragmentShader;
+      shader.fragmentShader = MUZZLE + "uniform float uHood; uniform sampler2D uHorseFace; varying vec2 vFaceUv; varying vec3 vFaceNormal;\n" + shader.fragmentShader;
     }
     shader.vertexShader =
       "uniform mat4 uRootInverse;\nvarying vec3 vCoatPos;\nvarying vec3 vCoatPart;\nvarying float vCoatUp;\nvarying vec3 vHairFlow;\n" +
