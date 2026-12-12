@@ -317,7 +317,7 @@ export function batchRigidMeshes(group: THREE.Object3D, preserve: Set<THREE.Obje
   const batches = new Map<THREE.Material, THREE.Mesh<THREE.BufferGeometry, THREE.Material>[]>();
   for (const child of group.children) {
     if (child instanceof THREE.Group || child instanceof THREE.Bone) batchRigidMeshes(child, preserve);
-    if (!(child instanceof THREE.Mesh) || child instanceof THREE.SkinnedMesh ||
+    if (!(child instanceof THREE.Mesh) || child instanceof THREE.SkinnedMesh || child instanceof THREE.InstancedMesh ||
       preserve.has(child) || !child.visible || Array.isArray(child.material)) continue;
     const batch = batches.get(child.material) ?? [];
     batch.push(child);

@@ -56,7 +56,7 @@ interface Leg {
   upper: THREE.Group;
   lower: THREE.Group;
   foot: THREE.Group;
-  shoe: THREE.Mesh;
+  shoe: THREE.Object3D;
   offset: number;
   front: boolean;
 }
@@ -100,6 +100,8 @@ export class HorseModel {
   private readonly neck = new THREE.Group();
   private readonly head = new THREE.Group();
   private readonly ears: THREE.InstancedMesh;
+  private readonly hooves: THREE.InstancedMesh;
+  private readonly shoeFrame = new THREE.Matrix4();
   private readonly earPose = new THREE.Object3D();
   private readonly walking: HorseWalk;
   private readonly tail: HorseTail;
@@ -223,6 +225,14 @@ export class HorseModel {
     this.body.add(this.tail.mesh);
 
     // ----- 脚 -----
+    this.hooves = this.track(new THREE.InstancedMesh(hoof(), hoofMat, LIMBS.length));
+    this.hooves.name = "Hooves";
+    this.hooves.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.hooves.castShadow = this.hooves.receiveShadow = true;
+    // Includes the launch, the airborne reach and feet passing under the
+    // barrel. A bound computed from the first standing pose would clip.
+    this.hooves.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.46, 0), 2.28);
+    this.body.add(this.hooves);
     LIMBS.forEach(({ x, z, offset, front }) => {
       const upper = new THREE.Group(), lower = new THREE.Group(), foot = new THREE.Group();
       upper.position.set(x, HIP_HEIGHT, z);
@@ -230,8 +240,7 @@ export class HorseModel {
       shoulder.position.copy(upper.position);
       lower.position.y = -UPPER_LENGTH;
       foot.position.y = -CANNON_LENGTH;
-      const shoe = mesh(hoof(), hoofMat);
-      foot.add(shoe);
+      const shoe = new THREE.Object3D();
       lower.add(foot);
       upper.add(lower);
       this.body.add(upper, shoulder);
@@ -239,6 +248,7 @@ export class HorseModel {
     });
 
     this.skinDetail = this.track(fitSkin(this.body, this.neck, this.legs, bodyMat));
+    this.poseHooves();
     const { skin } = this.skinDetail;
     fitSaddle(this.body, mesh, leatherMat, ironMat);
     for (const side of [-1, 1]) this.body.add(mesh(drapedCloth(side), clothMat));
@@ -330,6 +340,7 @@ export class HorseModel {
     frame.effort = newRacePose ? effort : THREE.MathUtils.damp(frame.effort, effort, 8, dt);
     frame.runOut = runOut;
     this.poseHorse(dt, speed, effort, gallopTime, newRacePose, distance);
+    this.poseHooves();
     this.skinDetail.poseJoints();
     const gallop = THREE.MathUtils.smoothstep(speed, 2, 15);
     this.coatUniforms.uLid.value = horseBlink(gallopTime ?? this.idleTime, this.spec.seed);
@@ -579,6 +590,21 @@ export class HorseModel {
     }
   }
 
+  // One draw for the four shoes, including the shadow pass. Build in
+  // body space so an oblique finish camera sees exactly the same feet.
+  private poseHooves() {
+    for (let i = 0; i < this.legs.length; ++i) {
+      const { upper, lower, foot, shoe } = this.legs[i];
+      upper.updateMatrix();
+      lower.updateMatrix();
+      foot.updateMatrix();
+      shoe.updateMatrix();
+      this.shoeFrame.multiplyMatrices(upper.matrix, lower.matrix).multiply(foot.matrix).multiply(shoe.matrix);
+      this.hooves.setMatrixAt(i, this.shoeFrame);
+    }
+    this.hooves.instanceMatrix.needsUpdate = true;
+  }
+
   getUpperBodyPose(pose: UpperBodyPose) {
     pose.croup.copy(this.tail.mesh.position);
     pose.chest.copy(this.neck.position);
@@ -593,15 +619,12 @@ export class HorseModel {
 
   /** 蹄底と、必要なら前膝または飛節の中心。行列更新前でも root のローカル座標で返す。 */
   getHoofPosition(index: number, target: THREE.Vector3, joint?: THREE.Vector3): THREE.Vector3 {
-    const { shoe, foot, lower, upper } = this.legs[index];
+    const { lower, upper } = this.legs[index];
     joint?.copy(lower.position)
       .applyQuaternion(upper.quaternion).add(upper.position)
       .applyQuaternion(this.body.quaternion).add(this.body.position);
-    return target.set(SOLE_CENTER, -SOLE_DEPTH, 0)
-      .applyQuaternion(shoe.quaternion).add(shoe.position)
-      .applyQuaternion(foot.quaternion).add(foot.position)
-      .applyQuaternion(lower.quaternion).add(lower.position)
-      .applyQuaternion(upper.quaternion).add(upper.position)
+    this.hooves.getMatrixAt(index, this.shoeFrame);
+    return target.set(SOLE_CENTER, -SOLE_DEPTH, 0).applyMatrix4(this.shoeFrame)
       .applyQuaternion(this.body.quaternion).add(this.body.position);
   }
 
