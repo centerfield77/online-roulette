@@ -437,23 +437,13 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
         setCountdown(null);
         setPhase("racing");
         setCommentary(commentator.start());
-        // A call describes a moment in the race. Do not leave a duel from
-        // the top of the stretch on screen after one horse has pulled away.
-        let captionUntil = 3;
         scene.startRace(race, {
           onTick: (tick: RaceTick) => {
             setLiveOrder(tick.order);
             setRemaining(tick.remainingMeters);
             setElapsedSeconds(tick.elapsedSeconds);
             setTracking({ speed: tick.speedKph, meters: tick.runnerMeters, lanes: tick.runnerLanes });
-            const line = commentator.feed(tick);
-            if (line) {
-              captionUntil = tick.elapsedSeconds + (line.key === "race.commentary.close" ? 1.8 : 3.6);
-              setCommentary(line);
-            } else if (captionUntil > 0 && tick.elapsedSeconds >= captionUntil) {
-              captionUntil = 0;
-              setCommentary(null);
-            }
+            setCommentary(commentator.current(tick));
           },
           onBoardChange: setShowingBoard,
           onWinnerCross: (seconds) => {
