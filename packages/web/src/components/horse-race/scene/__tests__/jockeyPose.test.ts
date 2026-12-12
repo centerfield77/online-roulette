@@ -187,6 +187,29 @@ describe("騎手の支持とバランス", () => {
     expect(span(pitchAtCruise)).toBeGreaterThan(0.08);
   });
 
+  it("同じ踏み込みでも腰の高さと前傾を変え、拳を引くときも上体を低く保つ", () => {
+    for (const seed of [0, 1955037782, 4077630024]) {
+      const rider = new JockeyArticulation(new THREE.Group(), seed);
+      const carriage = new GallopCarriage(seed);
+      const seats: number[] = [], backs: number[] = [];
+      for (let i = 0; i < 8 * 24; i++) {
+        const phase = Math.PI * i / 12;
+        carriage.pose(phase, 1, 1, 0);
+        rider.pose({ phase, speed: 17, effort: 1, raceElapsed: 60, neckPitch: carriage.neck,
+          bodyLift: gallopElevation(phase, 1), bodyPitch: gallopPitch(phase, 1) });
+        const face = v.set(0.086, 0.115, 0).applyQuaternion(rider.head.quaternion).add(rider.head.position);
+        expect(face.y - rider.hips.position.y).toBeLessThan(0.07);
+        expect(face.y - rider.hips.position.y).toBeGreaterThan(-0.15);
+        if (i % 24 === 0) {
+          seats.push(rider.hips.position.y);
+          backs.push(rider.chest.rotation.z);
+        }
+      }
+      expect(span(seats)).toBeGreaterThan(0.018);
+      expect(span(backs)).toBeGreaterThan(0.018);
+    }
+  });
+
   it("巡航では一定の手綱を保ち、追い出すと騎手ごとに異なる歩で拳を引き直す", () => {
     const holds = [4115619848, 4077630024, 3303216448].map(seed => {
       const rider = new JockeyArticulation(new THREE.Group(), seed);

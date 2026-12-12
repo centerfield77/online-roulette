@@ -150,6 +150,10 @@ export class JockeyArticulation {
     const extension = Math.sin(stroke);
     const take = (1 - extension) * 0.5;
     const style = this.armStyle;
+    // Some riders stand higher in the irons while others fold low and
+    // reach further. Vary the push over several strides, independently
+    // of the instant at which this horse happens to reach the line.
+    const push = press * (0.5 - this.hold + 0.46 * Math.sin(p * 0.40 + 29 * this.balance));
     const reserve = press * (0.082 - 0.021 * style + 0.041 * gatherReins);
     const guard = smootherstep(ride, 0.76, 0.99) * cycle;
     // A rider sends one fist forward a little ahead of the other. On a
@@ -170,19 +174,22 @@ export class JockeyArticulation {
     hip.set(-0.018 - 0.048 * ride + this.balance * 0.029 - 0.045 * gather + 0.074 * breakaway
       + bodyPitch * 0.78 + 0.017 * reach + press * (0.022 + 0.019 * extension - 0.016 * gatherReins),
       SADDLE_SEAT_Y + 0.178 + 0.152 * ride - 0.68 * bodyLift - 0.040 * gather
-      - 0.017 * drive + 0.012 * cycle * Math.sin(2 * p + 0.9),
+      - 0.017 * drive + 0.012 * cycle * Math.sin(2 * p + 0.9) - 0.028 * push,
       lean * 0.20 + 0.008 * cycle * Math.sin(p + 0.72));
     this.hips.rotation.set(lean * 0.43, 0, 0.025 * reach - 0.039 * drive);
     this.chest.position.copy(hip);
     // Elevation above the horizontal; a drive opens and closes the hip angle,
     // not the angle of the whole rider about the saddle.
-    const back = lerp(0.99, 0.162, ride) + this.balance * (0.055 + 0.095 * ride)
+    const tilt = lerp(0.99, 0.162, ride) + this.balance * (0.055 + 0.095 * ride)
       + ready * (0.37 + 0.14 * this.beat) + recover * (0.155 + 0.085 * this.beat)
       - 0.078 * drive - 0.108 * breakaway + 0.043 * firstLanding - 0.76 * bodyPitch
       + cycle * (0.032 + 0.078 * drive) * Math.sin(p - 1.12) * (1 - press)
-      + 0.058 * style * cycle * ride
-      + press * (-0.161 + 0.097 * nod + 0.039 * Math.cos(p - 1.0)
+      + 0.058 * style * cycle * ride - 0.062 * push
+      + press * (-0.171 + 0.097 * nod + 0.039 * Math.cos(p - 1.0)
         + (0.082 * gatherReins - 0.035 * extension) * take) + adjust;
+    // As the reins come back the elbows absorb the stroke. Ease into the
+    // limits of the racing crouch instead of snapping the torso upright.
+    const back = lerp(tilt, -0.105 + 0.185 * Math.tanh((tilt + 0.105) / 0.185), press);
     // Rotate about the rider's spine before folding it forward. A yaw in the
     // horse's frame would swing both shoulders past the grip on the inside.
     this.chest.rotation.set(lean * 0.94, (0.059 + 0.039 * press) * lead + 0.24 * check, back - Math.PI / 2, "XZY");
@@ -204,7 +211,7 @@ export class JockeyArticulation {
     // gathers the reins. Both movements settle again in the upright seat.
     const rising = 4 * ride * (1 - ride);
     const elbowWidth = lerp(0.18, 0.216 + 0.068 * compression, ride) + 0.115 * rising
-      + 0.022 * style * cycle * ride + press * (0.011 + 0.047 * take);
+      + 0.022 * style * cycle * ride + press * (0.011 + 0.047 * take) - 0.014 * push;
     const neckCos = Math.cos(neckPitch), neckSin = Math.sin(neckPitch);
     // The rear grip rests at the withers, which move with the trunk. In front,
     // the extended grip follows a point on the crest that moves with the neck.
@@ -228,7 +235,7 @@ export class JockeyArticulation {
       const send = 0.49 + 0.26 * breakaway - 0.08 * press + cycle * 0.125 * style
         - press * (0.175 * gatherReins + 0.095 * this.hold * take)
         + cycle * (0.18 + 0.23 * drive - 0.12 * press) * Math.sin(stroke + s * this.beat * 0.18)
-        + s * 0.076 * lead + 0.74 * adjust;
+        + s * 0.076 * lead + 0.74 * adjust + 0.10 * push;
       const draw = press * take * (0.029 + 0.043 * this.hold + 0.027 * gatherReins);
       limb.grip.position.set(
         lerp(0.51, lerp(0.70 + 0.016 * this.balance, crestX, send), ride) - 0.035 * press,
