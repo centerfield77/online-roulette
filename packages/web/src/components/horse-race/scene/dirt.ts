@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { createSandRelief } from "./courseRelief";
 import { HOOF_MARKS_GLSL } from "./hoofMarks";
 import { getNoise3D, NOISE3D_GLSL } from "./noise3d";
 import { SURFACE_GLSL, type CourseUniforms } from "./surfaceCommon";
@@ -52,6 +53,19 @@ const SAND = /* glsl */ `
   float low = 0.46 * earth.r + 0.43 * rut.r + 0.11 * grit.r - 0.065 * line;
   float damp = (1.0 - smoothstep(0.21, 0.60, low)) * uWetness;
   float puddle = (1.0 - smoothstep(0.26, 0.38, low)) * smoothstep(0.47, 0.94, uWetness);
+  // Sand grains and little clumps of damp sand stand proud of the furrows.
+  // Disturb the bed with the longer ridges to break up periodic repeats.
+  vec2 bedUv = xz * 0.78 + 0.038 * (grit - 0.5);
+  vec4 grains = texture2D(uSandRelief, bedUv);
+  // Look past the top layer into the spaces between grains. Retain the
+  // original mip gradients to avoid sparkling under a long, low lens.
+  vec3 toEye = normalize(cameraPosition - vWorld);
+  vec2 shift = toEye.xz * (0.0026 * (grains.b - 0.32) / (0.23 + abs(toEye.y)));
+  grains = textureGrad(uSandRelief, bedUv + shift, dFdx(bedUv), dFdy(bedUv));
+  float dryGrain = closeDetail * (1.0 - 0.88 * puddle);
+  vec2 slope = (grains.rg - vec2(128.0 / 255.0)) * dryGrain;
+  float occlusion = max(0.0, 0.15 - grains.b) * (0.84 + 0.43 * churn);
+  float mineral = 1.0 + dryGrain * (0.78 * (grains.a - 0.50) + 0.29 * (grains.b - 0.14) - occlusion);
   // Deeper, darker sand comes up along the inside line. Leave ridges pale
   // where the surface has dried after rain.
   float relief = (wheel + harrow * 0.104) * (1.0 - 0.87 * puddle)
@@ -60,22 +74,25 @@ const SAND = /* glsl */ `
     + dot(grit - 0.5, vec2(0.23, 0.28)) + 0.22 * (rake.g - 0.5);
   float exposed = churn * smoothstep(0.28, 0.74, 0.48 * rake.b + 0.32 * grit.g + 0.20 * earth.g);
   vec3 sediment = mix(vec3(0.89, 0.73, 0.56), vec3(0.73, 0.54, 0.38), exposed);
-  diffuseColor.rgb = sand * sediment * max(0.12, tone + relief - churn * 0.26)
+  diffuseColor.rgb = sand * sediment * mineral * max(0.12, tone + relief - churn * 0.26)
     * mix(vec3(1.0), vec3(0.53, 0.49, 0.43), uWetness) * (1.0 - 0.18 * damp - 0.12 * puddle);
 `;
 
 export function createDirtMaterial(uniforms: CourseUniforms, options: { detail: THREE.Texture; trackHalfWidth: number }) {
   const material = new THREE.MeshStandardMaterial({ map: options.detail, roughness: 0.95 });
+  const grains = createSandRelief();
+  material.addEventListener("dispose", () => grains.dispose());
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms, {
       halfWidth: { value: options.trackHalfWidth },
+      uSandRelief: { value: grains },
       uNoise3D: { value: getNoise3D() },
     });
     shader.vertexShader = "attribute vec4 raceCoord;\nvarying vec4 vRaceCoord;\nvarying vec3 vWorld;\n" +
       shader.vertexShader.replace("#include <begin_vertex>", `#include <begin_vertex>
         vRaceCoord = raceCoord;
         vWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;`);
-    shader.fragmentShader = "uniform float halfWidth;\nvarying vec4 vRaceCoord;\nvarying vec3 vWorld;\n" +
+    shader.fragmentShader = "uniform float halfWidth;\nuniform sampler2D uSandRelief;\nvarying vec4 vRaceCoord;\nvarying vec3 vWorld;\n" +
       NOISE3D_GLSL + SURFACE_GLSL + HOOF_MARKS_GLSL + shader.fragmentShader
         .replace("#include <map_fragment>", SAND)
         .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
@@ -88,7 +105,8 @@ export function createDirtMaterial(uniforms: CourseUniforms, options: { detail: 
           float height = grain * 0.019 + grit.g * 0.012 + grooveHeight
             - strike.x * 0.014 - strike.y * 0.014 + strike.z * 0.007;
           vec3 n = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
-          vec3 sandNormal = normalize(mix(n, bumpNormal(vWorld, n, height), closeDetail * (1.0 - puddle)));
+          vec3 bed = mix(n, bumpNormal(vWorld, n, height), closeDetail * (1.0 - puddle));
+          vec3 sandNormal = normalize(bed + vec3(slope.x, 0.0, slope.y) * (1.25 - 0.37 * uWetness));
           normal = normalize(mat3(viewMatrix) * sandNormal);`)
         .replace("#include <opaque_fragment>", `// A thin sheet of water reflects less of the sand's microstructure than the diffuse layer.
           vec3 filmNormal = normalize(mix(n, sandNormal, 0.22));

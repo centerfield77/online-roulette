@@ -1,0 +1,99 @@
+import * as THREE from "three";
+
+// Small, repeatable, linear-data maps. Avoid the race RNG and a separate
+// network fetch. Generate each just once for the lifetime of its material.
+const SIZE = 512;
+
+function texture(data: Uint8ClampedArray) {
+  const map = new THREE.DataTexture(new Uint8Array(data.buffer), SIZE, SIZE);
+  map.generateMipmaps = true;
+  map.minFilter = THREE.LinearMipmapLinearFilter;
+  map.magFilter = THREE.LinearFilter;
+  map.needsUpdate = true;
+  return map;
+}
+
+function randomSource() {
+  let seed = 8163;
+  return () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
+}
+
+/** Eight tufts, each with independent stems, bent tips and translucent
+ * midribs. RGB stores light, straw content and the curl of the leaf,
+ * premultiplied by coverage to preserve colour in the smaller mip levels. */
+export function createBladeAtlas() {
+  const data = new Uint8ClampedArray(SIZE * SIZE * 4);
+  const random = randomSource();
+  const width = SIZE / 2, height = SIZE / 4;
+  for (let tuft = 0; tuft < 8; tuft++) {
+    const start = (tuft % 2) * width + (tuft >> 1) * height * SIZE;
+    const set = (random() - 0.5) * 0.19;
+    for (let blade = 0; blade < 41; blade++) {
+      const x0 = (0.09 + random() * 0.82) * width;
+      const length = (0.35 + random() * 0.62) * height;
+      const spread = (random() - 0.5) * 0.36;
+      const curve = (set + random() * 0.28 - 0.14) * length;
+      const halfWidth = 1.5 + random() * 2.4;
+      const light = 106 + random() * 80;
+      const straw = 250 * random() ** 6;
+      for (let y = 3; y < length; y++) {
+        const t = y / length;
+        const center = x0 + y * spread + curve * t * t;
+        const r = halfWidth * (1 - 0.91 * t * t);
+        for (let x = Math.max(4, Math.floor(center - r)); x <= Math.min(width - 5, center + r); x++) {
+          const a = Math.min(1, r - Math.abs(x - center) + 0.5);
+          if (a <= 0) continue;
+          const i = 4 * (start + y * SIZE + x);
+          const ridge = (x - center) / r;
+          const vein = Math.max(0, 1 - 5 * Math.abs(ridge));
+          data[i] = data[i] * (1 - a) + a * (light + 41 * vein + 37 * ridge);
+          data[i + 1] = data[i + 1] * (1 - a) + a * straw;
+          data[i + 2] = data[i + 2] * (1 - a) + a * (128 + 88 * ridge + 63 * spread);
+          data[i + 3] = data[i + 3] * (1 - a) + a * 255;
+        }
+      }
+    }
+  }
+  return texture(data);
+}
+
+/** A bed of sand with grains of different sizes, including damp aggregates.
+ * Encode the world X/Z slopes before mipmapping. Slopes averaged across a
+ * pixel are more stable than differentiating aliased grain heights on screen. */
+export function createSandRelief() {
+  const data = new Uint8ClampedArray(SIZE * SIZE * 4);
+  const heights = new Float32Array(SIZE * SIZE);
+  const random = randomSource();
+  const at = (x: number, y: number) => (x & (SIZE - 1)) + (y & (SIZE - 1)) * SIZE;
+  for (let i = 0; i < heights.length; i++) {
+    heights[i] = random() * 0.28;
+    data[i * 4 + 3] = 92 + 72 * random();
+  }
+  for (let i = 0; i < 32000; i++) {
+    const x0 = random() * SIZE, y0 = random() * SIZE;
+    const rx = 0.86 + 4.9 * random() ** 5, ry = rx * (0.44 + random() * 0.79);
+    const shade = 63 + random() * 138;
+    const h = 0.34 + 0.36 * rx;
+    for (let y = Math.ceil(y0 - ry); y <= y0 + ry; y++) {
+      for (let x = Math.ceil(x0 - rx); x <= x0 + rx; x++) {
+        const idx = at(x, y);
+        const rise = h * (1 - ((x - x0) / rx) ** 2 - ((y - y0) / ry) ** 2);
+        if (rise <= heights[idx]) continue;
+        heights[idx] = rise * (0.85 + 0.19 * random());
+        data[idx * 4 + 3] = shade;
+      }
+    }
+  }
+  for (let y = 0; y < SIZE; y++) {
+    for (let x = 0; x < SIZE; x++) {
+      const i = at(x, y);
+      data[i * 4] = 128 + 87 * (heights[at(x - 1, y)] - heights[at(x + 1, y)]);
+      data[i * 4 + 1] = 128 + 87 * (heights[at(x, y - 1)] - heights[at(x, y + 1)]);
+      data[i * 4 + 2] = heights[i] * 96;
+    }
+  }
+  const map = texture(data);
+  map.wrapS = map.wrapT = THREE.RepeatWrapping;
+  map.anisotropy = 4;
+  return map;
+}

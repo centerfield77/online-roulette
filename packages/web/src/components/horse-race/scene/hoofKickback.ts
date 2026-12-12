@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import type { TrackSurface } from "../../../utils/raceCourse";
 import { SHOE_GLSL } from "./hoofMarks";
+import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 import { NOISE_GLSL } from "./surfaceCommon";
 
 // Each stamp is born at hoof height. Ballistic fragments use world units, so
@@ -54,15 +55,22 @@ const PRINT_FRAGMENT = /* glsl */ `
 // Keep cut roots attached to a tumbling piece of turf. They use the same
 // instanced draw as the soil, but collapse to a point for sand granules.
 function fragmentShape() {
-  const solid = new THREE.IcosahedronGeometry(1, 0);
+  const solid = new THREE.IcosahedronGeometry(1, 1);
   const vertices = Array.from(solid.getAttribute("position").array);
   const normals = Array.from(solid.getAttribute("normal").array);
   const root = new Array<number>(vertices.length / 3).fill(0);
-  for (let i = 0; i < 5; i++) {
-    const x = (i - 2) * 0.39, z = Math.sin(i * 2.5) * 0.24;
-    vertices.push(x - 0.13, 0.07, z - 0.11, x + 0.13, 0.07, z + 0.11, x + 0.41, 0.87 + z, z - 0.31);
+  for (let i = 0; i < 13; i++) {
+    const x = (i - 6) * 0.14, z = Math.sin(i * 2.5) * 0.34;
+    vertices.push(x - 0.055, 0.07, z - 0.066, x + 0.055, 0.07, z + 0.066, x + 0.33 + z, 1.15 + z, z - 0.31);
     normals.push(0, 1, 0, 0, 1, 0, 0, 1, 0);
     root.push(1, 1, 1);
+  }
+  // Negative IDs identify finer sand grains and leaf fragments. They
+  // separate from this clod in flight without another draw or a CPU pool.
+  for (let i = 1; i <= 6; i++) {
+    vertices.push(-1.74, -1, 0, 1.74, -1, 0, 0, 2, 0);
+    normals.push(0, 0, 1, 0, 0, 1, 0, 0, 1);
+    root.push(-i, -i, -i);
   }
   solid.setAttribute("position", new THREE.Float32BufferAttribute(vertices, 3));
   solid.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
@@ -80,10 +88,38 @@ const CLOD_VERTEX = /* glsl */ `
   varying float light;
   varying float crown;
   varying float turf;
+  centroid varying vec3 materialPoint;
+  centroid varying vec3 splinter;
   void main() {
     float t = max(0.0, clock - launch.w);
     if (t >= velocity.w) {
       gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      return;
+    }
+    turf = particle.z;
+    materialPoint = position * 0.33 + particle.x;
+    splinter = vec3(position.xy, -aRoot);
+    if (aRoot < 0.0) {
+      // A fine shower follows the same initial impulse with more drag,
+      // dispersing sideways as the hoof leaves the surface.
+      vec3 seed = fract((particle.x - aRoot) * vec3(11.716, 19.412, 7.242));
+      float rise = velocity.y * (0.59 + seed.x * 0.62);
+      float altitude = t * (rise - 4.905 * t);
+      if (altitude < 0.0) {
+        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        return;
+      }
+      vec2 speed = velocity.xz + (seed.yz - 0.5) * (2.14 - wet);
+      vec2 delta = speed * (t / (1.0 + t * (0.56 + 0.68 * seed.x)));
+      float tilt = seed.y * 6.28 + 15.0 * seed.z * t;
+      vec2 facet = position.xy * vec2(1.0, 0.88 + turf * 1.63);
+      vec4 mv = viewMatrix * vec4(launch.xyz + vec3(delta.x, altitude, delta.y), 1.0);
+      float radius = (0.0016 + 0.0039 * seed.z) * (1.0 + 0.26 * wet);
+      mv.xy += mat2(cos(tilt), sin(tilt), -sin(tilt), cos(tilt)) * facet * radius;
+      light = 0.48 + 0.78 * seed.y;
+      crown = turf * seed.z;
+      glint = wet * (1.0 - turf) * 0.27 * seed.x;
+      gl_Position = projectionMatrix * mv;
       return;
     }
     // A loose fragment skips once. Heavy wet clods barely rebound.
@@ -100,8 +136,8 @@ const CLOD_VERTEX = /* glsl */ `
     mat2 rotate = mat2(cos(spin), sin(spin), -sin(spin), cos(spin));
     // Thin, ragged tufts of sod rather than identical spherical clumps.
     vec3 local = position * vec3(1.12 + particle.x * 0.67, 0.69 - particle.z * 0.25, 0.79);
-    local *= 0.94 + 0.31 * sin(dot(position, vec3(4.6, 2.9, 3.5)) + 22.0 * particle.x);
-    local.x += 0.24 * sin(dot(position, vec3(3.8, 8.2, 6.1)) + particle.x * 9.0);
+    local *= 0.96 + 0.21 * sin(dot(position, vec3(4.6, 2.9, 3.5)) + 22.0 * particle.x);
+    local.x += 0.18 * sin(dot(position, vec3(3.8, 8.2, 6.1)) + particle.x * 9.0);
     local = mix(local, position * particle.z, aRoot);
     local.xy = rotate * local.xy;
     local.xz = rotate * local.xz;
@@ -109,8 +145,7 @@ const CLOD_VERTEX = /* glsl */ `
     n.xy = rotate * n.xy;
     n.xz = rotate * n.xz;
     light = (0.46 + 0.77 * max(dot(n, sun), 0.0)) * (0.52 + particle.x * 0.89);
-    turf = particle.z;
-    crown = smoothstep(0.12, 0.81, position.y) * particle.z;
+    crown = smoothstep(0.09, 0.64, position.y) * particle.z;
     // The small wet grains catch a short sky highlight in a mud splash.
     glint = wet * wet * (1.0 - particle.z) * smoothstep(0.66, 0.94, particle.x)
       * (0.03 + 0.26 * max(n.y, 0.0)) * (1.0 - settle);
@@ -118,6 +153,7 @@ const CLOD_VERTEX = /* glsl */ `
   }
 `;
 const CLOD_FRAGMENT = /* glsl */ `
+  ${NOISE3D_GLSL}
   uniform vec3 earthColor;
   uniform vec3 sandColor;
   uniform vec3 grassColor;
@@ -125,8 +161,23 @@ const CLOD_FRAGMENT = /* glsl */ `
   varying float light;
   varying float crown;
   varying float turf;
+  centroid varying vec3 materialPoint;
+  centroid varying vec3 splinter;
   void main() {
-    gl_FragColor = vec4(mix(mix(sandColor, earthColor, turf), grassColor, crown) * light + glint, 1.0);
+    vec4 grain = noise3(materialPoint);
+    float mottling = 1.0 + 0.85 * (grain.r - 0.5) + 1.24 * (grain.g - 0.5) - 0.47 * (grain.b - 0.5);
+    vec3 color = mix(mix(sandColor, earthColor, turf), grassColor, crown);
+    float reflection = glint;
+    if (splinter.z > 0.0) {
+      // Round, shaded droplets on sand. On turf, fragments taper at the tip.
+      vec2 p = splinter.xy;
+      p.x *= 1.0 + turf * (0.83 + 0.70 * p.y);
+      float r2 = dot(p, p);
+      if (r2 > 0.71 + 0.35 * grain.r) discard;
+      reflection *= smoothstep(0.10, 0.86, p.y - 0.21 * p.x);
+      mottling *= 1.07 + 0.36 * p.y - 0.40 * r2;
+    }
+    gl_FragColor = vec4(color * light * mottling + reflection, 1.0);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }
@@ -167,7 +218,7 @@ const CLOUD_VERTEX = /* glsl */ `
   }
 `;
 const CLOUD_FRAGMENT = /* glsl */ `
-  ${NOISE_GLSL}
+  ${NOISE3D_GLSL}
   uniform vec3 dustColor;
   varying vec2 field;
   varying float opacity;
@@ -176,7 +227,9 @@ const CLOUD_FRAGMENT = /* glsl */ `
   void main() {
     float r = length(field);
     if (r >= 1.0 || opacity <= 0.0) discard;
-    float wisps = 0.62 * valueNoise(field * 3.2 + seed) + 0.38 * valueNoise(field * 8.5 - seed);
+    vec3 drift = vec3(field * 0.67, seed);
+    vec4 roll = noise3(drift);
+    float wisps = 0.55 * roll.r + 0.16 * roll.g + 0.29 * noise3(drift * 3.2 + roll.rgb * 0.23).r;
     float density = (1.0 - smoothstep(0.04, 0.62 + wisps * 0.38, r)) * (0.18 + 0.82 * smoothstep(0.12, 0.79, wisps));
     gl_FragColor = vec4(dustColor * backlight * (0.87 + wisps * 0.23), opacity * density);
     #include <tonemapping_fragment>
@@ -254,7 +307,7 @@ export class HoofKickback {
   private readonly wetEarth = new THREE.Color("#493b2b");
 
   constructor(sun: THREE.Vector3) {
-    const shared = { clock: this.clock, sun: { value: sun.clone().normalize() } };
+    const shared = { clock: this.clock, sun: { value: sun.clone().normalize() }, ...noise3DUniform() };
     this.clods = new StampPool(fragmentShape(), new THREE.ShaderMaterial({
       vertexShader: CLOD_VERTEX, fragmentShader: CLOD_FRAGMENT, side: THREE.DoubleSide,
       uniforms: { ...shared, wet: this.wet, earthColor: { value: this.earthColor }, sandColor: { value: this.sandColor }, grassColor: { value: new THREE.Color("#738244") } },
@@ -298,7 +351,7 @@ export class HoofKickback {
       const throwback = speed * (0.09 + 0.31 * Math.random());
       const spread = (Math.random() - 0.5) * (onGrass ? 1.84 : 2.35);
       const lift = (0.83 + Math.random() * (onGrass ? 2.81 : 3.48)) * (0.39 + 0.61 * impulse);
-      const radius = (onGrass ? 0.008 : 0.005) + Math.pow(Math.random(), 2) * (onGrass ? 0.032 : 0.019) * (1 + wet * 0.54);
+      const radius = (onGrass ? 0.007 : 0.004) + Math.pow(Math.random(), 2) * (onGrass ? 0.023 : 0.015) * (1 + wet * 0.54);
       this.clods.emit(t, atX, groundY + 0.025, atZ, -dirX * throwback - dirZ * spread, lift,
         -dirZ * throwback + dirX * spread, 2 * lift / 9.81 + 0.19, radius, onGrass ? 1 : 0);
     }

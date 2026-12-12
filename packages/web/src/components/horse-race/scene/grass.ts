@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { CoursePath } from "../../../utils/trackPath";
+import { createBladeAtlas } from "./courseRelief";
 import { HOOF_MARKS_GLSL } from "./hoofMarks";
 import { getNoise3D, NOISE3D_GLSL } from "./noise3d";
 import { COURSE_UNIFORMS_GLSL, SKY_GLSL, SURFACE_GLSL, WET_REFLECTION_GLSL, WIND_GLSL, type CourseUniforms } from "./surfaceCommon";
@@ -90,29 +91,30 @@ const BLADE_VERTEX = /* glsl */ `
   // 帯の端へ向かって背を低くして、芝が生えている範囲の境目を見せない
   float margin = 1.0 - smoothstep(0.90 + 0.05 * aBlade.w, 1.0, abs(aBlade.y));
   float coverage = margin * (1.0 - smoothstep(0.35, 1.0, fromCenter)) * (1.0 - step(uTurfEnd, root.x));
-  float height = uBladeHeight * (0.48 + 0.82 * aBlade.z) * coverage;
+  vec3 anchor = trackToWorld(vec3(root.x, 0.0, root.y));
+  // Carry changes in grass growth from the surface up through the leaves.
+  vec2 patchGrowth = noise3(vec3(anchor.xz * 0.086, 0.32)).rg;
+  float height = uBladeHeight * (0.63 + 0.57 * aBlade.z) * coverage * (0.83 + 0.32 * patchGrowth.r);
   float angle = aBlade.w * 6.28318;
-  vec2 across = mat2(cos(angle), sin(angle), -sin(angle), cos(angle)) * position.xz
-    * uBladeWidth * (0.78 + 0.34 * aBlade.z) * smoothstep(0.0, 0.50, coverage);
+  vec2 axis = vec2(cos(angle), sin(angle));
+  vec2 across = axis * position.x * uBladeWidth * (12.0 + 5.0 * aBlade.z) * smoothstep(0.0, 0.50, coverage);
   float t = position.y;
   // 濡れた葉は重くてあまりなびかない
-  float wind = windStrength(root) * (1.0 - 0.5 * uWetness);
+  float wind = windStrength(anchor.xz) * (1.0 - 0.5 * uWetness);
   // 先端ほど風下へ倒し、倒れた分だけ背を縮める
-  vec2 nap = vec2(-sin(angle), cos(angle)) * (0.12 + 0.28 * aBlade.z);
-  vec2 lean = (nap + uWindDir * (0.15 + 0.55 * wind) * uWindStrength) * t * t * height;
-  vec3 transformed = vec3(
-    root.x + across.x + lean.x,
-    t * height * (1.0 - 0.2 * wind * t),
-    root.y + across.y + lean.y
-  );
-  // 根元は葉の陰で暗く、先端は光を透かして明るく。濡れると全体に暗くなる
-  float localShade = mix(0.42, 1.64, t) * (0.76 + 0.48 * fract(aBlade.z * 7.0));
-  vBladeDry = smoothstep(0.74, 0.97, fract(aBlade.w * 17.83)) * t;
-  vBladeShade = mix(0.97, localShade, coverage) * mix(1.0, 0.64, uWetness);
-  // 芝の面と同じ刈り込みの縞（帯ごとの明暗と、見る向きで変わるツヤ）をつけて、葉のある所とない所をなじませる
-  transformed = trackToWorld(transformed);
+  vec2 nap = vec2(-axis.y, axis.x) * (0.15 + 0.33 * fract(aBlade.z * 41.73));
+  vec2 lean = (nap + uWindDir * (0.07 + 0.32 * wind) * uWindStrength) * t * height;
+  vec3 transformed = anchor + vec3(across.x + lean.x, t * height * (1.0 - 0.16 * wind) - 0.005 * (1.0 - t), across.y + lean.y);
   vBladeWorld = transformed;
-  vBladeShade *= mowingLight(transformed.xz);
+  float tuft = floor(fract(aBlade.w * 17.83) * 8.0);
+  vBladeUv = (vec2(mod(tuft, 2.0), floor(tuft * 0.5)) + vec2(position.x + 0.5, t)) * vec2(0.5, 0.25);
+  vec3 eye = normalize(cameraPosition - anchor);
+  float transmitted = max(0.0, -dot(eye, uSunDir)) * (1.0 - uCloudCover);
+  float light = mix(0.47, 1.61 + transmitted * 0.78, t) * (0.80 + 0.41 * fract(aBlade.z * 7.0));
+  vBladeShade = mix(0.95, light, coverage) * mix(1.0, 0.64, uWetness) * mowingLight(anchor.xz)
+    * (0.60 + dot(patchGrowth, vec2(0.42, 0.38)));
+  vBladeStraw = smoothstep(0.49, 0.78, patchGrowth.g) * 0.46;
+  vBladeFold = dot(axis, eye.xz + uSunDir.xz) * t;
   // ゴール線は芝の上から白く塗ってある
   // 周回コースなので、ゴール線との距離は 1 周の長さで折り返して測る
   float fromFinish = abs(mod(root.x - uFinish.x + uLapLength * 0.5, uLapLength) - uLapLength * 0.5);
@@ -142,6 +144,7 @@ export class GrassField {
   readonly mesh: THREE.Mesh;
   private readonly geometry = new THREE.InstancedBufferGeometry();
   private readonly material: THREE.MeshStandardMaterial;
+  private readonly atlas = createBladeAtlas();
   private readonly center = { value: 0 };
   /** 葉を生やす |z| の範囲（内側, 外側） */
   private readonly zone = { value: new THREE.Vector2(0, 1) };
@@ -154,11 +157,11 @@ export class GrassField {
   private path?: CoursePath;
 
   constructor(uniforms: CourseUniforms, options: GrassFieldOptions) {
-    // Three blades fan out from a shared triangular base. The short third
-    // leaf fills gaps when the taller blades turn edge-on to the lens.
-    const shape = [-0.67, 0, 0, 0.63, 0, 0, -1.72, 1, 0.44, 0.63, 0, 1.26, 1.22, 0.78, 1.52, -0.91, 0.58, 2.03];
+    // A randomly oriented tuft covers several centimetres of the sward.
+    // Only its tips move with the wind, the roots stay fixed in world space.
+    const shape = [-0.5, 0, 0, 0.5, 0, 0, -0.5, 1, 0, 0.5, 1, 0];
     this.geometry.setAttribute("position", new THREE.Float32BufferAttribute(shape, 3));
-    this.geometry.setIndex([0, 1, 2, 1, 3, 4, 3, 0, 5]);
+    this.geometry.setIndex([0, 1, 2, 1, 3, 2]);
     // x は周期内の位置、y は -1..1（符号で内外どちら側か、絶対値で zone 内の位置）
     const blades = new Float32Array(options.count * 4);
     // Re-entering the race or constructing a shorter mobile buffer keeps the
@@ -166,8 +169,12 @@ export class GrassField {
     let seed = 1729;
     const random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
     for (let i = 0; i < options.count; i += 1) {
-      blades[i * 4] = random() * options.period;
-      blades[i * 4 + 1] = random() * 2 - 1;
+      // Jitter a low-discrepancy sequence to keep gaps short even on mobile.
+      // Bias density towards the inner rail where horses usually run.
+      const along = (i * 0.754877666 + random() * 0.00084) % 1;
+      const across = (i * 0.569840291 + random() * 0.0035) % 1;
+      blades[i * 4] = along * options.period;
+      blades[i * 4 + 1] = across * (2 + 1.21 * (1 - across)) - 1;
       blades[i * 4 + 2] = random();
       blades[i * 4 + 3] = random();
     }
@@ -177,11 +184,14 @@ export class GrassField {
     this.material = new THREE.MeshStandardMaterial({
       color: options.color,
       roughness: 0.8,
+      alphaToCoverage: true,
       side: THREE.DoubleSide,
     });
     this.material.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, uniforms, {
         uCenter: this.center,
+        uBladeAtlas: { value: this.atlas },
+        uNoise3D: { value: getNoise3D() },
         uZone: this.zone,
         uPeriod: { value: options.period },
         uStripePeriod: { value: options.stripePeriod },
@@ -192,11 +202,19 @@ export class GrassField {
       });
       // Under MSAA a pixel centre can lie far outside a subpixel triangle.
       // Interpolate at a covered sample to avoid black/white pinpricks.
-      const leafVaryings = "centroid varying float vBladeShade;\ncentroid varying float vBladeDry;\ncentroid varying vec3 vBladeWorld;\nvarying float vBladePaint;\n";
+      const leafVaryings = `
+        centroid varying float vBladeShade;
+        centroid varying float vBladeFold;
+        varying float vBladeStraw;
+        centroid varying vec2 vBladeUv;
+        centroid varying vec3 vBladeWorld;
+        varying float vBladePaint;
+      `;
       shader.vertexShader =
         leafVaryings + "attribute vec4 aBlade;\nuniform float uCenter;\nuniform vec2 uZone;\nuniform float uPeriod;\nuniform vec2 uFinish;\nuniform float uBladeHeight;\nuniform float uBladeWidth;\n" +
         // 頂点シェーダーでは風の関数だけ使う（SURFACE_GLSL の凹凸関数はフラグメント専用の dFdx を含む）
         COURSE_UNIFORMS_GLSL +
+        NOISE3D_GLSL +
         WIND_GLSL +
         TRACK_GLSL +
         MOWING_GLSL +
@@ -205,13 +223,22 @@ export class GrassField {
           .replace("#include <beginnormal_vertex>", "vec3 objectNormal = vec3(0.0, 1.0, 0.0);")
           .replace("#include <begin_vertex>", BLADE_VERTEX);
       shader.fragmentShader =
-        leafVaryings + COURSE_UNIFORMS_GLSL + SKY_GLSL + WET_REFLECTION_GLSL +
+        "uniform sampler2D uBladeAtlas;\n" + leafVaryings + COURSE_UNIFORMS_GLSL + SKY_GLSL + WET_REFLECTION_GLSL +
         shader.fragmentShader
           .replace(
             "#include <color_fragment>",
             `#include <color_fragment>
-              vec3 pigment = mix(vec3(0.64, 1.06, 0.94), vec3(1.39, 1.17, 0.91), vBladeDry);
-              diffuseColor.rgb = mix(diffuseColor.rgb * pigment, vec3(0.9), vBladePaint) * vBladeShade;`
+              vec4 leaf = texture2D(uBladeAtlas, vBladeUv);
+              // Filter the last few pixels before a whole tuft would collapse
+              // to one texel. Coverage is used by MSAA, with a cutout fallback.
+              float visible = 1.0 - smoothstep(0.044, 0.19, length(fwidth(vBladeUv)));
+              if (leaf.a * visible < 0.30) discard;
+              diffuseColor.a = smoothstep(0.22, 0.82, leaf.a * visible);
+              vec3 fiber = leaf.rgb / leaf.a;
+              vec3 pigment = mix(vec3(0.65, 1.09, 0.90), vec3(1.54, 1.22, 0.76), max(fiber.g, vBladeStraw));
+              float curl = 0.43 * vBladeFold * (fiber.b - 0.5);
+              float shade = vBladeShade * (0.34 + 1.19 * fiber.r + curl);
+              diffuseColor.rgb = mix(diffuseColor.rgb * pigment, vec3(0.9), vBladePaint) * shade;`
           )
           // 裏面でも法線を反転させない（両面とも地面と同じ明るさにする）
           .replace("#include <normal_fragment_begin>", "#include <normal_fragment_begin>\n  normal = normalize(vNormal);")
@@ -249,6 +276,7 @@ export class GrassField {
   }
 
   dispose() {
+    this.atlas.dispose();
     this.geometry.dispose();
     this.material.dispose();
   }

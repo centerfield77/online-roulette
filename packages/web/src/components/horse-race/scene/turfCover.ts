@@ -29,12 +29,19 @@ export const TURF_COVER_GLSL = MOWING_GLSL + /* glsl */ `
     vec2 stubble = noise3(vec3(xz * 0.286, 0.74)).rg;
     vec3 blades = mix(fine, coarse, 0.25 + patchiness.r * 0.16);
     float dry = smoothstep(0.38, 0.79, 0.64 * growth.r + 0.36 * patchiness.g);
-    float height = dot(blades, vec3(0.26, 0.59, 0.15)) * 0.020 + 0.014 * stubble.g;
+    float height = dot(blades, vec3(0.26, 0.59, 0.15)) * 0.024 + 0.017 * stubble.g;
     vec3 base = blades * vec3(0.56, 0.93, 1.04);
     base *= 0.47 + 0.36 * patchiness.r + 0.33 * patchiness.g + 0.31 * stubble.r;
     base *= mix(vec3(0.82, 0.92, 0.98), vec3(1.36, 1.13, 0.92), dry);
     base *= (0.77 + 0.46 * growth.g) * mowingLight(xz);
-    base *= 1.0 + 0.22 * (stubble.g - 0.5);
+    // Short cut fibres catch the sun when viewed against the nap. Scatter
+    // light along the local lay of the grass on both sides of the rail.
+    vec2 lay = (stubble - 0.5) + 0.57 * (patchiness - 0.5);
+    vec2 eye = normalize(cameraPosition.xz - xz + vec2(0.0001, 0.0));
+    float sheen = max(0.0, dot(eye - uSunDir.xz, lay));
+    float rim = max(0.0, -dot(eye, uSunDir.xz));
+    base *= 1.0 + 0.32 * (stubble.g - 0.5) + 0.31 * dot(lay, uSunDir.xz);
+    base += vec3(0.046, 0.053, 0.018) * (0.28 + dry) * (sheen + 0.44 * rim) * (1.0 - uCloudCover);
     return TurfCover(base, growth, patchiness, dry, height);
   }
 

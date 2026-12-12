@@ -1,0 +1,45 @@
+import * as THREE from "three";
+import { createBladeAtlas, createSandRelief } from "../courseRelief";
+
+it("keeps transparent gutters around each tuft and tapers the tips", () => {
+  const map = createBladeAtlas();
+  const { data, width, height } = map.image;
+  const w = width / 2, h = height / 4;
+  for (let tile = 0; tile < 8; tile++) {
+    const start = (tile % 2) * w + Math.floor(tile / 2) * h * width;
+    let roots = 0, tips = 0, border = 0;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const alpha = data[4 * (start + y * width + x) + 3];
+        if (y < 2 || x < 2 || y >= h - 2 || x >= w - 2) border += alpha;
+        if (y < h / 4) roots += alpha;
+        if (y >= 3 * h / 4) tips += alpha;
+      }
+    }
+    expect(border).toBe(0);
+    expect(tips).toBeGreaterThan(0);
+    expect(roots).toBeGreaterThan(tips);
+  }
+  expect(map.generateMipmaps).toBe(true);
+  map.dispose();
+});
+
+it("tiles grains with opposite slopes on either side of raised sand, including across the seam", () => {
+  const map = createSandRelief();
+  const { data, width, height } = map.image;
+  expect(map.wrapS).toBe(THREE.RepeatWrapping);
+  expect(map.wrapT).toBe(THREE.RepeatWrapping);
+  expect(map.generateMipmaps).toBe(true);
+  const h = (x: number, y: number) => data[4 * (((y + height) % height) * width + (x + width) % width) + 2];
+  let slopes = 0, reversed = 0;
+  for (let i = 0; i < width; i++) {
+    const dx = h(-1, i) - h(1, i), dz = h(i, -1) - h(i, 1);
+    if (Math.abs(dx) > 10) slopes++;
+    if (Math.abs(dz) > 10) slopes++;
+    if ((data[4 * width * i] - 128) * dx < 0) reversed++;
+    if ((data[4 * i + 1] - 128) * dz < 0) reversed++;
+  }
+  expect(slopes).toBeGreaterThan(width / 2);
+  expect(reversed).toBe(0);
+  map.dispose();
+});
