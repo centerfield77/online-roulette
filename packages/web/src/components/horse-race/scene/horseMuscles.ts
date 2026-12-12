@@ -46,12 +46,41 @@ const contours: Relief[] = [
   [0.929, 1.834, 0.070, 0.189, 0.31, 0.014],
 ];
 
+// A loaded triceps broadens behind the shoulder. The upper hindquarter
+// contracts over the stifle and draws in below the point of the hip.
+// The same four targets also drive the normal and shadow passes.
+const triceps: Relief[] = [
+  [0.51, 1.29, 0.097, 0.173, 0.43, 0.026],
+  [0.422, 1.272, 0.058, 0.169, 0.34, -0.013],
+  [0.594, 1.223, 0.048, 0.158, -0.28, -0.011],
+  [0.717, 1.279, 0.105, 0.204, 0.50, 0.018],
+  [0.66, 1.035, 0.090, 0.117, -0.27, 0.012],
+];
+const hindquarter: Relief[] = [
+  [-0.695, 1.563, 0.15, 0.16, 0.23, 0.022],
+  [-0.564, 1.284, 0.090, 0.19, -0.39, 0.024],
+  [-0.67, 1.254, 0.060, 0.171, -0.32, -0.010],
+  [-0.793, 1.222, 0.084, 0.208, -0.31, 0.021],
+  [-0.733, 1.025, 0.056, 0.112, 0.48, -0.011],
+];
+
+/** Hold through the support phase and release over the first part of
+ * recovery. Angles are in the bind plane, independent of the camera. */
+export function muscleTension(front: boolean, sweep: number, bend: number, load: number) {
+  const { smoothstep } = THREE.MathUtils;
+  const push = front ? 1 - smoothstep(sweep, -0.28, 0.84) : 1 - smoothstep(sweep, -0.82, 0.52);
+  const folded = smoothstep(Math.abs(bend), front ? 0.28 : 0.6, front ? 1.46 : 1.52);
+  return (0.76 * push + load * (1 - 0.76 * push)) * (1 - folded);
+}
+
 /** Sculpt once on the shared mesh, preserving its smooth marching-cubes
  * normals by applying the inverse transpose of each local deformation. */
 export function shapeRacehorse(geometry: THREE.BufferGeometry) {
   const p = geometry.getAttribute("position"), n = geometry.getAttribute("normal");
   const indices = geometry.getAttribute("skinIndex"), weights = geometry.getAttribute("skinWeight");
   const normal = new THREE.Vector3();
+  const target = () => Array.from({ length: 4 }, () => new THREE.Float32BufferAttribute(p.count * 3, 3));
+  const bulge = target(), turn = target();
   const cos = Math.cos(NECK_ANGLE), sin = Math.sin(NECK_ANGLE);
   // The GLB has UNORM8 weights, the procedural LOD uses Float32.
   const pack = (v: number) => weights.normalized ? Math.round(v * 255) / 255 : v;
@@ -249,25 +278,48 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
       normal.set(nx, n.getY(i) - nx * fade * dy, n.getZ(i) - nx * fade * dz).normalize();
       n.setXYZ(i, normal.x, normal.y, normal.z);
     }
-    if (Math.abs(z) < 0.04 || Math.abs(x) < 0.29) continue;
-    let lift = 0, dx = 0, dy = 0;
-    for (const [cx, cy, width, height, slope, depth] of contours) {
-      const v = (y - cy) / height;
-      if (Math.abs(v) > 3) continue;
-      const u = (x - cx - slope * (y - cy)) / width;
-      if (Math.abs(u) > 3) continue;
-      const value = depth * Math.exp(-u * u - v * v);
-      lift += value;
-      dx -= 2 * value * u / width;
-      dy -= 2 * value * (v / height - slope * u / width);
-    }
+    if (Math.abs(z) < 0.04 || Math.abs(x) < 0.26) continue;
     const t = THREE.MathUtils.clamp((Math.abs(z) - 0.04) / 0.174, 0, 1);
     const side = t * t * (3 - 2 * t) * Math.sign(z);
-    const scaleZ = 1 + 6 * t * (1 - t) * lift / 0.174;
-    p.setZ(i, z + lift * side);
-    const nz = n.getZ(i) / scaleZ;
-    normal.set(n.getX(i) - nz * side * dx, n.getY(i) - nz * side * dy, nz).normalize();
-    n.setXYZ(i, normal.x, normal.y, normal.z);
+    // Ease into the ribs and the tendons instead of stepping across a
+    // vertex row at the edge of the muscle. Keep the gradient continuous.
+    const a = THREE.MathUtils.clamp((Math.abs(x) - 0.26) / 0.133, 0, 1);
+    const b = THREE.MathUtils.clamp((y - 0.81) / 0.092, 0, 1);
+    const sx = a * a * (3 - 2 * a), sy = b * b * (3 - 2 * b);
+    const scale = side * sx * sy;
+    const gx = side * sy * 6 * a * (1 - a) * Math.sign(x) / 0.133;
+    const gy = side * sx * 6 * b * (1 - b) / 0.092;
+    const gz = sx * sy * 6 * t * (1 - t) / 0.174;
+    const leg = (x > 0 ? 2 : 0) + (z > 0 ? 1 : 0);
+    const nx = n.getX(i), ny = n.getY(i), nz = n.getZ(i);
+    let lift = 0, dx = 0, dy = 0;
+    // Integrate the active fibres on top of the resting contour. Write
+    // only the delta to this leg's target so its opposite stays still.
+    for (let pose = 0; pose < 2; pose++) {
+      const shapes = pose === 0 ? contours : x > 0 ? triceps : hindquarter;
+      for (const [cx, cy, width, height, slope, depth] of shapes) {
+        const v = (y - cy) / height;
+        if (Math.abs(v) > 3) continue;
+        const u = (x - cx - slope * (y - cy)) / width;
+        if (Math.abs(u) > 3) continue;
+        const value = depth * Math.exp(-u * u - v * v);
+        lift += value;
+        dx -= 2 * value * u / width;
+        dy -= 2 * value * (v / height - slope * u / width);
+      }
+      const up = nz / (1 + gz * lift);
+      normal.set(nx - up * (scale * dx + lift * gx), ny - up * (scale * dy + lift * gy), up).normalize();
+      if (pose === 0) {
+        p.setZ(i, z + lift * scale);
+        n.setXYZ(i, normal.x, normal.y, normal.z);
+      } else {
+        bulge[leg].setZ(i, z + lift * scale - p.getZ(i));
+        turn[leg].setXYZ(i, normal.x - n.getX(i), normal.y - n.getY(i), normal.z - n.getZ(i));
+      }
+    }
   }
+  geometry.morphTargetsRelative = true;
+  geometry.morphAttributes.position = bulge;
+  geometry.morphAttributes.normal = turn;
   return geometry;
 }

@@ -59,6 +59,7 @@ interface Leg {
   shoe: THREE.Object3D;
   offset: number;
   front: boolean;
+  load: number;
 }
 
 // Project the leading lip onto the track at the mean gallop pose. The
@@ -245,7 +246,7 @@ export class HorseModel {
       lower.add(foot);
       upper.add(lower);
       this.body.add(upper, shoulder);
-      this.legs.push({ hipX: x, hipZ: z, upper, lower, foot, shoulder, shoe, offset, front });
+      this.legs.push({ hipX: x, hipZ: z, upper, lower, foot, shoulder, shoe, offset, front, load: 0 });
     });
 
     this.skinDetail = this.track(fitSkin(this.body, this.neck, this.legs, bodyMat));
@@ -342,8 +343,8 @@ export class HorseModel {
     frame.runOut = runOut;
     this.poseHorse(dt, speed, effort, gallopTime, newRacePose, distance);
     this.poseHooves();
-    this.skinDetail.poseJoints();
     const gallop = THREE.MathUtils.smoothstep(speed, 2, 15);
+    this.skinDetail.poseJoints(gallop);
     this.coatUniforms.uLid.value = horseBlink(gallopTime ?? this.idleTime, this.spec.seed);
     this.coatUniforms.uFlare.value = THREE.MathUtils.lerp(
       0.12 + 0.10 * Math.sin(this.idleTime * 2),
@@ -507,6 +508,7 @@ export class HorseModel {
   private placeHoof(leg: Leg, reach: number, clearance: number, pitch: number, galloping = 0, launch = 0) {
     const gait = this.gallop;
     const flexion = gait.flexion * galloping;
+    leg.load = gait.load * galloping;
     const shoe = leg.shoe;
     shoe.rotation.z = -flexion;
     articulateHoof(flexion, shoe.position);

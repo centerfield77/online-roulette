@@ -1,5 +1,43 @@
 import * as THREE from "three";
-import { shapeRacehorse } from "../horseMuscles";
+import { muscleTension, shapeRacehorse } from "../horseMuscles";
+
+it("loads the triceps and hindquarter separately, keeping the girth and hooves fixed", () => {
+  const p = new THREE.Float32BufferAttribute([
+    -0.565, 1.28, -0.32, -0.565, 1.28, 0.32,
+    0.501, 1.30, -0.32, 0.501, 1.30, 0.32,
+    0.20, 1.26, 0.31, 0.61, 0.20, 0.24,
+  ], 3);
+  const n = new THREE.Float32BufferAttribute(p.count * 3, 3);
+  for (let i = 0; i < p.count; i++) n.setZ(i, Math.sign(p.getZ(i)));
+  const skin = new THREE.BufferGeometry().setAttribute("position", p).setAttribute("normal", n)
+    .setAttribute("skinIndex", new THREE.Uint8BufferAttribute(p.count * 4, 4))
+    .setAttribute("skinWeight", new THREE.Float32BufferAttribute(p.count * 4, 4));
+  shapeRacehorse(skin);
+  expect(skin.morphTargetsRelative).toBe(true);
+  for (let i = 0; i < 4; i++) {
+    const offset = skin.morphAttributes.position![i], tilt = skin.morphAttributes.normal![i];
+    for (let j = 0; j < p.count; j++) {
+      if (i === j) {
+        expect(Math.sign(p.getZ(j)) * offset.getZ(j)).toBeGreaterThan(0.01);
+        const delta = new THREE.Vector3().fromBufferAttribute(tilt, j);
+        expect(delta.length()).toBeGreaterThan(0.01);
+        expect(delta.add(new THREE.Vector3().fromBufferAttribute(n, j)).length()).toBeCloseTo(1, 6);
+      } else {
+        expect(offset.getZ(j)).toBe(0);
+        expect(new THREE.Vector3().fromBufferAttribute(tilt, j).length()).toBe(0);
+      }
+    }
+  }
+  skin.dispose();
+});
+
+it.each([true, false])("releases the muscle as the limb folds (front = %s)", front => {
+  const bend = front ? -0.094 : 0.4;
+  const loaded = muscleTension(front, -0.1, bend, 1);
+  expect(loaded).toBeCloseTo(1);
+  expect(muscleTension(front, -0.1, bend, 0)).toBeLessThan(loaded);
+  expect(muscleTension(front, -0.1, front ? -1.7 : 1.7, 0)).toBe(0);
+});
 
 it("tapers the forearm and preserves the tip of the hock on both sides", () => {
   const skin = new THREE.BufferGeometry();

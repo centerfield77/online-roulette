@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { fitCoatUV } from "./coatProjection";
-import { shapeRacehorse } from "./horseMuscles";
+import { muscleTension, shapeRacehorse } from "./horseMuscles";
 import { loadModel } from "./models";
 import { MarchingCubes } from "three/addons/objects/MarchingCubes.js";
 import { mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
@@ -148,7 +148,7 @@ function loadHorseSkin() {
   });
 }
 
-export function fitSkin(body: THREE.Group, neck: THREE.Group, legs: { shoulder: THREE.Group; upper: THREE.Group; lower: THREE.Group; foot: THREE.Group }[], material: THREE.Material) {
+export function fitSkin(body: THREE.Group, neck: THREE.Group, legs: { shoulder: THREE.Group; upper: THREE.Group; lower: THREE.Group; foot: THREE.Group; load: number }[], material: THREE.Material) {
   loadHorseSkin();
   const usesFallback = !detailed;
   if (usesFallback) {
@@ -180,8 +180,12 @@ export function fitSkin(body: THREE.Group, neck: THREE.Group, legs: { shoulder: 
   skin.boundingSphere = new THREE.Sphere(new THREE.Vector3(0.1, 1.28, 0), 2.2);
   return {
     skin,
-    poseJoints() {
-      for (let i = 0; i < caps.length; i++) caps[i].rotation.z = legs[i].lower.rotation.z * 0.5;
+    poseJoints(gallop: number) {
+      for (let i = 0; i < caps.length; i++) {
+        const { upper, lower, load } = legs[i];
+        caps[i].rotation.z = lower.rotation.z * 0.5;
+        skin.morphTargetInfluences![i] = gallop * muscleTension(LIMBS[i].front, upper.rotation.z, lower.rotation.z, load);
+      }
     },
     setProjectedHeight(pixelHeight: number) {
       if (detailed && distant) skin.geometry = pixelHeight < (skin.geometry === distant ? 225 : 188) ? distant : detailed;
