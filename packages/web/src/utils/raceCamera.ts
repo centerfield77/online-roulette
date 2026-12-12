@@ -11,7 +11,7 @@ interface Point3 {
   y: number;
   z: number;
 }
-export type RaceShot = "start" | "standPass" | "main" | "firstTurn" | "backstretch" | "backstretchClose" | "thirdTurn" | "fourthTurn" | "home" | "finish" | "winner" | "pullUp";
+export type RaceShot = "start" | "standPass" | "main" | "firstTurn" | "backstretch" | "backstretchClose" | "thirdTurn" | "fourthTurn" | "headOn" | "home" | "finish" | "winner" | "pullUp";
 
 export interface BroadcastCut {
   shot: RaceShot;
@@ -24,7 +24,9 @@ function sector(p: TrackPoint, start: number, s: number, line: TrackPoint): Race
   if (s - start < 65) return "start";
   const remaining = FINISH_S - s;
   if (remaining <= 68) return "finish";
-  if (remaining <= 310 || (remaining < 340 && p.dirX > 0.97)) return "home";
+  // 正面の望遠で直線への進入を捉え、残り200mの攻防の前にスタンドの引きに戻す。
+  if (remaining <= 212) return "home";
+  if (remaining <= 310 || (remaining < 340 && p.dirX > 0.97)) return "headOn";
   if (Math.abs(p.z - line.z) < 36 && p.dirX > 0.85 && p.x > line.x - 165 && p.x < line.x + 64) return "standPass";
   if (p.dirZ < -0.2 && p.dirX < -0.14) return "thirdTurn";
   if (p.dirZ < -0.2) return "fourthTurn";
@@ -76,6 +78,7 @@ export function planBroadcast(course: CoursePath, distance: number, fieldSize = 
       case "firstTurn":
       case "thirdTurn": position = tripod(course, stationS, -28, 9.4); break;
       case "fourthTurn": position = tripod(course, until - 8, -30, 12.5); break;
+      case "headOn": position = tripod(course, FINISH_S - 128, -19.5, 4.9); break;
       case "finish": position = { x: line.x, y: line.y + 8.8, z: -35.5 }; break;
       default: position = { x: line.x - 35, y: line.y + 16, z: -33 }; break;
     }
@@ -100,7 +103,7 @@ export function cutAt(cuts: BroadcastCut[], s: number) {
 // 向正面では馬群の広がりを、直線では先頭争いと馬の脚元を見せる。
 const framing: Record<RaceShot, [number, number]> = {
   start: [70, 5.7], standPass: [40, 11], main: [44, 10], firstTurn: [44, 11], backstretch: [42, 8.8], backstretchClose: [8, 4.7],
-  thirdTurn: [36, 8.6], fourthTurn: [30, 8], home: [21, 6.2], finish: [8, 4.8], winner: [0, 4.8], pullUp: [Infinity, 6.4],
+  thirdTurn: [36, 8.6], fourthTurn: [30, 8], headOn: [10, 4.8], home: [21, 6.2], finish: [8, 4.8], winner: [0, 4.8], pullUp: [Infinity, 6.4],
 };
 
 interface BroadcastSubject {

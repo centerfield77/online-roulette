@@ -88,6 +88,19 @@ describe("望遠で馬群を追うときの構図", () => {
     expect(cutAt(cuts, FINISH_S - 740).shot).toBe("thirdTurn");
   });
 
+  it.each(["turf", "dirt"] as const)("%sの直線入り口は外ラチ側から迎え、残り200mで引きに戻す", surface => {
+    const path = racePathFor(surface, 1200);
+    const { cuts } = planBroadcast(path, 1200);
+    const entry = cutAt(cuts, FINISH_S - 300);
+    expect(entry.shot).toBe("headOn");
+    expect(cutAt(cuts, FINISH_S - 220)).toBe(entry);
+    expect(cutAt(cuts, FINISH_S - 200).shot).toBe("home");
+    const runner = path.pointAt(FINISH_S - 245);
+    expect(entry.position.x - runner.x).toBeGreaterThan(100);
+    expect(entry.position.z).toBeLessThan(runner.z - 16);
+    expect(entry.position.y - runner.y).toBeLessThan(8);
+  });
+
   it("1周目のスタンド前を望遠で追い、1コーナー直前に数十mだけ別のカメラに戻さない", () => {
     const path = racePathFor("turf", 3200);
     const { cuts } = planBroadcast(path, 3200);

@@ -151,6 +151,7 @@ const SHOT_STYLES: Record<Shot, ShotStyle> = {
   backstretchClose: tripodStyle,
   thirdTurn: tripodStyle,
   fourthTurn: tripodStyle,
+  headOn: tripodStyle,
   home: tripodStyle,
   finish: tripodStyle,
   winner: tripodStyle,
@@ -1696,7 +1697,7 @@ export class RaceScene {
       return;
     }
     const close = this.shot === "winner" || this.shot === "gate" || this.shot === "idle"
-      || this.shot === "backstretchClose" || this.shot === "finish";
+      || this.shot === "backstretchClose" || this.shot === "headOn" || this.shot === "finish";
     const telephoto = 1 - THREE.MathUtils.smoothstep(this.camera.fov, 5, 26);
     this.blur.setSettings({
       shutter: moving ? 0.48 : 0.06,
@@ -2089,7 +2090,7 @@ export class RaceScene {
     // zooming shadow camera makes thin rails and bridles shimmer during pans.
     const shadow = this.sun.shadow;
     const extent = this.shot === "paddockWide" ? 78 :
-      this.isOperatedShot(this.shot) || this.shot === "winner" || this.shot === "backstretchClose" ? 16 :
+      this.isOperatedShot(this.shot) || this.shot === "winner" || this.shot === "backstretchClose" || this.shot === "headOn" ? 16 :
         this.shot === "gate" || this.shot === "start" || this.shot === "finish" ? 22 : 42;
     if (shadow.camera.right !== extent) {
       shadow.camera.right = shadow.camera.top = extent;
