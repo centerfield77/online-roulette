@@ -4,22 +4,29 @@ import type { JockeyPoseInput } from "./jockeyPose";
 export const BIT_RING = { x: 0.533, y: -0.081, z: 0.124, radius: 0.027 } as const;
 const REIN_ANCHOR = [BIT_RING.x - BIT_RING.radius * Math.SQRT1_2, BIT_RING.y - BIT_RING.radius * Math.SQRT1_2, BIT_RING.z];
 
-// The 16 mm webbing is flat with a burnished bevel. The grip is thicker.
+// A shallow crown on each face catches a narrow reflection as the flat
+// 16 mm strap rolls. The rubber near the hand is slightly thicker.
 // Each entry holds the section position and corresponding outward normal.
 const section = [
-  [1, 0, 1, 0], [0.91, 0.84, 0.58, 0.815], [0.72, 1, 0, 1],
-  [-0.72, 1, 0, 1], [-0.91, 0.84, -0.58, 0.815], [-1, 0, -1, 0],
-  [-0.91, -0.84, -0.58, -0.815], [-0.72, -1, 0, -1],
-  [0.72, -1, 0, -1], [0.91, -0.84, 0.58, -0.815],
+  [1, 0, 1, 0], [0.91, 0.84, 0.58, 0.815], [0.72, 1, 0.105, 0.9945], [0, 1.14, 0, 1],
+  [-0.72, 1, -0.105, 0.9945], [-0.91, 0.84, -0.58, 0.815], [-1, 0, -1, 0],
+  [-0.91, -0.84, -0.58, -0.815], [-0.72, -1, -0.105, -0.9945], [0, -1.14, 0, -1],
+  [0.72, -1, 0.105, -0.9945], [0.91, -0.84, 0.58, -0.815],
 ];
-const spans = 16;
+const spans = 20;
+// Put the closest samples under the fingers and around the bit.
+const fraction = Array.from({ length: spans + 1 }, (_, i) => 0.5 * (1 - Math.cos(i * Math.PI / spans)));
+// Ease the rubber out from beneath the curled fingers over the first few cm.
+const fingerCurve = fraction.map(t => 76 * t * Math.exp(-28 * t));
 const fold = Array.from({ length: 8 }, (_, i) => {
   const a = Math.min(i + 1, 6) * Math.PI / 6;
   return { forward: i < 6 ? Math.sin(a) * 0.007 : i === 6 ? -0.022 : -0.070,
     out: i < 6 ? Math.cos(a) * 0.007 : -0.002,
     sin: Math.sin(a), cos: Math.cos(a) };
 });
-const rows = spans + 1 + fold.length;
+const strapRows = spans + 1 + fold.length;
+const bridgeSpans = 8;
+const rows = strapRows + bridgeSpans + 1;
 const n = section.length;
 const { lerp, smoothstep } = THREE.MathUtils;
 
@@ -28,6 +35,7 @@ const { lerp, smoothstep } = THREE.MathUtils;
 export class Reins {
   readonly mesh: THREE.Mesh;
   private readonly path = Array.from({ length: spans + 1 }, () => new THREE.Vector3());
+  private readonly supports = new Uint8Array(spans + 1);
   private readonly tangent = new THREE.Vector3();
   private readonly up = new THREE.Vector3();
   private readonly across = new THREE.Vector3();
@@ -44,11 +52,12 @@ export class Reins {
     for (let side = 0; side < 2; side++) {
       for (let row = 0; row < rows; row++) {
         const start = (side * rows + row) * n;
-        const distance = row <= spans ? 1.22 * (1 - row / spans)
+        const distance = row >= strapRows ? 1.23 + 0.24 * (row - strapRows) / bridgeSpans
+          : row <= spans ? 1.22 * (1 - fraction[row])
           : row <= spans + 6 ? (row - spans) * 0.0037 : 0.022 - fold[row - spans - 1].forward;
         for (let j = 0; j < n; j++) {
           const a = start + j, b = start + (j + 1) % n;
-          if (row < rows - 1) indices.push(a, b, a + n, b, b + n, a + n);
+          if (row !== strapRows - 1 && row < rows - 1) indices.push(a, b, a + n, b, b + n, a + n);
           uv.push(2 + distance, section[j][0]);
         }
       }
@@ -59,6 +68,42 @@ export class Reins {
     this.mesh.frustumCulled = false;
   }
 
+  private writeSection(row: number, grip: number) {
+    const { centre, up, normal, positions, normals } = this;
+    for (let j = 0; j < n; j++) {
+      const s = section[j], y = s[0] * (0.008 + grip * 0.001), z = s[1] * (0.0018 + grip * 0.0013);
+      const index = row * n + j;
+      positions.setXYZ(index, centre.x + up.x * y + normal.x * z,
+        centre.y + up.y * y + normal.y * z, centre.z + up.z * y + normal.z * z);
+      normals.setXYZ(index, up.x * s[2] + normal.x * s[3],
+        up.y * s[2] + normal.y * s[3], up.z * s[2] + normal.z * s[3]);
+    }
+  }
+
+  // In plan view a loaded rein follows the outer hull of the neck,
+  // leaving the last point of contact on a tangent to the bit. The
+  // same samples serve both as supports and as the final mesh path.
+  private followNeck(side: number) {
+    const { path, supports } = this;
+    let count = 0;
+    for (let i = 0; i <= spans; i++) {
+      while (count > 1) {
+        const a = supports[count - 2], b = supports[count - 1];
+        const turn = (path[i].z - path[b].z) * (fraction[b] - fraction[a])
+          - (path[b].z - path[a].z) * (fraction[i] - fraction[b]);
+        if (side * turn < 0) break;
+        count--;
+      }
+      supports[count++] = i;
+    }
+    for (let i = 1; i < count; i++) {
+      const a = supports[i - 1], b = supports[i];
+      for (let j = a + 1; j < b; j++) {
+        path[j].z = lerp(path[a].z, path[b].z, (fraction[j] - fraction[a]) / (fraction[b] - fraction[a]));
+      }
+    }
+  }
+
   pose(neck: THREE.Group, head: THREE.Group, hands: readonly [THREE.Vector3, THREE.Vector3],
     motion?: Pick<JockeyPoseInput, "phase" | "speed" | "runOut" | "turnLean">) {
     neck.updateMatrix(); head.updateMatrix();
@@ -66,17 +111,28 @@ export class Reins {
     const { path, tangent, up, across, normal, centre } = this;
     const bit = path[spans];
     const running = smoothstep(motion?.speed ?? 0, 2, 15);
+    const stride = motion?.phase ?? 0, runOut = motion?.runOut ?? 0;
     for (let k = 0; k < 2; k++) {
       const side = k * 2 - 1;
       bit.set(REIN_ANCHOR[0], REIN_ANCHOR[1], REIN_ANCHOR[2] * side).applyMatrix4(head.matrix).applyMatrix4(neck.matrix);
       const hand = hands[k];
-      const phase = (motion?.phase ?? 0) - side * 0.45;
-      const contact = smoothstep(hand.distanceTo(bit), 0.85, 1.29);
-      const slack = lerp(0.106, 0.023, contact) + 0.04 * (motion?.runOut ?? 0) - side * 0.05 * (motion?.turnLean ?? 0);
+      // The rider shortens the inside rein and sends one hand a little
+      // ahead of the other. Only the unloaded side can carry a deep wave.
+      const phase = stride - side * 0.63;
+      const distance = hand.distanceTo(bit);
+      const draw = distance - 0.5 * (hand.x - hands[1 - k].x)
+        + side * (0.19 * (motion?.turnLean ?? 0) + 0.036 * running * Math.sin(stride - 0.57));
+      const give = 1 - smoothstep(draw, 0.965, 1.235);
+      // For a shallow suspended arc, excess length is 8 * sag² / (3 * span).
+      // Letting the horse run on pays out a little more, but sitting up
+      // with the hands drawn back takes up that length again.
+      const paidOut = runOut * (1 - 0.71 * smoothstep(draw, 1.12, 1.36));
+      const excess = 0.00028 + 0.012 * give * give + 0.008 * paidOut * paidOut;
+      const slack = Math.sqrt(0.375 * distance * excess);
       for (let row = 0; row < spans; row++) {
-        const t = row / spans, sag = 4 * t * (1 - t);
+        const t = fraction[row], sag = 4 * t * (1 - t);
         const p = path[row].lerpVectors(hand, bit, t);
-        p.y -= slack * sag * (1 + 0.29 * running * Math.sin(phase - 4.7 * t));
+        p.y -= 0.009 * fingerCurve[row] + slack * sag * (1 + 0.18 * give * running * Math.sin(phase - 5.3 * t));
 
         // The line leaves the hand at the crest, rides over the neck's
         // elliptical section, then clears it on the way to the mouth.
@@ -85,16 +141,17 @@ export class Reins {
         const height = (dx * m[4] + dy * m[5] - 0.023) / Math.max(0.1, 0.373 - 0.246 * along);
         // Allow for the raised splenius and jugular ridge of the race skin.
         const clearance = (0.294 - 0.182 * along) * Math.sqrt(Math.max(0, 1 - height * height));
-        const bow = sag * (0.069 * (1.65 - 1.44 * t) + 0.012 * running * Math.sin(phase - t * 3.6));
+        const bow = 0.011 * fingerCurve[row] + slack * sag * (0.28 + 0.13 * running * Math.sin(phase - t * 3.6));
         const gap = clearance - side * p.z - bow;
-        p.z += side * (bow + 0.5 * (gap + Math.sqrt(gap * gap + 0.0004)) * smoothstep(t, 0, 0.076));
+        p.z += side * (bow + 0.5 * (gap + Math.sqrt(gap * gap + 0.0001)) * smoothstep(t, 0, 0.076));
       }
-      for (let row = 0; row < rows; row++) {
+      this.followNeck(side);
+      for (let row = 0; row < strapRows; row++) {
         const roll = fold[row - spans - 1];
         if (!roll) {
-          const t = row / spans;
+          const t = fraction[row];
           tangent.subVectors(path[Math.min(row + 1, spans)], path[Math.max(row - 1, 0)]).normalize();
-          const twist = side * (1 - t) * (0.97 - t + 0.37 * running * Math.sin(phase - 5.8 * t));
+          const twist = side * (1 - t) * (1.14 - t + (0.12 + 0.28 * give) * running * Math.sin(phase - 5.8 * t));
           up.set(-tangent.y, tangent.x, 0).normalize().applyAxisAngle(tangent, twist);
           across.crossVectors(tangent, up);
           normal.copy(across);
@@ -104,15 +161,31 @@ export class Reins {
           centre.copy(bit).addScaledVector(tangent, roll.forward).addScaledVector(across, side * roll.out);
           normal.copy(across).multiplyScalar(roll.cos).addScaledVector(tangent, side * roll.sin);
         }
-        const start = (k * rows + row) * n;
-        const grip = 1 - smoothstep(row, 6, 8);
-        for (let j = 0; j < n; j++) {
-          const s = section[j], y = s[0] * (0.008 + grip * 0.001), z = s[1] * (0.0018 + grip * 0.0013);
-          this.positions.setXYZ(start + j, centre.x + up.x * y + normal.x * z,
-            centre.y + up.y * y + normal.y * z, centre.z + up.z * y + normal.z * z);
-          this.normals.setXYZ(start + j, up.x * s[2] + normal.x * s[3],
-            up.y * s[2] + normal.y * s[3], up.z * s[2] + normal.z * s[3]);
-        }
+        this.writeSection(k * rows + row, 1 - smoothstep(row, spans / 2 - 1, spans / 2));
+      }
+    }
+    // Both reins pass through both hands. The overlapping bridge sits
+    // under the thumbs, resting on the crest until the rider sits up.
+    const [left, right] = hands;
+    centre.lerpVectors(left, right, 0.5);
+    const dx = centre.x - m[12], dy = centre.y - m[13];
+    const crest = 0.33 - 0.2 * (dx * m[0] + dy * m[1]) - (dx * m[4] + dy * m[5]);
+    const drop = 0.009 + 0.016 * runOut;
+    const arch = 0.5 * (crest - drop + Math.hypot(crest + drop, 0.009));
+    for (let i = 0; i <= bridgeSpans; i++) {
+      const t = i / bridgeSpans;
+      tangent.subVectors(right, left);
+      tangent.y += arch * 4 * (1 - 2 * t);
+      tangent.normalize();
+      up.set(tangent.z, 0, -tangent.x).normalize();
+      normal.crossVectors(tangent, up);
+      for (let k = 0; k < 2; k++) {
+        const side = k * 2 - 1;
+        centre.lerpVectors(left, right, t);
+        centre.x -= 0.01;
+        centre.y += 0.017 + arch * 4 * t * (1 - t);
+        centre.addScaledVector(up, side * 0.009 * (1 - 2 * t)).addScaledVector(normal, side * 0.0036);
+        this.writeSection(k * rows + strapRows + i, 1);
       }
     }
     this.positions.needsUpdate = this.normals.needsUpdate = true;
