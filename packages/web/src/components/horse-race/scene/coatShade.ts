@@ -93,9 +93,13 @@ export const COAT_SHADE_VERTEX = /* glsl */ `
 export const COAT_INDIRECT = /* glsl */ `
   #include <aomap_fragment>
   // The residual fill beneath a rider comes mostly from the turf or dirt.
-  reflectedLight.indirectDiffuse *= mix(vec3(0.058,0.046,0.027), vec3(1.0), vOpenSky);
-  reflectedLight.indirectSpecular *= vOpenSky;
+  float visibility = vPackSky;
+  #ifdef COAT_SKIN
+    visibility *= vOpenSky;
+  #endif
+  reflectedLight.indirectDiffuse *= mix(vec3(0.058,0.046,0.027), vec3(1.0), visibility);
+  reflectedLight.indirectSpecular *= visibility;
   #ifdef USE_SHEEN
-    sheenSpecularIndirect *= vOpenSky;
+    sheenSpecularIndirect *= visibility;
   #endif
 `;

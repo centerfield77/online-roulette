@@ -3,6 +3,7 @@ import { EYE, EYE_FRAME, MOUTH_GLSL, NOSTRIL } from "./horseAnatomy";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 import { CoatShade, COAT_INDIRECT, COAT_SHADE_VERTEX } from "./coatShade";
 import { BANDAGE, HOOD, WRAP_GLSL, type raceGear } from "./raceGear";
+import { PACK_LIGHT_VERTEX, PackLight } from "./packLight";
 
 // An individual can have a coppery or smoky coat within the same colour
 // family. Mix in linear light, then use the same tint on the ears and mane.
@@ -30,6 +31,7 @@ export function racingCoat(seed: number) {
 /** 1 頭ぶんの毛並みで共有するユニフォーム */
 export interface CoatUniforms {
   shade: CoatShade;
+  pack: PackLight;
   uHorseFur: { value: THREE.DataTexture };
   /** Per-horse origin in the shared periodic coat volume. */
   uGroom: { value: THREE.Vector3 };
@@ -60,6 +62,7 @@ export function coatDampness(seed: number, metres = 0) {
 
 export const createCoatUniforms = (fur: THREE.DataTexture, seed: number): CoatUniforms => ({
   shade: new CoatShade(),
+  pack: new PackLight(),
   uHorseFur: { value: fur },
   uGroom: { value: new THREE.Vector3((seed >>> 0) % 173 / 173, (seed >>> 7) % 109 / 109, (seed >>> 12) % 157 / 157) },
   uFlare: { value: 0 },
@@ -146,7 +149,9 @@ const COAT_VERTEX = /* glsl */ `
   #else
     vCoatPos = position;
   #endif
-  vCoatUp = inverseTransformDirection(transformedNormal, viewMatrix).y;
+  vec3 coatWorldNormal = inverseTransformDirection(transformedNormal, viewMatrix);
+  vCoatUp = coatWorldNormal.y;
+  vPackSky = packSky(position, coatWorldNormal);
   // Hair lies caudally over the ribs, turns on the shoulder and down the limbs.
   float flow = 0.28 + 0.44 * cos(3.0 * position.x - 2.0 * position.y);
   #ifdef COAT_SKIN
@@ -705,7 +710,7 @@ const COAT_LIGHT = /* glsl */ `
         ambient *= vOpenSky;
       #endif
     #endif
-    vec3 lustre = directionalLights[0].color * sunSheen * lit + ambient;
+    vec3 lustre = directionalLights[0].color * sunSheen * lit + ambient * vPackSky;
     float wetStreak = smoothstep(0.32, 0.84, 0.50 * coatGrain.r + 0.50 * hair);
     outgoingLight += lustre * shine * (1.0 + coatRelief * 0.67) * (0.33 + 0.34 * coatCloud.r + hair * 0.96 + 0.46 * fibres.r)
       * (0.83 + (0.34 + 0.80 * wetStreak) * sweatFilm);
@@ -753,7 +758,8 @@ export const createCoatMaterial = (uniforms: CoatUniforms, options: CoatOptions)
     Object.assign(material.defines, defines);
   }
   material.onBeforeCompile = (shader) => {
-    const { shade, ...shared } = uniforms;
+    const { shade, pack, ...shared } = uniforms;
+    shader.uniforms.uPack = { value: pack.lobes };
     Object.assign(shader.uniforms, shared, noise3DUniform());
     if (options.skin) {
       Object.assign(shader.uniforms, shade);
@@ -765,7 +771,7 @@ export const createCoatMaterial = (uniforms: CoatUniforms, options: CoatOptions)
         + coatVarying + COAT_SHADE_VERTEX + shader.vertexShader.replace(
           "#include <project_vertex>", "vOpenSky = coatSky(transformed, normalize(objectNormal), position);\n#include <project_vertex>");
       shader.fragmentShader = "uniform vec2 uSand; uniform sampler2D uCoatImage; uniform sampler2D uNeckImage; varying float vOpenSky;\n"
-        + coatVarying + shader.fragmentShader.replace("#include <aomap_fragment>", COAT_INDIRECT);
+        + coatVarying + shader.fragmentShader;
       shader.uniforms.uSocks = { value: options.skin.socks };
       shader.uniforms.uWebbing = { value: options.skin.webbing };
       shader.uniforms.uTrim = { value: new THREE.Color(options.skin.trim) };
@@ -779,12 +785,15 @@ export const createCoatMaterial = (uniforms: CoatUniforms, options: CoatOptions)
       shader.fragmentShader = MUZZLE + "uniform float uHood; uniform vec2 uSand; uniform float uSpray; uniform sampler2D uHorseFace; varying vec2 vFaceUv; varying vec3 vFaceNormal;\n" + shader.fragmentShader;
     }
     shader.vertexShader =
+      PACK_LIGHT_VERTEX +
       "uniform mat4 uRootInverse;\nvarying vec3 vCoatPos;\nvarying vec3 vCoatPart;\nvarying float vCoatUp;\nvarying vec3 vHairFlow;\n" +
       shader.vertexShader.replace("#include <begin_vertex>", COAT_VERTEX);
     shader.fragmentShader =
+      "varying float vPackSky;\n" +
       "uniform float uSocks;\nuniform float uWebbing;\nuniform vec3 uTrim;\nuniform float uSweat;\nuniform vec3 uAccentA;\nuniform vec3 uAccentB;\nuniform float uAccent;\nvarying vec3 vCoatPos;\nvarying vec3 vCoatPart;\nvarying float vCoatUp;\nvarying vec3 vHairFlow;\n" +
       NOISE3D_GLSL + COAT_RELIEF +
       shader.fragmentShader
+        .replace("#include <aomap_fragment>", COAT_INDIRECT)
         .replace("#include <color_fragment>", "#include <color_fragment>\n" + COAT_COLOR)
         .replace("#include <normal_fragment_maps>", "#include <normal_fragment_maps>\n" + COAT_NORMAL)
         .replace("#include <metalnessmap_fragment>", "#include <metalnessmap_fragment>\n metalnessFactor = mix(metalnessFactor, 0.78, fitting);")

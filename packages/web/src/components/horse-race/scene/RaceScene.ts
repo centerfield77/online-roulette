@@ -1375,6 +1375,12 @@ export class RaceScene {
   private syncCoats() {
     this.scene.updateMatrixWorld();
     for (const horse of this.horses) horse.syncCoatSpace(this.camera, this.renderer.domElement.height);
+    for (const horse of this.horses) {
+      if (!horse.root.visible) continue;
+      for (const other of this.horses) {
+        if (other !== horse && other.root.visible) horse.shadeBeside(other);
+      }
+    }
   }
 
   private loop = () => {
