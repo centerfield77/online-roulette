@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { NECK_ANGLE } from "../horseAnatomy";
 import { HorseMane } from "../horseMane";
 
 // The hair map runs from root (v = 1) to tip (v = 0).
@@ -54,4 +55,41 @@ it("does not replay previous strides as speed changes after a long walk", () => 
   const before = sample(mane.crest, 0);
   mane.update(1 / 60, 4.03, 1200.1, 360 + 1 / 60, false);
   expect(maxMotion(before, sample(mane.crest, 0))).toBeLessThan(0.01);
+});
+
+it("keeps the crest rooted to the same blend of neck and barrel as the skin", () => {
+  const neck = new THREE.Group();
+  const mane = new HorseMane(37, new THREE.MeshPhysicalMaterial());
+  neck.add(mane.crest);
+  const roots = sample(mane.crest, 1), up = new THREE.Vector3(0, 0, 1);
+  expect(roots.some(p => p.x < 0.28)).toBe(true);
+  expect(roots.some(p => p.x > 0.9)).toBe(true);
+  for (const pitch of [0.42, 0.65, 0.98]) {
+    neck.rotation.z = pitch;
+    mane.update(0, pitch < 0.8 ? 17 : 1.5, 1.1, 4, true);
+    const posed = sample(mane.crest, 1).map(point => point.applyQuaternion(neck.quaternion));
+    const skin = roots.map(root => {
+      const fixed = root.clone().applyAxisAngle(up, NECK_ANGLE);
+      const moving = root.clone().applyQuaternion(neck.quaternion);
+      return fixed.lerp(moving, THREE.MathUtils.smoothstep(root.x, -0.04, 0.40));
+    });
+    expect(maxMotion(posed, skin)).toBeLessThan(0.00001);
+  }
+});
+
+it("sweeps the main locks back while keeping shorter hair low at the rider's hands", () => {
+  const mane = new HorseMane(37, new THREE.MeshPhysicalMaterial());
+  const roots = sample(mane.crest, 1);
+  mane.update(0, 1, 0, 0, true);
+  const rest = sample(mane.crest, 0);
+  for (const phase of [0, 1.6, 3.1, 4.7]) {
+    mane.update(0, 18, phase, 0, true);
+    const run = sample(mane.crest, 0);
+    const sweep = run.map((tip, i) => rest[i].x - tip.x);
+    const mid = sweep.filter((_, i) => roots[i].x > 0.52 && roots[i].x < 0.85);
+    const base = sweep.filter((_, i) => roots[i].x < 0.28);
+    const mean = (distances: number[]) => distances.reduce((a, b) => a + b, 0) / distances.length;
+    expect(mean(mid)).toBeGreaterThan(0.11);
+    expect(mean(mid)).toBeGreaterThan(1.5 * mean(base));
+  }
 });
