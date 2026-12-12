@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { nearestCoursePoint } from "../../../utils/trackPath";
 import { takeNode } from "./models";
 import { createRailDetail } from "./railTextures";
 import { BUMP_GLSL, COURSE_UNIFORMS_GLSL, type CourseUniforms } from "./surfaceCommon";
@@ -10,7 +11,7 @@ import { BUMP_GLSL, COURSE_UNIFORMS_GLSL, type CourseUniforms } from "./surfaceC
 
 /** 柵用の 3D テクスチャ 1 周期のワールド単位 */
 const DETAIL_SCALE = 3;
-export const RAIL_POST_COLOR = new THREE.Color(0.018, 0.258, 0.132);
+export const RAIL_POST_COLOR = new THREE.Color(0.022, 0.161, 0.086);
 
 const RAIL_VERTEX = /* glsl */ `
   #include <begin_vertex>
@@ -58,8 +59,15 @@ const RAIL_COLOR = /* glsl */ `
   float toClamp = min(abs(vRailAlong), abs(3.0 - vRailAlong));
   float joint = (1.0 - smoothstep(0.024, 0.12, toClamp)) * vBeam;
   float foot = (1.0 - smoothstep(0.0, 0.25, vRailHeight)) * (1.0 - vBeam);
-  float wear = 0.95 + railDetail.b * 0.12 + 0.03 * sin(vRailWorld.x * 1.31 + vRailWorld.z);
+  float moduleWear = fract(sin(dot(floor(vRailWorld.xz * 0.33), vec2(13.13, 53.7))) * 361.77);
+  float wear = 0.83 + railDetail.b * 0.22 + 0.25 * moduleWear;
+  // Faded green above the buried sleeve, where damp moss collects.
+  float tarnish = smoothstep(0.11, 0.22, vRailHeight) * (1.0 - smoothstep(0.24, 0.44, vRailHeight));
+  wear *= 1.0 - 0.36 * tarnish;
   vec3 paint = mix(uPostColor * wear, diffuseColor.rgb, vBeam);
+  paint *= mix(vec3(1.0), uBeamTint, vBeam);
+  float undersideRail = 1.0 - smoothstep(0.60, 0.74, vRailHeight);
+  paint *= mix(vec3(1.0), vec3(0.63, 0.68, 0.61), undersideRail * vBeam);
   // The short return sleeve darkens at the seam. A rolled lip catches
   // daylight on its top edge, fading out before it is subpixel.
   float aa = 0.003 + 0.55 * fwidth(vRailHeight);
@@ -91,7 +99,7 @@ const RAIL_NORMAL = /* glsl */ `
   }
 `;
 
-const createRailPaintMaterial = (uniforms: CourseUniforms, detail: THREE.Data3DTexture, color: THREE.Color) => {
+const createRailPaintMaterial = (uniforms: CourseUniforms, detail: THREE.Data3DTexture, color: THREE.Color, inner: boolean) => {
   const material = new THREE.MeshStandardMaterial({ color, roughness: 0.4, metalness: 0.05 });
   const height = { value: 720 };
   const viewport = new THREE.Vector4();
@@ -106,13 +114,14 @@ const createRailPaintMaterial = (uniforms: CourseUniforms, detail: THREE.Data3DT
   `;
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms, {
+      uBeamTint: { value: new THREE.Color(inner ? "#fffef6" : "#b3c9b6") },
       uPostColor: { value: RAIL_POST_COLOR }, uRailDetail: { value: detail }, uRailViewport: height,
     });
     shader.vertexShader =
       varyings + "attribute vec2 aTube;\nuniform float uRailViewport;\n" +
       shader.vertexShader.replace("#include <begin_vertex>", RAIL_VERTEX);
     shader.fragmentShader =
-      varyings + "uniform sampler3D uRailDetail;\nuniform vec3 uPostColor;\n" +
+      varyings + "uniform sampler3D uRailDetail;\nuniform vec3 uPostColor;\nuniform vec3 uBeamTint;\n" +
       COURSE_UNIFORMS_GLSL +
       BUMP_GLSL +
       shader.fragmentShader
@@ -122,6 +131,31 @@ const createRailPaintMaterial = (uniforms: CourseUniforms, detail: THREE.Data3DT
   };
   return material;
 };
+
+/** The field side of each green upright is braced diagonally. Both types
+ * of segment use local -Z for the side facing away from the horses. Leave
+ * junctions open where an adjoining course would touch the foot. */
+function railStays(inner: boolean) {
+  const top = inner ? 0.64 : 0.83;
+  const heel = inner ? -0.432 : 0;
+  const toe = inner ? -1.23 : -0.84;
+  const rise = top + 0.12, run = heel - toe;
+  const local = new THREE.Matrix4().makeRotationX(Math.atan2(run, rise))
+    .scale(new THREE.Vector3(0.058, Math.hypot(rise, run), 0.063))
+    .setPosition(0, top - rise / 2, (heel + toe) / 2);
+  const foot = new THREE.Vector3();
+  return (matrices: THREE.Matrix4[]) => {
+    const stays: THREE.Matrix4[] = [];
+    for (const transform of matrices) {
+      // The slivers used to close oblique rail ends do not need a second brace.
+      if (transform.elements[0] ** 2 + transform.elements[2] ** 2 < 0.20) continue;
+      foot.set(0, 0, toe).applyMatrix4(transform);
+      if (nearestCoursePoint(foot.x, foot.z).clearance < 0.25) continue;
+      stays.push(new THREE.Matrix4().multiplyMatrices(transform, local));
+    }
+    return stays;
+  };
+}
 
 export interface RailLayout {
   inner: THREE.Matrix4[];
@@ -136,6 +170,9 @@ export const createModelRails = (gltf: GLTF, uniforms: CourseUniforms, layout: R
   const group = new THREE.Group();
   const detail = createRailDetail();
   const disposables: Array<{ dispose: () => void }> = [detail];
+  const box = new THREE.BoxGeometry();
+  const stayPaint = new THREE.MeshStandardMaterial({ color: "#305843", roughness: 0.69, metalness: 0.14 });
+  disposables.push(box, stayPaint);
   const sides = [
     { node: "InnerRailSegment", matrices: layout.inner },
     { node: "OuterRailSegment", matrices: layout.outer },
@@ -152,6 +189,17 @@ export const createModelRails = (gltf: GLTF, uniforms: CourseUniforms, layout: R
       let sector = sectors.get(key);
       if (!sector) sectors.set(key, sector = []);
       sector.push(matrix);
+    }
+    const stays = railStays(side.node === "InnerRailSegment");
+    for (const matrices of sectors.values()) {
+      const supports = stays(matrices);
+      if (!supports.length) continue;
+      const mesh = new THREE.InstancedMesh(box, stayPaint, supports.length);
+      supports.forEach((m, i) => mesh.setMatrixAt(i, m));
+      mesh.receiveShadow = mesh.castShadow = true;
+      mesh.computeBoundingSphere();
+      group.add(mesh);
+      disposables.push(mesh);
     }
     for (const part of segment.parts) {
       if (part.materialName === "RailWhite") {
@@ -183,7 +231,7 @@ export const createModelRails = (gltf: GLTF, uniforms: CourseUniforms, layout: R
       }
       const material =
         part.materialName === "RailWhite"
-          ? createRailPaintMaterial(uniforms, detail.texture, part.color)
+          ? createRailPaintMaterial(uniforms, detail.texture, part.color, side.node === "InnerRailSegment")
           : new THREE.MeshStandardMaterial({ color: "#3a3c40", roughness: 0.6, metalness: 0.3 });
       disposables.push(part.geometry, material);
       for (const matrices of sectors.values()) {

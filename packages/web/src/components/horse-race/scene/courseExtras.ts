@@ -119,6 +119,7 @@ interface Placement {
   y?: number;
   angle?: number;
   scale?: number;
+  heightScale?: number;
   parent?: { at: Placement; offset: THREE.Vector3 };
 }
 
@@ -133,7 +134,10 @@ const DETAIL_VERTEX = /* glsl */ `
   #endif
   vExtraWorld = (extraModel * vec4(transformed, 1.0)).xyz;
   vExtraHeight = transformed.y;
-  vExtraNormal = normalize(mat3(extraModel) * objectNormal);
+  // The boundary hedges are taller than their original planting modules.
+  mat3 basis = mat3(extraModel);
+  vec3 scale2 = vec3(dot(basis[0], basis[0]), dot(basis[1], basis[1]), dot(basis[2], basis[2]));
+  vExtraNormal = normalize(basis * (objectNormal / scale2));
 `;
 
 /**
@@ -149,8 +153,11 @@ const FOLIAGE = {
     float crown = smoothstep(0.04, 1.65, vExtraHeight);
     // Reuse the opaque centre of the last atlas tile on every face. Mirrored
     // repeats keep the edges continuous as the projection turns around a shrub.
-    vec3 f = vExtraWorld * 1.17;
-    f += 0.13 * sin(f.yzx * 2.3) + 0.03 * leafBroad.rgb;
+    // Crest and leeward leaves are not laid on the same lattice. Scramble
+    // the tile coordinates in world space before the mirrored lookup.
+    vec4 branch = texture(uDetail, vExtraWorld / 14.7 + 0.18);
+    vec3 f = vExtraWorld * 1.36;
+    f += 0.98 * branch.rgb + 0.73 * leafBroad.bgr + 0.24 * leafFine.grb;
     mat2 turn = mat2(0.8, -0.6, 0.6, 0.8);
     vec2 sideX = abs(fract(turn * f.zy) * 2.0 - 1.0);
     vec2 top = abs(fract(turn * f.xz) * 2.0 - 1.0);
@@ -161,7 +168,12 @@ const FOLIAGE = {
     vec3 foliage = texture2D(map, offset + sideX * span).rgb * blend.x
       + texture2D(map, offset + top * span).rgb * blend.y
       + texture2D(map, offset + sideZ * span).rgb * blend.z;
-    vec3 leafColor = foliage * (0.74 + 0.38 * leafClump);
+    // At distance the unresolved blades blend towards the dark green
+    // interior, avoiding a repeating diagonal stripe during a pan.
+    float leafSize = length(fwidth(vExtraWorld));
+    float fine = 1.0 - smoothstep(0.008, 0.11, leafSize);
+    vec3 leafColor = mix(vec3(0.033, 0.085, 0.030), min(foliage, vec3(0.25)), 0.12 + 0.61 * fine);
+    leafColor *= 0.24 + 0.83 * leafClump + 0.58 * branch.r;
     leafColor *= mix(vec3(0.31, 0.46, 0.58), vec3(0.69, 0.98, 1.04), crown);
     leafColor *= mix(vec3(1.0), vec3(1.11, 1.13, 0.83), leafBroad.g);
     // 茂みの奥の隙間は光が届かず暗い
@@ -169,8 +181,15 @@ const FOLIAGE = {
     leafColor = mix(leafColor, vec3(0.26, 0.23, 0.065), leafFine.a * 0.24);
     // 濡れた葉は暗く、艶が出る
     leafColor *= 1.0 - 0.2 * uWetness;
+    // In a tracking shot, the clipped side facing the rail receives much
+    // less sky than the top. Keep variation at the scale of several bushes.
+    vec4 canopy = texture(uDetail, vExtraWorld / 26.0);
+    float vertical = 1.0 - smoothstep(0.04, 0.75, vExtraNormal.y);
+    float screened = smoothstep(0.17, 0.86, canopy.b + 0.25 * canopy.r);
+    leafColor *= mix(vec3(0.59, 0.76, 0.79), vec3(0.91, 1.04, 0.92), canopy.g);
+    leafColor *= 1.0 - vertical * (0.18 + 0.43 * screened);
     diffuseColor.rgb = leafColor;
-    float detailHeight = leafDepth * 0.022 + foliage.g * 0.02;
+    float detailHeight = leafDepth * 0.016 + foliage.g * 0.013;
     float detailPeriod = 1.1;
   `,
   roughness: /* glsl */ `
@@ -532,14 +551,15 @@ export class CourseExtras {
 
     // The outer loop branches away from the inner one. Follow its own
     // arc length so clipped hedges meet even on the outside of a bend.
-    const verge = -31;
-    for (let s = 640; s < 1340;) {
+    const verge = -23.7;
+    for (let s = 632; s < 1732;) {
       const a = NAKAYAMA_OUTER.pointAt(s, verge);
       const b = NAKAYAMA_OUTER.pointAt(s + 1, verge);
-      if (s % 158 > 12) {
-        placements.push({ node: "HedgeSegment", path: NAKAYAMA_OUTER, x: s, z: verge, y: -0.12 });
+      if (s % 158 > 9) {
+        const heightScale = 2.10 + 0.09 * Math.sin(s / 12) + 0.17 * Math.sin(s / 47);
+        placements.push({ node: "HedgeSegment", path: NAKAYAMA_OUTER, x: s, z: verge, y: -0.20, heightScale });
       }
-      s += 5.82 / Math.max(0.65, Math.hypot(b.x - a.x, b.z - a.z));
+      s += 5.88 / Math.max(0.65, Math.hypot(b.x - a.x, b.z - a.z));
     }
 
     // 植え込み: 池のほとり、ターフビジョンの両脇、ゴールの先の内馬場、地下馬道の両脇
@@ -593,6 +613,7 @@ export class CourseExtras {
       placement.scale ?? 1,
       new THREE.Matrix4(), placement.path ?? path
     );
+    if (placement.heightScale) matrix.elements[5] *= placement.heightScale;
     matrix.elements[13] = sceneryGroundY(matrix.elements[12], matrix.elements[14]) + (placement.y ?? 0);
     return matrix;
   }
@@ -681,10 +702,28 @@ export class CourseExtras {
     }
   }
 
+  private marshalFlag(simulated: boolean) {
+    const cloth = createFlagMaterial(this.flagUniforms, { color: "#d9d9d2", simulated });
+    const compile = cloth.onBeforeCompile;
+    const key = cloth.customProgramCacheKey();
+    cloth.customProgramCacheKey = () => key + "-marshal";
+    cloth.onBeforeCompile = (shader, renderer) => {
+      compile.call(cloth, shader, renderer);
+      shader.fragmentShader = shader.fragmentShader.replace("#include <color_fragment>", `
+        #include <color_fragment>
+        float border = min(min(vFlagUv.x, 1.0 - vFlagUv.x), min(vFlagUv.y, 1.0 - vFlagUv.y));
+        float seam = 1.0 - smoothstep(0.015, 0.051, border);
+        float folds = sin(13.7 * vFlagUv.y + 2.5 * sin(3.2 * vFlagUv.x));
+        diffuseColor.rgb *= (0.82 + 0.15 * folds) * (1.0 - 0.31 * seam);
+      `);
+    };
+    return cloth;
+  }
+
   private simulatedFlagMaterial() {
     const cached = this.materials.get("FlagClothSimulated");
     if (cached) return cached;
-    const material = this.track(createFlagMaterial(this.flagUniforms, { color: "#f4f4f0", simulated: true }));
+    const material = this.track(this.marshalFlag(true));
     this.materials.set("FlagClothSimulated", material);
     return material;
   }
@@ -759,7 +798,7 @@ export class CourseExtras {
         material = new THREE.MeshStandardMaterial({ color: "#ff3b2f", emissive: "#ff2014", emissiveIntensity: 0.35 });
         break;
       case "FlagCloth":
-        material = createFlagMaterial(this.flagUniforms, { color: "#f4f4f0" });
+        material = this.marshalFlag(false);
         break;
       case "Livery":
       case "LiveryFrontU0":

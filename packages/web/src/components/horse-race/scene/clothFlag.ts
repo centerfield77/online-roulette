@@ -27,6 +27,8 @@ class ClothFlag {
   readonly mesh: THREE.Mesh;
   private readonly geometry = new THREE.BufferGeometry();
   private readonly body: SoftBody;
+  private readonly width: number;
+  private readonly height: number;
   private readonly anchorPosition = new THREE.Vector3();
   private readonly positions = new Float32Array(COLUMNS * ROWS * 3);
   private readonly velocities = new Float32Array(COLUMNS * ROWS * 3);
@@ -44,6 +46,11 @@ class ClothFlag {
   ) {
     anchor.updateWorldMatrix(true, false);
     anchor.getWorldPosition(this.anchorPosition);
+    // A marshal and a starter use differently sized poles. The soft body
+    // is simulated in world space, outside the scaled pole hierarchy.
+    const scale = anchor.getWorldScale(new THREE.Vector3());
+    this.width = FLAG_SIZE.width * scale.x;
+    this.height = FLAG_SIZE.height * scale.y;
     const vertices = this.restPositions(downwind).map((position, i) => ({
       position,
       // 竿の側の列は竿に固定する
@@ -97,8 +104,8 @@ class ClothFlag {
         result.push(
           this.anchorPosition
             .clone()
-            .addScaledVector(flat, (column / (COLUMNS - 1)) * FLAG_SIZE.width)
-            .add(new THREE.Vector3(0, -(row / (ROWS - 1)) * FLAG_SIZE.height, 0))
+            .addScaledVector(flat, (column / (COLUMNS - 1)) * this.width)
+            .add(new THREE.Vector3(0, -(row / (ROWS - 1)) * this.height, 0))
         );
       }
     }
@@ -136,7 +143,7 @@ class ClothFlag {
     // 竿の側の列は、このステップの間に竿の位置へ着く速さを与える
     for (let row = 0; row < ROWS; row += 1) {
       const i = vertexIndex(0, row);
-      const y = target.y - (row / (ROWS - 1)) * FLAG_SIZE.height;
+      const y = target.y - (row / (ROWS - 1)) * this.height;
       this.body.setVelocity(i, (target.x - p[i * 3]) / dt, (y - p[i * 3 + 1]) / dt, (target.z - p[i * 3 + 2]) / dt);
     }
 

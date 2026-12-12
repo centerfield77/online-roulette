@@ -1,11 +1,12 @@
 import { NAKAYAMA_DIRT, NAKAYAMA_OUTER, nearestCoursePoint } from "../../../utils/trackPath";
+import { boundaryHouses } from "./courseBoundary";
 
 // The public infield lies behind the chase course. Keep the sightlines from
 // the grandstand to the vision board, pond and finishing post clear.
 export const pavilion = { x: 204, z: 139, width: 116, depth: 23 };
 export const serviceOffset = 25.4;
 
-interface Planting { x: number; z: number; height: number; shrub?: boolean }
+interface Planting { x: number; z: number; height: number; shrub?: boolean; roadside?: boolean }
 let cached: readonly Planting[] | undefined;
 export function racePlantings() {
   if (cached) return cached;
@@ -62,8 +63,28 @@ export function racePlantings() {
     [209, 108, 12], [213, 112, 15], [218, 114, 17], [225, 109, 13], [231, 113, 16],
     [235, 110, 18], [240, 115, 14], [245, 111, 10], [250, 116, 12],
   ]) plant(x, z, height, 54);
-  cached = trees;
-  return trees;
+  // Mature deciduous trees break the roofline just beyond the tall box
+  // hedge. A second, lower group fills the gaps between the root boles,
+  // leaving a clear path for the outside cameras and the mile chute.
+  for (let s = 734; s < 1680; s += 10 + random() * 15) {
+    const depth = 36 + 4.5 * random();
+    const count = 1 + Math.floor(random() * 3);
+    for (let j = 0; j < count; j++) {
+      const p = NAKAYAMA_OUTER.pointAt(s + 5.4 * j, -depth + 1.8 * random());
+      const h = 7.2 + random() * 6.4;
+      if (nearestCoursePoint(p.x, p.z).clearance < 16 + 0.52 * h) continue;
+      trees.push({ x: p.x, z: p.z, height: h, roadside: true });
+      const q = NAKAYAMA_OUTER.pointAt(s + 5.4 * j + 1.9, -depth + 2.4);
+      if (nearestCoursePoint(q.x, q.z).clearance > 17) {
+        trees.push({ x: q.x, z: q.z, height: 2.3 + random() * 3.5, shrub: true });
+      }
+    }
+  }
+  // Keep the trunks and undergrowth out of the residential plots, with
+  // room for the crown to overlap the roofline in projection.
+  const plots = boundaryHouses();
+  cached = trees.filter(t => !plots.some(p => (t.x - p.x) ** 2 + (t.z - p.z) ** 2 < (p.radius + 0.8) ** 2));
+  return cached;
 }
 
 export const mapArea = { x: -288, z: -112, width: 1856, height: 1376, scale: 2 };

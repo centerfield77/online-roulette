@@ -96,7 +96,7 @@ export function createCourseWoods(
     variety.setXYZW(leaf++, tile, random(), hue, light);
   }
   const root = new THREE.Vector3(), fork = new THREE.Vector3(), tip = new THREE.Vector3();
-  for (const {x, z, height: h, shrub} of trees) {
+  for (const {x, z, height: h, shrub, roadside} of trees) {
     const y = groundAt(x,z);
     const hue = random(), roll = random();
     if (shrub) {
@@ -105,9 +105,9 @@ export function createCourseWoods(
         roll < 0.73 ? 1 : 3, hue, 0.56 + 0.34 * random());
       continue;
     }
-    const tile = roll < 0.14 ? 0 : roll < 0.22 ? 2 : roll < 0.67 ? 1 : 3;
+    const tile = roadside ? (roll < 0.08 ? 0 : 1) : roll < 0.14 ? 0 : roll < 0.22 ? 2 : roll < 0.67 ? 1 : 3;
     const w = h * (tile === 3 ? 0.49 + random() * 0.41 : 0.78 + random() * 0.35);
-    const base = (tile === 3 ? 0.14 : 0.22) + random() * 0.09;
+    const base = (roadside ? 0.38 : tile === 3 ? 0.14 : 0.22) + random() * 0.09;
     const radius = h * (0.016 + random() * 0.018);
     const slope = (random() - 0.5) * h * 0.12;
     root.set(x, y - 0.24, z);
@@ -116,7 +116,7 @@ export function createCourseWoods(
     branch(root, tip, radius * 1.55, 0.49);
     root.copy(tip);
     branch(root, fork, radius, 0.72);
-    spray(fork.x, fork.y - radius, fork.z, w, h * (1 - base), tile, hue, 0.94);
+    spray(fork.x, fork.y - radius, fork.z, w, h * (1 - base), tile, hue, roadside ? 0.77 : 0.94);
     // Stagger the live branch tips around the trunk. Size differences and
     // independent wind phase make the silhouette distinct even for one species.
     const phase = random() * Math.PI * 2;

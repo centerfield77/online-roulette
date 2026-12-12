@@ -1,5 +1,6 @@
 import * as THREE from "three";
-import { NAKAYAMA_DIRT } from "../../../utils/trackPath";
+import { boundaryPoles } from "./courseBoundary";
+import { DIRT_HALF_WIDTH, NAKAYAMA_DIRT } from "../../../utils/trackPath";
 import { pavilion, serviceOffset } from "./infieldLayout";
 import { createConcreteMaterial } from "./props";
 import type { CourseUniforms } from "./surfaceCommon";
@@ -146,7 +147,87 @@ export function createInfield(groundAt: (x: number, z: number) => number, unifor
   }
   if (previous) box(a.x, y+0.44, a.z, 0.111, 1.03, 0.111, green);
   flush("Chase course return rail", rail);
+
+  const covers = createVergeCovers(groundAt);
+  group.add(covers);
+
+  // A small number of utility poles and sagging wires separate the
+  // greenery from the houses. The lines terminate at each open gateway.
+  const poles = boundaryPoles();
+  for (let i = 0; i < poles.length; i++) {
+    const p = poles[i], q = poles[i + 1];
+    const baseY = groundAt(p.x, p.z);
+    const top = baseY + p.height;
+    const yaw = Math.atan2(-p.dirZ, p.dirX);
+    box(p.x, baseY + p.height / 2, p.z, 0.21, p.height + 0.24, 0.21, "#746f67", yaw);
+    box(p.x, top - 0.36, p.z, 0.12, 0.12, 2.64, "#56544e", yaw);
+    for (const d of [-1.19, 0.86, 1.16]) {
+      box(p.x - d * p.dirZ, top - 0.19, p.z + d * p.dirX, 0.14, 0.26, 0.14, "#979995", yaw);
+    }
+    if (i % 3 === 1) {
+      box(p.x, top - 1.36, p.z, 1.13, 0.13, 0.88, "#444747", yaw);
+      box(p.x + p.dirX * 0.35, top - 0.93, p.z + p.dirZ * 0.35, 0.47, 0.73, 0.41, "#888986", yaw);
+    }
+    if (!q || q.s - p.s > 32) continue;
+    const dx = q.x - p.x, dz = q.z - p.z;
+    const span = Math.hypot(dx, dz) / 6;
+    const other = groundAt(q.x, q.z) + q.height;
+    const heightAt = (t: number) => top + (other - top) * t - 2.35 * t * (1 - t);
+    for (let j = 0; j < 6; j++) {
+      const f = (j + 0.5) / 6, a = heightAt(j / 6), b = heightAt((j + 1) / 6);
+      box(p.x + dx * f, (a + b) / 2 - 0.81, p.z + dz * f, span + 0.04, 0.052, 0.052,
+        "#434545", Math.atan2(-dz, dx), 0, Math.atan2(b - a, span));
+    }
+  }
+  flush("Boundary utility lines", rail);
   return { group, dispose() {
-    for (const resource of [...meshes, unit, material, glass, rail]) resource.dispose();
+    for (const resource of [...meshes, unit, material, glass, rail, covers.geometry, covers.material]) resource.dispose();
   } };
+}
+
+// The covers between the two home rails lie on the grade with one edge
+// rolled back. Build a single strip mesh with scalloped folds and dark
+// contact edges, allowing for gaps at the course crossings.
+function createVergeCovers(groundAt: (x: number, z: number) => number) {
+  const runs = [[-44, -28], [-8, 7], [24, 42], [54, 99], [111, 153], [167, 194], [236, 248]];
+  // Distance from rail, height, relative brightness.
+  const profile = [
+    [0.92, -0.06, 0.34], [1.03, 0.04, 0.48], [1.10, 0.14, 0.76],
+    [1.20, 0.17, 1.24], [1.31, 0.13, 0.88], [1.39, 0.04, 0.49],
+    [1.61, 0.05, 0.89], [1.94, 0.04, 0.78], [2.22, 0.06, 1.07], [2.28, -0.05, 0.41],
+  ];
+  const positions: number[] = [], colors: number[] = [], indices: number[] = [];
+  const rows = profile.length;
+  const cloth = new THREE.Color("#554e46");
+  for (const [from, to] of runs) {
+    const count = Math.ceil((to - from) / 0.35);
+    for (let i = 0; i <= count; i++) {
+      const s = THREE.MathUtils.lerp(from, to, i / count);
+      const p = NAKAYAMA_DIRT.pointAt(s, -DIRT_HALF_WIDTH);
+      const outer = groundAt(p.x + p.dirZ * 3, p.z - p.dirX * 3);
+      const taper = Math.min(1, (to - s) * 1.6, (s - from) * 1.6);
+      const roll = 0.91 + 0.12 * Math.sin(s * 2) + 0.09 * Math.cos(s * 4.4);
+      const base = positions.length / 3;
+      profile.forEach(([d, height, light], j) => {
+        const fold = Math.sin(s * 7.86 + d * 3.1) * Math.cos(s * 1.3 + d * 4.5);
+        const offset = d + (0.08 * Math.sin(s * 0.8) + 0.056 * fold) * (d - 1);
+        const y = THREE.MathUtils.lerp(p.y - 0.045, outer - 0.015, offset / 3);
+        const rise = (height * roll + 0.025 * fold) * taper - 0.06 * (1 - taper);
+        positions.push(p.x + p.dirZ * offset, y + rise, p.z - p.dirX * offset);
+        const shade = light * (0.94 + 0.22 * fold + 0.13 * Math.sin(s * 1.55));
+        colors.push(cloth.r * shade, cloth.g * shade, cloth.b * shade);
+        const k = base + j;
+        if (i < count && j + 1 < rows) indices.push(k, k + rows, k + 1, k + 1, k + rows, k + rows + 1);
+      });
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setIndex(indices);
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+  geometry.computeVertexNormals();
+  const covers = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92 }));
+  covers.name = "Dirt verge";
+  covers.receiveShadow = true;
+  return covers;
 }
