@@ -19,12 +19,13 @@ export function noseProjection(pitch: number, neck: number, head: number) {
 // curves control the silhouette independently of the width of the rib cage.
 type Section = [x: number, top: number, bottom: number, halfWidth: number];
 type Flank = (x: number, y: number) => number;
+type SectionAngle = (x: number, top: number, bottom: number, angle: number) => number;
 
 function tangent(before: number, after: number) {
   return before * after > 0 ? (2 * before * after) / (before + after) : 0;
 }
 
-export function contour(sections: Section[], sides = 20, flank?: Flank) {
+export function contour(sections: Section[], sides = 20, flank?: Flank, sectionAngle?: SectionAngle) {
   const positions: number[] = [];
   const uvs: number[] = [];
   const indices: number[] = [];
@@ -43,7 +44,8 @@ export function contour(sections: Section[], sides = 20, flank?: Flank) {
     const x = THREE.MathUtils.lerp(a[0], b[0], t);
     const top = interpolate(1), bottom = interpolate(2), width = interpolate(3);
     for (let j = 0; j < sides; j++) {
-      const angle = j * 2 * Math.PI / sides;
+      const step = j * 2 * Math.PI / sides;
+      const angle = sectionAngle ? sectionAngle(x, top, bottom, step) : step;
       const y = THREE.MathUtils.lerp(bottom, top, (1 + Math.cos(angle)) / 2);
       const z = Math.sin(angle) * (width + (flank?.(x, y) ?? 0));
       positions.push(x, y, z);
@@ -99,6 +101,39 @@ export const EYE_FRAME = `mat2(${Math.cos(EYE.angle)}, -${Math.sin(EYE.angle)}, 
 // Local coordinates shared by the sculpt, moving wing and shaded cavity.
 export const NOSTRIL = { x: 0.645, y: 0.014, slope: 0.065, rx: 0.052, ry: 0.035 } as const;
 
+/** Both lips are part of the head. The crease starts at the bit, curves up
+ * slightly, then turns down around the end of the chin. */
+const lipBends = [[0.010, 0.54, 0.61], [-0.009, 0.61, 0.675], [0.024, 0.675, 0.722]];
+export function mouthLine(x: number) {
+  return lipBends.reduce((y, [dy, a, b]) => y + dy * THREE.MathUtils.smoothstep(x, a, b), -0.081);
+}
+
+// Use the same landmarks on the CPU, the muzzle and its separately batched whiskers.
+export const MOUTH_GLSL = /* glsl */ `
+  float lipDistance(vec3 p) {
+    return p.y + 0.081 ${lipBends.map(([dy, a, b]) => `- (${dy}) * smoothstep(${a}, ${b}, p.x)`).join("\n")};
+  }
+  vec3 jawMotion(vec3 p, float flare) {
+    float jaw = smoothstep(0.54, 0.64, p.x) * (1.0 - smoothstep(-0.010, 0.003, lipDistance(p)));
+    return vec3(-0.0034, -0.0078, 0.0) * (0.08 + flare) * jaw;
+  }
+`;
+
+// Redistribute vertices on the existing rings. Keep a row in the crease
+// and one on either lip even where the jaw narrows toward the chin.
+const lipSection: SectionAngle = (x, top, bottom, angle) => {
+  if (x <= 0.505 || x >= 0.707) return angle;
+  const weight = THREE.MathUtils.smoothstep(x, 0.505, 0.54) * (1 - THREE.MathUtils.smoothstep(x, 0.69, 0.707));
+  const split = Math.acos(THREE.MathUtils.clamp(2 * (mouthLine(x) - bottom) / (top - bottom) - 1, -1, 1));
+  const a = Math.min(angle, 2 * Math.PI - angle);
+  const ordinal = a * HEAD_SIDES / (2 * Math.PI);
+  const band = 0.12;
+  const target = ordinal < 18 ? (split - band) * ordinal / 18
+    : ordinal <= 22 ? split + (ordinal - 20) * band / 2
+    : THREE.MathUtils.lerp(split + band, Math.PI, (ordinal - 22) / 6);
+  return angle + weight * (target - a) * (angle < Math.PI ? 1 : -1);
+};
+
 // Short poll to eye, broad masseter under the orbit, a lifted throat and
 // a distinct chin. Keep the bridge of the nose at the race's timing plane.
 export function headShape(seed = 0) {
@@ -119,13 +154,15 @@ export function headShape(seed = 0) {
     [0.408, 0.127 + nose, -0.123, 0.104 + nose],
     [0.475, 0.111 + nose * 0.4, -0.117, 0.097 + nose],
     [0.526, 0.102, -0.117, 0.098], [0.57, 0.096, -0.122, 0.107],
-    [0.605, 0.089, -0.154, 0.116 + nose * 0.55], [0.64, 0.079, -0.148, 0.112 + nose],
-    [0.68, 0.064, -0.115, 0.098 + nose],
+    [0.605, 0.089, -0.149, 0.116 + nose * 0.55], [0.64, 0.079, -0.151, 0.112 + nose],
+    [0.68, 0.064, -0.12, 0.098 + nose],
     [0.707, 0.042, -0.074, 0.075], [0.718, 0.010, -0.067, 0.058], [0.722, -0.027, -0.054, 0.035],
   ], HEAD_SIDES, (x, y) => {
     // The raised alar fold wraps around the hollow, above a soft upper lip.
     const dx = x - NOSTRIL.x;
     const nostril = Math.hypot(dx / NOSTRIL.rx, (y - NOSTRIL.y - dx * NOSTRIL.slope) / NOSTRIL.ry);
+    const split = y - mouthLine(x);
+    const lips = THREE.MathUtils.smoothstep(x, 0.513, 0.55) * (1 - THREE.MathUtils.smoothstep(x, 0.682, 0.713));
     // Broad frontal plane between the eyes, transitioning to the two
     // slimmer nasal bones. A shallow channel runs behind each ala.
     return 0.023 * muscle(x, y, 0.177, 0.147, 0.167, 0.039, -0.091)
@@ -138,15 +175,17 @@ export function headShape(seed = 0) {
       - 0.008 * muscle(x, y, 0.425, -0.046, 0.149, 0.023, -0.1)
       + 0.004 * muscle(x, y, 0.561, 0.025, 0.074, 0.043, -0.32)
       - 0.009 * muscle(x, y, 0.592, 0.057, 0.085, 0.025, 0.14)
-      + 0.006 * muscle(x, y, 0.672, -0.054, 0.056, 0.018, -0.03)
-      + 0.012 * Math.exp(-(((nostril - 1.12) / 0.40) ** 2)) - 0.031 * Math.exp(-1.5 * nostril ** 2)
-      - 0.011 * muscle(x, y, 0.633, -0.078, 0.115, 0.014, 0.02)
+      + 0.009 * muscle(x, y, 0.672, -0.054, 0.056, 0.018, -0.03)
+      + 0.015 * Math.exp(-(((nostril - 1.08) / 0.38) ** 2)) - 0.038 * Math.exp(-1.5 * nostril ** 2)
+      + 0.012 * muscle(x, y, 0.66, 0.031, 0.026, 0.014, -0.34)
+      + lips * (0.008 * Math.exp(-(((split - 0.012) / 0.013) ** 2))
+        + 0.011 * Math.exp(-(((split + 0.012) / 0.015) ** 2)) - 0.016 * Math.exp(-((split / 0.0067) ** 2)))
       + 0.021 * muscle(x, y, EYE.x - 0.006, EYE.y + 0.032, 0.068, 0.028, 0.18)
       + 0.009 * muscle(x, y, EYE.x + 0.005, EYE.y - 0.028, 0.057, 0.015, Math.tan(EYE.angle))
       - 0.012 * muscle(x, y, EYE.x, EYE.y, 0.044, 0.018, Math.tan(EYE.angle))
       + 0.014 * muscle(x, y, 0.287, -0.013, 0.105, 0.02, -0.24)
       - 0.012 * muscle(x, y, 0.321, 0.033, 0.078, 0.04, -0.3);
-  });
+  }, lipSection);
 }
 
 /** Sample actual vertices of the symmetric sculpt at assembly time. A band

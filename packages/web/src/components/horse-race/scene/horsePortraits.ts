@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
-import { EYE, EYE_FRAME, maneTexture } from "./horseAnatomy";
+import { EYE, EYE_FRAME, maneTexture, MOUTH_GLSL } from "./horseAnatomy";
 
 /** All runners share the mane and portrait maps. The coat renders while the photographs load. */
 let users = 0;
@@ -142,17 +142,18 @@ export function createRiderFace(map: THREE.Texture, portrait: number) {
 
 /** Curved, wet surfaces pick up the sky and a narrow glint even without an
  * environment cubemap. Use the reflected view ray so the lights move in a pan. */
-export function polishedGlass(color: string, surface: "eye" | "goggle", lid = { value: 0 }) {
+export function polishedGlass(color: string, surface: "eye" | "goggle", lid = { value: 0 }, flare = { value: 0 }) {
   const material = new THREE.MeshPhysicalMaterial({
     color, roughness: 0.16, specularIntensity: 0.76, clearcoat: 1, clearcoatRoughness: 0.08,
   });
   material.onBeforeCompile = shader => {
     shader.uniforms.uEye = { value: surface === "eye" };
     shader.uniforms.uLid = lid;
+    shader.uniforms.uFlare = flare;
     // Both eyes are batched into the head frame. The pupil follows the
     // eye socket, while reflected light travels across the cornea.
     const orbit = "uniform bool uEye; uniform float uLid; varying vec2 vOrbit; varying float vFringe;\n";
-    shader.vertexShader = orbit + shader.vertexShader.replace("#include <begin_vertex>", `
+    shader.vertexShader = MOUTH_GLSL + "uniform float uFlare;\n" + orbit + shader.vertexShader.replace("#include <begin_vertex>", `
       #include <begin_vertex>
       vOrbit = ${EYE_FRAME} * (position.xy - vec2(${EYE.x}, ${EYE.y}));
       vFringe = 0.0;
@@ -164,6 +165,7 @@ export function polishedGlass(color: string, surface: "eye" | "goggle", lid = { 
         transformed.xy += vec2(${Math.sin(EYE.angle)}, -${Math.cos(EYE.angle)}) *
           drop * uLid * (1.0 + uv.y * 0.24);
         transformed.z += sign(position.z) * drop * uLid * (0.93 - 1.25 * uLid);
+        transformed += jawMotion(position, uFlare);
       }`);
     shader.fragmentShader = orbit + shader.fragmentShader.replace("#include <opaque_fragment>", `
       vec3 ray = inverseTransformDirection(reflect(-normalize(vViewPosition), normal), viewMatrix);

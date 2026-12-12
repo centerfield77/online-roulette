@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { EYE, faceFringe, HEAD_SIDES, headShape, headSurface, NECK_ANGLE, NECK_ROOT, neckShape } from "../horseAnatomy";
+import { EYE, faceFringe, HEAD_SIDES, headShape, headSurface, mouthLine, NECK_ANGLE, NECK_ROOT, neckShape } from "../horseAnatomy";
 import { shapeRacehorse } from "../horseMuscles";
 import { BIT_RING, fitBridle, Reins } from "../horseTack";
 
@@ -82,6 +82,28 @@ it("keeps the same leading nose contour through a gallop at the finish", () => {
     expect(furthest).toBeCloseTo(Math.max(...outline.map(([x, y]) => forward(x, y))), 6);
   }
   head.dispose();
+});
+
+it("keeps both lips continuous around the bit without a separate seam mesh", () => {
+  for (const seed of [0, 0xffffffff]) {
+    const head = headShape(seed), surface = headSurface(head);
+    const p = head.getAttribute("position");
+    let spacing = Infinity;
+    for (let row = 0; row < p.count; row += HEAD_SIDES) {
+      for (let i = row; i < row + HEAD_SIDES / 2; i++) {
+        spacing = Math.min(spacing, p.getY(i) - p.getY(i + 1));
+      }
+    }
+    // No folded triangles. Keep the width sampler for the bridle invertible.
+    expect(spacing).toBeGreaterThan(0);
+    expect(mouthLine(BIT_RING.x)).toBe(BIT_RING.y);
+    for (const x of [0.57, 0.605, 0.64, 0.68]) {
+      const split = mouthLine(x), crease = surface.flank(x, split);
+      expect(surface.flank(x, split + 0.009)).toBeGreaterThan(crease + 0.005);
+      expect(surface.flank(x, split - 0.009)).toBeGreaterThan(crease + 0.002);
+    }
+    head.dispose();
+  }
 });
 
 it("fits both sides of the brow, cheek and nose straps to the mesh between rows", () => {

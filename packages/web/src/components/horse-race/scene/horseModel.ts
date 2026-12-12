@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { drapedCloth, earShell, EYE, faceFringe, HEAD_SIDES, headShape, headSurface, hoof, oval, piping, NECK_ROOT, NECK_LENGTH, noseProjection } from "./horseAnatomy";
+import { drapedCloth, earShell, EYE, faceFringe, HEAD_SIDES, headShape, headSurface, hoof, oval, NECK_ROOT, NECK_LENGTH, noseProjection } from "./horseAnatomy";
 import { HorseMane, groomedMane } from "./horseMane";
 import { batchRigidMeshes, BIT_RING, fitBridle, fitSaddle, Reins, workedLeather } from "./horseTack";
 import { acquirePortraits, createRiderFace, fitHeadPortrait, polishedGlass } from "./horsePortraits";
@@ -160,7 +160,7 @@ export class HorseModel {
     const earMat = this.track(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.78, side: THREE.DoubleSide }));
     const hoofMat = this.track(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.56 }));
     const leatherMat = this.track(workedLeather("#332018", 0.53));
-    const eyeMat = this.track(polishedGlass("#16100e", "eye", this.coatUniforms.uLid));
+    const eyeMat = this.track(polishedGlass("#16100e", "eye", this.coatUniforms.uLid, this.coatUniforms.uFlare));
     const { cloth, trim: accent } = racingColours(spec.color, SILK_ACCENTS[(seed >>> 6) % SILK_ACCENTS.length]);
     const silkTex = this.track(
       createSilkTexture(cloth, seed >>> 3, accent)
@@ -214,12 +214,8 @@ export class HorseModel {
       const eye = mesh(oval(0.035, 0.019, 0.015), eyeMat);
       eye.position.set(EYE.x, EYE.y, side * (surface.flank(EYE.x, EYE.y) + 0.011));
       eye.rotation.set(-0.24 * side, 0.30 * side, EYE.angle);
-      const lip = mesh(piping([0.52, 0.565, 0.602, 0.642, 0.67, 0.69, 0.706, 0.718].map(x => {
-        const y = BIT_RING.y + 0.024 * THREE.MathUtils.smoothstep(x, 0.665, 0.722);
-        return [x, y, side * surface.flank(x, y)];
-      }), 0.0035), leatherMat);
       eye.castShadow = false;
-      this.head.add(eye, lip);
+      this.head.add(eye);
     }
     fitBridle(this.head, surface, mesh, leatherMat, ironMat, capMat);
 

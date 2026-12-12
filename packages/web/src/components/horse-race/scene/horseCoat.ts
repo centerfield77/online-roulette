@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { EYE, EYE_FRAME, NOSTRIL } from "./horseAnatomy";
+import { EYE, EYE_FRAME, MOUTH_GLSL, NOSTRIL } from "./horseAnatomy";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 
 // 馬の毛並みのシェーダー。共有の 3D テクスチャ（noise3）を「馬の体の座標」で引くソリッドテクスチャなので、
@@ -74,6 +74,7 @@ export interface CoatOptions {
 }
 
 const MUZZLE = /* glsl */ `
+  ${MOUTH_GLSL}
   uniform float uFlare;
   uniform float uLid;
   vec2 nostrilAt(vec3 p) {
@@ -98,15 +99,12 @@ const COAT_VERTEX = /* glsl */ `
     transformed.y -= expansion * 0.019;
   #endif
   #ifdef COAT_MUZZLE
-    // Widen the fleshy wing during inhalation. The bridge, bit and lips
-    // stay fixed and the portrait stays attached to the moving surface.
+    // Widen the fleshy wing during inhalation without moving the bridge or bit.
     vec2 alar = nostrilAt(position);
     float flare = (uFlare - 0.45) * (1.0 - smoothstep(0.86, 1.88, length(alar)))
       * smoothstep(0.028, 0.076, abs(position.z));
     transformed += flare * vec3(0.011 * alar.x, 0.011 * alar.y, sign(position.z) * 0.007);
-    // Lower lip flexes against the bit, independently of the nostril.
-    float lip = smoothstep(0.51, 0.67, position.x) * (1.0 - smoothstep(-0.096, -0.067, position.y));
-    transformed.y -= (0.001 + 0.005 * uFlare) * lip;
+    transformed += jawMotion(position, uFlare);
   #endif
   #ifdef COAT_HORSE_SPACE
     vCoatPos = (uRootInverse * modelMatrix * vec4(transformed, 1.0)).xyz;
@@ -399,11 +397,14 @@ const COAT_COLOR = /* glsl */ `
       diffuseColor.rgb *= mix(vec3(1.0), vec3(0.43, 0.47, 0.56), nose);
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.067, 0.046, 0.044), 0.34 * alarRim);
       cavity = 1.0 - smoothstep(0.71, 0.96, nostril);
-      float fold = opening.y - 0.20 + 0.28 * opening.x - 0.22 * opening.x * opening.x;
-      innerFold = (1.0 - smoothstep(0.04, 0.31, abs(fold)))
-        * smoothstep(-0.54, 0.48, opening.x) * (1.0 - 0.61 * uFlare);
+      // Curl a thick, softly lit upper wing over the nasal passage. Its
+      // trailing end all but disappears as the horse takes a full breath.
+      float fold = opening.y - 0.27 + 0.38 * opening.x + 0.17 * opening.x * opening.x;
+      innerFold = (1.0 - smoothstep(0.02, 0.38, abs(fold))) * smoothstep(-0.69, 0.39, opening.x)
+        * (1.0 - 0.67 * uFlare) * (0.77 + 0.45 * coatGrain.b);
+      raisedEdge += 0.004 * innerFold;
       float lip = smoothstep(0.51, 0.54, vCoatPart.x);
-      float split = vCoatPart.y + 0.081 - 0.024 * smoothstep(0.665, 0.722, vCoatPart.x);
+      float split = lipDistance(vCoatPart);
       // The upper lip folds in at its centre. A shallow groove runs down
       // from the bare skin between the nostrils into the mouth.
       float philtrum = smoothstep(0.684, 0.716, vCoatPart.x)
@@ -411,8 +412,11 @@ const COAT_COLOR = /* glsl */ `
         * (1.0 - smoothstep(0.001, 0.011, abs(vCoatPart.z)));
       float mouth = (1.0 - smoothstep(0.003 + uFlare * 0.002, 0.011, abs(split))) * lip;
       float roll = lip * (1.0 - smoothstep(0.002, 0.011, abs(split + 0.014)));
-      float saliva = lip * (1.0 - smoothstep(0.003, 0.019, abs(split))) *
-        (1.0 - smoothstep(0.52, 0.64, vCoatPart.x)) * smoothstep(0.41, 0.71, coatGrain.g + 0.15 * fibres.r);
+      // A little lather collects against the mouthpiece, breaking into
+      // flecks along the lower lip as the race progresses.
+      float bit = lip * (1.0 - smoothstep(0.554, 0.634, vCoatPart.x));
+      float saliva = bit * (1.0 - smoothstep(0.004, 0.019, abs(split + 0.004))) *
+        smoothstep(0.33, 0.69, coatGrain.g + 0.20 * fibres.r + 0.12 * coatGrain.r);
       // Folds fan outward from the bit. The skin at the corners shines
       // in the light, while the short hair below the chin stays matte.
       float wrinkle = sin(681.0 * vCoatPart.x + 194.0 * split + 4.3 * coatGrain.r);
@@ -420,10 +424,11 @@ const COAT_COLOR = /* glsl */ `
         * smoothstep(0.08, 0.98, wrinkle) * smoothstep(0.024, 0.073, abs(vCoatPart.z));
       float edge = smoothstep(0.0, 0.60, opening.y) * alarRim;
       diffuseColor.rgb *= 1.0 - 0.85 * mouth + 0.21 * roll - 0.22 * philtrum;
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.52, 0.42, 0.34), saliva * (0.12 + 0.88 * uSweat));
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.67, 0.61, 0.49), saliva * (0.08 + 0.89 * uSweat));
       diffuseColor.rgb *= 1.0 - 0.31 * pores - 0.28 * folds;
-      raisedEdge += 0.0024 * alarRim - 0.003 * mouth + 0.002 * roll - 0.00034 * pores
-        - 0.0017 * philtrum - 0.00063 * folds + 0.00076 * edge;
+      raisedEdge += 0.0024 * alarRim - 0.00073 * mouth + 0.00055 * roll - 0.00034 * pores
+        - 0.0017 * philtrum - 0.00063 * folds + 0.00076 * edge + 0.0016 * saliva;
+      sweatFilm = 0.42 * alarRim + saliva;
       shine = (1.0 - cavity) * (1.0 - 0.52 * muzzle - 0.61 * socket + 0.69 * alarRim + 0.83 * roll + 0.72 * saliva);
     #endif
     #ifdef COAT_BLAZE
@@ -483,7 +488,7 @@ const COAT_LIGHT = /* glsl */ `
   #endif
   #ifdef COAT_MUZZLE
     outgoingLight = mix(outgoingLight, vec3(0.0022, 0.0015, 0.0016) + 0.046 * outgoingLight
-      + vec3(0.045, 0.027, 0.020) * innerFold, cavity);
+      + vec3(0.060, 0.044, 0.040) * innerFold, cavity);
   #endif
 `;
 
