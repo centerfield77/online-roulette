@@ -1,5 +1,9 @@
 import * as THREE from "three";
+import { infieldMap, mapArea, racePlantings } from "./infieldLayout";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
+import { SURFACE_GLSL, type CourseUniforms } from "./surfaceCommon";
+import { TURF_STRIPE_PERIOD } from "./trackRibbon";
+import { TURF_COVER_GLSL } from "./turfCover";
 
 // 遠景のシェーダー（丘・コースの外側の地面）。
 // 共有の 3D テクスチャ（noise3）をワールド座標で大きく引いて、森と草地の塊・畑のような濃淡を作る。
@@ -50,21 +54,42 @@ export const createHillMaterial = (detail: THREE.Data3DTexture) => {
 };
 
 const GROUND_COLOR = /* glsl */ `
+  float grassHeight = 0.0;
+  float grassMask = 0.0;
   {
     vec3 p = vLandWorld;
     if (all(lessThan(abs(p.xz - uPaddockFloor.xy), uPaddockFloor.zw))) discard;
-    // 草の濃淡の大きな塊と、ところどころ乾いて黄ばんだ場所
-    // Project on XZ only so the sloped verge and the lower terrain meet
-    // without a sharp change of colour or a visible strip at their join.
-    vec2 patchiness = noise3(vec3(p.xz * 0.018, 0.37)).rg;
-    vec2 cover = noise3(vec3(p.xz * 0.083, 0.50)).rg;
-    float patchy = dot(patchiness, vec2(0.43, 0.19)) + dot(cover, vec2(0.21, 0.17));
-    float dry = smoothstep(0.47, 0.72, 0.57 * patchiness.r + 0.43 * cover.r);
-    vec3 turf = texture2D(map, p.xz / 1.54).rgb;
-    vec3 second = texture2D(map, mat2(0.55, 0.835, -0.835, 0.55) * p.xz / 2.9).rgb;
-    diffuseColor.rgb = mix(turf, second, 0.29) * vec3(0.57, 0.79, 0.81) * (0.48 + 0.96 * patchy);
-    diffuseColor.rgb *= mix(vec3(1.0), vec3(1.51, 0.95, 0.84), dry);
-    diffuseColor.rgb *= mix(vec3(1.0), vec3(0.65, 0.70, 0.60), uWetness);
+    if (uPaddockFloor.z == 0.0) {
+      TurfCover field = cutTurf(map, p.xz);
+      vec2 cover = field.patchiness;
+      vec2 patchiness = field.growth;
+      grassHeight = field.height;
+      vec2 plan = texture2D(uGroundPlan, (p.xz - uPlanArea.xy) / uPlanArea.zw).rg;
+      float d = (1.0 - plan.r) * 4.0;
+      // A narrow rolled service track, its pale aggregate rubbed dark by
+      // tyres, with a drainage channel and a concrete sill on either side.
+      float aa = min(0.43, 0.04 + 0.42 * fwidth(d));
+      float wheel = 1.0 - smoothstep(0.03, 0.39 + aa, abs(d - 0.79));
+      float gutter = 1.0 - smoothstep(0.04, 0.14 + aa, abs(d - 1.93));
+      float edging = smoothstep(1.97 - aa, 2.08 + aa, d);
+      vec3 road = mix(vec3(0.224,0.21,0.184), vec3(0.54,0.55,0.53), edging);
+      road *= (0.74 + 0.4 * cover.r + 0.15 * patchiness.r - 0.14 * wheel - 0.40 * gutter) * (1.0 - 0.3*uWetness);
+      float verge = smoothstep(2.2 - aa, 2.36 + aa, d + 0.13 * (cover.g - 0.5));
+      grassMask = verge;
+      diffuseColor.rgb = wetTurf(field.color, uWetness) * (0.73 + 0.27 * smoothstep(2.08, 2.87, d));
+      diffuseColor.rgb = mix(road, diffuseColor.rgb, verge) * (1.0 - 0.78 * plan.g);
+    } else {
+      // Keep the unmown paddock lawn independent of the race course.
+      vec2 patchiness = noise3(vec3(p.xz * 0.018, 0.37)).rg;
+      vec2 cover = noise3(vec3(p.xz * 0.083, 0.50)).rg;
+      float patchy = dot(patchiness, vec2(0.43, 0.19)) + dot(cover, vec2(0.21, 0.17));
+      float dry = smoothstep(0.47, 0.72, 0.57 * patchiness.r + 0.43 * cover.r);
+      vec3 turf = texture2D(map, p.xz / 1.54).rgb;
+      vec3 second = texture2D(map, mat2(0.55, 0.835, -0.835, 0.55) * p.xz / 2.9).rgb;
+      diffuseColor.rgb = mix(turf, second, 0.29) * vec3(0.57, 0.79, 0.81) * (0.48 + 0.96 * patchy);
+      diffuseColor.rgb *= mix(vec3(1.0), vec3(1.51, 0.95, 0.84), dry);
+      diffuseColor.rgb *= mix(vec3(1.0), vec3(0.65, 0.70, 0.60), uWetness);
+    }
   }
 `;
 
@@ -72,16 +97,39 @@ const GROUND_COLOR = /* glsl */ `
 export const createFarGroundMaterial = (
   map: THREE.Texture,
   paddockFloor: THREE.IUniform<THREE.Vector4>,
-  uWetness: THREE.IUniform<number>,
+  uniforms: CourseUniforms,
 ) => {
   const material = new THREE.MeshStandardMaterial({ map, roughness: 0.95 });
+  const {x, z, width, height, scale} = mapArea;
+  const plan = new THREE.DataTexture(infieldMap(racePlantings()), width, height, THREE.RGFormat);
+  plan.minFilter = plan.magFilter = THREE.LinearFilter;
+  plan.needsUpdate = true;
+  material.addEventListener("dispose", () => plan.dispose());
   material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, noise3DUniform(), { uPaddockFloor: paddockFloor, uWetness });
+    Object.assign(shader.uniforms, noise3DUniform(), uniforms, {
+      uPaddockFloor: paddockFloor, uGroundPlan: { value: plan },
+      uStripePeriod: { value: TURF_STRIPE_PERIOD },
+      uPlanArea: { value: new THREE.Vector4(x, z, width / scale, height / scale) },
+    });
     shader.vertexShader = "varying vec3 vLandWorld;\n" + shader.vertexShader.replace("#include <begin_vertex>", WORLD_VERTEX);
     shader.fragmentShader =
-      "varying vec3 vLandWorld;\nuniform vec4 uPaddockFloor;\nuniform float uWetness;\n" +
-      NOISE3D_GLSL +
-      shader.fragmentShader.replace("#include <map_fragment>", GROUND_COLOR);
+      "varying vec3 vLandWorld;\nuniform vec4 uPaddockFloor;\nuniform sampler2D uGroundPlan;\nuniform vec4 uPlanArea;\n" +
+      NOISE3D_GLSL + SURFACE_GLSL + TURF_COVER_GLSL +
+      shader.fragmentShader.replace("#include <map_fragment>", GROUND_COLOR)
+        .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
+          roughnessFactor = mix(roughnessFactor, mix(0.84, 0.54, uWetness), grassMask);`)
+        .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
+          vec3 grassNormal = vec3(0.0, 1.0, 0.0);
+          if (uPaddockFloor.z == 0.0) {
+            vec3 up = normalize(cross(dFdx(vLandWorld), dFdy(vLandWorld)));
+            float detail = 1.0 - smoothstep(0.085, 0.30, length(fwidth(vLandWorld.xz)));
+            grassNormal = normalize(mix(up, bumpNormal(vLandWorld, up, grassHeight), detail));
+            normal = normalize(mix(normal, mat3(viewMatrix) * grassNormal, grassMask));
+          }`)
+        .replace("#include <opaque_fragment>", `if (uWetness > 0.0 && grassMask > 0.0) {
+            outgoingLight = wetReflection(outgoingLight, vLandWorld, grassNormal, uWetness * 0.13 * grassMask);
+          }
+          #include <opaque_fragment>`);
   };
   return material;
 };
