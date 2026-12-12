@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { loadModel, takeNode, type ModelNode } from "./models";
 import { createGateDetail, type GateDetail } from "./gateTextures";
+import { gateLeaf } from "./startingGateDoor";
 import { createWornPaintMaterial } from "./wornPaint";
 
 // スタートゲート（発馬機）。Blender で作ったモジュール（public/models/starting-gate.glb）を馬の頭数ぶん並べて組む。
@@ -34,18 +35,41 @@ function gateSigns(numbers: number[]) {
   canvas.width = numbers.length * bay;
   canvas.height = 240;
   const ctx = canvas.getContext("2d")!;
-  ctx.fillStyle = "#f2f1df";
-  ctx.fillRect(0, 0, canvas.width, 48);
+  const width = canvas.width;
+  const finish = ctx.createLinearGradient(0, 0, 0, 48);
+  finish.addColorStop(0, "#3b6753");
+  finish.addColorStop(1, "#1e4234");
+  ctx.fillStyle = finish;
+  ctx.fillRect(0, 0, width, 48);
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillStyle = "#075637";
-  ctx.font = "900 38px sans-serif";
-  ctx.fillText("NAKAYAMA    RACECOURSE", canvas.width / 2, 26, canvas.width * 0.93);
+  const end = Math.min(182, width * 0.23);
+  if (numbers.length >= 4) {
+    ctx.fillStyle = "#f6f4ea";
+    ctx.font = "900 39px sans-serif";
+    ctx.fillText("中 山", end * 0.5, 26, end * 0.85);
+    ctx.fillText("中 山", width - end * 0.5, 26, end * 0.85);
+    // 両端の場名と中央の英文の間に細い金色の区切りを入れる。
+    ctx.fillStyle = "#cdbc91";
+    for (const x of [end, width - end]) ctx.fillRect(x - 2, 7, 4, 34);
+  }
+  const repeat = numbers.length >= 11 ? 2 : 1;
+  const start = numbers.length >= 4 ? end : 0;
+  const span = (width - 2 * start) / repeat;
+  ctx.fillStyle = "#f9f9f1";
+  ctx.font = "900 42px Arial, sans-serif";
+  for (let i = 0; i < repeat; i++) {
+    ctx.fillText("NAKAYAMA  RACECOURSE", start + span * (i + 0.5), 26, span * 0.94);
+  }
+  for (let i = 1; i < numbers.length; i++) {
+    ctx.fillStyle = "rgba(0,0,0,0.18)";
+    ctx.fillRect(i * bay, 0, 2, 48);
+  }
   ctx.fillStyle = "#06402b";
   ctx.fillRect(0, 48, canvas.width, bay);
   numbers.forEach((number, i) => {
     const x = i * bay;
-    ctx.fillStyle = "#f3c12e";
+    ctx.fillStyle = "#ffe046";
     ctx.fillRect(x + 5, 53, bay - 10, bay - 10);
     ctx.fillStyle = "#17221b";
     ctx.font = "900 164px Arial, sans-serif";
@@ -104,7 +128,7 @@ export const loadGateModel = async (): Promise<GateModel> => {
 };
 
 interface DoorSet {
-  meshes: THREE.InstancedMesh[];
+  mesh: THREE.InstancedMesh;
   /** 各馬房の蝶番の位置 */
   hinges: THREE.Vector3[];
   openAngle: number;
@@ -153,7 +177,7 @@ export class StartingGate {
       case "GateGreen":
         // 緑の鉄骨は塗装が剥げて錆が垂れる（部材が細かく面が多いので、錆は控えめにしないと全体が茶色に見える）
         material = createWornPaintMaterial({
-          paint: "#1f6b2e",
+          paint: "#3e6451",
           wear: 0.2,
           roughness: 0.5,
           metalness: 0.25,
@@ -173,7 +197,7 @@ export class StartingGate {
         });
         break;
       case "GatePad":
-        material = new THREE.MeshStandardMaterial({ color: "#232325", roughness: 0.85 });
+        material = new THREE.MeshStandardMaterial({ color: "#485054", roughness: 0.85 });
         break;
       case "GateRubber":
         material = new THREE.MeshStandardMaterial({ color: "#121212", roughness: 0.9 });
@@ -198,28 +222,26 @@ export class StartingGate {
     const staticParts = new Map<string, THREE.BufferGeometry[]>();
     const signs: THREE.BufferGeometry[] = [];
     staticParts.set("GateSign", signs);
-    /** @param bay 看板の文字の位置合わせに使う馬房の番号（+Z 側から 0, 1, ...） */
-    const place = (node: ModelNode, position: THREE.Vector3, stretch: boolean, bay = 0) => {
+    const place = (node: ModelNode, position: THREE.Vector3, stretch: boolean) => {
       this.matrix.compose(position, this.quaternion.identity(), new THREE.Vector3(1, 1, stretch ? scaleZ : 1));
       for (const part of node.parts) {
+        if (part.materialName === "GateSign") continue;
         const geometry = part.geometry.clone().applyMatrix4(this.matrix);
-        const uv = geometry.getAttribute("uv");
-        if (part.materialName === "GateSign" && uv) {
-          // 看板の面の u は馬房ごとに -Z 側が 0。正面（+X）から見て左から右へ読めるよう反転し、馬房の番号ぶんずらす
-          for (let i = 0; i < uv.count; i++) {
-            uv.setXY(i, (bay + 1 - uv.getX(i)) / lanes.length, 0.81 + uv.getY(i) * 0.18);
-          }
-        }
         const list = staticParts.get(part.materialName) ?? [];
         list.push(geometry);
         staticParts.set(part.materialName, list);
       }
     };
+    const header = new THREE.PlaneGeometry(lanes.length * laneWidth, 0.619)
+      .rotateY(Math.PI / 2).translate(STALL_FRONT + 0.083, 4.57, (top + bottom) * 0.5);
+    const label = header.getAttribute("uv");
+    for (let i = 0; i < label.count; i++) label.setY(i, 0.804 + label.getY(i) * 0.193);
+    signs.push(header);
     lanes.forEach((z, bay) => {
       place(model.trussBay, new THREE.Vector3(0, 0, z), true);
-      place(model.signPanel, new THREE.Vector3(0, 0, z), true, bay);
-      const plate = new THREE.PlaneGeometry(0.61, 0.61)
-        .rotateY(Math.PI / 2).translate(STALL_FRONT + 0.12, 3.88, z);
+      place(model.signPanel, new THREE.Vector3(0, 0, z), true);
+      const plate = new THREE.PlaneGeometry(0.465, 0.62)
+        .rotateY(Math.PI / 2).translate(STALL_FRONT + 0.12, 3.73, z);
       const uv = plate.getAttribute("uv");
       for (let i = 0; i < uv.count; i++) {
         uv.setXY(i, (bay + uv.getX(i)) / lanes.length, 0.01 + 0.78 * uv.getY(i));
@@ -250,19 +272,15 @@ export class StartingGate {
       [model.doorLeft, model.openAngles.left],
       [model.doorRight, model.openAngles.right],
     ];
+    const steel = this.track(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.49, metalness: 0.28 }));
     for (const [node, openAngle] of doors) {
       const hinges = lanes.map((z) => new THREE.Vector3(node.origin.x, node.origin.y, z + node.origin.z * scaleZ));
-      const meshes = node.parts.map((part) => {
-        const mesh = new THREE.InstancedMesh(this.track(part.geometry.clone()), this.material(part.materialName), lanes.length);
-        mesh.castShadow = true;
-        mesh.receiveShadow = true;
-        // 扉は開くと元の範囲からはみ出すので、境界球によるカリングをしない
-        mesh.frustumCulled = false;
-        this.group.add(mesh);
-        this.disposables.push({ dispose: () => mesh.dispose() });
-        return mesh;
-      });
-      this.modelDoors.push({ meshes, hinges, openAngle, scaleZ });
+      const geometry = this.track(gateLeaf(Math.sign(openAngle)));
+      const mesh = this.track(new THREE.InstancedMesh(geometry, steel, lanes.length));
+      mesh.castShadow = mesh.receiveShadow = true;
+      mesh.frustumCulled = false;
+      this.group.add(mesh);
+      this.modelDoors.push({ mesh, hinges, openAngle, scaleZ });
     }
     this.apply();
   }
@@ -365,14 +383,14 @@ export class StartingGate {
       pivot.rotation.y = dir * eased * 1.75;
     }
     const scale = new THREE.Vector3();
-    for (const { meshes, hinges, openAngle, scaleZ } of this.modelDoors) {
+    for (const { mesh, hinges, openAngle, scaleZ } of this.modelDoors) {
       this.quaternion.setFromAxisAngle(this.up, openAngle * eased);
       scale.set(1, 1, scaleZ);
       hinges.forEach((hinge, i) => {
         this.matrix.compose(hinge, this.quaternion, scale);
-        for (const mesh of meshes) mesh.setMatrixAt(i, this.matrix);
+        mesh.setMatrixAt(i, this.matrix);
       });
-      for (const mesh of meshes) mesh.instanceMatrix.needsUpdate = true;
+      mesh.instanceMatrix.needsUpdate = true;
     }
   }
 

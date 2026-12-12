@@ -504,6 +504,7 @@ export class RaceScene {
         this.courseExtras = new CourseExtras(models, this.environment.uniforms, SUN_DIRECTION);
         this.courseExtras.setClothFlags(this.clothFlags);
         this.courseExtras.layout(this.startX, this.path);
+        if (this.gate) this.courseExtras.placeGateCrew(this.gate.group, this.lanes, this.laneWidth, this.halfWidth);
         this.courseEquipment.add(this.courseExtras.group);
         return this.courseExtras;
       })
@@ -1249,6 +1250,7 @@ export class RaceScene {
     const previous = this.gate;
     this.gate = new StartingGate(this.lanes, this.laneWidth, this.gateModel, this.horses.map(horse => horse.spec.number));
     placeOnTrack(this.gate.group, this.startX, 0, 0, this.path);
+    this.courseExtras?.placeGateCrew(this.gate.group, this.lanes, this.laneWidth, this.halfWidth);
     this.courseEquipment.add(this.gate.group);
     if (previous) {
       if (keepState) {
