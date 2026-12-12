@@ -3,6 +3,7 @@ import type { GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { createRailStay, railStayTransforms } from "./railStays";
 import { takeNode } from "./models";
 import { createRailDetail } from "./railTextures";
+import { cullStaticBatch } from "./staticBatch";
 import { BUMP_GLSL, COURSE_UNIFORMS_GLSL, type CourseUniforms } from "./surfaceCommon";
 
 // 柵（ラチ）。Blender で作った 1 区間（長さ 3、支柱 1 本 + 手すり）を、コースに沿ってインスタンス描画で並べる。
@@ -197,6 +198,7 @@ export const createModelRails = (gltf: GLTF, uniforms: CourseUniforms, layout: R
       supports.forEach((m, i) => mesh.setMatrixAt(i, m));
       mesh.receiveShadow = mesh.castShadow = true;
       mesh.computeBoundingSphere();
+      cullStaticBatch(mesh, 0.14);
       group.add(mesh);
       disposables.push(mesh);
     }
@@ -233,6 +235,8 @@ export const createModelRails = (gltf: GLTF, uniforms: CourseUniforms, layout: R
           ? createRailPaintMaterial(uniforms, detail.texture, part.color, inner)
           : new THREE.MeshStandardMaterial({ color: "#59665f", roughness: 0.46, metalness: 0.31 });
       disposables.push(part.geometry, material);
+      // The embedded feet extend below the bounds in the original GLB.
+      part.geometry.computeBoundingBox();
       for (const matrices of sectors.values()) {
         const mesh = new THREE.InstancedMesh(part.geometry, material, matrices.length);
         mesh.castShadow = true;
@@ -240,6 +244,7 @@ export const createModelRails = (gltf: GLTF, uniforms: CourseUniforms, layout: R
         matrices.forEach((matrix, i) => mesh.setMatrixAt(i, matrix));
         mesh.computeBoundingSphere();
         if (mesh.boundingSphere) mesh.boundingSphere.radius += 0.10;
+        cullStaticBatch(mesh, 0.14);
         group.add(mesh);
         disposables.push(mesh);
       }

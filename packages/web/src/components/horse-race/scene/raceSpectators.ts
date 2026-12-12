@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 import { coats, jacketPanels, spectatorGeometry } from "./paddockSpectators";
 import { createSceneryShade } from "./sceneryShade";
+import { cullStaticBatch } from "./staticBatch";
 import { gestures, sampleRaceViewer, type Gesture, type RaceViewer } from "./spectatorMotion";
 import type { CrowdUniforms } from "./stands";
 
@@ -333,6 +334,7 @@ export function createRaceViewers(
     });
     mesh.computeBoundingSphere();
     mesh.boundingSphere!.radius += 0.65;
+    cullStaticBatch(mesh, 0.8);
     group.add(mesh);
     resources.push(geometry, mesh);
   }

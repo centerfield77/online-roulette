@@ -5,6 +5,7 @@ import {
   createFacadeMaterial, createRoofMaterial, createSeatMaterial,
 } from "./stands";
 import { pavilion } from "./infieldLayout";
+import { cullStaticBatch } from "./staticBatch";
 import { createRaceViewers } from "./raceSpectators";
 import { gestures, type RaceViewer } from "./spectatorMotion";
 import { createConcreteMaterial } from "./props";
@@ -274,6 +275,7 @@ export function createGrandstand(start: number, end: number, front: number, fini
   const people = own(new THREE.InstancedMesh(person, crowdMaterial, positions.length));
   positions.forEach((m, i) => { people.setMatrixAt(i, m); people.setColorAt(i, colors[i]); });
   addCrowdShadows(people, apronStart);
+  cullStaticBatch(people, 1.1);
   const frontRow = own(createRaceViewers(foreground, crowdMaterial.map!, crowdUniforms, apronY));
   group.add(people, frontRow.group);
 

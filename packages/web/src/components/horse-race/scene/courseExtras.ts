@@ -11,6 +11,7 @@ import { createInfield } from "./infield";
 import { serviceSpurs } from "./infieldLayout";
 import { createGateCrew } from "./gateCrew";
 import { gateStaffLayout } from "./gateStaffLayout";
+import { cullStaticBatch } from "./staticBatch";
 import { horseTransport, seatHorseTransport } from "./horseTransport";
 import { loadModel, takeNode, type ModelNode, type ModelPart } from "./models";
 import { createConcreteMaterial } from "./props";
@@ -696,6 +697,7 @@ export class CourseExtras {
         if (name === "FlowerBed" && (part.materialName === "Flower" || part.materialName === "Foliage")) continue;
         if (part.materialName === "Foliage" && (name === "HedgeSegment" || name === "SteepleHedge")) {
           for (const batch of hedgeBatches(part.geometry, matrices, this.flowers[0].material, name === "SteepleHedge", seededRandom(731))) {
+            cullStaticBatch(batch, 0.8);
             target.add(batch);
             created.push(batch, batch.geometry);
           }
@@ -705,6 +707,7 @@ export class CourseExtras {
           const leaves = new THREE.InstancedMesh(tips.geometry, tips.material, matrices.length);
           matrices.forEach((matrix, i) => leaves.setMatrixAt(i, matrix));
           leaves.receiveShadow = true;
+          cullStaticBatch(leaves, 0.8);
           target.add(leaves);
           created.push(leaves);
         }
@@ -713,6 +716,7 @@ export class CourseExtras {
         mesh.computeBoundingSphere();
         mesh.castShadow = !NO_SHADOW.has(name) && part.materialName !== "CabGlass";
         mesh.receiveShadow = true;
+        if (name === "HedgeSegment" || name === "ShrubCluster") cullStaticBatch(mesh, 0.8);
         target.add(mesh);
         created.push(mesh);
       }
