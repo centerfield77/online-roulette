@@ -117,7 +117,7 @@ export function createGrandstand(start: number, end: number, front: number, fini
     positions.push(pose.matrix.clone());
     colors.push(new THREE.Color(palette[Math.floor(Math.random() * palette.length)]));
     const seed = Math.random();
-    variants.add(x, z, seed, exposure * (0.89 + 0.22 * seed));
+    variants.add(x, y, z, seed, exposure * (0.89 + 0.22 * seed));
     phases.push(seed * Math.PI * 2);
     energies.push(0.3 + Math.random());
     throwsAt.push(at);

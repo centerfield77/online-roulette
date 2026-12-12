@@ -39,7 +39,7 @@ import {
   createPaddockSignTexture,
   createPaddockTrackDetail,
 } from "./paddockTextures";
-import { createPaddockGallery, createPaddockViewers, type PaddockViewer } from "./paddockGallery";
+import { createPaddockGallery, createPaddockViewers } from "./paddockGallery";
 import type { CourseUniforms } from "./surfaceCommon";
 
 // パドック（下見所）。内馬場のターフビジョンの裏に置き、レース前は出走馬が厩務員に引かれて左回りで周回する。
@@ -724,24 +724,10 @@ export class Paddock {
 
   private buildCrowd() {
     const random = mulberry32(2024);
-    const gallery = createPaddockGallery(random);
+    const gallery = createPaddockGallery(random, this.shape);
     this.group.add(gallery.group);
     this.disposables.push(...gallery.materials);
-    const spots: PaddockViewer[] = gallery.viewers;
-    const { straightHalf: h, radius: r } = this.shape;
-    for (let row = 0; row < 4; row++) {
-      const radius = r + 7 + row * 2, y = 0.45 * (row + 1);
-      for (let x = -h; x < h; x += 0.8 + random() * 0.28) {
-        if (random() < 0.20) continue;
-        spots.push([x, y, -radius + random() * 0.44, Math.PI / 2 + (random() - 0.5) * 0.38]);
-      }
-      for (let d = 0; d < Math.PI * radius; d += 0.82 + random() * 0.22) {
-        const a = d / radius, z = -Math.cos(a) * radius;
-        if (Math.abs(z) < 5 || random() < 0.23) continue;
-        spots.push([-h - Math.sin(a) * radius, y, z, Math.PI / 2 + a + (random() - 0.5) * 0.4]);
-      }
-    }
-    const spectators = createPaddockViewers(spots, random, this.crowdUniforms);
+    const spectators = createPaddockViewers(gallery.viewers, random, this.crowdUniforms);
     this.group.add(spectators.mesh);
     this.disposables.push(spectators.material, spectators.mesh);
   }

@@ -110,24 +110,45 @@ export function createSpectatorGeometry() {
   return geometry;
 }
 
-/** Keep the same face out of adjacent rows. Each 1 m cell stores a bit per atlas tile. */
+/** Keep distinctive gestures further apart than quiet poses, even when there
+ * are more people than tiles in three adjacent rows. Only used during setup. */
 export function createCrowdVariants() {
-  const tiles = new Map<number, number>();
+  type Spot = { x: number; y: number; z: number; tile: number; mirror: number };
+  const cells = new Map<number, Spot[]>();
+  const distance = new Float32Array(16), reverse = new Uint8Array(16);
   const values: number[] = [];
   return {
-    add(x: number, z: number, seed: number, exposure: number) {
-      const key = Math.floor(x) + Math.floor(z) * 2048;
-      let used = 0;
+    add(x: number, y: number, z: number, seed: number, exposure: number) {
+      distance.fill(25);
+      const key = Math.floor(x / 5) + Math.floor(z / 5) * 2048;
       for (let a = -1; a <= 1; a++) {
-        for (let b = -1; b <= 1; b++) used |= tiles.get(key + a + b * 2048) ?? 0;
+        for (let b = -1; b <= 1; b++) {
+          const neighbors = cells.get(key + a + b * 2048);
+          if (!neighbors) continue;
+          for (const n of neighbors) {
+            const d = (n.x - x) ** 2 + (n.y - y) ** 2 + (n.z - z) ** 2 * 0.62;
+            if (d >= distance[n.tile]) continue;
+            distance[n.tile] = d;
+            reverse[n.tile] = 1 - n.mirror;
+          }
+        }
       }
-      let tile = Math.floor(seed * 16);
-      // An odd increment visits all 16 tiles, even if the first few are taken.
-      while (used !== 0xffff && (used & (1 << tile))) tile = (tile + 7) % 16;
-      tiles.set(key, (tiles.get(key) ?? 0) | (1 << tile));
-      values.push(tile, exposure);
+      let tile = 0, best = -1;
+      for (let i = 0; i < 16; i++) {
+        const id = (Math.floor(seed * 16) + 7 * i) % 16;
+        const gesture = id === 4 || id === 11 || id === 13 || id === 15;
+        const score = distance[id] * (gesture ? 0.34 : 1);
+        if (score > best) { best = score; tile = id; }
+        if (best >= 8) break;
+      }
+      const mirror = distance[tile] < 25 ? reverse[tile] : Number(seed < 0.5);
+      const spot = {x, y, z, tile, mirror};
+      const cell = cells.get(key);
+      if (cell) cell.push(spot);
+      else cells.set(key, [spot]);
+      values.push(tile, exposure, mirror);
     },
-    attribute: () => new THREE.InstancedBufferAttribute(new Float32Array(values), 2),
+    attribute: () => new THREE.InstancedBufferAttribute(new Float32Array(values), 3),
   };
 }
 
@@ -163,7 +184,7 @@ export const createCrowdMaterial = (uniforms: CrowdUniforms) => {
       attribute float aPhase;
       attribute float aEnergy;
       attribute float aThrowAt;
-      attribute vec2 aVariant;
+      attribute vec3 aVariant;
       uniform float uTime;
       uniform float uAmp;
       uniform float uFinishSeconds;
@@ -174,8 +195,7 @@ export const createCrowdMaterial = (uniforms: CrowdUniforms) => {
       .replace("#include <uv_vertex>", /* glsl */ `
         #include <uv_vertex>
         float id = aVariant.x;
-        float mirror = step(0.5, fract(aPhase * 5.17));
-        float photoU = mix(uv.x, 1.0 - uv.x, mirror);
+        float photoU = mix(uv.x, 1.0 - uv.x, aVariant.z);
         vMapUv = (vec2(mod(id, 4.0), 3.0 - floor(id * 0.25)) + 0.007 + vec2(photoU, uv.y) * 0.986) * 0.25;
         vFigure = uv;
         vExposure = aVariant.y;
@@ -190,7 +210,9 @@ export const createCrowdMaterial = (uniforms: CrowdUniforms) => {
         vec2 sight = normalize(cameraPosition.xz - origin.xz + vec2(0.0001, 0.0));
         // Retain some of the spectator's facing direction when the camera pans.
         vec2 facing = normalize(world[2].xz);
-        vec2 axis = normalize(sight + facing * 0.36);
+        float scan = sin(uTime * (0.42 + 0.18 * aEnergy) + aPhase * 1.7);
+        vec2 across = vec2(facing.y, -facing.x);
+        vec2 axis = normalize(sight + facing * 0.52 + across * (0.12 * scan));
         vec2 right = vec2(axis.y, -axis.x);
         float top = smoothstep(0.06, 0.82, uv.y);
         float sway = sin(uTime * (0.61 + 0.32 * aEnergy) + aPhase);
@@ -198,7 +220,11 @@ export const createCrowdMaterial = (uniforms: CrowdUniforms) => {
         float cheer = smoothstep(-0.38, -0.04, release) * (1.0 - smoothstep(0.14, 0.84, release));
         float arm = smoothstep(0.5, 0.91, photoU) * smoothstep(0.46, 0.7, uv.y);
         vec3 p = origin;
-        p.xz += right * (position.x * length(world[0].xyz) + top * sway * (0.008 + 0.10 * uAmp));
+        float lean = top * (0.12 + 0.09 * sin(aPhase * 3.0) + 0.085 * scan);
+        float width = (0.83 + 0.17 * abs(dot(facing, sight))) * length(world[0].xyz);
+        p.xz += right * position.x * width;
+        p.xz += facing * lean + across * top * (sway * (0.043 + 0.13 * uAmp) + 0.027 * scan);
+        p.y -= lean * lean * 0.55;
         p.xz += axis * (0.27 * uv.x * (1.0 - uv.x) * top);
         p.y += position.y * length(world[1].xyz) + top * (max(sway, 0.0) * uAmp * aEnergy * 0.23 + cheer * (0.075 + arm * 0.22));
         vec4 mvPosition = viewMatrix * vec4(p, 1.0);
@@ -209,11 +235,12 @@ export const createCrowdMaterial = (uniforms: CrowdUniforms) => {
         // Retain the photographed face, shoes and cloth folds while varying the coats.
         float fabric = smoothstep(0.15, 0.37, vFigure.y) * (1.0 - smoothstep(0.71, 0.84, vFigure.y));
         float lightness = dot(diffuseColor.rgb, vec3(0.27, 0.63, 0.10));
-        vec3 coat = mix(diffuseColor.rgb, vec3(lightness), 0.57) * vClothingTint;
+        vec3 coat = mix(diffuseColor.rgb, vec3(lightness), 0.78) * vClothingTint;
         diffuseColor.rgb = mix(diffuseColor.rgb, coat, fabric);
         float falloff = 0.48 + 0.52 * smoothstep(0.08, 0.88, vFigure.y);
         vec3 skylight = mix(vec3(0.76, 0.88, 1.02), vec3(1.0, 0.99, 0.96), vExposure);
-        diffuseColor.rgb *= skylight * vExposure * falloff;
+        float edgeLight = smoothstep(0.62, 0.89, vFigure.y) * smoothstep(0.57, 0.93, vFigure.x);
+        diffuseColor.rgb *= skylight * vExposure * falloff * (0.92 + 0.34 * edgeLight);
       `);
   };
   return material;
