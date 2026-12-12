@@ -20,6 +20,7 @@ import { createGrandstand } from "./grandstand";
 import type { TicketThrow } from "./ticketShower";
 import { createBoundaryTrees } from "./trees";
 import { TurfVision } from "./turfVision";
+import { VISION_WIDTH, VISION_HEIGHT, VISION_CENTER_Y } from "./visionDimensions";
 import { createVisionStructure } from "./visionStructure";
 import { createWaterMaterial } from "./water";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
@@ -413,7 +414,7 @@ export const createEnvironment = (sunDirection: THREE.Vector3, options: Environm
   // 構造物の原点は画面の中心の真下の地面。画面の中心は高さ 12
   const visionBase = new THREE.Vector3(VISION_BASE.x, 0, VISION_BASE.z);
   const vision = track(new TurfVision());
-  vision.group.position.set(visionBase.x, 12, visionBase.z);
+  vision.group.position.set(visionBase.x, VISION_CENTER_Y, visionBase.z);
   vision.group.rotation.y = Math.PI;
   courseOnly.add(vision.group);
   // Blender で作った構造物（turf-vision.glb）を読み込めるまでの簡易な枠と脚
@@ -421,12 +422,12 @@ export const createEnvironment = (sunDirection: THREE.Vector3, options: Environm
   const frameMat = track(
     createRustyMetalMaterial({ paint: "#1b1b1f", rust: 0.12, scale: 1.2, roughness: 0.4, metalness: 0.5 })
   );
-  const frame = new THREE.Mesh(track(new THREE.BoxGeometry(38, 16, 1)), frameMat);
-  frame.position.set(visionBase.x, 12, visionBase.z + 0.6);
+  const frame = new THREE.Mesh(track(new THREE.BoxGeometry(VISION_WIDTH + 1.1, VISION_HEIGHT + 1.1, 1)), frameMat);
+  frame.position.set(visionBase.x, VISION_CENTER_Y, visionBase.z + 0.6);
   simpleVisionStructure.add(frame);
   for (const dx of [-12, 12]) {
-    const leg = new THREE.Mesh(track(new THREE.BoxGeometry(1.2, 6, 1.2)), concrete);
-    leg.position.set(visionBase.x + dx, 3, visionBase.z + 0.6);
+    const leg = new THREE.Mesh(track(new THREE.BoxGeometry(1.2, 2.5, 1.2)), concrete);
+    leg.position.set(visionBase.x + dx, 1.25, visionBase.z + 0.6);
     simpleVisionStructure.add(leg);
   }
   simpleVisionStructure.traverse((object) => {

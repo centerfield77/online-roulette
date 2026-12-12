@@ -72,6 +72,7 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
   // 馬のいないシーンが残っていた）
   const [sceneVersion, setSceneVersion] = useState(0);
   const sceneReady = sceneVersion > 0;
+  const [showingBoard, setShowingBoard] = useState(false);
   const [phase, setPhase] = useState<Phase>("idle");
   const [countdown, setCountdown] = useState<number | null>(null);
   const [commentary, setCommentary] = useState<CommentaryLine | null>(null);
@@ -177,6 +178,7 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
       })),
       distance
     );
+    setShowingBoard(false);
     setPhase("idle");
     setCountdown(null);
     setOutcome(null);
@@ -276,7 +278,7 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
       },
       entries: (outcome?.field ?? entries).map((e) => ({ number: e.number, name: e.name, color: e.color })),
     });
-  }, [entries, outcome, raceNumber, raceName, raceGrade, surface, going, t, sceneVersion]);
+  }, [entries, outcome, raceNumber, raceName, raceGrade, surface, distance, going, t, sceneVersion]);
 
   // ----- レース後のニュース -----
   const raceTitle = `${raceName || t("race.vision.title")}${raceGrade ? ` (${raceGrade})` : ""}`;
@@ -411,6 +413,7 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
         scene.setFrameListener((canvas) => recorder.captureFrame(canvas));
       }
 
+      setShowingBoard(false);
       scene.resetToGate();
       scene.prepareRace(race);
       scene.showGate();
@@ -441,6 +444,7 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
             const line = commentator.feed(tick);
             if (line) setCommentary(line);
           },
+          onBoardChange: setShowingBoard,
           onWinnerCross: (seconds) => {
             setElapsedSeconds(seconds);
             setCommentary(commentator.finish(race.winner));
@@ -486,6 +490,7 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
     setMountCall(false);
     // レース前の状態（パドックで周回）に戻す
     sceneRef.current?.showPaddock();
+    setShowingBoard(false);
     setPhase("idle");
     setCountdown(null);
     setOutcome(null);
@@ -572,7 +577,7 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
   const raceClock = formatRaceTime(elapsedSeconds);
   const map = useMemo(() => courseGraphic(surface, distance), [surface, distance]);
   const broadcast = useMemo<BroadcastFrame | null>(() => {
-    if (phase !== "racing" || news) return null;
+    if (phase !== "racing" || news || showingBoard) return null;
     return {
       title: `NAKAYAMA · ${raceNumber}R`,
       course: `${t(`race.course.surfaces.${surface}`)} ${distance.toLocaleString()}m`,
@@ -584,7 +589,7 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
         dot: map.at(tracking.meters[i] ?? 0),
       })),
     };
-  }, [phase, news, raceNumber, surface, distance, t, raceClock, raceStatus, tracking, commentary, map, liveOrder, entries]);
+  }, [phase, news, showingBoard, raceNumber, surface, distance, t, raceClock, raceStatus, tracking, commentary, map, liveOrder, entries]);
 
   // 録画に焼き込む HUD（毎フレームは recorder 側が ref から読む）
   useEffect(() => {
@@ -594,18 +599,18 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
     const status =
       countdown !== null
         ? countdownLabel
-        : phase === "racing"
+        : phase === "racing" && !showingBoard
           ? `${raceClock}   ${raceStatus}`
           : "";
     recorder.overlay = {
       news: newsFrame,
       blackout: { kind: blackout, since: blackoutSinceRef.current },
-      commentary: commentary && phase !== "idle" ? t(commentary.key, commentary.params) : "",
+      commentary: commentary && phase !== "idle" && !showingBoard ? t(commentary.key, commentary.params) : "",
       status,
       broadcast,
-      // 画面と同じく、ニュースの間は確定の表を出さない
+      // 画面と同じく、掲示板とニュースの間は確定の表を出さない
       result:
-        phase === "finished" && outcome && !news
+        phase === "finished" && outcome && !news && !showingBoard
           ? {
               title: t("race.result.title"),
               rows: outcome.order
@@ -628,6 +633,7 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
     countdown,
     countdownLabel,
     news,
+    showingBoard,
     outcome,
     phase,
     raceClock,
@@ -742,7 +748,7 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
         {blackout !== "none" && <div className={`news-blackout news-blackout--${blackout}`} aria-hidden="true" />}
 
         {commentary && phase !== "idle" && !news && (
-          <div className={broadcast ? "race-caption-accessible" : "race-commentary"} aria-live="polite">
+          <div className={broadcast || showingBoard ? "race-caption-accessible" : "race-commentary"} aria-live="polite">
             <span className="race-commentary-mic">🎙</span>
             <span key={`${commentary.key}-${JSON.stringify(commentary.params)}`} className="race-commentary-text">
               {t(commentary.key, commentary.params)}
@@ -750,7 +756,7 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
           </div>
         )}
 
-        {phase === "finished" && outcome && winnerEntry && !news && (
+        {phase === "finished" && outcome && winnerEntry && !news && !showingBoard && (
           <div ref={attachResultPanel} className="race-result-overlay">
             <div className="race-result-title">{t("race.result.title")}</div>
             <ol className="race-result-list">

@@ -87,32 +87,43 @@ export const LED_MODULE_GLSL = /* glsl */ `
   uniform sampler2D uLedModules;
   uniform vec2 uModuleCount;
   uniform float uModulesPerTile;
+  // 近景では青赤／赤緑の4素子とマスクの開口、引きでは1画素が覆う範囲の平均輝度。
+  // 斜めから見たときもルーバーの横縞と個々の素子を別々に減衰させ、モアレを抑える。
+  vec3 ledAperture(vec2 led) {
+    vec2 footprint = fwidth(led);
+    float rows = 1.0 - smoothstep(0.22, 0.52, footprint.y);
+    float dots = 1.0 - smoothstep(0.10, 0.29, max(footprint.x, footprint.y));
+    vec2 delta = fract(led) - 0.5;
+    float radius = length(abs(delta) - 0.25);
+    float dotMask = 1.0 - smoothstep(0.12, 0.24, radius);
+    vec3 emitter = delta.x * delta.y > 0.0 ? vec3(1.85, 0.15, 0.15)
+      : delta.x > 0.0 ? vec3(0.15, 3.55, 0.15) : vec3(0.15, 0.15, 3.55);
+    float stripe = 1.0 + rows * 0.24 * cos(delta.y * 6.2831853);
+    return mix(vec3(stripe), emitter * dotMask * 2.35, dots);
+  }
   vec3 applyLedModules(vec3 color, vec2 screenUv) {
-    vec2 moduleUv = screenUv * uModuleCount / uModulesPerTile;
-    vec4 module = texture2D(uLedModules, moduleUv);
-    // 1 モジュールが画面上で 25 ピクセルより小さくなる遠景では、継ぎ目の細い線が画素とずれて格子のちらつきになるので消す
-    // （fwidth はモジュール単位の座標が 1 ピクセルで進む量 = 1 / モジュールの画面上の大きさ）
-    float moduleFine = 1.0 - smoothstep(0.04, 0.1, length(fwidth(moduleUv * uModulesPerTile)));
-    color *= 0.88 + 0.24 * module.r;
-    // 色温度のずれ: 0.5 が無補正、大きいほど青寄り
-    float shift = (module.b - 0.5) * 0.06;
-    color *= vec3(1.0 - shift, 1.0, 1.0 + shift);
-    color *= module.a;
-    // 継ぎ目は発光しない細い線。色は変えずに暗くするだけにする（黒の上で明るい線にならないように）
-    color *= 1.0 - module.g * 0.45 * moduleFine;
-    return color;
+    vec2 block = screenUv * uModuleCount;
+    vec4 module = texture2D(uLedModules, block / uModulesPerTile);
+    float fine = 1.0 - smoothstep(0.06, 0.16, length(fwidth(block)));
+    // 1モジュールに横8段の遮光板。線の密度が上がったら平均に戻す。
+    float louvre = cos(6.2831853 * block.y * 8.0);
+    float seam = 1.0 - module.g * 0.18 * fine;
+    seam *= 1.0 - 0.071 * louvre * (1.0 - smoothstep(0.18, 0.47, fwidth(block.y) * 8.0));
+    float shift = (module.b - 0.5) * 0.095;
+    vec3 emit = color * vec3(1.0 - shift, 1.0, 1.0 + shift);
+    emit *= (0.82 + 0.36 * module.r) * module.a * ledAperture(block * 32.0);
+    // 消灯した部分にも、外光を受けた黒いルーバーとモジュールごとの色差が残る。
+    float skylight = 0.48 + screenUv.y * 0.3 + module.r * 0.45;
+    vec3 housing = vec3(0.010, 0.012, 0.016) * skylight;
+    return (housing + emit * 1.12) * seam;
   }
 `;
 
 const LED_FRAGMENT = /* glsl */ `
   {
-    // LED の粒。近くでは丸い発光点の並びに見え、遠くでは平均の明るさへ寄せてモアレを出さない
-    vec2 led = vMapUv * uLedCount;
-    float dotMask = 1.0 - smoothstep(0.32, 0.45, length(fract(led) - 0.5));
-    float far = clamp(length(fwidth(led)) * 1.2, 0.0, 1.0);
-    // 丸い粒の面積は全体の約半分なので、2 倍して平均の明るさをそろえる
-    diffuseColor.rgb *= mix(dotMask * 2.0, 1.0, far);
-    diffuseColor.rgb = applyLedModules(diffuseColor.rgb, vMapUv);
+    // 発光部の周囲に出るにじみ。縮小済みのミップを使い、数字の輪郭は保つ。
+    vec3 glow = texture2D(map, vMapUv, 2.8).rgb;
+    diffuseColor.rgb = applyLedModules(diffuseColor.rgb + 0.055 * glow, vMapUv);
   }
 `;
 
@@ -132,12 +143,11 @@ export const ledModuleUniforms = (modules: LedModules) => ({
 });
 
 /** ターフビジョンの画面（Canvas の映像を LED の粒で表示する） */
-export const createLedScreenMaterial = (map: THREE.Texture, ledCount: THREE.Vector2, modules: LedModules) => {
+export const createLedScreenMaterial = (map: THREE.Texture, modules: LedModules) => {
   const material = new THREE.MeshBasicMaterial({ map, toneMapped: false });
   material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, ledModuleUniforms(modules), { uLedCount: { value: ledCount } });
+    Object.assign(shader.uniforms, ledModuleUniforms(modules));
     shader.fragmentShader =
-      "uniform vec2 uLedCount;\n" +
       LED_MODULE_GLSL +
       shader.fragmentShader.replace("#include <map_fragment>", "#include <map_fragment>\n" + LED_FRAGMENT);
   };

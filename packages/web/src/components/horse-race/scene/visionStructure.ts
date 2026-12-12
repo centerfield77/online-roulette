@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { VISION_WIDTH, VISION_HEIGHT, VISION_CENTER_Y } from "./visionDimensions";
 import { takeNode } from "./models";
 import { createConcreteMaterial } from "./props";
 import { createRustyMetalMaterial } from "./rust";
@@ -7,7 +8,86 @@ import type { CourseUniforms } from "./surfaceCommon";
 
 // ターフビジョンの構造物（筐体・枠・柱・キャットウォーク・背面パネル）。
 // Blender で作った public/models/turf-vision.glb を、シーン側のマテリアルに差し替えて置く。
-// 画面の中身（LED の表示と中継映像）は turfVision.ts が担当し、glb の開口（幅 36 × 高さ 14）に重ねる。
+// 柱・縁・開口を別々に合わせて、筐体の厚みや保守通路の奥行きを維持する。
+const half = VISION_WIDTH / 2;
+const sill = VISION_CENTER_Y - VISION_HEIGHT / 2;
+const lintel = sill + VISION_HEIGHT;
+const rim = 0.55;
+
+function fitHousing(geometry: THREE.BufferGeometry) {
+  // GLB の開口は x = ±18、y = 5..19、左右と上下の枠幅は 1.2 m。
+  const position = geometry.getAttribute("position");
+  for (let i = 0; i < position.count; i++) {
+    const x = position.getX(i), y = position.getY(i);
+    const u = Math.abs(x);
+    const edge = u <= 18 ? u * half / 18 : half + (u - 18) * rim / 1.2;
+    const height = y < 3.8 ? y * (sill - rim) / 3.8
+      : y < 5 ? sill + (y - 5) * rim / 1.2
+      : y <= 19 ? sill + (y - 5) * VISION_HEIGHT / 14
+      : lintel + (y - 19) * rim / 1.2;
+    position.setXY(i, Math.sign(x) * edge, height);
+  }
+  geometry.computeBoundingBox();
+  geometry.computeBoundingSphere();
+}
+
+// 正面のアルミ外装をパネルごとに分ける。縁の影、通風口、点検台もまとめて 1 回で描く。
+function serviceHardware() {
+  const parts: { transform: THREE.Matrix4; color: string }[] = [];
+  const box = (x: number, y: number, z: number, w: number, h: number, d: number, color: string) => {
+    parts.push({ transform: new THREE.Matrix4().makeScale(w, h, d).setPosition(x, y, z), color });
+  };
+  const seal = "#191c20", cap = "#747e81", steel = "#a3a9a9", enamel = "#305c59";
+  const span = VISION_WIDTH + rim * 2;
+  const pitch = span / 21;
+  for (let j = 0; j < 21; j++) {
+    const x = -span / 2 + pitch * (j + 0.5);
+    const color = ["#424749", "#3f4347", "#3e4448", "#414548"][j % 4];
+    for (const y of [lintel + rim / 2, sill - rim / 2]) {
+      box(x, y, 0.168, pitch - 0.025, 0.43, 0.038, color);
+      for (const dx of [-0.89, 0.89]) box(x + dx, y + 0.13, 0.203, 0.035, 0.035, 0.028, cap);
+    }
+    box(x, lintel + 0.23, 0.195, 1.32, 0.16, 0.018, seal);
+    for (let k = 0; k < 3; k++) box(x, lintel + 0.18 + 0.054 * k, 0.217, 1.28, 0.022, 0.054, "#51585a");
+  }
+  for (const side of [-1, 1]) {
+    const x = side * (half + rim / 2);
+    for (let i = 0; i < 8; i++) {
+      box(x, sill + (i + 0.5) * VISION_HEIGHT / 8, 0.17, 0.42, VISION_HEIGHT / 8 - 0.032, 0.05, "#3b4146");
+    }
+    box(side * (half + 0.045), VISION_CENTER_Y, 0.126, 0.089, VISION_HEIGHT, 0.22, seal);
+    box(side * (half + 0.495), VISION_CENTER_Y, 0.231, 0.044, VISION_HEIGHT + 0.88, 0.078, cap);
+  }
+  box(0, lintel + 0.04, 0.205, span - 0.09, 0.08, 0.36, seal);
+  box(0, sill - 0.036, 0.121, span - 0.12, 0.072, 0.26, seal);
+  box(0, lintel + rim, 0.17, span + 0.12, 0.081, 0.48, cap);
+  // 左袖に張り出す保守用の踊り場。手すりは庇の陰と日なたで塗色を分ける。
+  const left = -span / 2 - 1.22;
+  for (const dx of [-1.03, 1.03]) {
+    for (const z of [-2.18, -0.11]) box(left + dx, 4.74, z, 0.129, 9.48, 0.129, enamel);
+    box(left + dx, 7.55, 0.12, 0.052, 1, 0.052, steel);
+  }
+  for (const y of [2.07, 4.51, 7.04]) {
+    box(left, y, -1, 2.54, 0.16, 2.57, enamel);
+    for (const dy of [0.62, 1.02]) box(left, y + dy, 0.134, 2.37, 0.049, 0.049, steel);
+    for (let i = -3; i <= 3; i++) box(left + i * 0.34, y + 0.54, 0.13, 0.031, 1, 0.032, cap);
+  }
+  box(left, 9.44, -1, 2.93, 0.17, 3.04, enamel);
+  box(left, 9.29, -1, 2.71, 0.13, 2.81, "#22363a");
+  box(left, 5.1, -1.96, 2, 8.2, 0.2, "#334846");
+  for (const dx of [-0.38, 0.38]) box(left + dx, 3.85, -0.8, 0.052, 7.64, 0.052, cap);
+  for (let i = 1; i < 23; i++) box(left, i * 0.305, -0.8, 0.74, 0.039, 0.039, steel);
+
+  const mesh = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(), new THREE.MeshStandardMaterial({ metalness: 0.26, roughness: 0.49 }), parts.length,
+  );
+  parts.forEach(({ transform, color }, i) => {
+    mesh.setMatrixAt(i, transform);
+    mesh.setColorAt(i, new THREE.Color(color));
+  });
+  mesh.receiveShadow = mesh.castShadow = true;
+  return mesh;
+}
 
 /**
  * turf-vision.glb の構造物を作る。ノードが欠けていたら例外にして、呼び出し側で簡易な枠のままにする
@@ -49,11 +129,15 @@ export const createVisionStructure = (gltf: GLTF, uniforms: CourseUniforms) => {
 
   const group = new THREE.Group();
   for (const part of node.parts) {
+    fitHousing(part.geometry);
     const mesh = new THREE.Mesh(part.geometry, material(part.materialName));
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     group.add(mesh);
     disposables.push(part.geometry);
   }
+  const hardware = serviceHardware();
+  group.add(hardware);
+  disposables.push(hardware, hardware.material, hardware.geometry);
   return { group, dispose: () => disposables.forEach((d) => d.dispose()) };
 };

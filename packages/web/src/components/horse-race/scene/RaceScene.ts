@@ -14,7 +14,6 @@ import {
   placeOnTrack,
   placeTrackside,
   VISION_BASE,
-  TRACK_HALF_WIDTH,
   WORLD_PER_METER,
   type Environment,
 } from "./environment";
@@ -38,6 +37,7 @@ import { createRustyMetalMaterial } from "./rust";
 import { CLEAR_SKY, OVERCAST_SKY, overcastAmount } from "./surfaceCommon";
 import { loadGateModel, releaseGateDetail, StartingGate, type GateModel } from "./startingGate";
 import { createSignTexture } from "./textures";
+import { VISION_CENTER_Y, boardFrame } from "./visionDimensions";
 import type { Saddlecloth } from "./saddlecloth";
 import type { VisionInfo } from "./turfVision";
 import type { NewsSegment } from "../../../utils/raceNews";
@@ -77,6 +77,7 @@ export interface RaceTick {
 
 export interface RaceCallbacks {
   onTick?: (tick: RaceTick) => void;
+  onBoardChange?: (visible: boolean) => void;
   onWinnerCross?: (winningSeconds: number) => void;
   onComplete?: () => void;
 }
@@ -181,12 +182,12 @@ const WINNER_HOLD_SECONDS = 2.35;
 const BOARD_HOLD_AFTER_CONFIRM_SECONDS = 3;
 /** 写真判定: 決勝写真をターフビジョンに映しておく秒数（この間は確定しない） */
 const PHOTO_HOLD_SECONDS = 4.5;
-/** 決勝写真で、馬 1 頭の長さを何ピクセルにするか（写真の幅 1024 で 9 馬身ほど写る） */
-const PHOTO_PIXELS_PER_LENGTH = 110;
+/** 決勝写真の走行方向にも撮影センサーの縦方向と同じ縮尺を使う。 */
+const PHOTO_PIXELS_PER_LENGTH = HORSE_LENGTH_UNITS * PhotoFinish.pixelsPerMeter;
 /** 決勝写真の左端から、勝ち馬の鼻先までのピクセル */
 const PHOTO_WINNER_PIXEL = 300;
 /** ターフビジョンの画面の中心（environment.ts の配置と合わせる） */
-const BOARD_CENTER = new THREE.Vector3(VISION_BASE.x, 12, VISION_BASE.z);
+const BOARD_CENTER = new THREE.Vector3(VISION_BASE.x, VISION_CENTER_Y, VISION_BASE.z);
 /** 先頭が発馬機からこれだけ離れたら、発馬機を片付ける（m） */
 const GATE_CLEAR_DISTANCE = 250;
 /** 午後の斜光。馬体の筋肉と芝の起伏に影が出るようスタンド側から照らす。 */
@@ -701,7 +702,7 @@ export class RaceScene {
   /** ターフビジョンに出すレースの情報（着順や時計はシーンがレースの進み具合から決める） */
   setVision(info: VisionInfo) {
     this.visionInfo = info;
-    this.environment.vision.setInfo(info);
+    this.environment.vision.setInfo({ ...info, distanceMeters: this.distanceMeters });
   }
 
   /** カウントダウン用のカメラへ。全馬の枠入りが終わったので、ゲートの前面の枠入り確認ランプを点ける */
@@ -1044,6 +1045,7 @@ export class RaceScene {
   /** OutputPass has already encoded the screen's sRGB bytes. Keep them on the GPU during the live finish. */
   private captureFinishStill() {
     this.renderer.copyFramebufferToTexture(this.finishStillTarget.texture);
+    this.environment.vision.setFinishFrame(this.finishStillTarget.texture);
     this.finishStillState = "captured";
   }
 
@@ -1317,6 +1319,7 @@ export class RaceScene {
   private setShot(shot: Shot, cut = true, force = false) {
     if (this.shot === shot && !force) return;
     if (this.shot === "pullUp" && shot !== "pullUp") this.camera.clearViewOffset();
+    if ((this.shot === "board") !== (shot === "board")) this.callbacks.onBoardChange?.(shot === "board");
     this.shot = shot;
     this.updateDaylight();
     this.shotTime = 0;
@@ -1552,6 +1555,7 @@ export class RaceScene {
     this.environment.vision.setState({
       mode: final ? "result" : "live",
       placings: crossed,
+      times: crossed.map(i => formatRaceTime(this.crossTimes[i] * this.secondsPerUnit)),
       margins,
       finalTime: crossed.length > 0 ? formatRaceTime(this.winnerSeconds) : "",
       clock: formatRaceClock(Math.min(this.raceT, winnerTime(race)) * this.secondsPerUnit),
@@ -1738,7 +1742,7 @@ export class RaceScene {
       shutter: !moving ? 0.06 : portrait ? 0.24 : 0.42,
       focusDistance,
       focusRange: Math.max(close ? 3 : 5, focusDistance * (close ? 0.065 : 0.14)),
-      maxCoc: this.shot === "board" ? 0.001 : portrait ? 0.0035 : close ? 0.0075 : 0.001 + 0.0043 * telephoto,
+      maxCoc: this.shot === "board" ? 0.0045 : portrait ? 0.0035 : close ? 0.0075 : 0.001 + 0.0043 * telephoto,
     });
   }
 
@@ -1766,7 +1770,7 @@ export class RaceScene {
 
   /** カットの画角（パドックの寄りと入場は、カメラマンが合わせたズーム） */
   private shotFov(shot: Shot) {
-    if (this.isBroadcastShot(shot)) return this.broadcastFov;
+    if (shot === "board" || this.isBroadcastShot(shot)) return this.broadcastFov;
     // 馬がこちらに近づくときも、ズーム操作の遅れで蹄が画面から切れないようにする。
     // パンの途中は次の馬ではなく、現在レンズが向いている位置で画角を制限する。
     if (shot === "paddockFollow") {
@@ -1886,6 +1890,7 @@ export class RaceScene {
     this.environment.vision.setState({
       mode: this.completed || this.time >= this.resultBoardAt ? "result" : this.time >= this.photoShownAt ? "photo" : "live",
       placings: [...this.finishOrder],
+      times: this.finishOrder.map(i => formatRaceTime(this.crossTimes[i] * this.secondsPerUnit)),
       margins,
       finalTime: this.winnerCrossed ? formatRaceTime(this.winnerSeconds) : "",
       clock: formatRaceClock(Math.min(this.raceT, winnerTime(race)) * this.secondsPerUnit),
@@ -2022,21 +2027,15 @@ export class RaceScene {
         break;
       }
       case "board": {
-        // 電光掲示板の結果を正面から。掲示板（幅 38）が画面の幅に収まる距離を、画角と縦横比から求める。
-        // 広い画面では右側に結果パネルが出るので掲示板を左寄りに置き、狭い画面（パネルが下に出る）では中央に置く
-        const wide = this.container.clientWidth >= 700;
-        // 寄っていくにつれて画面に占める割合が増える（最後に start + 0.08）
-        const fill = (wide ? 0.55 : 0.8) + 0.02 * Math.min(t, 4);
-        // 画角はこのカットの最終的な画角で求める（切り替わりの途中の画角で求めると、狙いの距離が揺れる）
-        const halfTan = Math.tan(THREE.MathUtils.degToRad(this.styleFov("board") / 2));
-        const viewWidth = 38 / fill;
-        // 正方形に近い画面（全画面など）では、掲示板の幅を収める距離がスタンドの中まで届いてしまう。
-        // 客席に入ると手前に観客が重なるので、スタンドの前（エプロン）より後ろへは下がらない（掲示板の端が少し切れてもよい）
-        const distance = Math.min(viewWidth / (2 * halfTan * this.camera.aspect), BOARD_CENTER.z + TRACK_HALF_WIDTH + 7);
-        // スタンド側から +Z を向くと画面の右は -X。注視点を -X 側にずらすと掲示板が左に寄る（左端から画面幅の 3% あける）
-        const shift = wide ? (0.5 - 0.03 - fill / 2) * viewWidth : 0;
-        this.desiredPos.set(BOARD_CENTER.x - shift, BOARD_CENTER.y - 2, BOARD_CENTER.z - distance);
-        this.desiredLook.set(BOARD_CENTER.x - shift, BOARD_CENTER.y - 0.6, BOARD_CENTER.z);
+        // スタンド前の固定カメラから、確定までの間にゆっくり寄る。超横長でも庇と脚を残す。
+        this.desiredPos.set(BOARD_CENTER.x + 5.6, 4.45, -13);
+        this.desiredLook.copy(BOARD_CENTER);
+        this.desiredLook.y -= 0.55;
+        const elapsed = this.completed ? this.time - this.boardShotUntil + BOARD_HOLD_AFTER_CONFIRM_SECONDS : 0;
+        const { shift, height } = boardFrame(this.camera.aspect, this.container.clientWidth, t, elapsed);
+        this.desiredLook.x -= shift;
+        const distance = this.desiredPos.distanceTo(this.desiredLook);
+        this.broadcastFov = THREE.MathUtils.radToDeg(2 * Math.atan2(height / 2, distance));
         break;
       }
     }
@@ -2076,7 +2075,11 @@ export class RaceScene {
     };
     targetVelocity(this.desiredPos, this.prevDesiredPos, this.desiredPosVelocity);
     targetVelocity(this.desiredLook, this.prevDesiredLook, this.desiredLookVelocity);
-    if (this.isBroadcastShot(this.shot)) {
+    if (this.shot === "board") {
+      // Pan and optical zoom share the same curve, keeping the last column inside the frame.
+      this.cameraBase.copy(this.desiredPos);
+      this.lookAt.copy(this.desiredLook);
+    } else if (this.isBroadcastShot(this.shot)) {
       this.cameraBase.copy(this.desiredPos);
       this.lookAt.lerp(this.desiredLook, 1 - Math.exp(-dt * 21));
     } else {
@@ -2106,7 +2109,7 @@ export class RaceScene {
     this.paddockPanAmount = isOperated ? THREE.MathUtils.clamp(this.lookAt.distanceTo(this.desiredLook) / 10, 0, 1) : 0;
     // 画角と傾きは撮り方へなめらかに寄せる。カメラマンが操作するカットは、ズームを手で動かしているのでそのまま使う
     const fov = this.shotFov(this.shot);
-    if (isOperated) {
+    if (isOperated || this.shot === "board") {
       this.camera.fov = fov;
       this.camera.updateProjectionMatrix();
     } else if (Math.abs(this.camera.fov - fov) > 0.01) {
@@ -2126,6 +2129,7 @@ export class RaceScene {
     const shadow = this.sun.shadow;
     const extent = this.shot === "paddockWide" ? 78 :
       this.shot === "winner" ? 8 :
+      this.shot === "board" ? 26 :
       this.isOperatedShot(this.shot) || this.shot === "backstretchClose" || this.shot === "headOn" ? 16 :
         this.shot === "gate" || this.shot === "start" || this.shot === "finish" ? 22 : 42;
     if (shadow.camera.right !== extent) {
