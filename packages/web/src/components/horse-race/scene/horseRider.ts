@@ -3,6 +3,7 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { contour, oval, piping, sweptForm } from "./horseAnatomy";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 import { racingGlove } from "./jockeyGlove";
+import { shadeClothes } from "./jockeyShade";
 import { fitRiderContact, goggleStud, helmetCover, helmetElastic, poseRiderFace, racingGoggle } from "./jockeyHeadgear";
 import type { createRiderFace } from "./horsePortraits";
 import { BREECHES_SIDES, JACKET_HEM, makeBreeches } from "./jockeyBreeches";
@@ -280,10 +281,14 @@ function makeJacket(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory) 
       const roll = Math.exp(-(((y - 0.026) / 0.0038) ** 2));
       const tuck = Math.exp(-(((y + 0.025) / 0.007) ** 2));
       const front = THREE.MathUtils.smoothstep(x, -0.075, 0.079);
-      const light = piece === collar ? 0.94 - 0.23 * roll - 0.28 * tuck - 0.36 * front
-        : 0.88 - 0.42 * THREE.MathUtils.smoothstep(Math.abs(z), 0, 0.0044);
+      // The folded neckband rests in the shadow of the jaw. Small waves
+      // are fixed to the binding rather than following the view angle.
+      const rib = Math.sin(112 * z + 83 * x + 24 * y);
+      const edge = THREE.MathUtils.smoothstep(y, 0.017, 0.036);
+      const light = piece === collar ? (0.77 - 0.17 * roll - 0.25 * tuck - 0.29 * front)
+        * (1 - 0.25 * edge + 0.081 * rib) : 0.72 - 0.39 * THREE.MathUtils.smoothstep(Math.abs(z), 0, 0.0044);
       pigment.setXYZ(i, light, light, light);
-      if (piece === collar) p.setY(i, y - 0.004 * front + 0.0016 * Math.sin(96 * z + 75 * y));
+      if (piece === collar) p.setY(i, y - 0.004 * front + 0.0016 * Math.sin(96 * z + 75 * y) + 0.001 * edge * rib);
     }
     piece.geometry.setAttribute("color", pigment);
   }
@@ -421,6 +426,12 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory, see
     fittings.push(mesh(piping(edge, 0.0028, 6), mat.boot));
   }
   for (const part of fittings) {
+    // Mark the cover, peak and button separately from the horse's bridle
+    // trim, which shares this material and the racing colour.
+    if (part instanceof THREE.Mesh && part.material === mat.cap) {
+      const uv = part.geometry.getAttribute("uv");
+      for (let i = 0; i < uv.count; i++) uv.setX(i, -1);
+    }
     part.position.add(head.position).sub(helmet.position);
     helmet.add(part);
   }
@@ -494,6 +505,7 @@ export function dressJockey(jockey: THREE.Group, mat: Materials, mesh: MeshFacto
   // standing rider's crease into the neutral shape.
   rig.pose({phase: 0, speed: 11, effort: 0.45, bodyLift: 0, bodyPitch: 0, neckPitch: 0.78});
   const torso = makeJacket(rig, mat, mesh);
+  shadeClothes(rig, torso, mat.silk, mat.breeches);
   fitHead(rig, mat, mesh, seed);
   const clothes = rig.sides.map(limb => {
     fitBootAndGlove(limb, mat, mesh, seed);
@@ -584,8 +596,9 @@ export function wovenFabric(material: THREE.MeshStandardMaterial, cut: keyof typ
   const strain = new THREE.Uniform(new THREE.Vector2());
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, noise3DUniform(), { uGather: { value: relief }, uStrain: strain });
-    shader.vertexShader = 'varying vec2 vPanel; varying vec3 vClothPoint;\n' + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vPanel = uv; vClothPoint = position;');
-    shader.fragmentShader = '#define WEAVE_' + cut.toUpperCase() + '\n' + NOISE3D_GLSL + 'uniform float uGather; uniform vec2 uStrain; varying vec2 vPanel; varying vec3 vClothPoint;\n' + shader.fragmentShader.replace('#include <color_fragment>', `
+    const panel = "centroid varying vec2 vPanel; centroid varying vec3 vClothPoint;\n";
+    shader.vertexShader = panel + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vPanel = uv; vClothPoint = position;');
+    shader.fragmentShader = '#define WEAVE_' + cut.toUpperCase() + '\n' + NOISE3D_GLSL + panel + 'uniform float uGather; uniform vec2 uStrain;\n' + shader.fragmentShader.replace('#include <color_fragment>', `
       #include <color_fragment>
       vec3 cp = vClothPoint;
       vec2 threads = noise3(cp * vec3(3.7, 9.1, 4.3)).rg - 0.5;
@@ -639,13 +652,28 @@ export function wovenFabric(material: THREE.MeshStandardMaterial, cut: keyof typ
         float gathers = pow(0.5 + 0.5 * sin(pucker), 4.0) * shell * (1.0 - smoothstep(-0.13, -0.085, cp.y));
         diffuseColor.rgb *= 1.0 - 0.21 * cord - 0.13 * (1.0 - shell) - 0.11 * gathers - 0.09 * thread;
         ridge = 0.27 * cord - 0.12 * thread + 0.31 * gathers;
+        if (vPanel.x < -0.5) {
+          // Tension eases into broad flutes between the stitched panels.
+          // The bottom edge folds inward behind the black elastic.
+          float low = 1.0 - smoothstep(-0.147, -0.056, cp.y);
+          float flute = cos(12.0 * radial + 1.9 * sin(7.0 * radial + 24.0 * cp.y));
+          float fluteAA = 1.0 - smoothstep(0.38, 2.3, 12.0 * fwidth(radial));
+          float roll = low * (0.09 + 0.11 * flute * fluteAA) + 0.17 * (1.0 - shell);
+          float button = 1.0 - smoothstep(0.008, 0.027, length(cp.xz));
+          diffuseColor.rgb *= 0.69 * (1.0 - roll - 0.21 * button);
+          ridge += 1.45 * roll + 0.28 * cord;
+        }
         finish = 0.065;
       #elif defined(WEAVE_SILK)
+        // A white warp shows through saturated dyes. Keep the original
+        // colours while leaving headroom for the sun on a tight shoulder.
+        float dye = dot(diffuseColor.rgb, vec3(0.213, 0.715, 0.072));
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dye), 0.086) * (0.86 - 0.18 * dye);
         // Tension fans radiate from the sleeve head and the tucked waist.
         // Follow the cut panels, including the cloth attached to the elbow.
-        float jacket = step(0.40, vMapUv.y);
-        float along = mix((0.39 - vMapUv.y) * 2.591, (vMapUv.y - 0.405) * 1.695, jacket);
-        float angle = vMapUv.x * 6.2831853;
+        float jacket = step(0.40, vPanel.y);
+        float along = mix((0.39 - vPanel.y) * 2.591, (vPanel.y - 0.405) * 1.695, jacket);
+        float angle = vPanel.x * 6.2831853;
         float side = abs(sin(angle));
         float elbow = 1.0 - smoothstep(0.0, 0.25, abs(along - 0.60));
         float waist = 1.0 - smoothstep(0.10, 0.49, along);
@@ -698,9 +726,18 @@ export function wovenFabric(material: THREE.MeshStandardMaterial, cut: keyof typ
         float drape = (shoulder * smoothstep(0.0, 0.035, along) + backPanel) * (1.0 - smoothstep(0.58, 1.65, fwidth(biasFold)));
         float trough = drape * pow(0.5 + 0.5 * sin(biasFold), 5.0);
         float crest = drape * pow(0.5 + 0.5 * sin(biasFold - 1.4), 4.0);
+        // Long folds lead from the armpit to the waistband and from the
+        // elbow towards the wrist, anchored to the ends of each panel.
+        float biasCut = 3.5 * angle + along * mix(-4.5, 6.8, jacket);
+        float fan = 2.0 * biasCut + sin(2.0 * angle + 7.0 * along) + 1.4 * slack * tensionPull;
+        float loose = slack * (0.42 + 0.48 * gathering) * (1.0 - smoothstep(0.87, 2.8, fwidth(fan)));
+        float valley = loose * pow(0.5 + 0.5 * cos(fan), 5.0);
+        float lip = loose * pow(0.5 + 0.5 * cos(fan - 1.26), 3.0);
+        ridge += 1.15 * valley - 0.86 * lip;
+        diffuseColor.rgb *= 1.0 - 0.27 * valley + 0.13 * lip;
         ridge += 0.78 * trough - 0.53 * crest;
         diffuseColor.rgb *= 1.0 - 0.33 * trough + 0.12 * crest;
-        finish = -0.082 + 0.084 * gathering + 0.055 * pleat - 0.074 * crest;
+        finish = -0.082 + 0.084 * gathering + 0.055 * pleat - 0.074 * crest + 0.10 * valley - 0.12 * lip;
         diffuseColor.rgb *= (1.0 - min(0.88, shade)) * (1.0 - 0.37 * pleat + 0.095 * gate * sin(arc));
       #elif defined(WEAVE_BREECHES)
         // Damp cotton at the knee. Filter the paired outseam before it
@@ -715,7 +752,7 @@ export function wovenFabric(material: THREE.MeshStandardMaterial, cut: keyof typ
         // The stretch panel lies taut along the thigh. Short oblique folds
         // fan out beside the knee and under the waistband as the leg flexes.
         float upper = (1.0 - smoothstep(0.022, 0.149, abs(vPanel.x - 0.026)));
-        float pull = 0.86 * knee + 0.66 * upper;
+        float pull = 0.86 * knee + 0.42 * upper;
         float arc = 143.0 * vPanel.x + (42.0 + 105.0 * upper) * vPanel.y
           + 1.9 * sin(38.0 * vPanel.y + 7.0 * vPanel.x) - 1.6 * sin(31.0 * vPanel.x + 14.0 * cp.z);
         float resolved = 1.0 - smoothstep(0.74, 3.0, fwidth(arc));
@@ -723,14 +760,14 @@ export function wovenFabric(material: THREE.MeshStandardMaterial, cut: keyof typ
         // Longer folds run along the quadriceps and break up at the
         // outseam. The inside of the bent knee gathers into finer darts.
         float diagonal = 69.0 * vPanel.x - 112.0 * vPanel.y + 1.8 * sin(28.0 * vPanel.x + 7.0 * vPanel.y);
-        float crease = (1.0 - smoothstep(0.54, 2.7, fwidth(diagonal))) *
+        float crease = (1.0 - smoothstep(0.54, 2.7, fwidth(diagonal))) * (1.0 - 0.37 * upper) *
           (0.44 + 0.44 * sin(14.0 * vPanel.y + 12.0 * vPanel.x)) * outside;
         float dart = crease * pow(0.5 + 0.5 * cos(diagonal), 5.0);
         float piping = 1.0 - smoothstep(0.0, 0.004 + aa, abs(seam));
-        diffuseColor.rgb *= (1.0 - 0.32 * panel * welt - 0.26 * tuck - 0.15 * dart)
+        diffuseColor.rgb *= 0.76 * (1.0 - 0.42 * panel * welt - 0.34 * tuck - 0.24 * dart)
           * (1.0 - 0.43 * (1.0 - outside)) * (1.0 - knee * (0.15 + 0.15 * threads.g));
         diffuseColor.rgb *= mix(vec3(1.0), vec3(0.76, 0.73, 0.69), upper * (1.0 - smoothstep(0.01, 0.08, seam)));
-        ridge = 0.64 * tuck - 0.25 * panel * piping + 0.22 * panel * welt + 0.54 * dart;
+        ridge = 0.93 * tuck - 0.32 * panel * piping + 0.31 * panel * welt + 0.81 * dart;
         finish = 0.064;
       #endif
     `).replace('#include <lights_physical_fragment>', `

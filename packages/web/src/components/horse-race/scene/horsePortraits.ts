@@ -112,7 +112,12 @@ export function createRiderFace(map: THREE.Texture, portrait: number) {
         float pores = skin.g * skinDetail;
         float variation = noise3(vSkull * 1.37).r - 0.5;
         diffuseColor.rgb *= (1.0 - 0.38 * socket - 0.25 * brow) * (1.0 + (0.16 + 0.37 * stubble) * pores);
-        diffuseColor.rgb *= vec3(1.0) + vec3(0.07, 0.17, 0.20) * variation;
+        // Colour differences survive a medium shot where individual pores
+        // no longer resolve. Keep the grain fixed to the face through a pan.
+        float detail = 1.0 - smoothstep(0.003, 0.009, length(fwidth(vSkull)));
+        float grain = (noise3(vSkull * 4.8).b - 0.5) * detail;
+        diffuseColor.rgb *= vec3(1.0) + vec3(0.10, 0.21, 0.24) * variation
+          + vec3(0.12 + stubble * 0.24) * grain;
         // A narrowed lid and a forward gaze behind the tinted goggles.
         vec2 orbit = vec2(abs(vSkull.z) - 0.036, vSkull.y - 0.027 - 0.002 * uFeatures.x);
         orbit.y -= 0.10 * orbit.x;
@@ -150,6 +155,16 @@ export function createRiderFace(map: THREE.Texture, portrait: number) {
         diffuseColor.rgb *= 1.0 + 0.24 * lower - 0.23 * tuck;
         vec2 nare = (vec2(abs(vSkull.z), vSkull.y) - vec2(0.015 + 0.002 * uFeatures.x, -0.022)) / vec2(0.006, 0.0035);
         diffuseColor.rgb *= 1.0 - 0.72 * corner * exp(-dot(nare, nare));
+        // Leave a narrow bright ridge on either side of the philtrum.
+        // The lower cheek, jaw and ears pick up less sky beneath the rim.
+        float aaSkin = min(0.005, length(fwidth(vSkull)));
+        float philtrum = corner * (1.0 - smoothstep(0.005, 0.015, abs(vSkull.y + 0.036)));
+        float midline = 1.0 - smoothstep(0.001, 0.006 + aaSkin, abs(vSkull.z));
+        float ridge = 1.0 - smoothstep(0.0005, 0.004 + aaSkin, abs(abs(vSkull.z) - 0.007));
+        float jawline = smoothstep(0.046, 0.112, -vSkull.y) * (1.0 - smoothstep(0.024, 0.097, vSkull.x));
+        float temple = smoothstep(0.039, 0.081, abs(vSkull.z)) * smoothstep(-0.047, 0.018, vSkull.y);
+        diffuseColor.rgb *= (1.0 + philtrum * (0.17 * ridge - 0.26 * midline))
+          * (1.0 - 0.48 * jawline - 0.24 * temple);
         float blush = smoothstep(0.024, 0.067, abs(vSkull.z)) * (1.0 - smoothstep(0.01, 0.054, abs(vSkull.y + 0.014)));
         float flush = blush * (0.55 + 0.72 * uExpression.y);
         diffuseColor.rgb *= mix(vec3(1.0), vec3(1.105, 0.915, 0.86), flush);
@@ -160,16 +175,23 @@ export function createRiderFace(map: THREE.Texture, portrait: number) {
           * (0.10 + 0.19 * uExpression.y - 0.055 * uFeatures.x);
         diffuseColor.rgb *= 1.0 - fold * (1.0 - smoothstep(0.0, 0.005, abs(crease)));
         diffuseColor.rgb *= 1.0 + 0.45 * fold * (1.0 - smoothstep(0.0, 0.006, abs(crease - 0.006)));
+        // Moisture catches on the nose and cheekbones, leaving the
+        // stubble matte. Keep the shine out from under the straps.
+        vec2 bridge = (vec2(vSkull.z, vSkull.y) - vec2(0.0,-0.012)) / vec2(0.018, 0.021);
+        float sweat = max(corner * exp(-dot(bridge,bridge)), flush * visibleEye)
+          * (0.54 + 0.39 * uExpression.y + 0.35 * variation) * (1.0 - vContact);
         diffuseColor.rgb *= vec3(1.0) - vec3(0.59, 0.65, 0.68) * vContact;
       `).replace("#include <roughnessmap_fragment>", `
         #include <roughnessmap_fragment>
-        roughnessFactor -= 0.153 * flush + 0.23 * lower + 0.087 * pores;
+        roughnessFactor = clamp(roughnessFactor - 0.31 * sweat - 0.23 * lower - 0.12 * pores + 0.12 * stubble, 0.34, 0.9);
       `).replace("#include <normal_fragment_maps>", `
         #include <normal_fragment_maps>
         vec3 dx = dFdx(-vViewPosition), dy = dFdy(-vViewPosition);
         vec3 tx = cross(dy, normal), ty = cross(normal, dx);
         float det = dot(dx, tx);
-        float relief = (0.000075 * skin.r + 0.000099 * skin.b) * skinDetail;
+        float relief = (0.000075 * skin.r + 0.00015 * skin.b) * skinDetail + 0.00018 * grain
+          + 0.00053 * philtrum * (ridge - midline)
+          - 0.0032 * fold * (1.0 - smoothstep(0.001, 0.005 + aaSkin, abs(crease)));
         normal = normalize(max(abs(det), 1e-12) * normal - sign(det) * (tx * dFdx(relief) + ty * dFdy(relief)));
       `);
   };
@@ -234,7 +256,9 @@ export function polishedGlass(color: string, surface: "eye" | "goggle", lid = { 
       } else {
         // Light entering straight through the lens reveals more of the
         // rider. At grazing angles the reflected field dominates.
-        diffuseColor.a = mix(diffuseColor.a, 0.94, edge);
+        float fresnel = 0.42 + 0.58 * edge;
+        diffuseColor.a = mix(0.14 + 0.84 * diffuseColor.a, 0.96, edge);
+        outgoingLight *= vec3(0.66, 0.71, 0.72);
         outgoingLight += vec3(0.064, 0.094, 0.135) * sky + vec3(0.056, 0.051, 0.047) * rail;
         float turf = smoothstep(-0.74, -0.24, ray.y) * (1.0 - smoothstep(-0.18, -0.086, ray.y));
         float canopy = 1.0 - smoothstep(0.012, 0.066, abs(ray.y - 0.18 - 0.022 * sin(6.0 * ray.z)));
@@ -245,6 +269,12 @@ export function polishedGlass(color: string, surface: "eye" | "goggle", lid = { 
         float rail2 = 1.0 - smoothstep(0.011, 0.047, abs(ray.y + 0.19));
         outgoingLight += vec3(0.044, 0.082, 0.112) * horizon * bays + vec3(0.11, 0.066, 0.029) * edge;
         outgoingLight += vec3(0.026, 0.032, 0.016) * turf + vec3(0.26, 0.30, 0.32) * canopy * bays + vec3(0.035) * rail2;
+        // A clear glint from the skylight and broken highlights off the
+        // inner rail travel across each half as the head turns.
+        float glint = pow(max(0.0, dot(ray, normalize(vec3(0.35, 0.72, -0.61)))), 76.0);
+        float line = 1.0 - smoothstep(0.006, 0.015 + fwidth(ray.y), abs(ray.y + 0.098));
+        float width = min(1.0, 0.036 / max(0.001, fwidth(ray.y)));
+        outgoingLight += fresnel * (vec3(0.51, 0.61, 0.71) * glint + vec3(0.29,0.25,0.19) * line * width * bays);
       }
       #if NUM_DIR_LIGHTS > 0
         vec3 sun = inverseTransformDirection(directionalLights[0].direction, viewMatrix);

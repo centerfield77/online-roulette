@@ -4,9 +4,9 @@ import { contour, sweptForm } from "./horseAnatomy";
 /** The rein runs forward through the grip origin. Its bridge crosses
  * inward at y=17 mm between the thumb pad and the first finger. */
 export function racingGlove(side: -1 | 1, white: boolean) {
-  const hide = new THREE.Color(white ? "#e4e3da" : "#211e1a");
-  const palm = new THREE.Color(white ? "#aca89b" : "#171516");
-  const trim = new THREE.Color(white ? "#bcb7a9" : "#453e39");
+  const hide = new THREE.Color(white ? "#d1d0c8" : "#211e1a");
+  const palm = new THREE.Color(white ? "#93887c" : "#171516");
+  const trim = new THREE.Color(white ? "#a7a297" : "#453e39");
   const pieces: THREE.BufferGeometry[] = [];
   const tint = new THREE.Color();
   function panel(g: THREE.BufferGeometry, color: THREE.Color, finger = false) {
@@ -16,6 +16,8 @@ export function racingGlove(side: -1 | 1, white: boolean) {
       const x = p.getX(i), y = p.getY(i);
       const cavity = THREE.MathUtils.smoothstep(0.014 - y, 0, 0.032);
       tint.copy(color).lerp(palm, cavity * 0.74);
+      const inward = THREE.MathUtils.smoothstep(-side * p.getZ(i), 0.002, 0.042);
+      tint.multiplyScalar(1 - 0.31 * inward - 0.20 * cavity);
       if (finger) {
         // Slightly darker gussets between the white leather fingers.
         const edge = Math.sin(uv.getX(i) * 2 * Math.PI);
