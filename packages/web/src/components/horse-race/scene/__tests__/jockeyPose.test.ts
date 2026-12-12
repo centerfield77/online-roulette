@@ -261,6 +261,59 @@ describe("騎手の支持とバランス", () => {
     expect(span(backs)).toBeGreaterThan(THREE.MathUtils.degToRad(12));
   });
 
+  it("入線後も駆けている間は膝より腰を高く保ち、減速してから鞍に戻る", () => {
+    const axis = new THREE.Vector3(0, 0, 1);
+    for (const seed of [3303216448, 4077630024, 2799717662]) {
+      const rider = new JockeyArticulation(new THREE.Group(), seed);
+      const carriage = new GallopCarriage(seed);
+      for (const [runOut, speed] of [[0.75, 16], [0.95, 12], [1, 11]]) {
+        const fraction = speed / 16;
+        for (let i = 0; i < 24; i++) {
+          const phase = Math.PI * i / 12, pitch = gallopPitch(phase, fraction);
+          carriage.pose(phase, fraction, 1 - runOut, runOut);
+          rider.pose({ phase, speed, effort: 1 - runOut, runOut, neckPitch: carriage.neck,
+            bodyLift: gallopElevation(phase, fraction), bodyPitch: pitch });
+          for (const { hip, knee, ankle, tread, shoulder, grip } of rider.sides) {
+            // Measure the silhouette after pitching the horse. The shoulder
+            // and pelvis straddle the iron, with the thigh sloping down.
+            expect(v.subVectors(hip.position, knee.position).applyAxisAngle(axis, pitch).y).toBeGreaterThan(0.16);
+            expect(hip.position.x).toBeLessThan(tread.position.x);
+            expect(shoulder.position.x).toBeGreaterThan(tread.position.x);
+            expect(Math.abs(knee.position.z)).toBeLessThan(0.23);
+            expect(knee.position.distanceTo(ankle.position)).toBeCloseTo(0.368, 4);
+            expect(v.set(-0.173, 0.002, 0).applyQuaternion(tread.quaternion).y).toBeLessThan(-0.03);
+            expect(grip.position.y).toBeLessThan(rider.hips.position.y);
+          }
+        }
+      }
+      const walking = { phase: 0, speed: 2, effort: 0, bodyLift: 0, bodyPitch: 0, neckPitch: 0.94 };
+      rider.pose({ ...walking, runOut: 1 });
+      const settled = rider.hips.position.clone();
+      rider.pose(walking);
+      expect(rider.hips.position.toArray()).toEqual(settled.toArray());
+    }
+  });
+
+  it("腰を上げて拳を低く保つ間も、腕が伸びきるところで肘が跳ねない", () => {
+    for (const seed of [3303216448, 4077630024]) {
+      const rider = new JockeyArticulation(new THREE.Group(), seed);
+      const carriage = new GallopCarriage(seed);
+      const elbows = Array.from({ length: 48 }, (_, i) => {
+        const phase = Math.PI * i / 12;
+        carriage.pose(phase, 1, 0.4, 0.6);
+        rider.pose({ phase, speed: 16, effort: 0.4, runOut: 0.6, neckPitch: carriage.neck,
+          bodyLift: gallopElevation(phase, 1), bodyPitch: gallopPitch(phase, 1) });
+        return rider.sides.map(side => side.elbow.position.clone());
+      });
+      for (let i = 1; i < elbows.length - 1; i++) {
+        elbows[i].forEach((point, side) => {
+          const midpoint = v.lerpVectors(elbows[i - 1][side], elbows[i + 1][side], 0.5);
+          expect(point.distanceTo(midpoint)).toBeLessThan(0.01);
+        });
+      }
+    }
+  });
+
   it("向きを変えて手綱を引くときも、肘が膝の外側を通る", () => {
     let nearest = Infinity;
     for (const k of [14, 39, 72]) {
