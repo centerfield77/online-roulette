@@ -163,7 +163,7 @@ export function fitSkin(body: THREE.Group, neck: THREE.Group, legs: { shoulder: 
     return bone;
   });
   // Half-angle bones keep the outside of the carpus and hock round when
-  // folded. They share the pivot of the real joint and never move the shoe.
+  // folded. Only the skin moves over the joint. The shoe stays planted.
   const caps = legs.map(({ upper, lower }) => {
     const cap = new THREE.Bone();
     cap.position.copy(lower.position);
@@ -183,7 +183,15 @@ export function fitSkin(body: THREE.Group, neck: THREE.Group, legs: { shoulder: 
     poseJoints(gallop: number) {
       for (let i = 0; i < caps.length; i++) {
         const { upper, lower, load } = legs[i];
-        caps[i].rotation.z = lower.rotation.z * 0.5;
+        const half = lower.rotation.z * 0.5;
+        const cap = caps[i];
+        cap.rotation.z = half;
+        if (LIMBS[i].front) {
+          // Roll the skin over the carpal bones as the cannon folds back.
+          // Offset along the bisector so neither shaft gets any longer.
+          const arc = 0.017 * (1 - Math.cos(half));
+          cap.position.set(arc * Math.cos(half), -UPPER_LENGTH + arc * Math.sin(half), 0);
+        }
         skin.morphTargetInfluences![i] = gallop * muscleTension(LIMBS[i].front, upper.rotation.z, lower.rotation.z, load);
       }
     },

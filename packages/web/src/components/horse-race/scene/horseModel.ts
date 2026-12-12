@@ -592,8 +592,8 @@ export class HorseModel {
       // Slide the scapula with the lifting elbow. Leaving it at the
       // height of the resting shoulder folds the skin into the chest.
       const glide = galloping * THREE.MathUtils.smoothstep(angle, 0.49, 1.24);
-      shoulder.position.x += 0.158 * glide;
-      shoulder.position.y += 0.186 * glide;
+      shoulder.position.x += 0.187 * glide;
+      shoulder.position.y += 0.202 * glide;
     } else {
       poseThigh(shoulder, leg.upper, leg.lower, leg.hipX, HIP_HEIGHT, galloping);
     }

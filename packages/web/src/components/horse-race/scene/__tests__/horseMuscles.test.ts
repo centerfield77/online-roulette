@@ -142,6 +142,29 @@ it("joins the forearm to the paired pectorals and hands off the elbow to the sho
   skin.dispose();
 });
 
+it("carries the lower chest with each shoulder without dragging the sternum or the collar", () => {
+  const geometry = new THREE.BufferGeometry();
+  const position = new THREE.Float32BufferAttribute([
+    0.92, 1.09, -0.19, 0.92, 1.09, 0.19, 0.92, 1.09, 0, 0.92, 1.37, 0.19,
+  ], 3);
+  const index = new THREE.Uint8BufferAttribute(16, 4);
+  const weight = new THREE.Uint8BufferAttribute(16, 4, true);
+  for (let i = 0; i < position.count; i++) {
+    index.setXYZW(i, 0, i === 0 ? 8 : 11, 0, 0);
+    weight.setXYZW(i, 0.8, 0.2, 0, 0);
+  }
+  geometry.setAttribute("position", position).setAttribute("normal", new THREE.Float32BufferAttribute(12, 3))
+    .setAttribute("skinIndex", index).setAttribute("skinWeight", weight);
+  shapeRacehorse(geometry);
+  expect(index.getW(0)).toBe(16);
+  expect(index.getW(1)).toBe(17);
+  expect(weight.getW(0)).toBeGreaterThan(0.4);
+  expect(weight.getW(0)).toBe(weight.getW(1));
+  expect(weight.getX(2)).toBe(1);
+  expect(weight.getW(3)).toBeCloseTo(0.2);
+  geometry.dispose();
+});
+
 it.each(["GLB", "fallback"])("anchors the sternum while each %s shoulder still follows its own leg", format => {
   const geometry = new THREE.BufferGeometry();
   // Chest centre, outer foreleg, neck transition, distal limb, mirrored shoulders.

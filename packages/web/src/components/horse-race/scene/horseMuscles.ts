@@ -28,9 +28,9 @@ const contours: Relief[] = [
   [0.681, 1.290, 0.097, 0.182, 0.53, 0.021],
   [0.742, 1.593, 0.065, 0.217, -0.56, -0.015],
   [0.833, 1.361, 0.080, 0.138, -0.32, 0.019],
-  [0.657, 0.973, 0.071, 0.121, 0.03, 0.025],
-  [0.602, 0.945, 0.028, 0.112, -0.12, -0.012],
-  [0.559, 1.006, 0.072, 0.144, -0.23, 0.022],
+  [0.672, 0.999, 0.061, 0.174, 0.24, 0.028],
+  [0.606, 0.978, 0.031, 0.157, 0.12, -0.014],
+  [0.551, 1.021, 0.065, 0.178, -0.29, 0.020],
   [0.772, 1.518, 0.051, 0.231, -0.36, -0.010],
   [0.849, 1.476, 0.083, 0.164, -0.27, 0.016],
   // Splenius and jugular groove, tapering off under the jaw.
@@ -93,15 +93,15 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
     // Widen both faces of each forearm, preserving the midline and leaving
     // the narrow section above the fetlock clear of this deformation.
     if (x > 0.28 && y > 0.49 && y < 1.28) {
-      const u = (x - 0.618) / 0.171, v = (y - 0.868) / 0.124;
+      const u = (x - 0.618) / 0.171, v = (y - 0.887) / 0.155;
       const lateral = Math.abs(z) - 0.225, w = lateral / 0.15;
       const t = THREE.MathUtils.clamp((Math.abs(z) - 0.055) / 0.092, 0, 1);
-      const span = 0.45 * Math.exp(-u * u - v * v - w * w);
+      const span = 0.49 * Math.exp(-u * u - v * v - w * w);
       const factor = span * t * t * (3 - 2 * t);
       const dz = factor * (1 - 2 * w * w) + lateral * span * 6 * t * (1 - t) / 0.092;
       const shift = Math.sign(z) * factor * lateral;
       const nz = n.getZ(i) / (1 + dz);
-      normal.set(n.getX(i) + nz * shift * 2 * u / 0.171, n.getY(i) + nz * shift * 2 * v / 0.124, nz).normalize();
+      normal.set(n.getX(i) + nz * shift * 2 * u / 0.171, n.getY(i) + nz * shift * 2 * v / 0.155, nz).normalize();
       z += shift;
       p.setZ(i, z);
       n.setXYZ(i, normal.x, normal.y, normal.z);
@@ -200,15 +200,19 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
       // Carry its contour with the extending hind limb, tapering the
       // influence out well below the tail and across the midline.
       const hamstring = smoothstep(-x, 0.60, 0.806) * (1 - smoothstep(y, 1.012, 1.52));
-      const limb = pack(Math.max(weights.getY(i), hamstring) * THREE.MathUtils.lerp(1, spread * girth, chest));
+      // Carry each descending pectoral forward with its own shoulder.
+      // The breastbone stays fixed and the pull dies out at the collar.
+      const breast = x > 0.68 ? 0.46 * smoothstep(x, 0.68, 0.91) * (1 - smoothstep(x, 0.926, 1.075))
+        * (1 - smoothstep(y, 1.063, 1.34)) * smoothstep(y, 0.86, 1.02) : 0;
+      const limb = pack(Math.max(weights.getY(i), hamstring, breast) * THREE.MathUtils.lerp(1, spread * girth, chest));
       const alongNeck = (x - NECK_ROOT[0]) * cos + (y - NECK_ROOT[1]) * sin;
       const neck = pack(smoothstep(alongNeck, -0.04, 0.40) * (1 - limb));
       // The shoulder bones follow scapular glide and pelvis rotation
       // without pulling the whole shoulder around the knee's pivot.
-      const pectoral = smoothstep(x, 0.588, 0.762);
+      const pectoral = smoothstep(x, 0.624, 0.746);
       const proximal = x < 0
         ? smoothstep(y, 0.808 - 0.045 * hamstring, 1.22 - 0.09 * hamstring)
-        : smoothstep(y, 0.96 - 0.165 * pectoral, 1.31 - 0.13 * pectoral);
+        : smoothstep(y, 0.953 - 0.143 * pectoral, 1.265 - 0.174 * pectoral);
       const shoulder = pack(limb * proximal);
       indices.setXYZW(i, 0, joint, 1, 14 + (joint - 2) / 3);
       weights.setXYZW(i, Math.max(0, 1 - limb - neck), limb - shoulder, neck, shoulder);
@@ -218,12 +222,12 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
     // Ease out above the tendon so the shaft stays narrow under load.
     if (Math.abs(x) > 0.26 && Math.abs(x) < 0.98 && y < 1.29) {
       const fore = x > 0;
-      const width = fore ? 0.135 : 0.165;
-      const height = fore ? 0.104 : 0.126;
+      const width = fore ? 0.154 : 0.165;
+      const height = fore ? 0.148 : 0.126;
       const u = (x - (fore ? 0.62 : -0.64)) / width;
-      const v = (y - 0.988) / height;
+      const v = (y - (fore ? 0.941 : 0.988)) / height;
       const t = THREE.MathUtils.clamp((y - 0.81) / 0.092, 0, 1);
-      const volume = (fore ? 0.067 : 0.061) * Math.exp(-u * u - v * v);
+      const volume = (fore ? 0.060 : 0.061) * Math.exp(-u * u - v * v);
       const amount = volume * t * t * (3 - 2 * t);
       const dx = amount * (1 - 2 * u * u) / width;
       const dy = u * (6 * volume * t * (1 - t) / 0.092 - 2 * amount * v / height);
