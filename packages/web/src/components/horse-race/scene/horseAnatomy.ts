@@ -347,22 +347,60 @@ export function piping(points: Point[], radius: number, sides = 5) {
 }
 
 export function drapedCloth(side: number) {
-  const g = new THREE.PlaneGeometry(1, 1, 12, 8);
+  const g = new THREE.PlaneGeometry(1, 1, 26, 19);
   const p = g.getAttribute("position");
   for (let i = 0; i < p.count; i++) {
-    const u = p.getX(i), v = p.getY(i) + 0.5;
-    const x = -0.235 + u * 0.78 * side + 0.045 * (1 - v);
+    // Four rows wrap over the spine. Reserve the unprinted strip of the
+    // texture for this return so numbers remain on the visible flank.
+    const u = p.getX(i), row = 19 * (p.getY(i) + 0.5);
+    const v = Math.min(row / 15, 1), top = Math.max(0, (row - 15) / 4);
+    g.attributes.uv.setY(i, v * 0.962 + 0.038 * top);
+    const x = -0.201 + u * 0.712 * side + 0.045 * (1 - v);
     const profile = THREE.MathUtils.smoothstep(x, -0.48, 0.18);
-    const mid = 1.439 - 0.045 * profile;
-    const height = 1.836 - mid - 0.023 * Math.cos(u * 3);
-    const radius = 0.333 + 0.035 * profile + 0.025 * Math.abs(u);
-    const arc = (v * 1.29 - 0.04);
-    const y = mid + height * Math.sin(arc);
-    const width = radius * Math.cos(arc) + 0.01 + 0.006 * Math.sin(8 * u + 2 * v);
+    // Follow the rise and width of the gluteal muscle. A cylindrical
+    // panel cuts through the croup and loses its rear binding at a gallop.
+    const haunch = THREE.MathUtils.smoothstep(-x, 0.305, 0.582);
+    const mid = 1.439 - 0.045 * profile + 0.016 * haunch;
+    const height = 1.836 - mid - 0.023 * Math.cos(u * 3) + 0.055 * haunch;
+    const radius = 0.333 + 0.035 * profile + 0.025 * Math.abs(u) + 0.046 * haunch;
+    const arc = v * 1.29 - 0.04 + top * (Math.PI / 2 - 1.25);
+    const bias = 0.0029 * Math.sin(27 * x + 5 * v + side) * (1 - v);
+    const y = mid + height * Math.sin(arc) + bias;
+    const width = radius * Math.cos(arc) + (1 - top) * (0.01 + 0.006 * Math.sin(8 * u + 2 * v) + bias);
     p.setXYZ(i, x, y, side * width);
   }
   g.computeVertexNormals();
   return g;
+}
+
+// Wind lifts only the free skirt. Bake a travelling ripple in quadrature
+// with matching normals so both the sun and the cast shadow see the fold.
+export function looseHem(panel: THREE.BufferGeometry) {
+  const { position, normal, uv } = panel.attributes;
+  panel.morphTargetsRelative = true;
+  panel.morphAttributes.position = [];
+  panel.morphAttributes.normal = [];
+  const shape = panel.clone();
+  const p = shape.attributes.position;
+  for (let mode = 0; mode < 3; mode++) {
+    for (let i = 0; i < p.count; i++) {
+      const x = position.getX(i), y = position.getY(i), z = position.getZ(i);
+      const side = Math.sign(z), v = uv.getY(i);
+      const free = (1 - THREE.MathUtils.smoothstep(v, 0, 0.63))
+        * THREE.MathUtils.smoothstep(-x, -0.06, 0.48);
+      const phase = x * 21 - 4 * v + side * 0.71;
+      const wave = mode === 0 ? 1 : 0.69 * (mode === 1 ? Math.cos(phase) : Math.sin(phase));
+      const lift = free * wave;
+      p.setXYZ(i, x - 0.003 * lift, y + 0.008 * lift, z + 0.017 * side * lift);
+    }
+    shape.computeVertexNormals();
+    const delta = (posed: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, base: typeof position) =>
+      new THREE.Float32BufferAttribute(Float32Array.from(posed.array, (value, i) => value - base.array[i]), 3);
+    panel.morphAttributes.position.push(delta(p, position));
+    panel.morphAttributes.normal.push(delta(shape.attributes.normal, normal));
+  }
+  shape.dispose();
+  return panel;
 }
 
 export function maneTexture() {

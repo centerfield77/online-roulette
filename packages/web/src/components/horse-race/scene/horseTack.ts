@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { barrel, contour, drapedCloth, type headSurface, piping, sweptForm } from "./horseAnatomy";
+import { barrel, contour, drapedCloth, type headSurface, looseHem, piping, sweptForm } from "./horseAnatomy";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 import { BIT_RING } from "./horseReins";
 import { STIRRUP_TREAD } from "./jockeyPose";
@@ -251,7 +251,7 @@ function cutSaddle() {
     // abrupt step in a piece of leather which spans both surfaces.
     const mantle = Math.max(width(x, y), width(x - 0.022, y) - 0.004,
       width(x, y - 0.016) - 0.012);
-    const z = Math.max(mantle + 0.005, (0.150 + 0.019 * Math.sin(Math.PI * u)) * t ** 2);
+    const z = Math.max(mantle + 0.009, (0.150 + 0.019 * Math.sin(Math.PI * u)) * t ** 2);
     p.setXYZ(i, x, y, z);
   }
   flap.computeVertexNormals();
@@ -296,6 +296,12 @@ function cutSaddle() {
   return { seat, welt, flap, binding, strap, branches, tread };
 }
 let saddlePattern: ReturnType<typeof cutSaddle> | undefined;
+let numberPattern: THREE.BufferGeometry | undefined;
+
+export function numberCloth() {
+  numberPattern ??= looseHem(mergeGeometries([drapedCloth(-1), drapedCloth(1)]));
+  return numberPattern.clone();
+}
 
 function cutForSide(pattern: THREE.BufferGeometry, side: number) {
   const copy = pattern.clone();

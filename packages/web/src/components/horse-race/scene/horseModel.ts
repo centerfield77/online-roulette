@@ -1,8 +1,8 @@
 import * as THREE from "three";
-import { drapedCloth, earShell, EYE, faceFringe, HEAD_SIDES, headShape, headSurface, oval, NECK_ROOT, NECK_LENGTH, noseProjection } from "./horseAnatomy";
+import { earShell, EYE, faceFringe, HEAD_SIDES, headShape, headSurface, oval, NECK_ROOT, NECK_LENGTH, noseProjection } from "./horseAnatomy";
 import { hoof, hoofMaterial } from "./horseHoof";
 import { HorseMane, groomedMane, ManeContact } from "./horseMane";
-import { batchRigidMeshes, BIT_RING, fitBridle, fitSaddle, Reins, workedLeather } from "./horseTack";
+import { batchRigidMeshes, BIT_RING, fitBridle, fitSaddle, numberCloth, Reins, workedLeather } from "./horseTack";
 import { acquirePortraits, createRiderFace, fitHeadPortrait, polishedGlass } from "./horsePortraits";
 import { dressJockey, wovenFabric, type JockeyRig } from "./horseRider";
 import type { JockeyPoseInput } from "./jockeyPose";
@@ -86,6 +86,7 @@ export class HorseModel {
   readonly root = new THREE.Group();
   readonly label: THREE.Sprite;
   private readonly cloth: THREE.CanvasTexture;
+  private readonly hem: number[];
   private design = saddleclothFor("G1", "");
   private avatar?: HTMLImageElement;
   private readonly body = new THREE.Group();
@@ -243,7 +244,9 @@ export class HorseModel {
     this.poseHooves();
     const { skin } = this.skinDetail;
     fitSaddle(this.body, mesh, leatherMat, ironMat);
-    for (const side of [-1, 1]) this.body.add(mesh(drapedCloth(side), clothMat));
+    const panel = mesh(numberCloth(), clothMat);
+    this.hem = panel.morphTargetInfluences!;
+    this.body.add(panel);
     this.body.add(this.jockey);
     this.rider = this.track(dressJockey(this.jockey, {
       silk: silkMat, trim: this.track(new THREE.MeshStandardMaterial({ color: accent, roughness: 0.68 })),
@@ -343,6 +346,10 @@ export class HorseModel {
     this.poseHooves();
     const gallop = THREE.MathUtils.smoothstep(speed, 2, 15);
     this.skinDetail.poseJoints(gallop);
+    const ripple = 2 * this.phase + (this.spec.seed % 31) * 0.2;
+    this.hem[0] = gallop;
+    this.hem[1] = gallop * Math.sin(ripple);
+    this.hem[2] = gallop * Math.cos(ripple);
     this.coatUniforms.uLid.value = horseBlink(gallopTime ?? this.idleTime, this.spec.seed);
     this.coatUniforms.uFlare.value = THREE.MathUtils.lerp(
       0.12 + 0.10 * Math.sin(this.idleTime * 2),
