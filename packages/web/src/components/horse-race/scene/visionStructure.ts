@@ -72,11 +72,38 @@ function serviceHardware() {
   box(0, sill - 0.036, 0.121, span - 0.12, 0.072, 0.26, seal);
   box(0, lintel + rim, 0.17, span + 0.12, 0.081, 0.48, cap);
   box(0, lintel + rim - 0.052, 0.323, span + 0.06, 0.061, 0.12, seal);
-  // GLBの4本の柱を抱く梁受けと、足場の下に落ちる影。
+
+  // 柱の奥に設備室の通気面を納める。斜材の手前に壁を立てると、
+  // 支柱と奥のルーバーとの距離が失われるので、背面寄りに置く。
+  const underside = sill - rim;
+  const plinth = "#575e5c", recess = "#1d282a";
+  box(0, 0.12, -1.11, span + 0.21, 0.54, 2.51, plinth);
+  box(0, underside / 2, -2.01, span - 0.16, underside + 0.36, 0.26, recess);
+  box(0, underside - 0.12, -0.19, span - 0.06, 0.19, 0.47, seal);
+  box(0, underside - 0.075, 0.69, span, 0.092, 0.93, "#323c3f");
+  for (let i = 0; i < 21; i++) {
+    const x = -span / 2 + pitch * (i + 0.5);
+    // 内側の影を残し、外側に下がる羽根の先端だけが光を拾う。
+    for (let j = 0; j < 6; j++) {
+      box(x, underside - 0.26 - 0.23 * j, -1.82, pitch - 0.063, 0.07, 0.23, "#475858", 0.43);
+    }
+    box(x - pitch / 2 + 0.022, underside / 2, -1.78, 0.06, underside, 0.21, "#394a4c");
+    box(x, underside - 0.18, 0.45, 0.062, 0.071, 1.32, "#596466", -0.2);
+  }
+  for (const side of [-1, 1]) {
+    const x = side * (span / 2 - 0.16);
+    box(x, underside / 2, -1.05, 0.19, underside + 0.08, 2.21, "#3f4b50");
+    box(x, underside / 2, 0.05, 0.24, underside, 0.11, cap);
+    box(x, 0.49, -0.77, 0.48, 0.29, 1.99, plinth);
+  }
+  // GLBの4本の柱を抱く梁受け。コンクリートの台座は地表より下まで延ばす。
   for (const column of [-15, -5, 5, 15]) {
     const x = column * half / 18;
     box(x, sill - 0.63, -0.58, 1.52, 0.16, 0.58, "#363f42");
     box(x, sill - 0.73, -0.65, 1.18, 0.095, 0.44, "#555f63");
+    box(x, 0.19, -1.15, 2.65, 0.81, 2.58, "#85877f");
+    box(x, 0.62, -1.15, 2.48, 0.07, 2.46, "#b1aea0");
+    for (const sign of [-1, 1]) box(x + 0.52 * sign, 1.21, -0.69, 0.089, 1.18, 0.22, "#80888a");
   }
   // 左袖に張り出す保守用の踊り場。手すりは庇の陰と日なたで塗色を分ける。
   const left = -span / 2 - 1.22;
