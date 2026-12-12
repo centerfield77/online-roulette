@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
 import { createCourseFlowers } from "./paddockFlowers";
+import { clippedHedge, setHedgeNormals } from "./hedgeProfile";
 
 /** A level six-metre jump can leave its front posts hanging over a bank.
  * Fit the feet to the slopes along both local axes, keeping the posts upright. */
@@ -35,19 +36,8 @@ export function softenCanopy(source: THREE.BufferGeometry, jump: boolean) {
   surface.setAttribute("position", source.getAttribute("position"));
   surface.setIndex(source.index);
   const canopy = mergeVertices(surface);
-  canopy.computeVertexNormals();
-  const normal = canopy.getAttribute("normal"), position = canopy.getAttribute("position");
-  const n = new THREE.Vector3();
-  for (let i = 0; i < normal.count; i++) {
-    n.fromBufferAttribute(normal, i);
-    if (position.getY(i) < 0.1) n.y = 0;
-    // Keep a little outward normal on end caps. Opposing normals can
-    // otherwise interpolate to zero across the end face and spoil the frame.
-    if (!jump) n.x *= 0.08;
-    if (n.lengthSq() < 1e-8) n.set(0, 1, 0);
-    n.normalize();
-    normal.setXYZ(i, n.x, n.y, n.z);
-  }
+  // Boundary rows receive their normals after each crown is shaped.
+  if (jump) setHedgeNormals(canopy, true);
   return canopy;
 }
 
@@ -131,30 +121,40 @@ function hedgeSprays(source: THREE.BufferGeometry, jump: boolean, tall: boolean,
   return geometry;
 }
 
-/** A handful of shared crowns for the entire circumference. Keep leaves on
- * the taller outer cover at the same scale as those on the infield shrubs. */
+/** Two shared crowns, each with short and tall shoots, keep the whole row
+ * within six draws. Sample the shoots from the actual deformed surface. */
 export function hedgeBatches(
-  source: THREE.BufferGeometry, matrices: THREE.Matrix4[], material: THREE.Material, jump: boolean, random: () => number
+  source: THREE.BufferGeometry, matrices: THREE.Matrix4[], body: THREE.Material,
+  leaves: THREE.Material, jump: boolean, random: () => number
 ) {
-  const batches = new Map<number, THREE.Matrix4[]>();
+  const batches: THREE.Matrix4[][] = jump ? [[]] : [[], []];
   for (const matrix of matrices) {
-    const tall = matrix.elements[5] > 1.5;
-    const variant = jump ? 0 : tall ? 3 + Math.floor(random() * 2) : Math.floor(random() * 3);
-    const batch = batches.get(variant) ?? [];
-    batch.push(matrix);
-    batches.set(variant, batch);
+    const variant = jump ? 0 : Math.floor(random() * batches.length);
+    batches[variant].push(matrix);
   }
-  return Array.from(batches, ([variant, batch]) => {
-    const geometry = hedgeSprays(source, jump, variant >= 3, random);
-    const mesh = new THREE.InstancedMesh(geometry, material, batch.length);
-    batch.forEach((matrix, i) => {
-      mesh.setMatrixAt(i, matrix);
-      const tone = random();
-      mesh.setColorAt(i, new THREE.Color(0.75 + 0.48 * tone, 0.82 + 0.21 * tone, 1.15 - 0.30 * tone));
-    });
-    mesh.receiveShadow = true;
-    return mesh;
-  });
+  const result: THREE.InstancedMesh[] = [];
+  for (const [variant, batch] of batches.entries()) {
+    if (!batch.length) continue;
+    const crown = jump ? source : clippedHedge(source, variant);
+    const hedge = new THREE.InstancedMesh(crown, body, batch.length);
+    batch.forEach((matrix, i) => hedge.setMatrixAt(i, matrix));
+    hedge.castShadow = hedge.receiveShadow = true;
+    result.push(hedge);
+    for (const tall of [false, true]) {
+      const group = batch.filter(m => (m.elements[5] > 1.5) === tall);
+      if (!group.length) continue;
+      const geometry = hedgeSprays(crown, jump, tall, random);
+      const mesh = new THREE.InstancedMesh(geometry, leaves, group.length);
+      group.forEach((matrix, i) => {
+        mesh.setMatrixAt(i, matrix);
+        const tone = random();
+        mesh.setColorAt(i, new THREE.Color(0.75 + 0.48 * tone, 0.82 + 0.21 * tone, 1.15 - 0.30 * tone));
+      });
+      mesh.receiveShadow = true;
+      result.push(mesh);
+    }
+  }
+  return result;
 }
 
 export function createInfieldBed(palette: number[]) {

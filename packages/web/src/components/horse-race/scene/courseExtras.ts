@@ -217,7 +217,8 @@ const FOLIAGE = {
     leafColor += vec3(0.036, 0.036, 0.009) * young * crown;
     float foot = smoothstep(0.02, 0.62, vExtraHeight + 0.28 * (leafBroad.r - 0.5));
     leafColor *= mix(vec3(0.56, 0.42, 0.37), vec3(1.0), foot);
-    diffuseColor.rgb = leafColor;
+    // Preserve the vertex shading baked into the clipped hedge.
+    diffuseColor.rgb *= leafColor;
     float detailHeight = leafDepth * 0.007 + foliage.g * 0.004;
     float detailPeriod = 1.1;
   `,
@@ -707,11 +708,17 @@ export class CourseExtras {
         if (part.materialName === "Tire") contact.vehicles(part.geometry, matrices);
         if (name === "FlowerBed" && (part.materialName === "Flower" || part.materialName === "Foliage")) continue;
         if (part.materialName === "Foliage" && (name === "HedgeSegment" || name === "SteepleHedge")) {
-          for (const batch of hedgeBatches(part.geometry, matrices, this.flowers[0].material, name === "SteepleHedge", seededRandom(731))) {
+          const batches = hedgeBatches(
+            part.geometry, matrices, this.material(name, part), this.flowers[0].material,
+            name === "SteepleHedge", seededRandom(731)
+          );
+          for (const batch of batches) {
             cullStaticBatch(batch, 0.8);
             target.add(batch);
-            created.push(batch, batch.geometry);
+            created.push(batch);
+            if (batch.geometry !== part.geometry) created.push(batch.geometry);
           }
+          continue;
         }
         if (part.materialName === "Foliage" && name === "ShrubCluster") {
           const tips = this.track(createLeafTips(part.geometry, true, seededRandom(937)));
@@ -727,7 +734,7 @@ export class CourseExtras {
         mesh.computeBoundingSphere();
         mesh.castShadow = !NO_SHADOW.has(name) && part.materialName !== "CabGlass";
         mesh.receiveShadow = true;
-        if (name === "HedgeSegment" || name === "ShrubCluster") cullStaticBatch(mesh, 0.8);
+        if (name === "ShrubCluster") cullStaticBatch(mesh, 0.8);
         target.add(mesh);
         created.push(mesh);
       }
@@ -798,7 +805,8 @@ export class CourseExtras {
     // 側面の塗装は車両ごとに絵が違う
     const vehicle = this.models.nodes.get(node)?.parts.some(p => p.materialName === "Tire");
     const isHorseAmbulance = node === "HorseAmbulance";
-    const key = name.startsWith("Livery") || isHorseAmbulance ? `${node}:${name}` : vehicle ? `vehicle:${name}` : name;
+    const specific = name.startsWith("Livery") || isHorseAmbulance || node === "HedgeSegment";
+    const key = specific ? `${node}:${name}` : vehicle ? `vehicle:${name}` : name;
     const cached = this.materials.get(key);
     if (cached) return cached;
     let material: THREE.Material;
@@ -850,6 +858,7 @@ export class CourseExtras {
         break;
       case "Foliage":
         material = createFoliageMaterial(this.uniforms, this.textures.foliage, this.flowers[0].material.map!);
+        material.vertexColors = node === "HedgeSegment";
         break;
       case "Bamboo":
         material = createDetailMaterial(this.uniforms, null, BAMBOO, { color: "#b7a160", roughness: 0.6 });
