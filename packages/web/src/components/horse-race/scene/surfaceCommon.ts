@@ -15,6 +15,8 @@ export interface CourseUniforms {
   uSunDir: { value: THREE.Vector3 };
   /** 雲の量 0（快晴）..1（一面の曇り） */
   uCloudCover: { value: number };
+  /** 雲の水平移動量、時間方向の位置、直射光の減衰率。空と被写体で共有する。 */
+  uCloudDrift: { value: THREE.Vector4 };
   /** 平行光源のシャドウマップが覆う幅と奥行き（m） */
   uShadowSpan: { value: THREE.Vector2 };
   /** 遠くのラチの影。コース上でラチがある区画だけに画像を割り当てる。 */
@@ -40,6 +42,7 @@ export const createCourseUniforms = (sunDirection: THREE.Vector3): CourseUniform
   uSkySun: { value: new THREE.Color("#fff3d6") },
   uSunDir: { value: sunDirection.clone().normalize() },
   uCloudCover: { value: CLEAR_SKY.cloudCover },
+  uCloudDrift: { value: new THREE.Vector4(0, 0, 0, 0) },
   uShadowSpan: { value: new THREE.Vector2() },
   uRailArea: { value: new THREE.Vector4(0, 0, 0, 0) },
   uRailCells: { value: null },
@@ -86,15 +89,28 @@ export const WIND_GLSL = /* glsl */ `
 `;
 
 // 空から見た雲と地面に落ちる陰を同じ高さ・風・時刻で投影する。
+export function updateCloudDrift(weather: CourseUniforms) {
+  const t = weather.uTime.value;
+  const offset = -0.0083 * weather.uWindStrength.value * t;
+  const wind = weather.uWindDir.value;
+  // 曇天時は太陽光自体が既に弱い。雲の切れ目の明暗差もなくす。
+  const clear = 1 - THREE.MathUtils.smoothstep(weather.uCloudCover.value, 0.44, 0.9);
+  weather.uCloudDrift.value.set(wind.x * offset, wind.y * offset, t * 0.002, 0.79 * clear);
+}
+
 // 影には広い成分だけを使い、葉や毛並みの上に細かいノイズを重ねない。
 export const CLOUD_GLSL = /* glsl */ `
+  uniform vec4 uCloudDrift;
   vec2 cloudPlane(vec3 origin, vec3 dir) {
     const float altitude = 360.0;
-    vec2 plane = (origin.xz + dir.xz * (altitude - origin.y) / (dir.y + 0.12)) / altitude;
-    return plane - uWindDir * (0.0083 * uWindStrength * uTime);
+    // Only bend rays close to the horizon. Points on a ray to the
+    // sun must project to the same place on the cloud layer.
+    float up = dir.y + 0.12 * (1.0 - smoothstep(0.0, 0.35, dir.y));
+    return (origin.xz + dir.xz * ((altitude - origin.y) / up)) / altitude + uCloudDrift.xy;
   }
   float cloudMass(vec2 plane) {
-    return noise3(vec3(plane * 0.18, uTime * 0.002)).r;
+    vec2 layers = noise3(vec3(plane * 0.18, uCloudDrift.z)).rg;
+    return layers.r + 0.18 * (layers.g - 0.5);
   }
 `;
 

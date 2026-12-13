@@ -2,8 +2,6 @@ import { LIMB_TRAVEL, LimbMotion, type MovingHorse } from "./limbMotion";
 import * as THREE from "three";
 import { LiveSampling, LIVE_RESOLVE } from "./liveSampling";
 import { MAX_HORSES } from "@tainakanchu/roulette-core";
-import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
-import { CLOUD_GLSL, type CourseUniforms } from "./surfaceCommon";
 import { FullScreenQuad, Pass } from "three/examples/jsm/postprocessing/Pass.js";
 
 // レース映像用のポストプロセス（深度フォグ・レンズフレア）。
@@ -32,12 +30,6 @@ const FOG_FRAGMENT = /* glsl */ `
   uniform float uStart;
   uniform float uAirlight;
   uniform float uSkyHaze;
-  uniform float uTime;
-  uniform vec2 uWindDir;
-  uniform float uWindStrength;
-  uniform float uCloudCover;
-  ${NOISE3D_GLSL}
-  ${CLOUD_GLSL}
   varying vec2 vUv;
 
   // Pair opposite horizon angles. The two slopes cancel on a flat, tilted
@@ -133,12 +125,6 @@ const FOG_FRAGMENT = /* glsl */ `
       fog = uSkyHaze * (1.0 - smoothstep(0.0, 0.1, dir.y));
     } else {
       base.rgb *= contactLight(1.0 / view.w);
-      // Soften only the sunlit part of a passing cloud. The indirect
-      // skylight in the shaded stands stays cool, even on a bright day.
-      float cover = cloudMass(cloudPlane(world, uSunDir));
-      float shade = smoothstep(0.51, 0.73, cover) * (1.0 - smoothstep(0.44, 0.90, uCloudCover));
-      float daylight = smoothstep(0.02, 0.18, dot(base.rgb, vec3(0.213, 0.715, 0.072)));
-      base.rgb *= 1.0 - shade * (0.31 + 0.69 * daylight) * vec3(0.26, 0.20, 0.13);
       // 手前の馬群にもレンズまでの空気の層がある。長い焦点距離でも
       // 被写体だけが背景から浮かないよう、薄い散乱光を別に積算する。
       float skip = min(dist, uStart);
@@ -178,7 +164,6 @@ export interface DepthFogOptions {
   start: number;
   /** 地平線付近の空にかける霞の最大量 */
   skyHaze: number;
-  weather: CourseUniforms;
 }
 
 /**
@@ -217,11 +202,6 @@ export class DepthFogPass extends Pass {
         uStart: { value: options.start },
         uAirlight: { value: 0 },
         uSkyHaze: { value: options.skyHaze },
-        ...noise3DUniform(),
-        uTime: options.weather.uTime,
-        uWindDir: options.weather.uWindDir,
-        uWindStrength: options.weather.uWindStrength,
-        uCloudCover: options.weather.uCloudCover,
       },
     });
     this.quad = new FullScreenQuad(this.material);

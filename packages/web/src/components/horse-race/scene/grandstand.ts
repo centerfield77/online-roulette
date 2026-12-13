@@ -319,7 +319,7 @@ export function createGrandstand(finishX: number, uniforms: CourseUniforms,
     // Seats, aisle steps and handrails share the same occluder. The
     // apron and pickets also fall under the canopy in front of the seats.
     if (mat !== glass && mat !== roof) shelterTerraces(mat, uniforms.uSunDir.value);
-    if (mat === concrete || mat === metal || mat === shade) receiveStandShadow(mesh);
+    if (mat === concrete || mat === metal || mat === shade) receiveStandShadow(mesh, uniforms);
     group.add(mesh);
   }
 

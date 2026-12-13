@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { bakeCrowdLight } from "../crowdLight";
 import { shelterSpectators, shelterTerraces } from "../grandstand";
 import { receiveStandShadow, ROOF, STANDS, SUN_DIRECTION } from "../standCanopy";
+import { createCourseUniforms } from "../surfaceCommon";
 
 // Check the shared light without loading the spectator atlases.
 jest.mock("three/examples/jsm/utils/BufferGeometryUtils.js", () => ({}));
@@ -13,7 +14,7 @@ it("段床を日陰にしても空からの光と通路にかかる庇の影は�
   const mesh = new THREE.Mesh(new THREE.BoxGeometry(), material);
   const key = material.customProgramCacheKey();
   shelterTerraces(material, SUN_DIRECTION);
-  receiveStandShadow(mesh);
+  receiveStandShadow(mesh, createCourseUniforms(SUN_DIRECTION));
   expect(material.customProgramCacheKey()).not.toBe(key);
   const shader = { ...THREE.ShaderLib.standard, uniforms: {} } as Parameters<typeof material.onBeforeCompile>[0];
   material.onBeforeCompile(shader, {} as THREE.WebGLRenderer);

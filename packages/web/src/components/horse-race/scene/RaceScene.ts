@@ -480,7 +480,6 @@ export class RaceScene {
       heightFalloff: 0.03,
       start: 50,
       skyHaze: 0.10,
-      weather: this.environment.uniforms,
     });
     this.composer.addPass(this.fog);
     const depth = this.raceImage.depthTexture!;
@@ -530,7 +529,7 @@ export class RaceScene {
         this.courseExtras.layout(this.startX, this.path);
         if (this.gate) this.courseExtras.placeGateCrew(this.gate.group, this.lanes, this.laneWidth, this.halfWidth);
         this.courseEquipment.add(this.courseExtras.group);
-        receiveStandShadow(this.courseExtras.group);
+        receiveStandShadow(this.courseExtras.group, this.environment.uniforms);
         this.warmLateVehicles();
         return this.courseExtras;
       })
@@ -543,6 +542,7 @@ export class RaceScene {
       .then(([models, extras]) => {
         if (this.disposed) return;
         this.paddock = new Paddock(models, this.environment.uniforms, extras?.foliage ?? null);
+        receiveStandShadow(this.paddock.group, this.environment.uniforms);
         this.scene.add(this.paddock.group);
         if (this.paddockEntries) this.paddock.setEntries(this.paddockEntries.entries, this.paddockEntries.labels);
         // A fast start may already have taken the mounted field to the gate.
@@ -612,7 +612,7 @@ export class RaceScene {
       const isSame = old && old.spec.number === spec.number && old.spec.color === spec.color && old.spec.seed === spec.seed && old.spec.login === spec.login;
       if (old && isSame) return old;
       const horse = new HorseModel(spec);
-      receiveStandShadow(horse.root);
+      receiveStandShadow(horse.root, this.environment.uniforms);
       this.scene.add(horse.root);
       if (old) replaced.set(horse, old);
       return horse;
@@ -1293,7 +1293,7 @@ export class RaceScene {
 
     // ゲート車・係員・救急車は発走地点に合わせて置き直す
     this.courseExtras?.layout(this.startX, this.path);
-    if (this.courseExtras) receiveStandShadow(this.courseExtras.group);
+    if (this.courseExtras) receiveStandShadow(this.courseExtras.group, this.environment.uniforms);
     // 発走位置も含めて200mごとに置く。備品の読み込み前後で標識を同じ位置に保つ。
     for (const { remaining, face } of furlongLayout(this.path, this.surface, distanceMeters)) {
       const pole = this.furlongs.pole(remaining, face);
@@ -1303,7 +1303,7 @@ export class RaceScene {
     }
     if (this.courseProps) {
       this.placeCourseProps(this.courseProps, distanceMeters);
-      receiveStandShadow(this.courseMarks);
+      receiveStandShadow(this.courseMarks, this.environment.uniforms);
       return;
     }
 
@@ -1319,7 +1319,7 @@ export class RaceScene {
     const disc = add(new THREE.CylinderGeometry(0.9, 0.9, 0.08, 32), red);
     disc.rotation.x = Math.PI / 2;
     disc.position.set(finish.x, finish.y + 4.6, finish.z + this.halfWidth + 1.2);
-    receiveStandShadow(this.courseMarks);
+    receiveStandShadow(this.courseMarks, this.environment.uniforms);
   }
 
   /**
@@ -1357,7 +1357,7 @@ export class RaceScene {
     placeOnTrack(this.gate.group, this.startX, 0, 0, this.path);
     this.courseExtras?.placeGateCrew(this.gate.group, this.lanes, this.laneWidth, this.halfWidth);
     this.courseEquipment.add(this.gate.group);
-    receiveStandShadow(this.gate.group);
+    receiveStandShadow(this.gate.group, this.environment.uniforms);
     if (previous) {
       if (keepState) {
         this.gate.copyStateFrom(previous);

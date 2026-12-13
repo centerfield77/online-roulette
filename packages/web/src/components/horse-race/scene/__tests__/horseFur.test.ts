@@ -2,7 +2,8 @@ import * as THREE from "three";
 import { acquireHorseFur } from "../horseFur";
 import { coatDampness, createCoatMaterial, createCoatUniforms, racingCoat } from "../horseCoat";
 import { raceGear } from "../raceGear";
-import { receiveStandShadow } from "../standCanopy";
+import { receiveStandShadow, SUN_DIRECTION } from "../standCanopy";
+import { createCourseUniforms } from "../surfaceCommon";
 
 it("輪郭の一部だけを覆う三角形でも毛艶の反射幅が負にならない", () => {
   const texture = new THREE.DataTexture();
@@ -65,11 +66,12 @@ it("庇が直射光を遮っても空の反射は残り、手綱と隣の馬の�
     skin: { socks: 0, darkPoints: coat.darkPoints, webbing: 0, trim: "#fff", coat: texture },
   });
   const runner = new THREE.Mesh(new THREE.BufferGeometry(), material);
-  receiveStandShadow(runner);
+  receiveStandShadow(runner, createCourseUniforms(SUN_DIRECTION));
   const shader = { ...THREE.ShaderLib.physical, uniforms: {} } as Parameters<typeof material.onBeforeCompile>[0];
   material.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
   const source = shader.fragmentShader;
   const canopy = source.indexOf("directLight.color *= standSun");
+  expect(source.match(/uniform sampler3D uNoise3D/g)).toHaveLength(1);
   const sun = source.indexOf("float key = dot(reflectedLight.directDiffuse");
   const sky = source.indexOf("+ bodyShade * fieldLight");
   const tack = source.indexOf("ambient *= localSky");

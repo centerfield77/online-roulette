@@ -32,6 +32,7 @@ import {
   CLOUD_GLSL,
   COURSE_UNIFORMS_GLSL,
   createCourseUniforms,
+  updateCloudDrift,
   type CourseUniforms,
   OVERCAST_SKY,
   overcastAmount,
@@ -419,7 +420,7 @@ export const createEnvironment = (sunDirection: THREE.Vector3, options: Environm
   disposables.push({ dispose: () => posts.dispose() }, { dispose: () => railBars.dispose() });
 
   // ----- スタンド -----
-  receiveStandShadow(group);
+  receiveStandShadow(group, courseUniforms);
   const grandstand = track(createGrandstand(FINISH_X, courseUniforms, sceneryGroundY));
   courseOnly.add(grandstand.group);
   const { crowdUniforms } = grandstand;
@@ -435,7 +436,7 @@ export const createEnvironment = (sunDirection: THREE.Vector3, options: Environm
       const modelRails = createModelRails(gltf, courseUniforms, railLayout, sceneryGroundY, grass.atlas);
       setTurfRails = modelRails.setTurf;
       setTurfRails(raceSurface === "turf");
-      receiveStandShadow(modelRails.group);
+      receiveStandShadow(modelRails.group, courseUniforms);
       courseOnly.remove(proceduralRails);
       courseOnly.add(modelRails.group);
       disposables.push(modelRails);
@@ -445,6 +446,7 @@ export const createEnvironment = (sunDirection: THREE.Vector3, options: Environm
     .then((gltf) => {
       if (disposed) return;
       const structure = createVisionStructure(gltf, courseUniforms);
+      receiveStandShadow(structure.group, courseUniforms);
       structure.group.position.copy(visionBase);
       structure.group.rotation.y = Math.PI;
       courseOnly.remove(simpleVisionStructure);
@@ -486,6 +488,9 @@ export const createEnvironment = (sunDirection: THREE.Vector3, options: Environm
     object.castShadow = true;
   });
   courseOnly.add(simpleVisionStructure);
+  receiveStandShadow(simpleVisionStructure, courseUniforms);
+  receiveStandShadow(neighborhood.group, courseUniforms);
+  for (const treesGroup of [trees.perimeter, trees.grove, trees.race]) receiveStandShadow(treesGroup, courseUniforms);
 
   const skyPoint = { x: 0, y: 0, z: 0, dirX: 1, dirZ: 0 };
   let usingDirtStart = false;
@@ -494,6 +499,7 @@ export const createEnvironment = (sunDirection: THREE.Vector3, options: Environm
     crowdUniforms.uTime.value = time;
     crowdUniforms.uAmp.value = 0.012 + excitement * 0.1;
     courseUniforms.uTime.value = time;
+    updateCloudDrift(courseUniforms);
     if (!courseOnly.visible) {
       sky.position.set(PADDOCK_AREA.x, 0, PADDOCK_AREA.z);
       return;
