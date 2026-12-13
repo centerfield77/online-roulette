@@ -271,11 +271,15 @@ const COAT_RELIEF = /* glsl */ `
         float offset = 0.036 * (uGroom.x - 0.5) + 0.011 * sin(32.0 * p.y + phase)
           + 0.003 * sin(75.0 * p.y + 2.0 * phase);
         if (p.x > 0.29) {
-          vec2 branch = shoulder - vec2(0.13 + offset, -0.07);
-          float trunk = ridge(branch, vec2(width * 1.38, 0.203), 0.60);
-          float fork = ridge(branch, vec2(width, 0.14), -0.44) * smoothstep(0.0, 0.026, branch.y);
+          // A straight, raised tube reads as a cut across the shoulder
+          // when the hide stretches. Taper the vein around the deltoid
+          // and split it into two softer branches below the collar.
+          vec2 branch = shoulder - vec2(0.13 + offset, -0.11);
+          branch.x += 1.4 * branch.y * branch.y;
+          float trunk = ridge(branch, vec2(width * 1.63, 0.137), 0.48);
+          float fork = ridge(branch, vec2(width * 1.19, 0.113), -0.29) * smoothstep(0.0, 0.045, branch.y);
           float neck = ridge(p - vec2(channelX + offset, 1.87), vec2(1.7 * width, 0.21), rake);
-          vessels = 0.0023 * trunk + 0.0015 * fork + 0.0022 * neck;
+          vessels = 0.00089 * trunk + 0.00064 * fork + 0.0017 * neck;
         } else if (p.x < -0.20) {
           vec2 branch = thigh - vec2(0.061 + offset, -0.025);
           branch.x -= 0.41 * sqrt(branch.y * branch.y + 0.00054);
@@ -404,14 +408,12 @@ const COAT_COLOR = /* glsl */ `
       diffuseColor.rgb *= (0.79 + 0.42 * hair) * mix(vec3(0.79, 0.78, 0.80), vec3(1.26, 1.15, 1.06), coatCloud.r);
     #endif
     #ifdef COAT_SKIN
-      // The loins and gaskin have warm short hair, while the shoulder seam and
+      // The loins and gaskin have warm short hair, while the shoulder hollow and
       // underside of the barrel are shaded by longer, denser growth.
       vec2 flank = (vCoatPart.xy - vec2(-0.39, 1.31)) / vec2(0.43, 0.30);
       float copper = exp(-dot(flank, flank));
-      vec2 shoulder = (vCoatPart.xy - vec2(0.53, 1.57)) / vec2(0.13, 0.40);
-      shoulder.x += shoulder.y * 0.85;
-      float seam = exp(-dot(shoulder, shoulder));
-      diffuseColor.rgb *= (1.0 - 0.25 * seam) * mix(vec3(1.0), vec3(1.22, 1.10, 1.03), copper);
+      float hollow = ridge(vCoatPart.xy - vec2(0.47, 1.53), vec2(0.119, 0.243), -0.40);
+      diffuseColor.rgb *= (1.0 - 0.15 * hollow) * mix(vec3(1.0), vec3(1.22, 1.10, 1.03), copper);
       // Separate photographed relief from studio light. A local low pass
       // follows the shoulder and hip but leaves veins and hair in the detail
       // band. The horse keeps its own pigment and the scene supplies the sun.
@@ -521,7 +523,7 @@ const COAT_COLOR = /* glsl */ `
         + nearSkin * muscleRelief(vCoatPart, pixelSpan);
       fabric = girth;
       // Dark damp hair gathers in the crook of the neck and behind the girth.
-      float fold = 0.62 * seam + 0.81 * exp(-pow(abs(vCoatPart.x - 0.172) * 12.0, 2.0));
+      float fold = 0.62 * hollow + 0.81 * exp(-pow(abs(vCoatPart.x - 0.172) * 12.0, 2.0));
       // Sweat collects in the jugular groove and under the girth first.
       // Narrow damp locks follow the local grain and merge into larger
       // pools of darker pigment under the saddle and over the haunches.
@@ -952,6 +954,14 @@ const COAT_LIGHT = /* glsl */ `
       float skyWrap = smoothstep(0.10, 0.85, vCoatUp) * grazing;
       ambient += vec3(0.039, 0.044, 0.051) * skyWrap * (1.0 - 0.4 * sweatFilm);
       #ifdef COAT_SKIN
+        // A broad patch of reflected track light reveals the rounding
+        // above the elbow even on dark coats in the rider's shade.
+        // Follow the loaded surface normal as it rolls towards the ground.
+        float underArm = napSpread * smoothstep(0.25, 0.50, vCoatPart.x)
+          * (1.0 - smoothstep(1.41, 1.74, vCoatPart.y));
+        float facingTrack = 1.0 - smoothstep(-0.57, 0.21, vCoatUp);
+        ambient += (vec3(0.43, 0.39, 0.32) + tint) * underArm * dark
+          * (0.008 + 0.021 * facingTrack) * (1.0 - 0.86 * lit);
         ambient *= localSky;
         float fetlock = 1.0 - smoothstep(0.11, 0.24, vCoatPart.y);
         sunSheen *= 1.0 - 0.42 * fetlock;
