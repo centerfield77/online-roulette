@@ -323,7 +323,27 @@ function sculptElbows(geometry: THREE.BufferGeometry, offsets: THREE.BufferAttri
       normals[i].set(0, 0, 0);
     }
   }
-  const v = new THREE.Vector3(), other = new THREE.Vector3();
+  // Irregular marching-cubes spacing lets adjacent points slide by
+  // different amounts under the armpit. Average the *offset* in bind
+  // space, so the edge also stays smooth when the arm opens part-way.
+  const v = new THREE.Vector3(), other = new THREE.Vector3(), forward = new THREE.Matrix4();
+  for (const i of patch) {
+    v.fromBufferAttribute(p, i);
+    v.z = Math.abs(v.z);
+    normals[i].copy(points[i]).applyMatrix4(inverse[i]).sub(v);
+  }
+  for (const i of patch) {
+    const weight = influence[i] * (1 - smoothstep(p.getX(i), 0.55, 0.68))
+      * (1 - smoothstep(p.getY(i), 0.97, 1.12));
+    if (!weight || !neighbours[i].length) continue;
+    v.set(0, 0, 0);
+    for (const j of neighbours[i]) v.add(normals[j]);
+    v.multiplyScalar(1 / neighbours[i].length);
+    other.copy(normals[i]).lerp(v, weight);
+    v.set(p.getX(i), p.getY(i), Math.abs(p.getZ(i)));
+    points[i].addVectors(v, other).applyMatrix4(forward.copy(inverse[i]).invert());
+  }
+  for (const i of patch) normals[i].set(0, 0, 0);
   for (let i = 0; i < triangles.length; i += 3) {
     const a = triangles[i], b = triangles[i + 1], c = triangles[i + 2];
     v.subVectors(points[b], points[a]).cross(other.subVectors(points[c], points[a]));
@@ -453,6 +473,15 @@ const braceFetlock: Fibre[] = [
   [-0.037, 0.199, 0.034, 0.029, 0.090, 0.033, 0.14, -0.001, 0, 0.0045],
   [-0.013, 0.113, 0.047, 0.046, 0.042, 0.033, -1.33, 0, 0, 0.003],
 ];
+// Follow the paired descending pectorals around the underside of the
+// breast. Their lower margins turn in towards the medial forearm, with
+// a shallow hollow on either side of the sternum behind the attachment.
+// https://pressbooks.umn.edu/largeanimalanatomy/chapter/thoracic-limb-forelimb/
+const breastProfile: Fibre[] = [
+  [0.828, 1.101, 0.120, 0.185, 0.170, 0.120, 0.75, 0.008, -0.019, 0],
+  [0.765, 1.084, 0.216, 0.148, 0.128, 0.086, 0.46, -0.013, 0.012, 0],
+  [0.606, 0.993, 0.107, 0.190, 0.127, 0.099, 0.56, -0.008, 0.029, 0],
+];
 const braceChest: Fibre[] = [
   // The descending pectoral rolls forward beside the sternum while
   // the triceps draws up behind the point of the shoulder.
@@ -461,6 +490,7 @@ const braceChest: Fibre[] = [
   // Carry the lower edge around to the arm. The transverse part fans
   // out below the descending part, leaving the sternum between them.
   [0.782, 1.162, 0.283, 0.157, 0.122, 0.118, 0.58, 0.007, 0.009, 0.013],
+  [0.797, 1.065, 0.125, 0.155, 0.112, 0.091, 0.65, 0.014, -0.004, -0.006],
   [0.532, 1.282, 0.332, 0.158, 0.249, 0.172, 0.27, -0.015, 0.025, 0.004],
   [0.687, 1.237, 0.307, 0.112, 0.178, 0.124, -0.35, 0.009, 0.016, 0.007],
   // The trunk settles between the two blades during support. Raise
@@ -502,6 +532,10 @@ const reachFore: Fibre[] = [
   // the elbow starts bracing before hoof strike.
   // https://pmc.ncbi.nlm.nih.gov/articles/PMC10218737/
   [0.878, 1.170, 0.183, 0.191, 0.168, 0.143, 0.61, 0.019, 0.024, -0.010],
+  // Lift the transverse fibres over the reaching arm. Keep the fold
+  // under the rib cage clear of the advancing elbow on this side.
+  [0.650, 1.026, 0.116, 0.179, 0.141, 0.086, 0.63, -0.010, 0.021, 0.009],
+  [0.475, 1.008, 0.206, 0.152, 0.118, 0.159, -0.25, 0.026, 0.021, -0.005],
   [0.507, 1.267, 0.389, 0.145, 0.172, 0.124, 0.35, -0.009, 0.006, 0.010],
   // Spread the upper attachment against the sternum as the shoulder
   // advances, keeping the leading edge flush with the base of the neck.
@@ -529,6 +563,7 @@ const foldFore: Fibre[] = [
   // The upper arm rolls back over the rib cage on recovery. Let the
   // chest broaden on that side, clear of the breast collar and midline.
   [0.884, 1.167, 0.174, 0.198, 0.171, 0.134, 0.53, -0.009, -0.012, 0.017],
+  [0.743, 1.047, 0.139, 0.179, 0.123, 0.108, 0.61, -0.016, -0.006, 0.010],
   [0.819, 1.232, 0.306, 0.155, 0.151, 0.136, 0.57, 0.005, 0.006, 0.016],
   // The elbow draws back as the knee closes. Carry that tension up
   // the back of the blade, flattening the leading head of the deltoid.
@@ -951,6 +986,15 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
       const nx = n.getX(i);
       normal.set(nx, n.getY(i) * dx - nx * fade * dy, n.getZ(i) * dx - nx * fade * dz).normalize();
       n.setXYZ(i, normal.x, normal.y, normal.z);
+    }
+    if (x > 0.38 && y < 1.28 && Math.abs(z) < 0.31) {
+      jointPoint.fromBufferAttribute(p, i);
+      normal.fromBufferAttribute(n, i);
+      if (contractFibre(jointPoint, normal, breastProfile)) {
+        p.setXY(i, jointPoint.x, jointPoint.y);
+        normal.normalize();
+        n.setXYZ(i, normal.x, normal.y, normal.z);
+      }
     }
     if (Math.abs(z) < 0.04 || Math.abs(x) < 0.26) continue;
     const t = THREE.MathUtils.clamp((Math.abs(z) - 0.04) / 0.174, 0, 1);

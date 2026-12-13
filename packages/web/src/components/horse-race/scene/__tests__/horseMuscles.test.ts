@@ -147,6 +147,26 @@ it("relaxes each folded elbow independently without moving the breast collar or 
   skin.dispose();
 });
 
+it("前肢を伸ばしても脇の狭い三角形だけが引き伸ばされない", () => {
+  // Approximate a row of short marching-cubes edges between two
+  // regular rows. Both sides of the thin strip should slide together.
+  const skin = new THREE.PlaneGeometry(0.06, 0.07, 2, 5).rotateY(-Math.PI / 2).translate(0.510, 0.944, 0.227);
+  const p = skin.getAttribute("position");
+  const w = new THREE.Float32BufferAttribute(p.count * 4, 4), joints = new THREE.Uint8BufferAttribute(p.count * 4, 4);
+  for (let i = 0; i < p.count; i++) {
+    w.setY(i, 1);
+    joints.setY(i, 11);
+    if (i >= 6 && i < 12) p.setY(i, i < 9 ? 0.94425 : 0.944);
+  }
+  shapeRacehorse(skin.setAttribute("skinWeight", w).setAttribute("skinIndex", joints));
+  const reach = skin.morphAttributes.position![5];
+  const point = (i: number) => new THREE.Vector3().fromBufferAttribute(p, i)
+    .add(new THREE.Vector3().fromBufferAttribute(reach, i));
+  expect(point(7).y).toBeGreaterThan(point(10).y);
+  expect(point(7).distanceTo(point(10))).toBeLessThan(0.008);
+  skin.dispose();
+});
+
 it("keeps the hamstring under the pelvis as the hind limb trails and releases it on recovery", () => {
   const femur = new THREE.Group(), skin = new THREE.Bone();
   femur.add(skin);
@@ -946,6 +966,34 @@ it.each([-1, 1])("separates the working triceps from the deltoid and rounds the 
   expect(p.getX(4) - p.getX(5)).toBeGreaterThan(0.036);
   expect(n.getZ(3)).toBeCloseTo(0, 6);
   skin.dispose();
+});
+
+it.each([
+  // Bind-vertex samples from each LOD: midline, lower breast, its
+  // lateral boundary and the hollow behind it at the medial forearm.
+  { lod: "near", points: [0.792, 1.010, 0, 0.792, 1.033, 0.106, 0.792, 1.086, 0.212, 0.618, 0.948, 0.095] },
+  { lod: "far", points: [0.807, 1.019, 0, 0.813, 1.040, 0.095, 0.813, 1.090, 0.190, 0.604, 0.946, 0.095] },
+])("左右の胸筋が胸骨の両側を包み、前肢を伸ばした側の脇だけが持ち上がる（$lod）", ({ points }) => {
+  for (const side of [-1, 1]) {
+    const { p, n, skin } = sampleMuscles(points.map((v, i) => i % 3 === 2 ? side * v : v), [0, -1, 0]);
+    const depth = Math.min(p.getY(0), p.getY(2)) - p.getY(1);
+    expect(depth).toBeGreaterThan(0.024);
+    expect(depth).toBeLessThan(0.052);
+    const move = skin.morphAttributes.position!, reach = side < 0 ? 4 : 5;
+    expect(move[reach].getY(3)).toBeGreaterThan(0.009);
+    expect(move[reach - 2].getX(1)).toBeGreaterThan(0.006);
+    expect(move[reach + 2].getX(1)).toBeLessThan(-0.004);
+    for (const target of [reach - 2, reach, reach + 2]) {
+      expect(new THREE.Vector3().fromBufferAttribute(move[target], 0).length()).toBe(0);
+      for (let i = 1; i < p.count; i++) {
+        expect(new THREE.Vector3().fromBufferAttribute(move[target - side], i).length()).toBe(0);
+        const normal = new THREE.Vector3().fromBufferAttribute(n, i);
+        normal.add(new THREE.Vector3().fromBufferAttribute(skin.morphAttributes.normal![target], i));
+        expect(normal.length()).toBeCloseTo(1, 6);
+      }
+    }
+    skin.dispose();
+  }
 });
 
 it("joins the forearm to the paired pectorals and hands off the elbow to the shoulder", () => {
