@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { attendantPhase } from "./gateStaffLayout";
 import { GateContact } from "./gateContact";
 import { attendantUniform } from "./gateUniform";
-import { dressAttendant } from "./gateGuide";
+import { dressAttendant, elbowX } from "./gateGuide";
 import { portraitLandmarks } from "./portraitLandmarks";
 import { GateWalk } from "./gateWalk";
 
@@ -29,7 +29,8 @@ interface Rig {
   deck: boolean;
   phase: number;
   walk?: GateWalk;
-  hands?: THREE.Bone[];
+  arms?: {upper: THREE.Bone; elbow: THREE.Bone}[];
+  rest: THREE.Vector3;
   lookout: boolean;
   yaw: number;
 }
@@ -112,13 +113,16 @@ export class GateAttendants extends THREE.SkinnedMesh<THREE.BufferGeometry, THRE
         root.add(...walk.bones);
         bones.push(...walk.bones);
       }
-      const hands = walk ? undefined : [new THREE.Bone(), new THREE.Bone()];
-      if (hands) {
-        hands.forEach((arm,id) => arm.position.set((id ? 0.19 : -0.19), 0.44*scale,0));
-        waist.add(...hands);
-        bones.push(...hands);
-      }
-      this.rigs.push({ waist, neck, sign, deck, phase, walk, hands, yaw, lookout: radio });
+      const arms = walk ? undefined : [-1,1].map(side => {
+        const upper = new THREE.Bone(), elbow = new THREE.Bone();
+        upper.position.set(0.19*side*widthScale,0.44*scale,0);
+        elbow.position.set((elbowX(side,phase)-side*0.19)*widthScale,-0.211*scale,-0.04*scale);
+        upper.add(elbow);
+        waist.add(upper);
+        return { upper, elbow };
+      });
+      if (arms) bones.push(...arms.map(a => a.upper), ...arms.map(a => a.elbow));
+      this.rigs.push({ waist, neck, sign, deck, phase, walk, arms, rest: waist.position.clone(), yaw, lookout: radio });
       const scaleColor = rear ? 0.87 : 1;
       const [cx,cy,rx,lip] = portraitLandmarks[faceIndex[i % faceIndex.length]];
       dressAttendant((x,y,z,tint,bone,weight,u,v,surface,row) => {
@@ -134,8 +138,14 @@ export class GateAttendants extends THREE.SkinnedMesh<THREE.BufferGeometry, THRE
         } else {
           uv.push((121+u*39)/512,1-THREE.MathUtils.clamp(232-(y-0.93)*231,122,225)/1024);
         }
-        boneIds.push(bone,first,0,0);
-        weights.push(weight,1-weight,0,0);
+        if (arms && bone >= first + 2 && y < 1.167) {
+          const sleeve = THREE.MathUtils.smoothstep(y,1.059,1.167);
+          boneIds.push(bone+2,bone,first,0);
+          weights.push(1-sleeve,sleeve*weight,sleeve*(1-weight),0);
+        } else {
+          boneIds.push(bone,first,0,0);
+          weights.push(weight,1-weight,0,0);
+        }
       },faces,pos.length/3,first,walk ? first+7 : first+2,i,phase,deck,radio);
       // Anchor each heel to the corresponding patch. Vary the separation
       // and offset of the boots without spreading the hips with them.
@@ -144,7 +154,7 @@ export class GateAttendants extends THREE.SkinnedMesh<THREE.BufferGeometry, THRE
         const stance = id ? 1 : -1;
         const leaning = !walk && !deck && sign > 0;
         // Brace on the outboard leg, opposite the hand reaching in.
-        const stride = stance*(walk ? 0.018 : leaning ? -0.115 : 0.056 + 0.029*Math.sin(phase));
+        const stride = stance*(walk ? 0.018 : leaning ? -0.115 : radio ? 0.128 : 0.07 + 0.029*Math.sin(phase));
         const spread = stance*(walk ? -0.012 : leaning ? 0.032 : 0.027 + 0.025*Math.cos(phase));
         for (const [row,left,right,depth] of rows) {
           const y = (498-row) * height;
@@ -153,7 +163,8 @@ export class GateAttendants extends THREE.SkinnedMesh<THREE.BufferGeometry, THRE
           const gather = THREE.MathUtils.smoothstep(y/scale,0.715,0.9);
           const x = ((left+right)*0.5-128)*width*(1-0.17*gather) + planted*spread + stance*toe*0.012;
           const kneeBend = Math.exp(-((row - 356)**2)/2700);
-          const z = planted*stride + 0.056*toe + kneeBend*(leaning && !id ? 0.078 : 0.025);
+          const bend = walk || deck ? 0.025 : 0.052 + 0.049*(stride > 0 ? 1 : 0);
+          const z = planted*stride + 0.056*toe + kneeBend*bend;
           const p = origin.clone().addScaledVector(side,x).addScaledVector(out,z);
           // The long axis of the contact patch is local X. The toe points
           // along local Z, including on the two guides watching the field.
@@ -176,7 +187,7 @@ export class GateAttendants extends THREE.SkinnedMesh<THREE.BufferGeometry, THRE
               boneIds.push(knee+1,knee,first+2,0);
               weights.push(1-shin,shin-thigh,thigh,0);
             } else {
-              const rise = THREE.MathUtils.smoothstep(y/scale,0.68,1.04);
+              const rise = THREE.MathUtils.smoothstep(y/scale,0.565,0.92);
               boneIds.push(0,first,0,0);
               weights.push(1-rise,rise,0,0);
             }
@@ -209,7 +220,7 @@ export class GateAttendants extends THREE.SkinnedMesh<THREE.BufferGeometry, THRE
   }
 
   watchStart(time: number, elapsed: number) {
-    for (const { waist, neck, sign, deck, phase, walk, hands, yaw, lookout } of this.rigs) {
+    for (const { waist, neck, sign, deck, phase, walk, arms, rest, yaw, lookout } of this.rigs) {
       walk?.update(elapsed);
       const roll = Math.sin(phase), beat = Math.sin(1.28*time+phase);
       const delay = 0.134 + 0.065*roll + (walk ? 0.08 : 0);
@@ -232,23 +243,57 @@ export class GateAttendants extends THREE.SkinnedMesh<THREE.BufferGeometry, THRE
         const step = THREE.MathUtils.smootherstep(elapsed,1.21+0.09*roll,2.14+0.12*roll);
         waist.rotation.y = yaw - sign*(0.45+0.83*step);
         neck.rotation.y = 0.43*(glance-0.5) + sign*(0.46 - 0.08*turn - 0.62*step);
+        neck.rotation.x = -0.081 - 0.056*beat + 0.075*recoil + 0.04*follow;
+        neck.rotation.z = sign*(0.024*beat-0.052*recoil+0.017*follow);
       } else {
+        // Load the foot nearest the stall before the break. Absorb the
+        // first movement at the hip and shift onto the other heel before
+        // turning. Both soles remain in their original contact patches.
+        const shift = THREE.MathUtils.smootherstep(elapsed-delay,0,0.56+0.09*roll);
+        const load = guide ? 1 : lookout ? 0.86 : deck ? 0.32 : 0.64;
+        waist.position.copy(rest);
+        waist.position.z += sign*load*(0.015*beat - 0.032 + 0.095*shift - 0.025*turn);
+        waist.position.x += load*(0.012*beat - 0.026 - 0.029*recoil + 0.061*turn);
+        waist.position.y -= load*(0.039 + 0.007*beat + 0.022*recoil - 0.033*turn);
+        waist.rotation.x += (lookout ? 0.108 : deck ? 0.046 : 0.064)*(1-turn) + 0.023*beat;
+        waist.rotation.z -= sign*(0.043*(1-shift)+0.062*turn);
         const towards = Math.PI/2 - yaw;
-        const start = deck ? 0.29 : lookout ? 0.47 : 0.5;
-        const check = deck ? 0.61 : lookout ? 1.16 : 0.96 + 0.17*roll;
-        const glanceYaw = 0.33*(glance-0.5)*(1-follow);
+        const start = deck ? 0.33 : lookout ? 0.58 : guide ? 0.72 : 0.37;
         waist.rotation.y = yaw + 0.72*towards + sign*(start - (start-0.037)*turn);
-        neck.rotation.y = Math.PI/2 - waist.rotation.y + sign*(check + glanceYaw - (check-0.102-0.065*roll)*follow);
+        // Aim through the nearest stall at the passing horse. Approximate
+        // a typical runner's first strides using RaceField's launch curve.
+        const t = THREE.MathUtils.clamp(elapsed - 0.06 - 0.045*roll,0,2.5);
+        const run = 17.5*(t + 1.28*Math.expm1(-t/1.28));
+        const across = guide ? 2.45 : lookout ? 1.96 : 2.16;
+        // Once the field is clear the eyes carry the last few degrees.
+        const heading = Math.atan2(across,1.72-rest.x+run)*(1-0.29*turn);
+        const glanceYaw = 0.24*(glance-0.5)*(1-follow);
+        neck.rotation.y = Math.PI/2 - waist.rotation.y + sign*(heading + glanceYaw);
+        // Counter the dip of the shoulders in the head's own frame. When
+        // looking sideways a lean at the waist tilts the ear.
+        const c = Math.cos(neck.rotation.y), s = Math.sin(neck.rotation.y);
+        neck.rotation.z = -0.78*(c*waist.rotation.z + s*waist.rotation.x) + sign*(0.029*beat-0.05*recoil);
+        neck.rotation.x = 0.91*(s*waist.rotation.z - c*waist.rotation.x) + (deck ? 0.13 : -0.01)*(1-follow)
+          - 0.037*beat + 0.072*recoil;
       }
-      neck.rotation.x = (deck ? 0.095 : -0.081) - 0.056*beat + 0.075*recoil + (deck ? -0.11 : 0.04)*follow - 0.81*brace;
-      neck.rotation.z = sign*(0.024*beat-0.052*recoil+0.017*follow);
-      hands?.forEach((arm,id)=>{
+      arms?.forEach(({upper: arm, elbow},id)=>{
         if (id && lookout) return;
         const side = id ? 1 : -1;
-        arm.rotation.x = -0.136*sign*side + 0.038*beat + 0.086*recoil - 0.106*turn;
+        const inside = side === sign;
+        // Keep the forearm tucked when the near glove is drawn back. The
+        // elbow can stay behind the rib cage as the shoulders come round.
+        const bend = inside ? (guide ? 0.34 : 0.26) : 0.12;
+        const tuck = bend*(1-turn)+0.16*recoil + 0.062*(1+side*beat);
+        const collect = guide && inside ? THREE.MathUtils.smootherstep(elapsed,0.41,1.03)
+          - THREE.MathUtils.smootherstep(elapsed,1.18,2.05) : 0;
+        elbow.rotation.x = -tuck - 0.66*collect;
+        elbow.rotation.z = -side*(tuck*0.48 + 0.4*collect);
+        elbow.rotation.y = side*0.12*collect;
+        arm.rotation.x = -0.136*sign*side + 0.038*beat + 0.086*recoil - 0.106*turn
+          + 0.61*tuck + (inside ? 0.1*follow : 0.068) - 0.026*collect;
         arm.rotation.z = side*(0.006+0.021*roll+0.056*recoil+0.022*beat);
         if (guide) {
-          arm.rotation.x -= brace + (id ? 0.47*(1-follow)-0.17*recoil : -0.055*(1-turn));
+          arm.rotation.x -= brace + (id ? 0.32*(1-follow)-0.17*recoil : -0.055*(1-turn));
           arm.rotation.z += side*((id ? 0.084 : -0.011) + 0.054*recoil);
         }
       });

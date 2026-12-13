@@ -70,6 +70,38 @@ it("braces the guide on the outboard boot and withdraws the glove as the field l
   crew.dispose();
 });
 
+it("transfers the guide's weight outwards and folds the near arm clear of the vest", () => {
+  const stations = gateStaffLayout([3.05,1.35,-0.35,-2.05],1.7,13.5);
+  const crew = new GateAttendants(new THREE.Texture(),stations.slice(0,1));
+  const {guide,skinIndex} = crew.geometry.attributes;
+  const ready = vertices(crew,0);
+  const vest = ready.findIndex((_,i) => guide.getW(i)===3);
+  const waist = crew.skeleton.bones[skinIndex.getX(vest)];
+  const start = waist.position.clone();
+  const glove = ready.flatMap((p,i) => guide.getW(i)===0 && guide.getZ(i)<0.89 &&
+    p.z<start.z ? [i] : []);
+  expect(glove.length).toBeGreaterThan(0);
+  const recoil = vertices(crew,0.44);
+  expect(waist.position.y).toBeLessThan(start.y-0.01);
+  let clearance = Infinity;
+  for (const elapsed of [0.51,0.63,0.75,0.87,0.99,1.11,1.23,1.41,1.64]) {
+    const points = vertices(crew,elapsed);
+    const local = waist.matrixWorld.clone().invert();
+    for (const i of glove) {
+      const p = points[i].applyMatrix4(local);
+      // Cover the oval protector and the binding just above the hip.
+      if (p.y>0.011) clearance = Math.min(clearance,Math.hypot(p.x/0.208,p.z/0.172));
+    }
+  }
+  expect(clearance).toBeGreaterThan(1);
+  const collected = vertices(crew,1.07);
+  expect(waist.position.z).toBeGreaterThan(start.z+0.055);
+  const height = (points: THREE.Vector3[]) => glove.reduce((sum,i) => sum+points[i].y,0)/glove.length;
+  expect(height(collected)-height(recoil)).toBeGreaterThan(0.12);
+  expect(height(collected)-height(vertices(crew,2.1))).toBeGreaterThan(0.12);
+  crew.dispose();
+});
+
 it("moves rear handlers clear of the stalls with alternating supports and matching boot shadows", () => {
   const lanes = Array.from({length: 18},(_,i) => 0.5+(8.5-i)*4/3);
   const stations = gateStaffLayout(lanes,4/3,13.5).filter(s => s.elements[12] < -4);

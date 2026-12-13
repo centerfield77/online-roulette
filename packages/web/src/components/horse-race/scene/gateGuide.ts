@@ -6,6 +6,9 @@ type Profile = [y: number, x: number, z: number, rx: number, rz: number, shade?:
 type Vertex = (x: number, y: number, z: number, tint: THREE.Color, bone: number, mix: number, u: number, v: number, surface: number, row: number) => void;
 type Sculpt = (v: THREE.Vector3, normalX: number, normalZ: number, index: number) => void;
 
+/** Centre of the elbow ring, shared with the forearm hinge. */
+export const elbowX = (side: number, phase: number) => side * (0.231 + 0.019 * Math.sin(phase + side));
+
 export function dressAttendant(
   vertex: Vertex, indices: number[], offset: number, first: number, hands: number,
   index: number, phase: number, deck: boolean, radio: boolean,
@@ -112,7 +115,7 @@ export function dressAttendant(
     const wrist = bend ? first : hands+id;
     const reach = bend ? 0.106 : 0.07 + 0.049 * Math.cos(phase + side*1.7);
     const shoulder = 0.19 * side;
-    const elbow = (bend ? 0.331 : 0.231+0.019*Math.sin(phase+side))*side;
+    const elbow = bend ? 0.331*side : elbowX(side,phase);
     const elbowZ = bend ? -0.044 : -0.04;
     const fore = (bend ? 0.183 : 0.226+0.016*Math.cos(phase+side))*side;
     const foreY = bend ? 0.996 : 0.864+0.015*Math.sin(phase*2+side);
