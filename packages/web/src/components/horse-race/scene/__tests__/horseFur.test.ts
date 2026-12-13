@@ -39,6 +39,9 @@ it("前腕の毛と艶が同じ方向を向き、遠景では前腕専用の読�
   const gradient = source.indexOf("armDx = dFdx(armUV)");
   const mask = source.indexOf("if (armCoat >");
   expect(source).toContain("float armCoat = nearSkin *");
+  const breast = source.indexOf("float breastRow = abs(arm.z)");
+  expect(breast).toBeGreaterThan(0);
+  expect(source.slice(breast, gradient)).toContain("row = mix(row, breastRow, breastHair)");
   expect(gradient).toBeGreaterThan(0);
   expect(mask).toBeGreaterThan(gradient);
   expect(source.indexOf("textureGrad(uHorseFur, armUV, armDx, armDy)")).toBeGreaterThan(mask);
@@ -107,6 +110,27 @@ it("芦毛の頬と首の境目で毛根と筋肉の陰影を同じ変形前の�
     else expect(shader.fragmentShader).toContain("greyNeck(vPoll.xyz, rootsAtPoll,");
     material.dispose();
   }
+  texture.dispose();
+});
+
+it("芦毛の前躯は毛の細部を保ち、陰では肩の向きに応じて馬場と空の反射を受ける", () => {
+  const seed = 3741071818, coat = racingCoat(seed), texture = new THREE.DataTexture();
+  const material = createCoatMaterial(createCoatUniforms(texture, seed), {
+    color: coat.body, roughness: 0.64, dapple: coat.dapple, gear: raceGear(seed), space: "part", neck: texture,
+    skin: { socks: 0, darkPoints: false, webbing: 0, trim: "#fff", coat: texture },
+  });
+  const shader = { ...THREE.ShaderLib.physical, uniforms: {} } as Parameters<typeof material.onBeforeCompile>[0];
+  material.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
+  const source = shader.fragmentShader;
+  expect(source).toContain("float neckFibre = neckDetail(vCoatPart");
+  expect(source).toMatch(/lowShade = min\(0\.0, coatRelief - .*textureBand .* - neckFibre\)/);
+  const fill = source.slice(source.indexOf("float paleFold ="), source.indexOf("ambient *= localSky"));
+  expect(fill).toContain("greyForehand * (1.0 - lit) * (1.0 - fabric)");
+  expect(fill).toContain("dot(fibreNormal, viewMatrix[1].xyz)");
+  expect(fill).toContain("paleFold * tint * ground");
+  expect(fill).toContain("ambient += bodyShade * fieldLight");
+  expect(fill).not.toMatch(/texture|noise3|gl_FragCoord|uTime/);
+  material.dispose();
   texture.dispose();
 });
 

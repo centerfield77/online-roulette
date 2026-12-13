@@ -250,11 +250,13 @@ const COAT_RELIEF = /* glsl */ `
     q.x -= (0.807 + 0.052 * (uGroom.x - 0.5)) * q.y;
     return q;
   }
-  void neckDetail(vec3 rest, float weight, inout float relief, inout float bump) {
+  // Return the high-frequency part so a pale coat can scatter light
+  // into the broad shadows without losing the individual strands.
+  float neckDetail(vec3 rest, float weight, inout float relief, inout float bump) {
     vec2 uv = vNeckUV.xy + (uGroom.zx - 0.5) * vec2(0.073, 0.092) * vNeckUV.z;
     vec2 dx = dFdx(uv), dy = dFdy(uv);
     float side = clamp(weight * vNeckUV.z, 0.0, 1.0);
-    if (side < 0.001) return;
+    if (side < 0.001) return 0.0;
     vec3 value = vec3(0.37, 0.49, 0.14);
     vec3 n = textureGrad(uNeckImage, uv, dx, dy).rgb;
     vec3 low = textureLod(uNeckImage, uv, 4.4).rgb;
@@ -277,6 +279,7 @@ const COAT_RELIEF = /* glsl */ `
     float breadth = smoothstep(0.049, 0.154, abs(rest.z)) * side;
     relief += breadth * (0.16 * splenius - 0.30 * hollow + 0.21 * band - 0.18 * channel);
     bump += breadth * (0.009 * splenius - 0.005 * hollow + 0.006 * band - 0.0013 * channel);
+    return mask * 0.88 * fine;
   }
   #ifdef COAT_DAPPLE
     // A grey retains dark roots along the mane and a mixture of white
@@ -376,6 +379,13 @@ const COAT_COLOR = /* glsl */ `
   // the top of the neck, sweep back on the flank, then turn down the legs.
   #ifdef COAT_SKIN
     vec3 pelt = vCoatPart;
+    #ifdef COAT_DAPPLE
+      // Keep the grey's dark knees and the shared pigment at the poll.
+      // The silver hairs continue over the point of the shoulder and
+      // around the breast, even where the forearm slopes down.
+      float greyForehand = smoothstep(0.22, 0.56, pelt.x) * (1.0 - smoothstep(1.15, 1.43, pelt.x))
+        * smoothstep(0.81, 1.19, pelt.y);
+    #endif
   #else
     vec3 pelt = vCoatPos;
   #endif
@@ -425,6 +435,16 @@ const COAT_COLOR = /* glsl */ `
     vec3 arm = vCoatPos;
     float elbowRise = max(0.0, arm.y - 0.94);
     float row = 0.62 - arm.x + 0.10 * arm.y + 0.69 * elbowRise * elbowRise + 0.13 * arm.z;
+    #ifdef COAT_DAPPLE
+      // Across the breast the profile projection folds back on itself,
+      // turning the silver hairs into a pair of whorls. Carry the rows
+      // over the sternum with the transverse coordinate instead.
+      float breastHair = smoothstep(0.61, 0.84, pelt.x) * smoothstep(0.80, 1.02, pelt.y)
+        * (1.0 - smoothstep(1.32, 1.61, pelt.y));
+      float breastRow = abs(arm.z) * (0.82 + 0.51 * (arm.y - 1.2)) - 0.21 + 0.13 * arm.z;
+      row = mix(row, breastRow, breastHair);
+      armCoat = max(armCoat, nearSkin * breastHair);
+    #endif
     vec2 armUV = vec2(arm.y + 0.15 * (arm.x - 0.62) + 0.18 * arm.z, row) * vec2(4.8, 5.4) + uGroom.xy;
     vec2 armDx = dFdx(armUV), armDy = dFdy(armUV);
     if (armCoat > 0.001) {
@@ -501,6 +521,7 @@ const COAT_COLOR = /* glsl */ `
           * (1.0 - 0.70 * whitened) * clusters;
         float silver = smoothstep(0.51, 1.48 - 0.23 * whitened, pelt.y
           + 0.11 * (cells.r - 0.47) + 0.085 * (coatCloud.g - 0.5));
+        silver += (1.0 - silver) * greyForehand * (0.36 + 0.14 * whitened);
         float soot = (1.0 - silver) * (0.34 + 0.46 * coatCloud.g);
         greyTint *= mix(vec3(1.0), vec3(0.66, 0.79, 0.925), soot);
         float pattern = mix(0.21 + 0.10 * whitened, 0.91 + 0.09 * whitened, silver)
@@ -564,7 +585,14 @@ const COAT_COLOR = /* glsl */ `
       raisedEdge += (0.00020 * textureBand + 0.0058 * volume) * reliefMask;
       // The photographic relief should give us hair detail without
       // stamping the same dark neck crease into the entire field.
-      neckDetail(vCoatPart, 1.0, coatRelief, raisedEdge);
+      float neckFibre = neckDetail(vCoatPart, 1.0, coatRelief, raisedEdge);
+      #ifdef COAT_DAPPLE
+        // The plate and the sculpted neck both carry a jugular shadow.
+        // Keep the fine texture and the normal relief, but let the skin
+        // turn out of that shadow as the head lifts and the blade rolls.
+        float lowShade = min(0.0, coatRelief - 0.75 * textureBand * localMask - neckFibre);
+        coatRelief -= 0.55 * greyForehand * lowShade;
+      #endif
       // Dark creases occlude skylight. Avoid baking the light streaks
       // on the source shoulder and rump into every runner's pigment.
       diffuseColor.rgb *= 1.0 + 0.80 * min(coatRelief, 0.0) + 0.33 * max(coatRelief, 0.0);
@@ -1141,8 +1169,16 @@ const COAT_LIGHT = /* glsl */ `
         float bodyShade = dark * (1.0 - lit) * (1.0 - fabric)
           * smoothstep(0.10, 0.28, vCoatPart.y) * (1.0 - smoothstep(1.49, 1.83, vCoatPart.y));
         #ifdef COAT_DAPPLE
-          // Grey horses retain the same dark pigment on the cannon.
+          // The dark cannon takes the same reflection as a bay. Silver
+          // hair scatters light even when its pigment is already pale.
           bodyShade *= 1.0 - smoothstep(0.48, 0.74, vCoatPart.y);
+          float paleFold = greyForehand * (1.0 - lit) * (1.0 - fabric);
+          bodyShade += (0.17 + 0.10 * dark) * paleFold;
+          // The lower neck sees a broad area of turf or sand through
+          // the hairs. Follow the moving surface, not the standing pose.
+          float downSlope = dot(fibreNormal, viewMatrix[1].xyz);
+          float groundView = 1.0 - smoothstep(-0.70, 0.35, downSlope);
+          ambient += paleFold * tint * ground * (0.010 + 0.045 * groundView);
         #endif
         if (bodyShade > 0.0) {
           // In the shadow of the stand the open infield is still bright.
