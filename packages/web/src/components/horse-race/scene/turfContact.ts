@@ -53,7 +53,13 @@ export class TurfContact {
       const age = time - print.time;
       if (age >= RECOVERY_SECONDS) continue;
       const recovery = 1 - THREE.MathUtils.smoothstep(age, 0, RECOVERY_SECONDS);
-      this.press(ox + print.x, oz + print.z, print.ax, print.az, print.bx, print.bz, print.pressure * recovery);
+      // The brushed outer tips rise before the stems crushed beneath the
+      // shoe. Only contract a released imprint. A planted hoof still
+      // clears the entire original footprint, even on the short chute.
+      const rebound = THREE.MathUtils.smoothstep(age, 0, 0.22);
+      const length = 1 - 0.24 * rebound, width = 1 - 0.36 * rebound;
+      this.press(ox + print.x, oz + print.z, print.ax * length, print.az * length,
+        print.bx * width, print.bz * width, print.pressure * recovery);
     }
     for (let i = 0; i < mesh.count; i++) {
       const j = 16 * i;

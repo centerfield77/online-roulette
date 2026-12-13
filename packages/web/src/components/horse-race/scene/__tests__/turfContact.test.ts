@@ -135,3 +135,26 @@ it("resets previously pressed turf when the race clock rewinds", () => {
   contacts.dispose();
   patch.texture.dispose();
 });
+
+it("keeps the loaded sole clear while allowing the edges of a released imprint to recover first", () => {
+  const contacts = new GroundContact(), patch = new TurfContact();
+  const { data, width } = patch.texture.image;
+  const step = (time: number, planted: boolean) => {
+    contacts.begin();
+    contacts.ellipse(planted ? 0 : 3.1, 0, 0, 1, 0, 3.11, 1.27, 0.32);
+    if (planted) contacts.ellipse(0.03125, 0, 0.03125, 1, 0, 0.435, 0.35, 0.94);
+    contacts.end();
+    patch.update(contacts, 0, 0, time);
+    const row = (patch.transform.y * width + patch.transform.x) * width;
+    return [data[row], data[row + 2 * width]];
+  };
+  const loaded = step(0, true);
+  expect(step(0.18, true)).toEqual(loaded);
+  const [core, edge] = step(0.36, false);
+  expect(core).toBeGreaterThan(130);
+  expect(loaded[1]).toBeGreaterThan(110);
+  expect(edge).toBe(0);
+  expect(step(0.65, false)[0]).toBe(0);
+  contacts.dispose();
+  patch.texture.dispose();
+});

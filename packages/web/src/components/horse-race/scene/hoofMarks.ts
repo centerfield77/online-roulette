@@ -2,12 +2,19 @@
 // Reuse the same outline for fresh strikes and eroded older impressions.
 export const SHOE_GLSL = /* glsl */ `
   vec3 shoeProfile(vec2 p, float grit) {
-    vec2 q = vec2(max(p.x, p.x * 0.68), p.y);
-    float r = length(q) + clamp(grit, -0.65, 0.65) * 0.34;
-    float heel = smoothstep(-0.86, -0.29, p.x + grit * 0.37);
-    float pit = (1.0 - smoothstep(0.19, 0.99, r)) * (0.34 + 0.66 * heel);
-    float shoe = (1.0 - smoothstep(0.05, 0.24, abs(r - 0.69))) * heel;
-    float lip = (1.0 - smoothstep(0.0, 0.22, abs(r - 0.94))) * heel;
+    // The curved toe continues into two straighter heel branches.
+    // Less soil is compressed inside the arch than under the iron.
+    float soil = clamp(grit, -0.65, 0.65);
+    float back = min(p.x, 0.0);
+    float r = length(vec2(max(p.x, 0.0), p.y * (1.0 + 0.25 * back * back))) + soil * 0.23;
+    float heel = smoothstep(-0.87, -0.51, p.x + soil * 0.26 + p.y * 0.087);
+    float arch = smoothstep(-0.54, 0.31, p.x + abs(p.y) * 0.41);
+    float pit = (1.0 - smoothstep(0.31, 0.99, r)) * (0.18 + 0.58 * arch) * heel;
+    float shoe = (1.0 - smoothstep(0.061, 0.20, abs(r - 0.69))) * heel;
+    // The toe piles up an irregular ridge. Torn sides fall back into
+    // the groove instead of surrounding each print with a closed ring.
+    float lip = (1.0 - smoothstep(0.02, 0.22, abs(r - 0.95))) * heel
+      * clamp(0.64 + 0.52 * p.x + 0.87 * soil, 0.0, 1.0);
     return vec3(pit, shoe, lip);
   }
 `;

@@ -186,6 +186,38 @@ it("keeps full pressure at either end of a planted shoe until the last bearing c
   contact.dispose();
 });
 
+it("keeps the concentrated shadow on the bearing point during a banked heel-to-toe roll", () => {
+  const contact = new GroundContact();
+  const horse = {
+    root: new THREE.Group(), getUpperBodyPose: runner(0).getUpperBodyPose,
+    getHoofPosition(index: number, target: THREE.Vector3, joint?: THREE.Vector3, axis?: THREE.Vector3) {
+      const rising = index % 2 ? 1 : -1;
+      axis?.set(0.8, 0.48 * rising, 0.36);
+      joint?.set(0.53, 0.39, 0.14);
+      const lift = [0, 0, 0.03, 0.08][index];
+      return target.set(0.41, 0.02 * 0.41 + Math.abs(0.48 * rising - 0.02 * 0.8) * 0.069 + lift, 0.1);
+    },
+  };
+  contact.update([horse], slope, [0], [0], false);
+  const { bearing } = contact.mesh.geometry.attributes;
+  for (const i of [4, 6]) {
+    const matrix = new THREE.Matrix4();
+    contact.mesh.getMatrixAt(i, matrix);
+    const point = new THREE.Vector3(0.5 * bearing.getY(i), 0, 0.5 * bearing.getZ(i)).applyMatrix4(matrix);
+    const reach = i === 4 ? 0.069 : -0.069;
+    expect(point.x).toBeCloseTo(0.41 + reach * 0.8, 5);
+    expect(point.z).toBeCloseTo(0.1 + reach * 0.36, 5);
+    expect(point.y).toBeCloseTo(0.008 + 0.02 * point.x, 5);
+    expect(bearing.getX(i)).toBe(1);
+  }
+  expect(bearing.getX(8)).toBeGreaterThan(0);
+  expect(bearing.getX(8)).toBeLessThan(1);
+  expect(bearing.getX(10)).toBe(0);
+  contact.update([horse], slope, [], [], true);
+  expect(bearing.array.every(value => value === 0)).toBe(true);
+  contact.dispose();
+});
+
 it("handles a full paddock without course coordinates and clears hidden runners", () => {
   const contact = new GroundContact();
   const horses = Array.from({ length: MAX_HORSES }, () => runner(0));

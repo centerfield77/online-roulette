@@ -11,7 +11,7 @@ type ContactSource = Pick<HorseModel, "root" | "getHoofPosition" | "getUpperBody
 // leg and shoe of each limb. The shadow map handles direct sunlight.
 const CAPACITY = MAX_HORSES * (3 + 4 * 2);
 const HALF_BEARING = (TOE - HEEL) / 2;
-// Leave one sixth of the bearing length between the shadow core and the rim.
+// Keep the broad shadow one sixth of the shoe length behind the bearing edge.
 const ROLL_TRAVEL = (TOE - HEEL) / 3;
 
 export class GroundContact {
@@ -20,6 +20,8 @@ export class GroundContact {
   // The turf also uses strength as pressure. Vary the shading profile
   // without changing which feet leave prints or which stems bend.
   private readonly shade = new THREE.InstancedBufferAttribute(new Float32Array(CAPACITY * 3), 3)
+    .setUsage(THREE.DynamicDrawUsage);
+  private readonly bearing = new THREE.InstancedBufferAttribute(new Float32Array(CAPACITY * 4), 4)
     .setUsage(THREE.DynamicDrawUsage);
   private overcast = 0;
   private readonly hoof = new THREE.Vector3();
@@ -35,22 +37,39 @@ export class GroundContact {
       vertexShader: `
         attribute float strength;
         attribute vec3 shade;
+        attribute vec4 bearing;
         varying vec2 p;
         varying vec2 opacity;
+        varying vec3 shoe;
         void main() {
-          p = (uv - 0.5) * 2.0;
+          // On the rotated plane UV.y points opposite the local Z axis.
+          p = position.xz * 2.0;
           // A diagonal cannon blocks more sky at its lower end. Let
           // the rasterizer interpolate this gradient across the patch.
           opacity = vec2(strength * shade.x * (1.0 - p.x * shade.z), shade.y);
+          // The 14 cm sole is much smaller than the soft shadow around
+          // it. By toe-off only the leading rim can exclude all skylight.
+          shoe.xy = (p - bearing.yz) * mix(vec2(2.95, 2.71), vec2(6.6, 3.93), bearing.w);
+          shoe.z = bearing.x;
           gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
         }`,
       fragmentShader: `
         varying vec2 p;
         varying vec2 opacity;
+        varying vec3 shoe;
         void main() {
           float falloff = max(0.0, 1.0 - dot(p, p));
           float profile = mix(falloff, 1.0, opacity.y);
-          gl_FragColor = vec4(0.004, 0.006, 0.009, opacity.x * falloff * falloff * profile);
+          // Light reaches under the rib cage from either side. Widen
+          // that penumbra without deepening the overlapping centres.
+          float blocked = falloff * falloff * (profile + 0.84 * opacity.y * (1.0 - falloff));
+          if (shoe.z > 0.0) {
+            // Sky wraps around the bevel. Keep the dark core at the
+            // bearing edge, then reveal the actual wet sand or grass.
+            float core = 1.0 - smoothstep(0.68, 1.86, dot(shoe.xy, shoe.xy));
+            blocked = mix(blocked, 0.29 * blocked + 0.71 * core, shoe.z);
+          }
+          gl_FragColor = vec4(0.004, 0.006, 0.009, opacity.x * blocked);
         }`,
     }),
     CAPACITY,
@@ -59,6 +78,7 @@ export class GroundContact {
   constructor() {
     this.mesh.geometry.setAttribute("strength", this.strength);
     this.mesh.geometry.setAttribute("shade", this.shade);
+    this.mesh.geometry.setAttribute("bearing", this.bearing);
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = -1;
@@ -78,7 +98,7 @@ export class GroundContact {
     x: number, y: number, z: number, c: number, s: number, length: number, width: number,
     opacity: number, grade = 0, crossGrade = 0, gain = 1, spread = 0, taper = 0,
   ) {
-    if (this.mesh.count >= CAPACITY) return;
+    if (this.mesh.count >= CAPACITY) return -1;
     this.matrix.set(
       c * length, 0, s * width, x,
       grade * length, 1, crossGrade * width, y,
@@ -89,12 +109,15 @@ export class GroundContact {
     this.mesh.setMatrixAt(index, this.matrix);
     this.strength.setX(index, opacity);
     this.shade.setXYZ(index, gain, spread, taper);
+    this.bearing.setXYZW(index, 0, 0, 0, 0);
+    return index;
   }
 
   end() {
     this.mesh.instanceMatrix.needsUpdate = true;
     this.strength.needsUpdate = true;
     this.shade.needsUpdate = true;
+    this.bearing.needsUpdate = true;
   }
 
   // As a blocker rises, the same patch of sky is hidden over a larger
@@ -176,8 +199,19 @@ export class GroundContact {
         // square, so a high hoof cannot leave a detached dark disc.
         const gap = lift / HALF_BEARING;
         const occlusion = (paddock ? 0.72 : 0.94) * (1 - lift / reach) ** 2 / (1 + gap + gap * gap);
-        this.ellipse(position.x + c * center + s * across, y + grade * center, position.z - s * center + c * across,
-          c, s, length, width, occlusion, grade, 0, 1, paddock ? 0 : 0.66 * low);
+        // As the foot lifts, the hard contact dissolves into the much
+        // wider penumbra. Decouple the light profile from grass pressure.
+        const bearing = paddock ? 0 : 1 - THREE.MathUtils.smoothstep(lift, 0.002, 0.058);
+        const wrap = paddock ? 1 : 1 + 0.55 * low * (1 - bearing);
+        const index = this.ellipse(position.x + c * center + s * across, y + grade * center, position.z - s * center + c * across,
+          c, s, length, width, occlusion, grade, 0, wrap, paddock ? 0 : 0.66 * low);
+        if (index >= 0 && bearing > 0) {
+          // The broad patch follows the sole centre partway into the
+          // roll. Put its narrow core on the actual heel or toe, including
+          // the lateral displacement when the horse turns across a grade.
+          const offset = 2 * (HALF_BEARING - ROLL_TRAVEL) * roll;
+          this.bearing.setXYZW(index, bearing, offset * this.axis.x / length, offset * this.axis.z / width, Math.abs(roll));
+        }
       }
     }
     this.end();
