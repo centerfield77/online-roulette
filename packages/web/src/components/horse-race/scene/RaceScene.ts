@@ -705,6 +705,7 @@ export class RaceScene {
   private updateDaylight() {
     const paddock = this.isPaddockShot(this.shot);
     const cloudy = overcastAmount(GOING_WETNESS[this.going]);
+    this.contact.setOvercast(cloudy);
     const lerp = THREE.MathUtils.lerp;
     // 開けた走路では、曇天でも空全体から反射光が回り込む。
     // On a clear track the sun models the shoulder and casts a distinct

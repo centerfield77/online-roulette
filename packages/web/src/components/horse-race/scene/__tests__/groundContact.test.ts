@@ -69,6 +69,66 @@ it("spreads an airborne shoe's shade without leaving a dark spot at swing height
   contact.dispose();
 });
 
+it("shades more of the diffuse sky under a loaded leg without changing the turf pressure", () => {
+  const contact = new GroundContact();
+  const capture = (overcast: number, paddock: boolean) => {
+    contact.setOvercast(overcast);
+    contact.update([runner(0.17)], slope, [100], [8], paddock);
+    const { strength, shade } = contact.mesh.geometry.attributes;
+    const at = (i: number) => strength.getX(i) * shade.getX(i);
+    return {
+      chest: at(1), cannon: at(3), sole: at(4), pressure: strength.array.slice(),
+      profiles: shade.array.slice(),
+    };
+  };
+  const clear = capture(0, false), cloudy = capture(1, false);
+  expect(cloudy.chest).toBeGreaterThan(clear.chest);
+  expect(cloudy.cannon).toBeGreaterThan(clear.cannon);
+  expect(cloudy.cannon).toBeLessThan(cloudy.sole);
+  expect(cloudy.sole).toBe(clear.sole);
+  expect(cloudy.pressure).toEqual(clear.pressure);
+  expect(capture(1, true)).toEqual(capture(0, true));
+  contact.dispose();
+});
+
+it("fades the lower leg continuously past the hoof shadow cutoff even under cloud", () => {
+  const contact = new GroundContact();
+  contact.setOvercast(1);
+  const { strength, shade } = contact.mesh.geometry.attributes;
+  let previous = Infinity;
+  for (let mm = 0; mm <= 700; mm += 5) {
+    // The second forehoof is 0.8 m up the 2% incline.
+    contact.update([runner(0.016 + mm / 1000)], slope, [100], [8], false);
+    const leg = strength.getX(5) * shade.getX(5);
+    expect(leg).toBeLessThanOrEqual(previous);
+    if (mm >= 400) expect(leg).toBeLessThan(0.04);
+    if (mm >= 550 && mm < 580) expect(strength.getX(6) * shade.getX(6)).toBeLessThan(0.001);
+    if (mm > 0) expect(previous - leg).toBeLessThan(0.015);
+    previous = leg;
+  }
+  contact.dispose();
+});
+
+it("keeps the dense end of a slanted limb's shade downhill and loses that bias at vertical", () => {
+  const contact = new GroundContact();
+  const horse = {
+    root: new THREE.Group(), getUpperBodyPose: runner(0).getUpperBodyPose,
+    getHoofPosition(index: number, target: THREE.Vector3, joint?: THREE.Vector3) {
+      joint?.set([0.43, -0.43, 0, 0.43][index], 0.43, 0);
+      return target.set(0, index === 3 ? 0.5 : 0, 0);
+    },
+  };
+  contact.update([horse], slope, [0], [0], false);
+  const { shade } = contact.mesh.geometry.attributes;
+  // The local +X direction always points from the shoe towards the joint.
+  expect(shade.getZ(3)).toBeGreaterThan(0.5);
+  expect(shade.getZ(5)).toBeGreaterThan(0.5);
+  expect(shade.getZ(7)).toBe(0);
+  expect(shade.getZ(9)).toBeLessThan(0);
+  expect(shade.getZ(4)).toBe(0);
+  contact.dispose();
+});
+
 it("rolls a planted shadow onto the toe and loses the sharp core after takeoff", () => {
   const contact = new GroundContact();
   const root = new THREE.Group();
