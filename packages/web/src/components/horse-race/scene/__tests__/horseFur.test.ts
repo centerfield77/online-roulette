@@ -84,7 +84,7 @@ it("同じ毛色でも濃淡を分け、パドックとレースで個体の色�
   expect(racingCoat(4115619848)).toMatchObject({ darkPoints: true, dapple: false });
 });
 
-it("芦毛の頬と首の境目で同じ座標と毛根の模様を使う", () => {
+it("芦毛の頬と首の境目で毛根と筋肉の陰影を同じ変形前の座標から描く", () => {
   const seed = 3303216448, coat = racingCoat(seed), texture = new THREE.DataTexture();
   const uniforms = createCoatUniforms(texture, seed);
   const common = {
@@ -99,6 +99,10 @@ it("芦毛の頬と首の境目で同じ座標と毛根の模様を使う", () =
     material.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
     expect(material).toMatchObject({ defines: { COAT_DAPPLE: "" } });
     expect(shader.uniforms.uGroom).toBe(uniforms.uGroom);
+    const rest = material === skin ? "vCoatPart" : "vPoll.xyz";
+    const blend = material === skin ? "1.0" : "join";
+    expect(shader.fragmentShader).toContain(`neckDetail(${rest}, ${blend}, coatRelief, raisedEdge)`);
+    expect(shader.fragmentShader).toContain("ridge(jugular(rest.xy)");
     if (material === skin) expect(shader.fragmentShader).toContain("greyNeck(pelt, coatCloud,");
     else expect(shader.fragmentShader).toContain("greyNeck(vPoll.xyz, rootsAtPoll,");
     material.dispose();

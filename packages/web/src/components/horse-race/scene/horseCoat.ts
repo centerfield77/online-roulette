@@ -212,12 +212,23 @@ const COAT_RELIEF = /* glsl */ `
     float flakes = smoothstep(0.074, 0.265, grains + 0.28 * (cell.r - 0.5));
     return mix(vec2(0.026 + 0.049 * wet, 0.11), vec2(clod, flakes), resolved);
   }
+  vec2 neckPlane(vec2 rest) {
+    const vec2 axis = vec2(${Math.cos(NECK_ANGLE)}, ${Math.sin(NECK_ANGLE)});
+    vec2 delta = rest - vec2(${NECK_ROOT[0]}, ${NECK_ROOT[1]});
+    return vec2(dot(delta, axis), dot(delta, vec2(-axis.y, axis.x)));
+  }
   float neckGrain(vec3 p) {
     // Round the change of direction at the base of the neck. A hard
     // corner gives two different tangents on either side of a single hair.
     float bend = p.x - 0.69;
-    return p.y - 0.15 * p.x + 0.56 * p.z - 0.046 * sin(6.8 * p.x + 0.68 * p.y)
+    float grain = p.y - 0.15 * p.x + 0.56 * p.z - 0.046 * sin(6.8 * p.x + 0.68 * p.y)
       - 0.092 * sin(3.5 * p.x - 1.6 * p.y) - 0.435 * (bend + sqrt(bend * bend + 0.0081));
+    // The short hairs fan out from the cheek towards the withers and
+    // down towards the throat. Use the same curved rows on the poll so
+    // the strands and their reflection travel together through a nod.
+    vec2 neck = neckPlane(p.xy);
+    float fan = smoothstep(-0.075, 0.34, neck.x) - 0.57 * smoothstep(0.37, 0.80, neck.x);
+    return grain + 0.49 * neck.y * fan - 0.23 * p.z * smoothstep(-0.06, 0.58, neck.x);
   }
   // Reconstruct a row of hair on the deformed surface. In profile
   // the row can collapse to a point, and it reverses on the far side
@@ -227,10 +238,23 @@ const COAT_RELIEF = /* glsl */ `
     float alignment = dot(row, direction);
     return mix(direction, row * sign(alignment), weight * smoothstep(0.08, 0.47, abs(alignment)));
   }
-  void neckDetail(float weight, inout float relief, inout float bump) {
+  float ridge(vec2 p, vec2 radii, float slope) {
+    p.x -= slope * p.y;
+    p /= radii;
+    return exp(-dot(p, p));
+  }
+  // Follow the centre and rake of the jugular groove in horseMuscles.
+  // A second offset channel would split the reflected light at the jaw.
+  vec2 jugular(vec2 p) {
+    vec2 q = p - vec2(1.205 + 0.014 * (uGroom.y - 0.5), 1.907);
+    q.x -= (0.807 + 0.052 * (uGroom.x - 0.5)) * q.y;
+    return q;
+  }
+  void neckDetail(vec3 rest, float weight, inout float relief, inout float bump) {
     vec2 uv = vNeckUV.xy + (uGroom.zx - 0.5) * vec2(0.073, 0.092) * vNeckUV.z;
     vec2 dx = dFdx(uv), dy = dFdy(uv);
-    if (weight * vNeckUV.z < 0.001) return;
+    float side = clamp(weight * vNeckUV.z, 0.0, 1.0);
+    if (side < 0.001) return;
     vec3 value = vec3(0.37, 0.49, 0.14);
     vec3 n = textureGrad(uNeckImage, uv, dx, dy).rgb;
     vec3 low = textureLod(uNeckImage, uv, 4.4).rgb;
@@ -239,25 +263,28 @@ const COAT_RELIEF = /* glsl */ `
     fine *= 1.0 - smoothstep(0.010, 0.031, length(abs(dx) + abs(dy)));
     // Do not differentiate the colour key at hair resolution. Tiny
     // pigment changes would punch pits into the whole muscle underneath.
-    float mask = weight * vNeckUV.z * smoothstep(0.012, 0.055, low.r - low.b);
-    float muscle = clamp((base - 0.126) * 3.88, -0.33, 0.27);
-    relief += mask * (0.79 * fine + 0.77 * muscle);
-    bump += (0.00013 * fine + 0.0036 * muscle) * mask;
-  }
-  float ridge(vec2 p, vec2 radii, float slope) {
-    p.x -= slope * p.y;
-    p /= radii;
-    return exp(-dot(p, p));
+    float mask = side * smoothstep(0.009, 0.043, low.r - low.b);
+    float muscle = clamp((base - 0.126) * 4.63, -0.37, 0.29);
+    relief += mask * (0.88 * fine + 0.84 * muscle);
+    bump += (0.00017 * fine + 0.0048 * muscle) * mask;
+    // The splenius fans out below the mane. The hollow at its lower
+    // border and the deeper groove below the brachiocephalicus shade
+    // the roots even when the profile is turned away from the sun.
+    float splenius = ridge(rest.xy - vec2(0.977, 1.956), vec2(0.128, 0.202), 0.76);
+    float hollow = ridge(rest.xy - vec2(1.057, 1.916), vec2(0.077, 0.186), 0.95);
+    float band = ridge(rest.xy - vec2(1.125, 1.907), vec2(0.082, 0.213), 0.91);
+    float channel = ridge(jugular(rest.xy), vec2(0.046, 0.20), 0.0);
+    float breadth = smoothstep(0.049, 0.154, abs(rest.z)) * side;
+    relief += breadth * (0.16 * splenius - 0.30 * hollow + 0.21 * band - 0.18 * channel);
+    bump += breadth * (0.009 * splenius - 0.005 * hollow + 0.006 * band - 0.0013 * channel);
   }
   #ifdef COAT_DAPPLE
     // A grey retains dark roots along the mane and a mixture of white
     // and pigmented hair on the neck. Use the same field at the poll
     // on both skins. Long parallel hair fibres alone look like stripes.
     float greyNeck(vec3 rest, vec4 roots, float fleck, float whitened) {
-      const vec2 axis = vec2(${Math.cos(NECK_ANGLE)}, ${Math.sin(NECK_ANGLE)});
-      vec2 delta = rest.xy - vec2(${NECK_ROOT[0]}, ${NECK_ROOT[1]});
-      float run = dot(delta, axis);
-      float height = dot(delta, vec2(-axis.y, axis.x));
+      vec2 plane = neckPlane(rest.xy);
+      float run = plane.x, height = plane.y;
       float neck = smoothstep(0.02, 0.38, run);
       float dark = 1.0 - 0.83 * whitened;
       float crest = smoothstep(0.06, 0.25, height + 0.13 * run + 0.064 * (roots.r - 0.5))
@@ -309,12 +336,6 @@ const COAT_RELIEF = /* glsl */ `
       float haunch = 0.009 * ridge(thigh - vec2(0.075, 0.095), vec2(0.141, 0.22), 0.34)
         - 0.0024 * ridge(thigh + vec2(0.07, 0.035), vec2(0.072, 0.22), -0.34)
         + 0.0054 * ridge(thigh + vec2(0.145, 0.076), vec2(0.108, 0.18), -0.37);
-      // Keep the skin folds aligned with the groove between the two
-      // raised bands of muscle, including where it narrows at the jaw.
-      float channelX = 1.223 + 0.031 * (uGroom.y - 0.5);
-      float rake = 0.83 + 0.12 * uGroom.x;
-      float throat = 0.005 * ridge(p - vec2(channelX - 0.04, 1.91), vec2(0.088, 0.24), rake)
-        - 0.004 * ridge(p - vec2(channelX, 1.87), vec2(0.042, 0.20), rake);
       // Keep the relief in bind space. The vessels stretch with the
       // overlying skin and disappear beneath the breastplate. Taper at
       // the fork and broaden the ridge as its width approaches a pixel.
@@ -332,7 +353,7 @@ const COAT_RELIEF = /* glsl */ `
           branch.x += 1.4 * branch.y * branch.y;
           float trunk = ridge(branch, vec2(width * 1.63, 0.137), 0.48);
           float fork = ridge(branch, vec2(width * 1.19, 0.113), -0.29) * smoothstep(0.0, 0.045, branch.y);
-          float neck = ridge(p - vec2(channelX + offset, 1.87), vec2(1.7 * width, 0.21), rake);
+          float neck = ridge(jugular(p) - vec2(0.61 * offset, 0.0), vec2(1.7 * width, 0.21), 0.0);
           vessels = 0.00089 * trunk + 0.00064 * fork + 0.0017 * neck;
         } else if (p.x < -0.20) {
           vec2 branch = thigh - vec2(0.061 + offset, -0.025);
@@ -343,7 +364,7 @@ const COAT_RELIEF = /* glsl */ `
         }
         vessels *= (0.46 + 0.31 * uGroom.z + 0.80 * uSweat) * (1.0 - smoothstep(0.003, 0.020, footprint));
       }
-      float upper = (0.68 * scapula + 0.74 * haunch + 0.54 * throat + vessels)
+      float upper = (0.68 * scapula + 0.74 * haunch + vessels)
         * smoothstep(0.07, 0.20, abs(rest.z));
       return mix(tendon, upper, smoothstep(0.84, 1.0, p.y));
     }
@@ -543,7 +564,7 @@ const COAT_COLOR = /* glsl */ `
       raisedEdge += (0.00020 * textureBand + 0.0058 * volume) * reliefMask;
       // The photographic relief should give us hair detail without
       // stamping the same dark neck crease into the entire field.
-      neckDetail(1.0, coatRelief, raisedEdge);
+      neckDetail(vCoatPart, 1.0, coatRelief, raisedEdge);
       // Dark creases occlude skylight. Avoid baking the light streaks
       // on the source shoulder and rump into every runner's pigment.
       diffuseColor.rgb *= 1.0 + 0.80 * min(coatRelief, 0.0) + 0.33 * max(coatRelief, 0.0);
@@ -762,7 +783,7 @@ const COAT_COLOR = /* glsl */ `
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.012, 0.008, 0.008), 0.82 * socket);
       diffuseColor.rgb *= 1.0 - (0.55 - 0.23 * down) * crease * socket - 0.15 * browLine - 0.28 * tear;
       raisedEdge = (0.0014 * crease - 0.0014 * browLine) * socket - 0.0016 * tear;
-      neckDetail(join, coatRelief, raisedEdge);
+      neckDetail(vPoll.xyz, join, coatRelief, raisedEdge);
       diffuseColor.rgb *= 1.0 + 0.71 * min(coatRelief, 0.0) + 0.38 * max(coatRelief, 0.0);
       // The facial vessels cross the edge of the masseter and fork
       // below the cheekbone. Let them disappear as the camera pulls out.
