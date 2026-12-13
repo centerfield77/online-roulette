@@ -2,6 +2,8 @@ import * as THREE from "three";
 import { NAKAYAMA_OUTER, type CoursePath } from "../../../utils/trackPath";
 import type { TrackSurface } from "../../../utils/raceCourse";
 import { createFurlongNumberAtlas, type FurlongFace } from "./courseSignTextures";
+import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
+import { centroidColors } from "./centroidColors";
 
 /** The outer course first has its own measurements at the eight pole.
  * The last 600 metres are shared. The dirt chute is blue even over turf. */
@@ -34,6 +36,17 @@ export function furlongGeometry(face: FurlongFace, cell: Cell) {
     colors.push(color.r * light, color.g * light, color.b * light);
     uv.push(u, v);
   };
+  // Use the same outline for the printed sheet and the folded housing.
+  // The white dirt signs have a short radius at the four corners.
+  const sides = face === "dirt" ? 20 : 56;
+  const outline = Array.from({ length: sides }, (_, i) => {
+    const angle = 2 * Math.PI * i / sides;
+    if (face !== "dirt") return [Math.cos(angle), Math.sin(angle)];
+    const corner = Math.floor(i / 5);
+    const a = (corner + (i % 5) / 4) * Math.PI / 2;
+    return [(corner === 0 || corner === 3 ? 0.93 : -0.93) + 0.07 * Math.cos(a),
+      (corner < 2 ? 0.93 : -0.93) + 0.07 * Math.sin(a)];
+  });
   // Profiles are turned around the pole or the axis of the sign. Duplicate
   // the stripe boundaries to avoid red bleeding across the white paint.
   function profile(points: [number, number, THREE.Color, number?][], sides: number, disc = false) {
@@ -41,9 +54,9 @@ export function furlongGeometry(face: FurlongFace, cell: Cell) {
     for (let row = 0; row < points.length; row++) {
       const [h, r, paint, dim] = points[row];
       for (let i = 0; i < sides; i++) {
-        const a = i * Math.PI * 2 / sides, x = r * Math.cos(a), b = r * Math.sin(a);
-        if (disc) vertex(x, boardHeight + b, h, paint, dim);
-        else vertex(x, h, -b, paint, dim);
+        const a = i * Math.PI * 2 / sides;
+        if (disc) vertex(r * outline[i][0], boardHeight + r * outline[i][1], h, paint, dim);
+        else vertex(r * Math.cos(a), h, -r * Math.sin(a), paint, dim);
         if (row > 0) {
           const p = start + row * sides + i, q = start + row * sides + (i + 1) % sides;
           indices.push(p - sides, q - sides, p, p, q - sides, q);
@@ -68,17 +81,16 @@ export function furlongGeometry(face: FurlongFace, cell: Cell) {
     profile([[low, 0.131, paint, i ? 1 : 0.67], [high, 0.131, paint, i === 5 ? 0.62 : 1]], 20);
   }
   band(0.401);
-  band(1.91);
+  band(1.53);
   band(rise - 0.013);
   const rim = face === "outer" ? stripe : cream;
   profile([[-0.089, 0.549, rim, 0.66], [-0.087, 0.557, rim], [-0.080, boardRadius, rim],
     [-0.057, boardRadius, rim], [-0.045, 0.558, rim, 0.50], [0.045, 0.558, rim, 0.50],
-    [0.057, boardRadius, rim], [0.080, boardRadius, rim], [0.087, 0.557, rim], [0.089, 0.549, rim, 0.66]], 56, true);
+    [0.057, boardRadius, rim], [0.080, boardRadius, rim], [0.087, 0.557, rim], [0.089, 0.549, rim, 0.66]], sides, true);
   for (const side of [-1, 1]) {
     const start = positions.length / 3;
-    for (let i = 0; i < 56; i++) {
-      const a = side * i * Math.PI / 28;
-      const x = Math.cos(a), y = Math.sin(a);
+    for (let i = 0; i < sides; i++) {
+      const [x, y] = outline[(sides + side * i) % sides];
       vertex(x * 0.549, boardHeight + y * 0.549, side * 0.089, white, 1,
         cell.offset.x + (0.5 + side * 0.47 * x) * cell.repeat.x,
         cell.offset.y + (0.5 + 0.47 * y) * cell.repeat.y);
@@ -100,6 +112,30 @@ export class FurlongPoles {
     map: this.atlas.texture, vertexColors: true, roughness: 0.54, metalness: 0.035,
   });
   private readonly geometries = new Map<string, THREE.BufferGeometry>();
+
+  constructor() {
+    this.paint.onBeforeCompile = shader => {
+      centroidColors(shader);
+      Object.assign(shader.uniforms, noise3DUniform());
+      const frame = "centroid varying vec3 vEnamel;\n";
+      shader.vertexShader = frame + shader.vertexShader.replace("#include <begin_vertex>", `
+        #include <begin_vertex>
+        vEnamel = position;
+        vEnamel.xz += fract(modelMatrix[3].xz * 0.041);
+      `);
+      shader.fragmentShader = NOISE3D_GLSL + frame + shader.fragmentShader.replace("#include <color_fragment>", `
+        #include <color_fragment>
+        vec3 fleck = noise3(vEnamel * vec3(1.37, 0.39, 1.37)).rgb;
+        float streak = smoothstep(0.56, 0.81, fleck.x);
+        float sleeve = min(abs(vEnamel.y - 0.401), abs(vEnamel.y - 1.53));
+        float run = 1.0 - smoothstep(0.018, 0.062 + 0.106 * streak, sleeve);
+        float boot = 1.0 - smoothstep(0.014, 0.29 + 0.19 * streak, vEnamel.y);
+        float soil = smoothstep(0.60, 0.79, fleck.y) * (1.0 - smoothstep(0.27, 1.47, vEnamel.y));
+        diffuseColor.rgb *= 0.99 - 0.105 * streak - 0.26 * run - 0.32 * boot;
+        diffuseColor.rgb *= mix(vec3(1.0), vec3(0.60, 0.48, 0.34), max(soil, boot));
+      `);
+    };
+  }
 
   pole(remaining: number, face: FurlongFace) {
     const key = face + remaining;

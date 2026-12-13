@@ -15,7 +15,7 @@ it.each(["turf", "outer", "dirt"] as const)("keeps the rim on the pole and both 
   const geometry = furlongGeometry(face, cell);
   const { position, uv, normal } = geometry.attributes;
   const count = [0, 0];
-  let highest = 0, widest = 0, foot = 0;
+  let highest = 0, widest = 0, foot = 0, corner = 0;
   for (let i = 0; i < position.count; i++) {
     const x = position.getX(i), y = position.getY(i);
     highest = Math.max(highest, y);
@@ -24,6 +24,7 @@ it.each(["turf", "outer", "dirt"] as const)("keeps the rim on the pole and both 
     if (uv.getY(i) < cell.offset.y) continue;
     const side = Math.sign(position.getZ(i));
     count[Number(side > 0)]++;
+    corner = Math.max(corner, Math.min(Math.abs(x), Math.abs(y - 3.66)));
     expect(normal.getZ(i) * side).toBeCloseTo(1);
     expect(uv.getX(i)).toBeCloseTo(0.3125 + side * x * 0.47 * 0.125 / 0.549, 5);
     expect(uv.getY(i)).toBeCloseTo(0.6875 + (y - 3.66) * 0.47 * 0.125 / 0.549, 5);
@@ -32,5 +33,7 @@ it.each(["turf", "outer", "dirt"] as const)("keeps the rim on the pole and both 
   expect(highest).toBeGreaterThan(4.2);
   expect(widest).toBeGreaterThan(0.55);
   expect(foot).toBeLessThan(0.25);
+  if (face === "dirt") expect(corner).toBeGreaterThan(0.5);
+  else expect(corner).toBeLessThan(0.4);
   geometry.dispose();
 });
