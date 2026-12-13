@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { infieldMap, mapArea, racePlantings } from "./infieldLayout";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
+import { SAND_VERGE_GLSL } from "./sandVerge";
 import { SURFACE_GLSL, type CourseUniforms } from "./surfaceCommon";
 import { TURF_STRIPE_PERIOD } from "./trackRibbon";
 import { TURF_COVER_GLSL } from "./turfCover";
@@ -113,12 +114,19 @@ const GROUND_COLOR = /* glsl */ `
       float postOffset = 0.15 + 0.45 * step(1.0, vMapUv.y);
       float station = abs(fract(vMapUv.x + 0.5) - 0.5) * 3.0;
       float socket = length(vec2(station, margin - postOffset));
-      float soft = min(0.38, 0.034 + 0.74 * fwidth(margin));
+      float footprint = fwidth(margin);
+      float soft = min(0.38, 0.034 + 0.74 * footprint);
       float shade = 1.0 - smoothstep(0.04, 0.25 + soft, socket);
       float wear = 1.0 - smoothstep(0.04, 0.43 + soft, abs(margin - postOffset + 0.16 * (cover.r - 0.5)));
       float dry = smoothstep(0.42, 0.83, 0.51 * cover.g + 0.32 * patchiness.r + 0.17 * cover.r + 0.27 * grain);
       float straw = smoothstep(0.0, 0.11, margin) * (wear * (0.06 + 0.47 * dry) + 0.33 * shade);
       vec3 vergeColor = vec3(0.194, 0.155, 0.063) * (1.0 + 0.72 * grain) * (1.0 - 0.40 * uWetness);
+      // The first few centimetres of the lower shoulder are visible
+      // beneath the raised sand from a low camera on the other side.
+      if (vSandVerge > 0.5 && margin < grassReach) {
+        float deposit = sandVergeColor(diffuseColor.rgb, cover, max(0.0, margin), footprint);
+        grassMask *= 1.0 - 0.88 * deposit;
+      }
       diffuseColor.rgb = mix(diffuseColor.rgb, vergeColor, straw) * (1.0 - 0.33 * shade);
       // The mower leaves a ragged shoulder beside the kerb. Worn places
       // expose the loam, denser growth hides the concrete and the wet sky.
@@ -162,10 +170,12 @@ export const createFarGroundMaterial = (
       uStripePeriod: { value: TURF_STRIPE_PERIOD },
       uPlanArea: { value: new THREE.Vector4(x, z, width / scale, height / scale) },
     });
-    shader.vertexShader = "varying vec3 vLandWorld;\n" + shader.vertexShader.replace("#include <begin_vertex>", WORLD_VERTEX);
+    const groundVaryings = "varying vec3 vLandWorld;\nvarying float vSandVerge;\n";
+    shader.vertexShader = "attribute float sandVerge;\n" + groundVaryings +
+      shader.vertexShader.replace("#include <begin_vertex>", WORLD_VERTEX + "vSandVerge = sandVerge;\n");
     shader.fragmentShader =
-      "varying vec3 vLandWorld;\nuniform vec4 uPaddockFloor;\nuniform sampler2D uGroundPlan;\nuniform vec4 uPlanArea;\n" +
-      NOISE3D_GLSL + SURFACE_GLSL + TURF_COVER_GLSL +
+      groundVaryings + "uniform vec4 uPaddockFloor;\nuniform sampler2D uGroundPlan;\nuniform vec4 uPlanArea;\n" +
+      NOISE3D_GLSL + SURFACE_GLSL + SAND_VERGE_GLSL + TURF_COVER_GLSL +
       surfaceShadow(shader.fragmentShader).replace("#include <map_fragment>", GROUND_COLOR)
         .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
           roughnessFactor = mix(roughnessFactor, mix(0.84, 0.54 + 0.20 * (1.0 - lawnSky), uWetness), grassMask);`)

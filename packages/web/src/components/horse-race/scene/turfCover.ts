@@ -1,10 +1,16 @@
 // Both sides of the rail use the same world-space cuts, leaf texture and
 // growth. Only wear from the runners needs the course's local coordinates.
-export const MOWING_GLSL = /* glsl */ `
+export const TURF_PATCH_COORD_GLSL = /* glsl */ `
+  vec3 turfPatchCoord(vec2 xz) {
+    return vec3(xz * 0.086, 0.32 + dot(xz, vec2(0.031, 0.017)));
+  }
+`;
+
+export const MOWING_GLSL = TURF_PATCH_COORD_GLSL + /* glsl */ `
   uniform float uStripePeriod;
   // Sample this field for the visible leaf tips and the roots beneath.
   vec3 turfPatch(vec2 xz) {
-    return noise3(vec3(xz * 0.086, 0.32 + dot(xz, vec2(0.031, 0.017)))).rgb;
+    return noise3(turfPatchCoord(xz)).rgb;
   }
   // The first runners often pass a metre off the inside rail. Protect
   // just the verge beneath it, on both the grass mesh and the cut surface.

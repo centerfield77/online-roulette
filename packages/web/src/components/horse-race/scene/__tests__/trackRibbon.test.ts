@@ -1,6 +1,20 @@
 import * as THREE from "three";
 import { COURSE_SECTIONS, DIRT_CHUTE, FINISH_S, NAKAYAMA_DIRT, dirtEntryAt, raceSurfaceAt } from "../../../../utils/trackPath";
-import { createTrackRibbon } from "../trackRibbon";
+import { createTrackRibbon, markSandVerge } from "../trackRibbon";
+
+it("confines sand deposits to the dirt shoulders, leaving the shared infield and turf start green", () => {
+  const terrain = new THREE.PlaneGeometry();
+  markSandVerge(terrain, false);
+  expect(new Set(terrain.getAttribute("sandVerge").array)).toEqual(new Set([0]));
+  terrain.dispose();
+  for (const section of COURSE_SECTIONS) {
+    const verge = createTrackRibbon(section, true, () => 0).geometry;
+    const mask = verge.getAttribute("sandVerge");
+    expect(mask.count).toBe(verge.getAttribute("position").count);
+    expect(new Set(mask.array)).toEqual(new Set([section.surface === "dirt" ? 1 : 0]));
+    verge.dispose();
+  }
+});
 
 it("keeps the visible surface at hoof height through the 1200 m dirt start and restores both turf loops", () => {
   const turf = new THREE.MeshBasicMaterial();

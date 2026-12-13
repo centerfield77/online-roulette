@@ -10,6 +10,13 @@ export const TURF_STRIPE_PERIOD = 16;
 /** The grass runs flush to the verge. Only the built-up sand has a raised edge. */
 export const vergeDrop = (section: CourseSection) => section.surface === "turf" ? 0 : 0.045;
 
+/** The ground material is shared by the infield and all shoulder strips. */
+export function markSandVerge(geometry: THREE.BufferGeometry, sand: boolean) {
+  const mask = new Uint8Array(geometry.attributes.position.count);
+  if (sand) mask.fill(1);
+  geometry.setAttribute("sandVerge", new THREE.BufferAttribute(mask, 1));
+}
+
 // Both surveyed bends of the turf course overlap the outer lanes of
 // the sand oval by up to ten metres. Project each nearby turf vertex
 // onto the sand grade once, before the first race.
@@ -110,6 +117,7 @@ export function createTrackRibbon(
     }
   }
   geometry.setAttribute("raceCoord", racing);
+  if (verge) markSandVerge(geometry, section.surface === "dirt");
   geometry.computeVertexNormals();
   geometry.computeBoundingSphere();
 

@@ -8,7 +8,7 @@ import { createDirtMaterial } from "./dirt";
 import { WetMirror } from "./wetMirror";
 import { createTurfMaterial, GrassField } from "./grass";
 import { createTurfWear } from "./courseRelief";
-import { createTrackRibbon, TURF_STRIPE_PERIOD, vergeDrop } from "./trackRibbon";
+import { createTrackRibbon, markSandVerge, TURF_STRIPE_PERIOD, vergeDrop } from "./trackRibbon";
 import type { GroundContact } from "./groundContact";
 import { loadGroundDetail } from "./groundTextures";
 import { createFarGroundMaterial } from "./landscape";
@@ -308,6 +308,7 @@ export const createEnvironment = (sunDirection: THREE.Vector3, options: Environm
   terrain.rotateX(-Math.PI / 2);
   terrain.translate(150, 0, 150);
   const groundVertices = terrain.attributes.position;
+  markSandVerge(terrain, false);
   groundElevations.forEach((y, i) => groundVertices.setY(i, y));
   terrain.computeVertexNormals();
   // The 150 × 90 m concrete slab in paddock.py replaces the grass at the same elevation.
