@@ -33,18 +33,30 @@ it.each([-1, 1] as const)("flexes sleeve %i independently and preserves the armh
   const index = side === -1 ? 0 : 1;
   const poses = sleeve.morphAttributes.position!;
   const normals = sleeve.morphAttributes.normal!;
+  const dip = sleeve.getAttribute("silkPleat");
   expect(poses[1 - index]).toBe(position);
   expect(normals[1 - index]).toBe(normal);
   const p = new THREE.Vector3(), change = new THREE.Vector3();
-  let travel = 0;
+  let travel = 0, contrast = 0, valley = 0, crest = 0;
   for (let i = 0; i < position.count; i++) {
     p.fromBufferAttribute(position, i);
     change.fromBufferAttribute(poses[index], i).sub(p);
-    if (uv.getY(i) > 0.389 || uv.getY(i) < 0.04) expect(change.length()).toBe(0);
+    if (uv.getY(i) > 0.389 || uv.getY(i) < 0.04) {
+      expect(change.length()).toBe(0);
+      expect(Math.abs(dip.getX(i)) + Math.abs(dip.getY(i))).toBe(0);
+    }
+    if (side * p.z > 0.235) {
+      contrast = Math.max(contrast, Math.abs(dip.getX(i) - dip.getY(i)));
+      valley = Math.max(valley, dip.getY(i));
+      crest = Math.min(crest, dip.getY(i));
+    }
     if (uv.getY(i) > 0.13 && uv.getY(i) < 0.17) travel = Math.max(travel, change.length());
   }
   expect(normals[index].array.every(Number.isFinite)).toBe(true);
   expect(travel).toBeGreaterThan(0.004);
   expect(travel).toBeLessThan(0.009);
+  expect(contrast).toBeGreaterThan(0.1);
+  expect(valley).toBeGreaterThan(0.25);
+  expect(crest).toBeLessThan(-0.25);
   sleeve.dispose();
 });

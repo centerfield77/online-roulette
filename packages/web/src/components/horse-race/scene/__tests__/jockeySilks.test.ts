@@ -5,7 +5,7 @@ import { armholeVertex, cutArmholes, cutJacket, fillJacket, gatherSleeve, sewSle
 
 it("背から肩の縦糸を頂点で共有し、身頃の両端や袖ぐりでも方向を反転させない", () => {
   const jacket = cutJacket(42);
-  const { position, silkWarp } = jacket.attributes;
+  const { position, silkWarp, silkPleat } = jacket.attributes;
   const thread = new THREE.Vector3();
   expect(silkWarp.count).toBe(position.count);
   let error = 0, forward = 1;
@@ -16,6 +16,14 @@ it("背から肩の縦糸を頂点で共有し、身頃の両端や袖ぐりで�
   }
   expect(error).toBeLessThan(1e-6);
   expect(forward).toBeGreaterThan(0);
+  expect(silkPleat.count).toBe(position.count);
+  expect(silkPleat.array.every(d => Math.abs(d) <= 1)).toBe(true);
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < SLEEVE_SIDES; i++) {
+      const j = armholeVertex(side, i);
+      expect(Math.abs(silkPleat.getX(j)) + Math.abs(silkPleat.getY(j))).toBe(0);
+    }
+  }
   jacket.dispose();
 });
 

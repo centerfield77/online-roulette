@@ -13,18 +13,39 @@ const column = (side: number) => BREECHES_SIDES * (side > 0 ? 0.25 : 0.75);
  * across both triangles of each panel, before duplicating the print seam.
  * A chord over two rows either side follows the arm without tracking
  * every wrinkle. The surface normal will supply those shorter folds. */
-export function layWarp(cloth: THREE.BufferGeometry, sides: number) {
-  const position = cloth.getAttribute("position");
+export function layWarp(cloth: THREE.BufferGeometry, sides: number, flexed = 0) {
+  const { position, normal, uv } = cloth.attributes;
   const thread = new THREE.BufferAttribute(new Float32Array(position.count * 3), 3);
+  const pleats = new THREE.BufferAttribute(new Float32Array(position.count * 2), 2);
+  const bent = cloth.morphAttributes.position![flexed], bentNormal = cloth.morphAttributes.normal![flexed];
   const a = new THREE.Vector3(), b = new THREE.Vector3();
+  const p = new THREE.Vector3(), n = new THREE.Vector3();
   const last = position.count / sides - 1;
+  // Measure the return under a fold in each cut, not a printed shadow.
+  // A long straight warp can turn over the elbow without a crease. Use
+  // the local chord length to distinguish that turn from a tight pleat.
+  const depth = (i: number, shape: typeof position, normals: typeof normal) => {
+    p.fromBufferAttribute(shape, i);
+    a.fromBufferAttribute(shape, i - 2 * sides).sub(p);
+    b.fromBufferAttribute(shape, i + 2 * sides).sub(p);
+    const left = a.length(), right = b.length();
+    const dip = a.multiplyScalar(right).addScaledVector(b, left).dot(n.fromBufferAttribute(normals, i));
+    return THREE.MathUtils.clamp(4.2 * dip / Math.max(0.00012, 2 * left * right), -1, 1);
+  };
   for (let i = 0; i < position.count; i++) {
     const row = Math.floor(i / sides);
     a.fromBufferAttribute(position, i - Math.min(row, 2) * sides);
     b.fromBufferAttribute(position, i + Math.min(last - row, 2) * sides).sub(a).normalize();
     thread.setXYZ(i, b.x, b.y, b.z);
+    if (row < 2 || row > last - 2) continue;
+    const panel = sides === SLEEVE_SIDES ? (0.390 - uv.getY(i)) / 0.386 : (uv.getY(i) - 0.405) / 0.59;
+    const limit = sides === SLEEVE_SIDES ? 0.9 : 0.54;
+    const mask = THREE.MathUtils.smoothstep(panel, 0.04, 0.18)
+      * (1 - THREE.MathUtils.smoothstep(panel, limit - 0.12, limit));
+    pleats.setXY(i, mask * depth(i, position, normal), mask * depth(i, bent, bentNormal));
   }
   cloth.setAttribute("silkWarp", thread);
+  cloth.setAttribute("silkPleat", pleats);
 }
 
 // Two quadrature shapes carry a shallow travelling wave from the shoulder
@@ -129,12 +150,12 @@ export function cutJacket(seed: number) {
     // A shallow roll at the rear of the sleeve falls diagonally into the
     // doubled layer over the waistband. Keep the leading shoulder taut.
     const flankLine = y - 0.01 + 0.51 * x + 0.014 * Math.cos(26 * z + phase);
-    const drape = 0.012 * bump(flankLine, 0.029) - 0.006 * bump(flankLine + 0.039, 0.020);
+    const drape = 0.015 * bump(flankLine, 0.032) - 0.007 * bump(flankLine + 0.039, 0.020);
     // A bias-cut panel pulls towards the rear armhole on each side.
     // Its raised edge stops at the tuck instead of crossing the back.
     const dart = y + 0.070 + 0.58 * x + 0.012 * Math.sin(21 * z + phase);
     const fullness = flank * smoothstep(y, -0.120, -0.068) * (1 - smoothstep(y, -0.001, 0.073));
-    const lap = 0.009 * bump(dart, 0.023) - 0.005 * bump(dart - 0.027, 0.018);
+    const lap = 0.012 * bump(dart, 0.025) - 0.006 * bump(dart - 0.027, 0.018);
     const depth = 0.012 * blades - 0.008 * spine + 1.21 * belt
       + cloth * (ridge + flank * drape) + fullness * lap;
     const px = x + normal.getX(i) * depth, py = y + normal.getY(i) * depth, pz = z + normal.getZ(i) * depth;
@@ -253,7 +274,7 @@ export function gatherSleeve(sleeve: THREE.BufferGeometry, side: number, seed: n
     if (s <= 0.16 || s >= 0.56) continue;
     const a = 2 * Math.PI * uv.getX(i);
     const exposed = THREE.MathUtils.smoothstep(side * Math.sin(a), -0.47, 0.62);
-    const loose = 0.74 * exposed * THREE.MathUtils.smoothstep(s, 0.16, 0.27)
+    const loose = exposed * THREE.MathUtils.smoothstep(s, 0.16, 0.27)
       * (1 - THREE.MathUtils.smoothstep(s, 0.32, 0.56));
     const fold = 32 * s + 1.8 * Math.cos(a + 6 * s) + phase;
     // Leave a short diagonal ridge below the shoulder, where the cloth
@@ -273,10 +294,15 @@ export function gatherSleeve(sleeve: THREE.BufferGeometry, side: number, seed: n
     const bow = Math.exp(-((grain / 0.31) ** 2));
     const trough = Math.exp(-(((grain - 0.33) / 0.24) ** 2));
     p.fromBufferAttribute(position, i).addScaledVector(n,
-      loose * (0.005 + 0.002 * Math.cos(fold) + 0.010 * edge - 0.006 * dart + 0.006 * roll - 0.006 * tuck
-        + 0.006 * bow - 0.004 * trough));
+      loose * (0.009 + 0.001 * Math.cos(fold) + 0.009 * edge - 0.004 * dart + 0.006 * roll - 0.005 * tuck
+        + 0.009 * bow - 0.006 * trough));
     position.setXYZ(i, p.x, p.y, p.z);
-    p.addScaledVector(n, loose * (0.004 + 0.006 * Math.sin(fold) + 0.003 * bow - 0.004 * trough));
+    // A bent arm shortens the span. Relax the long ridge on the biceps
+    // and return the spare length to the two diagonal folds.
+    const slack = 0.30 + 0.50 * edge - 0.50 * dart + 0.60 * roll - 0.50 * tuck
+      - 0.40 * bow + 0.20 * trough;
+    // The two folds share at most a centimetre of ease where they meet.
+    p.addScaledVector(n, 0.010 * loose * Math.tanh(slack));
     target.setXYZ(i, p.x, p.y, p.z);
   }
   sleeve.computeVertexNormals();

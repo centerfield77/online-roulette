@@ -602,12 +602,7 @@ export function dressJockey(jockey: THREE.Group, mat: Materials, mesh: MeshFacto
       sleeveShape[i] = 1 - THREE.MathUtils.smoothstep(shoulder.position.distanceTo(wrist), 0.25, 0.49);
     }
     torso.morphTargetInfluences![0] = (sleeveShape[0] + sleeveShape[1]) * 0.5;
-    const exertion = THREE.MathUtils.smoothstep(input.speed, 2.5, 15);
-    const draw = 0.5 + 0.5 * Math.sin(input.phase * 0.37 + (seed % 41));
-    // Shoulder rotation pulls the jacket tight while the elbow gathers the
-    // sleeve. Evaluate from the stride itself to make replays deterministic.
-    const flexion = Math.sin(input.phase - 0.43 + rig.sides[0].elbow.position.y * 0.13);
-    mat.silk.strain.value.set(exertion * (0.45 + 0.55 * input.effort) * flexion, exertion * draw);
+    mat.silk.strain.value.fromArray(sleeveShape);
     const { x: opening, y: clench } = poseRiderFace(mat.face.expression.value, seed, input);
     expression[0] = opening;
     expression[1] = clench;
@@ -636,7 +631,7 @@ export function wovenFabric(
     const trousers = cut === "breeches";
     const panel = "centroid varying vec2 vPanel; centroid varying vec3 vClothPoint;\n"
       + (cut === "cap" ? "varying vec3 vCrownAxis;\n" : "")
-      + (cut === "silk" ? "centroid varying vec3 vSilkWarp;\n" : "")
+      + (cut === "silk" ? "centroid varying vec4 vSilkWarp;\n" : "")
       + (trousers ? "centroid varying float vHem; centroid varying vec4 vCuff, vBreech;\n" : "");
     shader.vertexShader = panel + (trousers ? "attribute float hemDistance; attribute vec4 cuffDistance, breechPattern;\n" : "")
       + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vPanel = uv; vClothPoint = position;'
@@ -648,13 +643,15 @@ export function wovenFabric(
       `);
     }
     if (cut === "silk") {
-      shader.vertexShader = "attribute vec3 silkWarp;\n" + shader.vertexShader.replace('#include <skinnormal_vertex>', `
+      shader.vertexShader = "attribute vec3 silkWarp; attribute vec2 silkPleat; uniform vec2 uStrain;\n" + shader.vertexShader.replace('#include <skinnormal_vertex>', `
         #include <skinnormal_vertex>
         vec3 thread = silkWarp;
+        float reach = 0.5 * (uStrain.x + uStrain.y);
         #ifdef USE_SKINNING
           thread = mat3(skinMatrix) * thread;
+          reach = mix(uStrain.x, uStrain.y, step(0.0, position.z));
         #endif
-        vSilkWarp = mat3(modelViewMatrix) * thread;
+        vSilkWarp = vec4(mat3(modelViewMatrix) * thread, mix(silkPleat.x, silkPleat.y, reach));
       `);
     }
     const uniforms = "uniform float uGather; uniform vec2 uStrain; uniform vec2 uSand; uniform float uSpray; uniform vec3 uGroom;\n";
@@ -678,10 +675,10 @@ export function wovenFabric(
       // the shoulder and the curved cap where a single projected weave aliases.
       vec2 twill = noise3(cp * vec3(6.4, 8.1, 7.7)).rg - 0.5;
       float fibres = 1.0 - smoothstep(0.001, 0.006, length(fwidth(cp)));
-      // Retain some broad folds beneath the tailored sleeve pattern.
+      // The large folds in racing silks are cut into the mesh.
       #if defined(WEAVE_SILK)
-        fold *= 0.30;
-        pinch *= 0.45;
+        fold = 0.0;
+        pinch = 0.0;
       #elif defined(WEAVE_BREECHES)
         fold = 0.0;
         pinch = 0.0;
@@ -769,14 +766,15 @@ export function wovenFabric(
         float waist = 1.0 - smoothstep(0.10, 0.49, along);
         float shoulder = (1.0 - jacket) * (1.0 - smoothstep(0.04, 0.36, along));
         float gathering = mix(0.15 + 0.73 * elbow + 0.29 * shoulder, 0.09 + 0.50 * waist + 0.28 * side, jacket);
-        float tensionPull = uStrain.x * (1.0 - 2.0 * jacket);
+        float silkLoad = mix(uStrain.x, uStrain.y, mix(step(0.0, cp.z), 0.5, jacket));
+        float tensionPull = (silkLoad - 0.5) * (1.0 - 2.0 * jacket);
         // The cuff and collar are sewn shut. Only the loose span responds
         // to the hand returning, so folds cannot scroll over either edge.
         float slack = sin(3.14159265 * along);
-        float arc = along * mix(79.0, 62.0, jacket) + slack * (1.16 * tensionPull + 0.47 * uStrain.y)
+        float arc = along * mix(79.0, 62.0, jacket) + slack * tensionPull
           + 4.1 * sin(2.0 * angle + along * 5.5) + 1.35 * sin(angle + along * 21.0)
           + 0.56 * sin(5.0 * angle + along * 16.0);
-        float gate = (1.0 - smoothstep(0.85, 2.8, fwidth(arc))) * gathering * (0.56 + 0.16 * jacket);
+        float gate = (1.0 - smoothstep(0.85, 2.8, fwidth(arc))) * gathering * (0.29 + 0.15 * silkLoad);
         float pleat = gate * pow(0.5 + 0.5 * cos(arc), 4.0);
         ridge = pleat - 0.63 * gate * pow(0.5 + 0.5 * cos(arc - 1.65), 3.0);
         float shade = jacket * smoothstep(0.03, 0.11, cp.x) * (0.27 + 0.20 * side);
@@ -817,27 +815,36 @@ export function wovenFabric(
           * min(1.0, 0.028 / aa);
         shade += 0.17 * facing + 0.16 * cuffRib - 0.23 * stitch * thread - 0.11 * cuffRoll;
         ridge += 0.28 * facing + 0.12 * cuffRib - 0.11 * stitch - 0.46 * cuffRoll;
-        // Bias folds taper out of the armhole as the hand reaches. Their
-        // crest catches a narrower reflection than the shaded valley.
-        float sleevePull = cos(angle) * 2.25 + 0.57 * sin(3.0 * angle) - along * (8.0 + 1.3 * tensionPull);
-        float crossBack = 6.4 * cos(angle) + along * (6.3 + slack * tensionPull) + 0.49 * sin(31.0 * cp.y);
-        float pull = mix(sleevePull, crossBack, jacket);
-        float biasFold = 3.8 * pull + 0.64 * sin(5.8 * pull + 6.0 * along);
-        float backPanel = jacket * (0.22 + 0.17 * side) * smoothstep(0.0, 0.22, along);
-        float drape = (shoulder * smoothstep(0.0, 0.035, along) + backPanel) * (1.0 - smoothstep(0.58, 1.65, fwidth(biasFold)));
-        float trough = drape * pow(0.5 + 0.5 * sin(biasFold), 5.0);
-        float crest = drape * pow(0.5 + 0.5 * sin(biasFold - 1.4), 4.0);
-        // Long folds lead from the armpit to the waistband and from the
-        // elbow towards the wrist, anchored to the ends of each panel.
-        float biasCut = 3.5 * angle + along * mix(-4.5, 6.8, jacket);
-        float fan = 2.0 * biasCut + sin(2.0 * angle + 7.0 * along) + 1.4 * slack * tensionPull;
-        float loose = slack * (0.32 + 0.38 * gathering) * (1.0 - smoothstep(0.87, 2.8, fwidth(fan)));
-        float valley = loose * pow(0.5 + 0.5 * cos(fan), 5.0);
-        float lip = loose * pow(0.5 + 0.5 * cos(fan - 1.26), 3.0);
-        ridge += 1.15 * valley - 0.86 * lip;
-        diffuseColor.rgb *= 1.0 - 0.27 * valley + 0.13 * lip;
-        ridge += 0.78 * trough - 0.53 * crest;
-        diffuseColor.rgb *= 1.0 - 0.33 * trough + 0.12 * crest;
+        // The silk dip is measured on the actual sleeve and jacket, then
+        // blended by the same reach as the geometry. Keep highlights on
+        // the raised edge and let the opposite edge screen the skylight.
+        float valley = smoothstep(0.0, 1.13, vSilkWarp.w);
+        float lip = smoothstep(0.11, 1.08, -vSilkWarp.w);
+        ridge += 0.54 * valley - 0.26 * lip;
+        diffuseColor.rgb *= 1.0 - 0.33 * valley + 0.06 * lip;
+        // Short secondary folds fan out of the cuff and armhole, and
+        // disappear into the broad roll of slack at each side of the back.
+        float biasCut = 7.0 * angle + along * mix(-7.4, 10.2, jacket);
+        float fan = biasCut + sin(2.0 * angle + 7.0 * along) + 0.6 * slack * tensionPull;
+        float fanMask = mix(0.68 + 0.32 * elbow,
+          smoothstep(-0.03, 0.125, abs(cp.z)) * smoothstep(-0.02, 0.13, cp.y + 0.137), jacket);
+        float loose = (0.52 + 0.25 * gathering) * slack * fanMask
+          * (1.0 - smoothstep(0.87, 2.8, fwidth(fan)));
+        float dartShade = loose * pow(0.5 + 0.5 * cos(fan), 7.0);
+        float dartLip = loose * pow(0.5 + 0.5 * cos(fan - 1.26), 4.0);
+        ridge += 1.1 * dartShade - 0.75 * dartLip;
+        diffuseColor.rgb *= 1.0 - 0.23 * dartShade + 0.12 * dartLip;
+        // Short, oblique turnbacks under the deltoid and across the ribs.
+        // End them at the seam instead of drawing bands around the arm.
+        float turnback = mix(along - 0.402 + 0.061 * cos(angle), cp.y + 0.017 - 0.53 * cp.z, jacket);
+        float overlap = mix(side * side * (0.22 + 0.49 * silkLoad),
+          smoothstep(0.026, 0.125, abs(cp.z)) * (1.0 - smoothstep(0.0, 0.135, cp.x)), jacket);
+        float turnbackWidth = max(0.0002, fwidth(turnback));
+        overlap *= min(1.0, 0.013 / turnbackWidth) * slack;
+        float recess = overlap * (1.0 - smoothstep(0.0, 0.015 + turnbackWidth, abs(turnback)));
+        float returnLip = overlap * (1.0 - smoothstep(0.0, 0.019 + turnbackWidth, abs(turnback + 0.021)));
+        ridge += 1.1 * recess - 0.81 * returnLip;
+        diffuseColor.rgb *= 1.0 - 0.28 * recess + 0.12 * returnLip;
         // The bias-cut panel changes direction across the shoulder seam.
         // One deep return below the yoke carries a broad satin highlight
         // and narrows into the side seam. Let the elbow take up its slack.
@@ -893,8 +900,8 @@ export function wovenFabric(
         ridge += 1.06 * crease - 0.89 * highlight + 0.91 * tuck + 0.82 * furrow - 0.62 * edgeLight;
         diffuseColor.rgb *= (1.0 - 0.41 * crease + 0.16 * highlight)
           * (1.0 - 0.31 * tuck - 0.38 * furrow + 0.22 * edgeLight);
-        finish = -0.066 + 0.068 * gathering + 0.055 * pleat - 0.066 * crest
-          + 0.10 * valley - 0.095 * lip - 0.11 * rolled + 0.13 * dart + 0.12 * crease - 0.11 * highlight
+        finish = -0.018 + 0.045 * gathering + 0.055 * pleat - 0.10 * dartLip
+          + 0.10 * valley - 0.135 * lip - 0.11 * rolled + 0.13 * dart + 0.12 * crease - 0.11 * highlight
           + 0.08 * furrow - 0.13 * edgeLight;
         diffuseColor.rgb *= (1.0 - min(0.88, shade)) * (1.0 - 0.37 * pleat + 0.095 * gate * sin(arc));
       #elif defined(WEAVE_BREECHES)
@@ -1061,7 +1068,7 @@ export function wovenFabric(
         // Light grazing the dyed filaments takes on the racing colour.
         material.sheenColor *= (0.28 + 1.24 * sqrt(max(vec3(0.0), diffuseColor.rgb))) * (1.0 - 0.49 * shade);
         material.sheenColor *= 1.0 + 0.62 * edgeLight + 0.53 * rolled - 0.45 * furrow;
-        material.sheenRoughness = clamp(0.53 + 0.14 * trough - 0.12 * crest + 0.07 * twill.r, 0.41, 0.86);
+        material.sheenRoughness = clamp(0.63 + 0.16 * valley - 0.16 * lip + 0.07 * twill.r, 0.41, 0.86);
       #elif defined(WEAVE_CAP) && defined(USE_SHEEN)
         // Keep saturated dye visible in the highlights on the stretched
         // crown. The bridle uses the same program but no cap treatment.
@@ -1093,13 +1100,14 @@ export function wovenFabric(
         // A derivative of the print gives a single direction per triangle,
         // making the sky reflection break at every diagonal. Project the
         // shared warp into the folded, fully deformed tangent plane instead.
-        vec3 warp = vSilkWarp - normal * dot(vSilkWarp, normal);
+        vec3 warp = vSilkWarp.xyz - normal * dot(vSilkWarp.xyz, normal);
         warp *= inversesqrt(max(1e-18, dot(warp, warp)));
         vec3 view = normalize(vViewPosition);
         vec3 sky = normalize(mat3(viewMatrix) * vec3(0.32, 0.89, -0.32) + view);
         float stretch = dot(warp, sky);
         float glint = pow(max(0.0, dot(normal, sky)), 5.0) * exp(-17.0 * stretch * stretch);
-        float silk = glint * max(0.0, 0.60 + 0.86 * rolled + 0.46 * crest - 0.46 * valley + 0.23 * twill.g * fibres
+        float silk = glint * max(0.0, 0.39 + 0.65 * rolled + 0.83 * lip - 0.74 * valley + 0.23 * twill.g * fibres
+          + 0.95 * dartLip - 0.75 * dartShade + 0.92 * returnLip - 0.65 * recess
           + 0.88 * highlight - 0.36 * crease + 1.26 * edgeLight - 0.53 * furrow);
         // Attenuate the glint under the arms and on the lightest dyes.
         outgoingLight += (vec3(0.045, 0.056, 0.070) + 0.20 * diffuseColor.rgb)

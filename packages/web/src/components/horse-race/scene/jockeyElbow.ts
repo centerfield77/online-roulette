@@ -35,8 +35,8 @@ export function shapeElbow(sleeve: THREE.BufferGeometry, side: -1 | 1) {
   const [bentNormal] = sleeve.morphAttributes.normal!;
   const point = new THREE.Vector3(), n = new THREE.Vector3();
   const { smoothstep } = THREE.MathUtils;
-  const fold = (d: number) => 0.0064 * Math.exp(-((d / 0.025) ** 2))
-    - 0.0041 * Math.exp(-(((d - 0.031) / 0.018) ** 2));
+  const fold = (d: number) => 0.009 * Math.exp(-((d / 0.026) ** 2))
+    - 0.005 * Math.exp(-(((d - 0.031) / 0.018) ** 2));
   for (let i = 0; i < position.count; i++) {
     const along = (0.390 - uv.getY(i)) / 0.386;
     const span = smoothstep(along, 0.36, 0.51) * (1 - smoothstep(along, 0.68, 0.88));
@@ -57,11 +57,17 @@ export function shapeElbow(sleeve: THREE.BufferGeometry, side: -1 | 1) {
     const upper = elbow + 0.054 - 0.036 * Math.cos(a);
     const lower = elbow - 0.050 + 0.029 * Math.cos(a);
     const sidePanel = across * across;
-    const slack = span * (0.35 + 0.65 * sidePanel)
-      * (0.0027 + fold(upper) + fold(-lower) + 0.0018 * Math.cos(phase));
+    // Lift the outer panel clear of the arm. Leave the seam facing
+    // the ribcage snug when the elbow passes close to the knee.
+    const outer = smoothstep(across, -0.35, 0.62);
+    const gathered = fold(upper) + fold(-lower);
+    const forearm = fold(along - 0.754 - 0.08 * Math.cos(a));
+    const slack = span * ((0.35 + 0.65 * sidePanel)
+      * (0.0027 + gathered + 0.0013 * Math.cos(phase)) + (0.0052 + 0.54 * forearm) * outer);
     point.fromBufferAttribute(position, i).addScaledVector(n.fromBufferAttribute(normal, i), slack);
     position.setXYZ(i, point.x, point.y, point.z);
-    const displacement = slack + span * (0.006 * volume + inside * (0.006 * ridge - 0.005 * tuck));
+    const press = 0.006 * volume + inside * (0.006 * ridge - 0.005 * tuck);
+    const displacement = slack + span * THREE.MathUtils.lerp(press, 0.001 + 0.86 * gathered, sidePanel * outer);
     point.fromBufferAttribute(bent, i).addScaledVector(n.fromBufferAttribute(bentNormal, i), displacement);
     bent.setXYZ(i, point.x, point.y, point.z);
   }
@@ -77,6 +83,6 @@ export function shapeElbow(sleeve: THREE.BufferGeometry, side: -1 | 1) {
   // sleeve in its rest pose, so the two elbows can take up slack separately.
   sleeve.morphAttributes.position = side < 0 ? [bent, position] : [position, bent];
   sleeve.morphAttributes.normal = side < 0 ? [flexed, normal] : [normal, flexed];
-  layWarp(sleeve, SLEEVE_SIDES);
+  layWarp(sleeve, SLEEVE_SIDES, side < 0 ? 0 : 1);
   shape.dispose();
 }
