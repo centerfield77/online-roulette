@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { clippedHedge } from "../hedgeProfile";
+import { clippedHedge, roundBrushFence } from "../hedgeProfile";
 
 it("keeps adjoining hedge sections and roots fixed while varying the upper foliage", () => {
   // A six-metre side sampled with the same section spacing as HedgeSegment.
@@ -22,6 +22,42 @@ it("keeps adjoining hedge sections and roots fixed while varying the upper folia
     expect(Math.max(...crest) - Math.min(...crest)).toBeGreaterThan(0.15);
   }
   expect(crowns[0].attributes.position.array).not.toEqual(crowns[1].attributes.position.array);
+});
+
+it("continues the lighting across the end caps when the next row is turned around", () => {
+  const source = new THREE.BoxGeometry(6, 1.37, 1.2, 20).translate(0, 0.685, 0);
+  const normalAt = (variant: number, x: number, z: number) => {
+    const { position, normal } = clippedHedge(source, variant).attributes;
+    const point = new THREE.Vector3(x, 1.37, z);
+    const vertex = new THREE.Vector3();
+    for (let i = 0; i < position.count; i++) {
+      if (vertex.fromBufferAttribute(position, i).distanceTo(point) < 1e-5) {
+        return new THREE.Vector3().fromBufferAttribute(normal, i);
+      }
+    }
+    throw new Error("missing hedge corner");
+  };
+  const left = normalAt(0, 3, 0.6);
+  const right = normalAt(1, 3, -0.6).applyAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI);
+  expect(left.dot(right)).toBeGreaterThan(0.999);
+  expect(left.z).toBeGreaterThan(0.9);
+});
+
+it("rounds the brush fence and keeps its footing and shoots between the jump rails", () => {
+  const points = new THREE.BufferGeometry().setFromPoints([
+    new THREE.Vector3(-0.725, 0, -3), new THREE.Vector3(0.32, 1.90, 0),
+    new THREE.Vector3(0.725, 1.67, 0), new THREE.Vector3(0.725, 1.67, 3),
+    new THREE.Vector3(-0.86, 1.85, 0), new THREE.Vector3(0.86, 1.85, 0),
+  ]);
+  const pos = points.getAttribute("position");
+  const root = new THREE.Vector3().fromBufferAttribute(pos, 0);
+  roundBrushFence(points);
+  expect(new THREE.Vector3().fromBufferAttribute(pos, 0)).toEqual(root);
+  expect(pos.getY(1)).toBeGreaterThan(1.8);
+  expect(pos.getY(2)).toBeLessThan(1.55);
+  expect(pos.getX(3)).toBeLessThan(pos.getX(2));
+  expect(pos.getZ(3)).toBeLessThan(3);
+  for (let i = 0; i < pos.count; i++) expect(Math.abs(pos.getX(i))).toBeLessThan(0.861);
 });
 
 it("shapes a second tier of branches without folding the bevel or changing the mesh budget", () => {

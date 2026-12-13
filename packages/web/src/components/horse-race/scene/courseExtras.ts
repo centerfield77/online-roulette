@@ -7,7 +7,7 @@ import type { ClothFlags } from "./clothFlag";
 import { createFlagDepthMaterial, createFlagMaterial, createFlagUniforms, type FlagUniforms } from "./flag";
 import { createLeafTips } from "./paddockFlowers";
 import { centroidColors } from "./centroidColors";
-import { createInfieldBed, hedgeBatches, seatPlanting, softenCanopy, varyHedgeCrest } from "./coursePlanting";
+import { createInfieldBed, hedgeBatches, seatPlanting, shadePlanter, softenCanopy, varyHedgeCrest } from "./coursePlanting";
 import { createInfield } from "./infield";
 import { serviceSpurs } from "./infieldLayout";
 import { createGateCrew } from "./gateCrew";
@@ -100,9 +100,10 @@ export const loadCourseExtraModels = async (): Promise<CourseExtraModels> => {
     for (const part of node.parts) {
       if (part.materialName === "Foliage" && (name === "HedgeSegment" || name === "SteepleHedge")) {
         const flat = part.geometry;
-        part.geometry = softenCanopy(flat, name === "SteepleHedge");
+        part.geometry = softenCanopy(flat);
         flat.dispose();
       }
+      if (name === "FlowerBed" && part.materialName === "Concrete") shadePlanter(part.geometry);
       // 側面の塗装の面は、glTF の UV（画像の上が v = 0）を Canvas のテクスチャ（下が v = 0）に合わせて縦に反転しておく
       const uv = part.geometry.getAttribute("uv") as THREE.BufferAttribute | undefined;
       const isLivery = part.materialName.startsWith("Livery");
@@ -212,8 +213,12 @@ const FOLIAGE = {
     leafColor *= mix(vec3(0.46, 0.45, 0.53), vec3(0.76, 0.81, 0.85), crown);
     leafColor += vec3(0.057, 0.055, 0.011) * young * (0.36 + 0.64 * crown);
     leafColor = mix(leafColor, vec3(0.20, 0.134, 0.045), leafFine.a * 0.19);
-    float foot = smoothstep(0.03, 0.52, vExtraHeight + 0.31 * (leafBroad.r - 0.5));
-    leafColor *= mix(vec3(0.62, 0.41, 0.37), vec3(1.0), foot);
+    // Continue broad shelves of dark foliage and sunlit growth across
+    // neighbouring sections. Keep the woody interior cool in the hollows.
+    float swell = smoothstep(0.29, 0.69, 0.39 * canopy.r + 0.46 * branch.r + 0.15 * leafBroad.b);
+    float foot = smoothstep(0.01, 0.66, vExtraHeight + 0.36 * (leafBroad.r - 0.5) + 0.25 * (swell - 0.5));
+    leafColor *= mix(vec3(0.42, 0.32, 0.29), vec3(1.0), foot);
+    leafColor *= mix(vec3(0.55, 0.68, 0.81), vec3(1.53, 1.30, 1.05), swell);
     leafColor *= (0.86 + 0.30 * openSky) * (1.0 - 0.21 * uWetness);
     // Preserve the vertex shading baked into the clipped hedge.
     diffuseColor.rgb *= leafColor;
@@ -663,7 +668,10 @@ export class CourseExtras {
       // or opening a gap between the matching end profiles.
       if (Math.sin(placement.x * 2.37) > 0) matrix.multiply(HEDGE_HALF_TURN);
     }
-    if (placement.node === "FlowerBed") seatPlanting(matrix, 4, 1.5, sceneryGroundY);
+    if (placement.node === "FlowerBed") {
+      seatPlanting(matrix, 4, 1.5, sceneryGroundY);
+      matrix.elements[13] -= 0.05; // Bury the footing below the clipped grass.
+    }
     if (placement.node === "ShrubCluster") seatPlanting(matrix, 1.9, 1.45, sceneryGroundY);
     if (placement.node === "SteepleHedge" || placement.node === "SteepleFence") seatPlanting(matrix, 1, 3, sceneryGroundY);
     if (placement.node === "HorseAmbulance") seatHorseTransport(matrix, sceneryGroundY);
@@ -811,7 +819,8 @@ export class CourseExtras {
     // 側面の塗装は車両ごとに絵が違う
     const vehicle = this.models.nodes.get(node)?.parts.some(p => p.materialName === "Tire");
     const isHorseAmbulance = node === "HorseAmbulance";
-    const specific = name.startsWith("Livery") || isHorseAmbulance || node === "HedgeSegment";
+    const specific = name.startsWith("Livery") || isHorseAmbulance || node === "HedgeSegment"
+      || (node === "FlowerBed" && name === "Concrete");
     const key = specific ? `${node}:${name}` : vehicle ? `vehicle:${name}` : name;
     const cached = this.materials.get(key);
     if (cached) return cached;
@@ -855,6 +864,7 @@ export class CourseExtras {
         break;
       case "Concrete":
         material = createConcreteMaterial(this.uniforms, { color: "#b9b4ab" });
+        material.vertexColors = node === "FlowerBed";
         break;
       case "Asphalt":
         material = createDetailMaterial(this.uniforms, this.textures.pavement, PAVEMENT, {

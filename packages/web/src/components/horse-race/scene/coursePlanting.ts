@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
 import { createCourseFlowers } from "./paddockFlowers";
-import { clippedHedge, setHedgeNormals } from "./hedgeProfile";
+import { clippedHedge, roundBrushFence, setHedgeNormals } from "./hedgeProfile";
 
 /** A level six-metre jump can leave its front posts hanging over a bank.
  * Fit the feet to the slopes along both local axes, keeping the posts upright. */
@@ -31,14 +31,28 @@ export function varyHedgeCrest(matrix: THREE.Matrix4, x: number) {
 
 /** Clipped foliage scatters light over the rounded crown. The original
  * separate flat normals at the bevels otherwise produce a bright ribbon. */
-export function softenCanopy(source: THREE.BufferGeometry, jump: boolean) {
+export function softenCanopy(source: THREE.BufferGeometry) {
   const surface = new THREE.BufferGeometry();
   surface.setAttribute("position", source.getAttribute("position"));
   surface.setIndex(source.index);
-  const canopy = mergeVertices(surface);
-  // Boundary rows receive their normals after each crown is shaped.
-  if (jump) setHedgeNormals(canopy, true);
-  return canopy;
+  // Both the boundary rows and the jump receive normals after shaping.
+  return mergeVertices(surface);
+}
+
+/** Shade the bottom course of the planter where it meets the turf. The
+ * upper coping gets more light than the damp plinth and its recessed lip. */
+export function shadePlanter(geometry: THREE.BufferGeometry) {
+  const pos = geometry.getAttribute("position");
+  const tint = new THREE.BufferAttribute(new Float32Array(pos.count * 3), 3);
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+    const soil = 0.065 + 0.023 * Math.sin(3.7 * x + z) + 0.012 * Math.sin(12 * z - x);
+    const foot = THREE.MathUtils.smoothstep(y, 0.004, soil + 0.115);
+    const lip = THREE.MathUtils.smoothstep(y, 0.20, 0.38);
+    const light = 0.13 + 0.35 * foot + 0.34 * lip;
+    tint.setXYZ(i, light, light * (0.95 + 0.05 * foot), light * (0.71 + 0.29 * foot));
+  }
+  geometry.setAttribute("color", tint);
 }
 
 /** Scatter new growth over the *area* of each clipped face. Sampling the
@@ -86,7 +100,8 @@ function hedgeSprays(source: THREE.BufferGeometry, jump: boolean, tall: boolean,
       const randomLight = random();
       const flush = jump ? (crown ? 0.47 : 0.32) * (0.58 + randomLight * 0.76)
         : (0.19 + 0.16 * Math.max(0, n.y)) * (0.81 + 0.35 * randomLight) * sky;
-      const light = flush * Math.min(1, 0.43 + p.y * 0.65);
+      // Keep low sprays in the same shade as the supporting foliage.
+      const light = flush * (0.23 + 0.77 * THREE.MathUtils.smoothstep(p.y, 0, jump ? 1.55 : 1.34));
       const start = positions.length / 3;
       const flip = random() < 0.5;
       // Pick a spray from the top edge of the evergreen, keeping its cut
@@ -149,7 +164,13 @@ export function hedgeBatches(
   const result: THREE.InstancedMesh[] = [];
   for (const [variant, batch] of batches.entries()) {
     if (!batch.length) continue;
-    const crown = jump ? source : clippedHedge(source, variant);
+    const crown = jump ? source.clone() : clippedHedge(source, variant);
+    if (jump) {
+      roundBrushFence(crown);
+      setHedgeNormals(crown, true);
+      crown.computeBoundingBox();
+      crown.computeBoundingSphere();
+    }
     const hedge = new THREE.InstancedMesh(crown, body, batch.length);
     batch.forEach((matrix, i) => hedge.setMatrixAt(i, matrix));
     hedge.castShadow = hedge.receiveShadow = true;
@@ -157,7 +178,10 @@ export function hedgeBatches(
     for (const tall of [false, true]) {
       const group = batch.filter(m => (m.elements[5] > 1.5) === tall);
       if (!group.length) continue;
-      const geometry = hedgeSprays(crown, jump, tall, random);
+      // Sample the jump on the undeformed model, then bend its sprays to
+      // match. This preserves the leaf count and the seeded sequence.
+      const geometry = hedgeSprays(jump ? source : crown, jump, tall, random);
+      if (jump) roundBrushFence(geometry);
       const mesh = new THREE.InstancedMesh(geometry, leaves, group.length);
       group.forEach((matrix, i) => {
         mesh.setMatrixAt(i, matrix);

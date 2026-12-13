@@ -57,6 +57,26 @@ export function clippedHedge(source: THREE.BufferGeometry, variant: number) {
   return bush;
 }
 
+/** Apply the same bend to the brush fence and its cutout leaves. Work in
+ * metres along the obstacle, with a little more growth down either side.
+ * Leave the footing in place and keep the sprays inside both white rails. */
+export function roundBrushFence(geometry: THREE.BufferGeometry) {
+  const pos = geometry.getAttribute("position");
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+    if (y <= 0) continue;
+    const edge = THREE.MathUtils.smoothstep(Math.abs(z), 2.54, 3.08);
+    const flank = THREE.MathUtils.smoothstep(Math.abs(x), 0.30, 0.78);
+    const up = THREE.MathUtils.smoothstep(y, 0.16, 1.83);
+    const shoot = 0.051 * Math.sin(3.7 * z - 1.3 * x) + 0.029 * Math.cos(7.6 * z + 3.5 * x);
+    const spread = 0.044 + 0.36 * shoot - edge * 0.19;
+    pos.setXYZ(i,
+      THREE.MathUtils.clamp(x * (1 + spread * up), -0.86, 0.86),
+      y + up * (shoot - 0.26 * flank - 0.20 * edge),
+      z * (1 - 0.052 * edge * up * flank));
+  }
+}
+
 /** The bevels need a gradual lighting transition. Keep some outward normal
  * on the end caps to avoid interpolating through zero at their centres. */
 export function setHedgeNormals(geometry: THREE.BufferGeometry, jump: boolean) {
@@ -66,7 +86,22 @@ export function setHedgeNormals(geometry: THREE.BufferGeometry, jump: boolean) {
   for (let i = 0; i < normals.count; i++) {
     n.fromBufferAttribute(normals, i);
     if (pos.getY(i) < 0.1) n.y = 0;
-    if (!jump) n.x *= Math.abs(pos.getX(i)) > 2.99 ? 0.08 : 0.72;
+    if (jump) {
+      // Shallow grazing views along the jump see the lit shoulders between
+      // adjacent tiers. Blend the ridges into a common outward direction.
+      if (Math.abs(pos.getZ(i)) < 2.7) n.z *= 0.46;
+      n.y += 0.32 * THREE.MathUtils.smoothstep(pos.getY(i), 0.84, 1.65);
+    } else {
+      // End caps contribute much larger triangles than the 30 cm strips.
+      // A weighted mesh normal there leaves a dark line every six metres.
+      // Continue the same cross section on either side of the joint, even
+      // when adjoining modules face in opposite directions.
+      const x = pos.getX(i), z = pos.getZ(i);
+      if (Math.abs(x) > 2.99) {
+        const up = THREE.MathUtils.smoothstep(pos.getY(i), 1.24, 1.63);
+        n.set(Math.sign(x) * 0.012, up, Math.sign(z) * (1 - up * 0.92));
+      } else n.x *= 0.72;
+    }
     if (n.lengthSq() < 1e-8) n.set(0, 1, 0);
     n.normalize();
     normals.setXYZ(i, n.x, n.y, n.z);
