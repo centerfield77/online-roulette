@@ -165,7 +165,7 @@ function shapeMuzzle(head: THREE.BufferGeometry) {
     const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
     if (x < 0.548) continue;
     const lateral = Math.abs(z);
-    const pad = Math.exp(-(((lateral - 0.041) / 0.032) ** 2 + ((y + 0.049) / 0.045) ** 2));
+    const pad = Math.exp(-(((lateral - 0.032) / 0.028) ** 2 + ((y + 0.045) / 0.037) ** 2));
     const groove = Math.exp(-((lateral / 0.015) ** 2));
     const lip = THREE.MathUtils.smoothstep(x, 0.661, 0.722)
       * (1 - THREE.MathUtils.smoothstep(y, -0.105, 0.041));
@@ -177,14 +177,18 @@ function shapeMuzzle(head: THREE.BufferGeometry) {
     const edge = THREE.MathUtils.smoothstep(lateral, 0.028, 0.088);
     // The front of the upper lip rounds away from the paired pads. The
     // soft tissue beneath the lower lip tucks in before the chin bulges.
-    const chin = muscle(x, y, 0.605, -0.126, 0.035, 0.025, -0.15);
-    const tuck = muscle(x, y, 0.654, -0.111, 0.016, 0.019, 0.48);
-    p.setX(i, x - lip * (0.006 * groove + 0.0025 * (1 - pad)));
+    const chin = muscle(x, y, 0.605, -0.126, 0.037, 0.026, -0.15);
+    const tuck = muscle(x, y, 0.654, -0.111, 0.018, 0.017, 0.48);
+    p.setX(i, x - lip * (0.004 * groove + 0.0025 * (1 - pad)));
+    // The lower lip ends in a shallow notch below the overhanging
+    // upper pad. Keep the entire turn below the rim of the nostril.
+    const notch = muscle(x, y, 0.709, -0.087, 0.007, 0.016, 0.78);
+    p.setY(i, y + 0.005 * notch * (1 - THREE.MathUtils.smoothstep(lateral, 0.012, 0.045)));
     // The thick outer wing overhangs the narrower upper lip. Recess
     // the sidewall underneath it, leaving room for the bit at the back.
-    const waist = muscle(x, y, 0.649, -0.063, 0.060, 0.039, -0.29);
-    p.setZ(i, z + Math.sign(z) * edge * (0.011 * wing - 0.019 * column - 0.008 * hollow
-      + 0.010 * pad * lip + 0.009 * chin - 0.028 * tuck - 0.012 * waist));
+    const waist = muscle(x, y, 0.648, -0.063, 0.073, 0.026, -0.23);
+    p.setZ(i, z + Math.sign(z) * edge * (0.012 * wing - 0.023 * column - 0.008 * hollow
+      + 0.006 * pad * lip + 0.009 * chin - 0.028 * tuck - 0.022 * waist));
   }
   muzzleNormals(head);
 }
@@ -277,7 +281,7 @@ function fitNostrils(head: THREE.BufferGeometry, seed: number) {
 
 /** Both lips are part of the head. The crease starts at the bit, curves up
  * slightly, then turns down around the end of the chin. */
-const lipBends = [[0.010, 0.54, 0.61], [-0.021, 0.61, 0.681], [0.018, 0.681, 0.722]];
+const lipBends = [[0.006, 0.54, 0.59], [-0.014, 0.59, 0.678], [0.009, 0.678, 0.718]];
 export function mouthLine(x: number) {
   return lipBends.reduce((y, [dy, a, b]) => y + dy * THREE.MathUtils.smoothstep(x, a, b), -0.081);
 }
@@ -297,7 +301,7 @@ export const MOUTH_GLSL = /* glsl */ `
 // and one on either lip even where the jaw narrows toward the chin.
 const lipSection: SectionAngle = (x, top, bottom, angle) => {
   if (x <= 0.505 || x >= 0.707) return angle;
-  const weight = THREE.MathUtils.smoothstep(x, 0.505, 0.54) * (1 - THREE.MathUtils.smoothstep(x, 0.676, 0.707));
+  const weight = THREE.MathUtils.smoothstep(x, 0.505, 0.54) * (1 - THREE.MathUtils.smoothstep(x, 0.690, 0.707));
   const split = Math.acos(THREE.MathUtils.clamp(2 * (mouthLine(x) - bottom) / (top - bottom) - 1, -1, 1));
   const a = Math.min(angle, 2 * Math.PI - angle);
   const ordinal = a * HEAD_SIDES / (2 * Math.PI);
@@ -344,14 +348,16 @@ export function headShape(seed = 0) {
     [0.475, 0.106 + nose * 0.4, -0.128, 0.103 + nose],
     [0.526, 0.101, -0.123, 0.099], [0.57, 0.098, -0.139, 0.106],
     [0.588, 0.094, -0.151, 0.113 + nose * 0.23], [0.605, 0.089, -0.158, 0.117 + nose * 0.55],
-    [0.622, 0.084, -0.159, 0.119 + nose * 0.82], [0.64, 0.079, -0.153, 0.116 + nose],
-    [0.68, 0.064, -0.127, 0.096 + nose],
-    [0.707, 0.042, -0.095, 0.071], [0.718, 0.010, -0.084, 0.054], [0.722, -0.027, -0.074, 0.035],
+    [0.622, 0.084, -0.1585, 0.119 + nose * 0.82], [0.64, 0.079, -0.153, 0.116 + nose],
+    [0.68, 0.064, -0.126, 0.093 + nose],
+    // Taper the soft tissue behind the nostril. The mouth closes under
+    // the rolled front of the lip, short of the small terminal cap.
+    [0.707, 0.042, -0.089, 0.066], [0.718, 0.010, -0.075, 0.047], [0.722, -0.038, -0.062, 0.022],
   ], HEAD_SIDES, (x, y) => {
     // The raised alar fold wraps around the hollow, above a soft upper lip.
     const nostril = alarProfile(x, y);
     const split = y - mouthLine(x);
-    const lips = THREE.MathUtils.smoothstep(x, 0.513, 0.55) * (1 - THREE.MathUtils.smoothstep(x, 0.682, 0.713));
+    const lips = THREE.MathUtils.smoothstep(x, 0.513, 0.55) * (1 - THREE.MathUtils.smoothstep(x, 0.693, 0.713));
     // Broad frontal plane between the eyes, transitioning to the two
     // slimmer nasal bones. A shallow channel runs behind each ala.
     // The orbital rim stands outside the temple, not buried in the
@@ -377,7 +383,8 @@ export function headShape(seed = 0) {
       + 0.026 * muscle(x, y, 0.355, 0.106, 0.126, 0.037, -0.21)
       + 0.010 * muscle(x, y, 0.346, -0.104, 0.112, 0.043, 0.23)
       - 0.006 * muscle(x, y, 0.459, 0.073, 0.112, 0.020, -0.17)
-      + 0.009 * muscle(x, y, 0.385, 0.003, 0.118, 0.026, 0.18)
+      + 0.012 * muscle(x, y, 0.385, 0.003, 0.137, 0.025, 0.13)
+      - 0.006 * muscle(x, y, 0.420, 0.041, 0.081, 0.022, -0.16)
       + 0.009 * muscle(x, y, 0.429, -0.071, 0.163, 0.029, 0.01)
       - 0.008 * muscle(x, y, 0.425, -0.046, 0.149, 0.023, -0.1)
       + 0.007 * muscle(x, y, 0.561, 0.025, 0.074, 0.043, -0.32)

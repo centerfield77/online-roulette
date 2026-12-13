@@ -350,6 +350,19 @@ it.each([0, 3101127333, 0xffffffff])("keeps both lip pads ahead of the midline a
   head.dispose();
 });
 
+it.each([0, 0xffffffff])("鼻翼の下で唇が細くなり、口の合わせ目は上唇の先端より手前で閉じる（%i）", seed => {
+  const head = headShape(seed), face = headSurface(head);
+  const upperLip = (x: number) => face.flank(x, mouthLine(x) + 0.012);
+  expect(face.flank(0.625, -0.024) - upperLip(0.625)).toBeGreaterThan(0.010);
+  expect(upperLip(0.68) - upperLip(0.70)).toBeGreaterThan(0.010);
+  const p = head.getAttribute("position");
+  const end = p.count - HEAD_SIDES;
+  const chin = end + HEAD_SIDES / 2;
+  expect(p.getY(chin) - mouthLine(p.getX(chin))).toBeGreaterThan(0.010);
+  expect(p.getY(end) - p.getY(chin)).toBeLessThan(0.033);
+  head.dispose();
+});
+
 it("rounds the underside of the chin across the unevenly spaced lip sections", () => {
   const head = headShape(), p = head.getAttribute("position");
   const slopes: number[] = [];
