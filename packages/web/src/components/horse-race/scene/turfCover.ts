@@ -42,8 +42,11 @@ export const CUT_PIGMENT_GLSL = /* glsl */ `
   // Avoid adjusting other greens (silks, rails and the starting gate).
   vec3 cutPigment(vec3 leaf) {
     float y = dot(leaf, vec3(0.23, 0.68, 0.09));
-    vec3 tip = y * vec3(1.08, 1.24, 0.79);
-    return mix(leaf, tip, 0.41 - 0.14 * uWetness);
+    // Fresh cut ends show pale yellow-green flesh. On an overcast
+    // course the sky already supplies a cool sheen to each wet blade.
+    vec3 tip = y * vec3(0.95, 1.18, 0.52);
+    vec3 cut = mix(leaf, tip, 0.34 - 0.10 * uWetness);
+    return cut * mix(vec3(0.97, 0.99, 0.90), vec3(1.12, 0.96, 0.72), uWetness);
   }
 `;
 
@@ -98,7 +101,10 @@ export const TURF_COVER_GLSL = MOWING_GLSL + CUT_PIGMENT_GLSL + /* glsl */ `
     // the colour change on the scale of the roots, not individual leaves.
     float straw = smoothstep(0.08, 0.94, dry * 0.68 + 0.32 * (1.0 - growth.g));
     base *= mix(vec3(0.74, 0.92, 0.99), vec3(1.06, 1.06, 0.84), straw);
-    base *= (0.89 + 0.20 * growth.g) * mowingLight(xz);
+    // A long lens averages away the individual tips. Keep larger
+    // areas with different root coverage legible across the whole bend.
+    float stand = smoothstep(0.29, 0.72, growth.g * 0.78 + cover * 0.22);
+    base *= (0.84 + 0.28 * stand) * mowingLight(xz);
     // Short cut fibres catch the sun when viewed against the nap. Scatter
     // light along the local lay of the grass on both sides of the rail.
     vec2 lay = (stubble.rg - 0.5) + 0.46 * (patchGrowth.gr - 0.5);
