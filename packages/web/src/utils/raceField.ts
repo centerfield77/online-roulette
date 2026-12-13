@@ -124,6 +124,14 @@ export class RaceField {
     }
   }
 
+  /** Follow the reaction used to place this runner without freezing it in
+   * the stalls. By hind toe-off the full delay is visible. Let the first
+   * galloping strides take it up gradually, without jumping the phase. */
+  strideTimeAt(horse: number, seconds: number) {
+    if (seconds <= 0 || seconds >= 2.25) return seconds;
+    return seconds - this.runners[horse].reaction * blend(0, 0.37, seconds) * (1 - blend(0.86, 2.25, seconds));
+  }
+
   distanceAt(horse: number, seconds: number) {
     const r = this.runners[horse];
     if (!r || seconds <= 0) return 0;

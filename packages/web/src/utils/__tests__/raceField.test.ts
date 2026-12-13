@@ -16,6 +16,29 @@ const makeField = (count: number, meters: number, seed: number, surface: "turf" 
 };
 
 describe("発馬と内ラチ沿いの隊列", () => {
+  it("発馬の反応差が後肢の蹴りと前肢の着地に現れ、数完歩で共通の時計に戻る", () => {
+    const { field, gates } = makeField(8, 1200, 127);
+    const phases = gates.map((_, i) => field.strideTimeAt(i, 0.63));
+    expect(new Set(phases).size).toBe(gates.length);
+    expect(Math.max(...phases) - Math.min(...phases)).toBeGreaterThan(0.09);
+    gates.forEach((_, i) => {
+      const clock = (t: number) => field.strideTimeAt(i, t);
+      expect(clock(-1)).toBe(-1);
+      expect(clock(0)).toBe(0);
+      expect(clock(0.63) - clock(0.39)).toBeCloseTo(0.24, 8);
+      let min = Infinity, max = 0;
+      for (let frame = 1; frame <= 300; frame++) {
+        const rate = (clock(frame / 120) - clock((frame - 1) / 120)) * 120;
+        min = Math.min(rate, min);
+        max = Math.max(rate, max);
+      }
+      expect(min).toBeGreaterThan(0.5);
+      expect(max).toBeLessThan(1.14);
+      expect(clock(2.25)).toBe(2.25);
+      expect(clock(0.63)).toBe(phases[i]);
+    });
+  });
+
   it("追い抜きで進路を変えるとき、計画の刻みをまたいでも横向きの速度が跳ねない", () => {
     const { field, seconds, gates } = makeField(8, 2500, 127);
     const dt = 1 / 120;

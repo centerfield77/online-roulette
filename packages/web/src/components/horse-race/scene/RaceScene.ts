@@ -1510,7 +1510,10 @@ export class RaceScene {
       horse.setKickback(dirtMetresRun(this.surface, this.path, this.startX, x, z), GOING_WETNESS[this.going],
         this.spray?.at(i, elapsed) ?? 0);
       horse.finishAlignment = 1 - THREE.MathUtils.smootherstep(Math.abs(raw - FINISH_X), 0.48, 7.5);
-      horse.update(Math.min(dt, 0.12), this.speeds[i], effort, raw > FINISH_X ? undefined : elapsed,
+      // Share the runner's break with the rider, leg contacts and kickback.
+      // Race timing, camera and position continue on the official clock.
+      const strideTime = this.racingLine?.strideTimeAt(i, elapsed) ?? elapsed;
+      horse.update(Math.min(dt, 0.12), this.speeds[i], effort, raw > FINISH_X ? undefined : strideTime,
         turnLean, runOut, x - this.startX, elapsed);
       const landings = this.surface === "dirt" && GOING_WETNESS[this.going] > 0.35 ? horse.hoofLandings : 0;
       if (!seek && (horse.hoofStrikes || landings) && this.speeds[i] > 1.5) {
