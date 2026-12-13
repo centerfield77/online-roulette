@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { headShape, headSurface, NECK_ANGLE } from "../horseAnatomy";
+import { headShape, headSurface, NECK_ANGLE, NECK_SECTIONS } from "../horseAnatomy";
 import { groomedMane, HorseMane, ManeContact } from "../horseMane";
 
 it("draws both sides of the dense mane before sparse tips without relying on multisampling", () => {
@@ -301,6 +301,34 @@ it.each(["crest", "forelock"] as const)("pins %s roots while the tips lift and m
   expect(maxMotion(roots, sample(mesh, 1))).toBe(0);
   mane.setWind(new THREE.Vector3(), 0);
   expect(maxMotion(rest, tips(0, 0))).toBe(0);
+});
+
+it.each([47, 3303216448])("疾走中は一部の毛束が首筋から離れ、歩ごとに波打つ（seed %i）", seed => {
+  const material = new THREE.MeshPhysicalMaterial();
+  const mane = new HorseMane(seed, material);
+  const { uv, hairRibbon } = mane.crest.geometry.attributes;
+  const a = new THREE.Vector3(), b = new THREE.Vector3();
+  const lifts = [0, 1, 2, 3].map(quarter => {
+    mane.update(0, 18, quarter * Math.PI / 2, 0, true);
+    let total = 0, raised = 0;
+    for (let i = 0; i < uv.count; i += 2) {
+      if (uv.getY(i) > 0.55 || hairRibbon.getZ(i) !== 0) continue;
+      mane.crest.getVertexPosition(i, a).lerp(mane.crest.getVertexPosition(i + 1, b), 0.5);
+      if (a.x < 0.45 || a.x > 0.85) continue;
+      const section = NECK_SECTIONS.findIndex(point => point[0] >= a.x);
+      const [start, y] = NECK_SECTIONS[section - 1], [end, next] = NECK_SECTIONS[section];
+      const gap = a.y - THREE.MathUtils.lerp(y, next, (a.x - start) / (end - start));
+      if (gap > 0.08) raised++;
+      total++;
+    }
+    return raised / total;
+  });
+  expect(Math.min(...lifts)).toBeGreaterThan(0.025);
+  expect(Math.max(...lifts)).toBeLessThan(0.20);
+  expect(Math.max(...lifts) - Math.min(...lifts)).toBeGreaterThan(0.012);
+  mane.crest.geometry.dispose();
+  mane.forelock.geometry.dispose();
+  material.dispose();
 });
 
 it("repeats the same locks for each runner in replays", () => {
