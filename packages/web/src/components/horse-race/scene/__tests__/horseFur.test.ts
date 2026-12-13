@@ -28,6 +28,28 @@ it("同じ毛色でも濃淡を分け、パドックとレースで個体の色�
   expect(racingCoat(4115619848)).toMatchObject({ darkPoints: true, dapple: false });
 });
 
+it("芦毛の頬と首の境目で同じ座標と毛根の模様を使う", () => {
+  const seed = 3303216448, coat = racingCoat(seed), texture = new THREE.DataTexture();
+  const uniforms = createCoatUniforms(texture, seed);
+  const common = {
+    color: coat.body, roughness: 0.64, dapple: coat.dapple, gear: raceGear(seed), space: "part" as const, neck: texture,
+  };
+  const skin = createCoatMaterial(uniforms, {
+    ...common, skin: { socks: 0, darkPoints: false, webbing: 0, trim: "#fff", coat: texture },
+  });
+  const face = createCoatMaterial(uniforms, { ...common, facePlate: texture, marking: "blaze" });
+  for (const material of [skin, face]) {
+    const shader = { ...THREE.ShaderLib.physical, uniforms: {} } as Parameters<typeof material.onBeforeCompile>[0];
+    material.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
+    expect(material).toMatchObject({ defines: { COAT_DAPPLE: "" } });
+    expect(shader.uniforms.uGroom).toBe(uniforms.uGroom);
+    if (material === skin) expect(shader.fragmentShader).toContain("greyNeck(pelt, coatCloud,");
+    else expect(shader.fragmentShader).toContain("greyNeck(vPoll.xyz, rootsAtPoll,");
+    material.dispose();
+  }
+  texture.dispose();
+});
+
 it("パドックの待ち時間に左右されず、リプレイでも同じ地点で同じ汗の量になる", () => {
   const seeds = [2475652791, 4115619848, 3303216448];
   for (const seed of seeds) {

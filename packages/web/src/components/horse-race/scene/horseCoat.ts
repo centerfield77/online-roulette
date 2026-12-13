@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { EYE, EYE_FRAME, MOUTH_GLSL, NOSTRIL } from "./horseAnatomy";
+import { EYE, EYE_FRAME, MOUTH_GLSL, NECK_ANGLE, NECK_ROOT, NOSTRIL } from "./horseAnatomy";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 import { CoatShade, COAT_INDIRECT, COAT_SHADE_VERTEX } from "./coatShade";
 import { BANDAGE, HOOD, WRAP_GLSL, WRAP_NORMAL, type raceGear } from "./raceGear";
@@ -224,6 +224,25 @@ const COAT_RELIEF = /* glsl */ `
     p /= radii;
     return exp(-dot(p, p));
   }
+  #ifdef COAT_DAPPLE
+    // A grey retains dark roots along the mane and a mixture of white
+    // and pigmented hair on the neck. Use the same field at the poll
+    // on both skins. Long parallel hair fibres alone look like stripes.
+    float greyNeck(vec3 rest, vec4 roots, float fleck, float whitened) {
+      const vec2 axis = vec2(${Math.cos(NECK_ANGLE)}, ${Math.sin(NECK_ANGLE)});
+      vec2 delta = rest.xy - vec2(${NECK_ROOT[0]}, ${NECK_ROOT[1]});
+      float run = dot(delta, axis);
+      float height = dot(delta, vec2(-axis.y, axis.x));
+      float neck = smoothstep(0.02, 0.38, run);
+      float dark = 1.0 - 0.83 * whitened;
+      float crest = smoothstep(0.06, 0.25, height + 0.13 * run + 0.064 * (roots.r - 0.5))
+        * (1.0 - smoothstep(0.025, 0.18, abs(rest.z)));
+      float cloud = 0.48 * (roots.r - 0.5) + 0.23 * (roots.g - 0.5);
+      float mottling = cloud - 0.16 * smoothstep(0.38, 0.76, roots.b + 0.65 * cloud)
+        - 0.34 * crest;
+      return neck * (dark * max(-0.58, mottling - 0.18) - 0.43 * fleck);
+    }
+  #endif
   float neckMoisture(vec2 rest, float body, float patchiness) {
     float groove = ridge(rest - vec2(1.12, 1.90), vec2(0.159, 0.26), 0.88);
     float zone = clamp(body + 0.81 * groove, 0.0, 1.0);
@@ -378,10 +397,10 @@ const COAT_COLOR = /* glsl */ `
       float fleck = 0.52 * (hair - 0.5) + 0.24 * (coatGrain.g - 0.5);
       float pepper = smoothstep(0.55, 0.76, 0.50 * coatGrain.r + 0.50 * coatGrain.g - 0.37 * guard.r);
       vec3 greyTint = mix(vec3(0.83, 0.89, 0.96), vec3(1.08, 1.05, 1.01), coatCloud.r);
+      // Use the original coat rather than the player's accent colours
+      // to fade dark roots and dapples as white hairs replace pigment.
+      float whitened = smoothstep(0.24, 0.54, diffuse.g);
       #ifdef COAT_SKIN
-        // Use the unlit grey coat range rather than the player's accent
-        // colours to fade the dapples as white hairs replace pigment.
-        float whitened = smoothstep(0.24, 0.54, diffuse.g);
         // Scattered clusters break up over the ribs. Keep the neck and
         // the leading edge of the shoulder mostly clear of large spots.
         float quarters = 1.0 - smoothstep(-0.56, 0.73, pelt.x);
@@ -399,7 +418,18 @@ const COAT_COLOR = /* glsl */ `
         float soot = (1.0 - silver) * (0.34 + 0.46 * coatCloud.g);
         greyTint *= mix(vec3(1.0), vec3(0.66, 0.79, 0.925), soot);
         float pattern = mix(0.21 + 0.10 * whitened, 0.91 + 0.09 * whitened, silver)
-          * (1.0 + islands + fleck - pepper * (0.14 + 0.27 * soot));
+          * (1.0 + islands + fleck - pepper * (0.14 + 0.27 * soot)
+            + greyNeck(pelt, coatCloud, fleck, whitened));
+      #elif defined(COAT_MUZZLE)
+        // The forehead and nasal bridge lighten ahead of the neck.
+        // Keep the skin around the eye and the lips dark, and allow
+        // the original star and stripe to show through the silver.
+        float silverBrow = smoothstep(0.01, 0.124, pelt.y + 0.033 * fleck)
+          * (1.0 - smoothstep(0.36, 0.54, pelt.x));
+        float greyCheek = ridge(pelt.xy - vec2(0.132, -0.046), vec2(0.129, 0.103), 0.31);
+        float greyFace = (0.46 * silverBrow - 0.15 * greyCheek) * (1.0 - 0.86 * whitened);
+        float pattern = 0.98 + fleck - pepper * 0.14
+          + mix(greyFace, greyNeck(vPoll.xyz, rootsAtPoll, fleck, whitened), join);
       #else
         float pattern = 0.98 + fleck - pepper * 0.14;
       #endif
