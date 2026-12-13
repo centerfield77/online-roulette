@@ -22,6 +22,18 @@ function easeSleeve(position: Attribute, uv: Attribute) {
       .addScaledVector(warp, 0.39 * t)
       .addScaledVector(adjacent.fromBufferAttribute(source, left), 0.125 * t)
       .addScaledVector(adjacent.fromBufferAttribute(source, right), 0.125 * t);
+    // On the short side of the bend, neighbouring rows of a swept
+    // ellipse can reverse order as the hand comes back. Let the cloth
+    // bridge the inside corner instead of following every cross section.
+    const along = (0.390 - uv.getY(i)) / 0.386;
+    const crook = THREE.MathUtils.smoothstep(Math.cos(uv.getX(i) * Math.PI * 2), 0.08, 0.79)
+      * (1 - THREE.MathUtils.smoothstep(Math.abs(along - 0.61), 0.025, 0.089));
+    if (crook && i + 3 * sides < position.count) {
+      const prior = i - 3 * sides, next = i + 3 * sides;
+      const f = (uv.getY(prior) - uv.getY(i)) / Math.max(1e-6, uv.getY(prior) - uv.getY(next));
+      warp.fromBufferAttribute(source, prior).lerp(adjacent.fromBufferAttribute(source, next), f);
+      point.lerp(warp, 0.68 * crook);
+    }
     position.setXYZ(i, point.x, point.y, point.z);
   }
 }
@@ -43,31 +55,47 @@ export function shapeElbow(sleeve: THREE.BufferGeometry, side: -1 | 1) {
     if (!span) continue;
     const a = uv.getX(i) * 2 * Math.PI;
     const across = side * Math.sin(a);
-    const inside = smoothstep(Math.cos(a), -0.86, 0.72);
+    const acrossBend = Math.cos(a);
+    const inside = smoothstep(acrossBend, -0.86, 0.72);
     // The folds fan from the crook across the side of the sleeve, becoming
     // wider and shallower towards the ulna. Keep its point rounded.
     const phase = (along - 0.596) * (53 + inside * 26) + 2.4 * across;
     const tuck = (0.5 + 0.5 * Math.cos(phase)) ** 3;
     const ridge = (0.5 + 0.5 * Math.cos(phase + 1.87)) ** 2;
-    const volume = (1 - inside) * Math.exp(-(((along - 0.59) / 0.081) ** 2));
+    // The rounded centreline clears the crook, but passes in front of
+    // the olecranon. Keep the point of the elbow just under the taut
+    // back panel, with the fuller part of the forearm below it.
+    const pointOfElbow = smoothstep(-acrossBend, 0.13, 0.94)
+      * Math.exp(-(((along - 0.612 + 0.016 * across) / 0.077) ** 2));
+    const radius = Math.exp(-(((along - 0.722 + 0.04 * acrossBend) / 0.071) ** 2));
     // Even with the reins extended the rider keeps a bend in each arm.
     // Carry two folded edges out of the crook, on opposite biases. Avoid
     // adding bulk on the innermost ring, where neighbouring rows meet.
-    const elbow = along - 0.585;
-    const upper = elbow + 0.054 - 0.036 * Math.cos(a);
-    const lower = elbow - 0.050 + 0.029 * Math.cos(a);
+    const elbow = along - 0.597;
+    const upper = elbow + 0.082 - 0.059 * acrossBend;
+    const lower = elbow - 0.064 + 0.045 * acrossBend;
     const sidePanel = across * across;
     // Lift the outer panel clear of the arm. Leave the seam facing
     // the ribcage snug when the elbow passes close to the knee.
     const outer = smoothstep(across, -0.35, 0.62);
-    const gathered = fold(upper) + fold(-lower);
-    const forearm = fold(along - 0.754 - 0.08 * Math.cos(a));
-    const slack = span * ((0.35 + 0.65 * sidePanel)
-      * (0.0027 + gathered + 0.0013 * Math.cos(phase)) + (0.0052 + 0.54 * forearm) * outer);
+    const gathered = (0.40 + 0.60 * outer) * (fold(upper) + fold(-lower));
+    const forearm = fold(along - 0.771 - 0.069 * acrossBend);
+    // Slack caught by the inside of the hinge doubles back over the
+    // pronated forearm. Its narrow end disappears below the elbow.
+    const bias = along - 0.710 + 0.074 * acrossBend - 0.013 * across;
+    const returnFold = 0.55 * fold(bias) * smoothstep(across, 0, 0.82);
+    const crook = smoothstep(acrossBend, 0.15, 0.80) * Math.exp(-((elbow / 0.062) ** 2));
+    // Carry the flatter side panels over the ends of the humerus.
+    // Tight folds on either side should not pinch the whole joint.
+    const hinge = sidePanel * Math.exp(-(((along - 0.607) / 0.057) ** 2));
+    const slack = span * ((0.28 + 0.72 * sidePanel)
+      * (0.0027 + gathered + 0.0013 * Math.cos(phase)) + (0.003 + 0.003 * radius + 0.62 * forearm) * outer
+      + returnFold + 0.0095 * pointOfElbow + 0.006 * hinge - 0.004 * crook);
     point.fromBufferAttribute(position, i).addScaledVector(n.fromBufferAttribute(normal, i), slack);
     position.setXYZ(i, point.x, point.y, point.z);
-    const press = 0.006 * volume + inside * (0.006 * ridge - 0.005 * tuck);
-    const displacement = slack + span * THREE.MathUtils.lerp(press, 0.001 + 0.86 * gathered, sidePanel * outer);
+    const press = 0.008 * pointOfElbow + inside * (0.005 * ridge - 0.004 * tuck);
+    const compression = Math.tanh((gathered + returnFold) / 0.008);
+    const displacement = slack + span * THREE.MathUtils.lerp(press, 0.001 + 0.008 * compression, sidePanel * outer);
     point.fromBufferAttribute(bent, i).addScaledVector(n.fromBufferAttribute(bentNormal, i), displacement);
     bent.setXYZ(i, point.x, point.y, point.z);
   }

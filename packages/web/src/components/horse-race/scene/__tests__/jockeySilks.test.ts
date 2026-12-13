@@ -172,6 +172,30 @@ it.each([-1, 1])("keeps the inside of sleeve %i moving down the arm through the 
   torso.material.dispose();
 });
 
+it.each([-1, 1])("continues the yoke over the exposed deltoid on side %i without doubling back", side => {
+  const chest = new THREE.Bone();
+  chest.rotation.z = -Math.PI / 2;
+  const torso = new THREE.Mesh(cutJacket(27), new THREE.MeshBasicMaterial());
+  torso.position.y = 0.278;
+  torso.scale.set(1.03, 1.23, 1.05);
+  const sleeve = sweptForm([0, 0.02, 0.04, 0.06, 0.08, 0.13].map(d =>
+    [0.474, -d, side * (0.146 + 0.33 * d), 0.062, 0.058]), SLEEVE_SIDES);
+  sewSleeve(torso, sleeve, chest, side);
+  const frame = new THREE.Matrix3().getNormalMatrix(new THREE.Matrix4().multiplyMatrices(chest.matrix, torso.matrix));
+  for (const col of [4, 6, 8]) {
+    const i = side > 0 ? col : SLEEVE_SIDES - col;
+    const shoulder = new THREE.Vector3().fromBufferAttribute(torso.geometry.attributes.normal, armholeVertex(side, i));
+    const cap = new THREE.Vector3().fromBufferAttribute(sleeve.attributes.normal, i);
+    expect(cap.dot(shoulder.applyNormalMatrix(frame))).toBeGreaterThan(0.75);
+    const point = (row: number) => new THREE.Vector3().fromBufferAttribute(sleeve.attributes.position, row * SLEEVE_SIDES + i);
+    const along = point(12).sub(point(0)).normalize();
+    for (let j = 1; j <= 12; j++) expect(point(j).sub(point(j - 1)).dot(along)).toBeGreaterThan(0);
+  }
+  sleeve.dispose();
+  torso.geometry.dispose();
+  torso.material.dispose();
+});
+
 it.each([-1, 1])("gathers sleeve %i away from the body without shifting its seams", side => {
   const sleeve = sweptForm([[0, 0, side * 0.2, 0.07, 0.065], [0, -0.26, side * 0.2, 0.05, 0.05],
     [0.15, -0.46, side * 0.2, 0.035, 0.035]], SLEEVE_SIDES);

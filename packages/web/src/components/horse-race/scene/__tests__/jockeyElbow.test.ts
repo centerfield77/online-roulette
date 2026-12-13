@@ -58,5 +58,13 @@ it.each([-1, 1] as const)("flexes sleeve %i independently and preserves the armh
   expect(contrast).toBeGreaterThan(0.1);
   expect(valley).toBeGreaterThan(0.25);
   expect(crest).toBeLessThan(-0.25);
+  // The outside of the bend pushes the panel back. A loose circular
+  // cuff would move the crook just as far and pinch the side panels.
+  const hinge = 29 * SLEEVE_SIDES;
+  const held = (column: number) => new THREE.Vector3().fromBufferAttribute(poses[index], hinge + column);
+  const travelAt = (column: number) => held(column).sub(new THREE.Vector3().fromBufferAttribute(position, hinge + column));
+  expect(travelAt(SLEEVE_SIDES / 2).x).toBeLessThan(-0.005);
+  expect(travelAt(0).length()).toBeLessThan(0.002);
+  expect(held(SLEEVE_SIDES / 4).distanceTo(held(3 * SLEEVE_SIDES / 4))).toBeGreaterThan(0.11);
   sleeve.dispose();
 });

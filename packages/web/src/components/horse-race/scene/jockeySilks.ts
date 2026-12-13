@@ -93,7 +93,10 @@ export function cutArmholes(torso: THREE.BufferGeometry) {
     for (let i = 0; i < SLEEVE_SIDES; i++) {
       const angle = 2 * Math.PI * i / SLEEVE_SIDES;
       const x = column(side) - span * Math.sin(angle) - 0.44 * side;
-      const y = centreRow + span * Math.cos(angle);
+      // The arm socket lies nearer the collar. A round opening left a
+      // loose crescent hanging below the back of the deltoid on extension.
+      const up = Math.cos(angle);
+      const y = centreRow + span * up + 0.42 * Math.min(0, up) ** 2;
       v.setScalar(0);
       for (let r = Math.floor(y); r <= Math.floor(y) + 1; r++) {
         for (let j = Math.floor(x); j <= Math.floor(x) + 1; j++) {
@@ -132,7 +135,10 @@ export function cutJacket(seed: number) {
     const waist = smoothstep(y, -0.14, -0.113) * bump(y + 0.091, 0.052);
     const back = smoothstep(-x, -0.01, 0.11);
     const flank = smoothstep(Math.abs(z), 0.063, 0.142);
-    const blades = back * bump(y - 0.082, 0.090) * bump(Math.abs(z) - 0.078, 0.054);
+    const blades = back * bump(y - 0.100, 0.102) * bump(Math.abs(z) - 0.086, 0.063);
+    // The yoke rides over the shoulder blade, filling the hollow behind
+    // the sleeve cap. Let the free fold below it run out at that seam.
+    const yoke = flank * bump(y - 0.149, 0.069) * smoothstep(-x, -0.026, 0.085);
     const spine = back * bump(y - 0.072, 0.108) * bump(z, 0.032);
     // Short gathers above the belt. The seam stops them crossing the
     // abdomen, where the cloth is pulled taut against the thigh.
@@ -156,8 +162,8 @@ export function cutJacket(seed: number) {
     const dart = y + 0.070 + 0.58 * x + 0.012 * Math.sin(21 * z + phase);
     const fullness = flank * smoothstep(y, -0.120, -0.068) * (1 - smoothstep(y, -0.001, 0.073));
     const lap = 0.012 * bump(dart, 0.025) - 0.006 * bump(dart - 0.027, 0.018);
-    const depth = 0.012 * blades - 0.008 * spine + 1.21 * belt
-      + cloth * (ridge + flank * drape) + fullness * lap;
+    const depth = 0.016 * blades + 0.013 * yoke - 0.008 * spine + 1.21 * belt
+      + cloth * (ridge + flank * drape * (1 - yoke)) + fullness * lap;
     const px = x + normal.getX(i) * depth, py = y + normal.getY(i) * depth, pz = z + normal.getZ(i) * depth;
     position.setXYZ(i, px, py, pz);
     // Ease the fabric as the hands come back. The motion vanishes
@@ -210,30 +216,44 @@ export function sewSleeve(torso: THREE.Mesh, sleeve: THREE.BufferGeometry, chest
   torso.updateMatrix();
   chest.updateMatrix();
   const body = torso.geometry.getAttribute("position");
+  const bodyNormal = torso.geometry.getAttribute("normal");
+  const bodyFrame = new THREE.Matrix3().getNormalMatrix(new THREE.Matrix4().multiplyMatrices(chest.matrix, torso.matrix));
   const arm = sleeve.getAttribute("position");
   const end = 4 * 3; // Three rows per interval, ending 29% along the humerus.
   const start = new THREE.Vector3(), control = new THREE.Vector3(), target = new THREE.Vector3();
-  const tangent = new THREE.Vector3(), p = new THREE.Vector3();
+  const tangent = new THREE.Vector3(), p = new THREE.Vector3(), crown = new THREE.Vector3();
   for (let i = 0; i < SLEEVE_SIDES; i++) {
     const angle = 2 * Math.PI * i / SLEEVE_SIDES;
     const outer = side * Math.sin(angle), up = Math.cos(angle);
-    start.fromBufferAttribute(body, armholeVertex(side, i)).applyMatrix4(torso.matrix).applyMatrix4(chest.matrix);
-    control.set(0.004 - 0.124 * outer - 0.014 * Math.max(0, outer), 0.482 + 0.097 * up,
+    const j = armholeVertex(side, i);
+    start.fromBufferAttribute(body, j).applyMatrix4(torso.matrix).applyMatrix4(chest.matrix);
+    const rear = THREE.MathUtils.smoothstep(-up, -0.25, 0.89) * THREE.MathUtils.smoothstep(outer, 0.06, 0.78);
+    control.set(0.004 - 0.124 * outer - 0.014 * Math.max(0, outer), 0.482 + 0.097 * up - 0.021 * rear,
       side * (0.190 + 0.064 * outer + 0.016 * up)).applyMatrix4(chest.matrix);
     target.fromBufferAttribute(arm, end * SLEEVE_SIDES + i);
     // The inside of the cap must not turn back towards the shoulder.
     // Keep the crown over the deltoid but guide the underarm directly
     // into the next sleeve ring, using its tangent for the last handle.
-    const inside = THREE.MathUtils.smoothstep(-outer, -0.26, 0.80);
+    const outside = THREE.MathUtils.smoothstep(outer, -0.80, 0.26);
     tangent.fromBufferAttribute(arm, (end + 1) * SLEEVE_SIDES + i).sub(target);
-    tangent.multiplyScalar(-1.90).add(target);
-    control.lerp(tangent, inside);
+    tangent.multiplyScalar(-1.48 - 2.77 * outside).add(target);
+    tangent.add(p.set(0.004, -0.031 * rear, 0.010 * side).applyQuaternion(chest.quaternion).multiplyScalar(outside));
+    // Two separate handles keep the upper cut nearly tangent to the
+    // jacket and the lower cut tangent to the humerus. A single handle
+    // produced a round cap with a hollow where it met the rider's back.
+    crown.fromBufferAttribute(bodyNormal, j).applyNormalMatrix(bodyFrame);
+    control.lerp(start, 0.06);
+    const lift = p.subVectors(control, start).dot(crown);
+    const crownEase = 0.24 + 0.51 * THREE.MathUtils.smoothstep(up, 0.38, 1);
+    control.addScaledVector(crown, -crownEase * Math.max(0, lift) * outside);
+    control.lerp(p.lerpVectors(start, tangent, 0.55), 1 - outside);
     for (let row = 0; row < end; row++) {
       const t = row / end, u = 1 - t;
-      p.copy(start).multiplyScalar(u * u).addScaledVector(control, 2 * t * u).addScaledVector(target, t * t);
+      p.copy(start).multiplyScalar(u ** 3).addScaledVector(control, 3 * t * u * u)
+        .addScaledVector(tangent, 3 * u * t * t).addScaledVector(target, t ** 3);
       // Turn the seam allowance back inside the sleeve. Light catches
       // the raised side of the fold without opening the armhole.
-      const welt = (row === 1 ? 0.0027 : row === 2 ? -0.0014 : 0) * (0.74 + 0.26 * up);
+      const welt = (row === 1 ? 0.0016 : row === 2 ? -0.0007 : 0) * (0.74 + 0.26 * up);
       p.z += side * welt;
       arm.setXYZ(row * SLEEVE_SIDES + i, p.x, p.y, p.z);
     }
@@ -251,7 +271,7 @@ export function sewSleeve(torso: THREE.Mesh, sleeve: THREE.BufferGeometry, chest
       const outer = THREE.MathUtils.smoothstep(side * Math.sin(a), -0.49, 0.58);
       const phase = 5 * a + side * (3.3 * t + 0.72 * Math.sin(3 * a) + bias);
       const draw = 0.5 + 0.5 * Math.cos(phase);
-      const depth = (0.009 * draw ** 3 - 0.0046 * Math.sin(phase)) * outer * Math.sin(t * Math.PI);
+      const depth = (0.011 * draw ** 3 - 0.0054 * Math.sin(phase)) * outer * Math.sin(t * Math.PI);
       const i = row * SLEEVE_SIDES + col;
       p.fromBufferAttribute(arm, i).addScaledVector(tangent.fromBufferAttribute(normal, i), depth);
       arm.setXYZ(i, p.x, p.y, p.z);
