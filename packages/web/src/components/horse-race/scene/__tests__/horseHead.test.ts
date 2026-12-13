@@ -165,6 +165,32 @@ it.each([0, 3303216448, 0xffffffff])("息を吸うと鼻翼が立ち上がり、
   head.dispose();
 });
 
+it.each([0, 0xffffffff])("吸気で鼻翼の外側が広がり、鼻梁側は折り返さず内側へ立ち上がる（%i）", seed => {
+  const head = headShape(seed), p = head.getAttribute("position"), d = head.morphAttributes.position![0];
+  const spread = [-1, 1].map(side => {
+    let tightest = Infinity, outer = 0, inner = 0;
+    for (let row = 0; row < p.count; row += HEAD_SIDES) {
+      if (Math.abs(p.getX(row) - NOSTRIL.x) > NOSTRIL.rx) continue;
+      let previous = p.getY(row);
+      for (let j = 1; j < HEAD_SIDES / 2; j++) {
+        const i = row + (HEAD_SIDES + j * side) % HEAD_SIDES;
+        const height = p.getY(i) + d.getY(i);
+        tightest = Math.min(tightest, previous - height);
+        previous = height;
+        const axis = NOSTRIL.y + (p.getX(i) - NOSTRIL.x) * NOSTRIL.slope;
+        if (p.getY(i) < axis) outer = Math.max(outer, side * d.getZ(i));
+        if (p.getY(i) > axis + 0.016 && d.getY(i) > 0) inner = Math.max(inner, -side * d.getZ(i));
+      }
+    }
+    expect(tightest).toBeGreaterThan(0);
+    expect(inner).toBeGreaterThan(0.005);
+    expect(outer).toBeGreaterThan(0.015);
+    return outer;
+  });
+  expect(Math.abs(spread[0] - spread[1])).toBeGreaterThan(0.001);
+  head.dispose();
+});
+
 it.each([0, 3101127333, 0xffffffff])("keeps both lip pads ahead of the midline and all profile rows ordered (%i)", seed => {
   const head = headShape(seed), p = head.getAttribute("position");
   let separation = Infinity;

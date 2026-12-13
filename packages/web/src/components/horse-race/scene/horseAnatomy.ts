@@ -109,6 +109,18 @@ export const EYE_FRAME = `mat2(${Math.cos(EYE.angle)}, -${Math.sin(EYE.angle)}, 
 // Local coordinates shared by the sculpt, moving wing and shaded cavity.
 export const NOSTRIL = { x: 0.645, y: 0.013, slope: -0.19, rx: 0.055, ry: 0.036 } as const;
 
+// The upper edge curls into the opening. The thicker outside wall
+// sweeps towards the lip, leaving the rear corner at an oblique angle.
+// Keep this rest shape in sync with nostrilAt in the muzzle material.
+function alarProfile(x: number, y: number) {
+  const dx = x - NOSTRIL.x;
+  const u = dx / NOSTRIL.rx, v = (y - NOSTRIL.y - dx * NOSTRIL.slope) / NOSTRIL.ry;
+  const roll = Math.exp(-5.4 * (u - 0.23) ** 2) * THREE.MathUtils.smoothstep(v, -0.39, 0.51);
+  const across = u + 0.24 * Math.min(v, 0);
+  const up = v * (1 + 0.14 * THREE.MathUtils.clamp(u, -1, 1)) + 0.29 * roll;
+  return Math.hypot(across, up);
+}
+
 // The upper lip is two soft pads, with a groove between them. The front of
 // the lip rolls back towards the mouth. Keep the nose bridge fixed, since
 // its upper profile defines the finish regardless of nostril dilation.
@@ -146,12 +158,12 @@ function fitNostrils(head: THREE.BufferGeometry, seed: number) {
   const position = head.getAttribute("position"), normal = head.getAttribute("normal");
   const expanded = position.clone();
   const { x, y, slope, rx, ry } = NOSTRIL;
-  const bias = ((seed >>> 17) % 83 / 82 - 0.5) * 0.14;
+  const bias = ((seed >>> 12) % 157 / 157 - 0.5) * 0.19;
   for (let i = 0; i < position.count; i++) {
     const dx = position.getX(i) - x, h = position.getY(i), z = position.getZ(i);
     if (Math.abs(dx) > 0.108 || h < -0.060) continue;
     const u = dx / rx, v = (h - y - dx * slope) / ry;
-    const r = Math.hypot(u, v);
+    const r = alarProfile(x + dx, h);
     // The central ridge of the upper lip is stationary, including all
     // vertices that can define the leading point as the head pitches.
     const side = Math.sign(z);
@@ -160,12 +172,19 @@ function fitNostrils(head: THREE.BufferGeometry, seed: number) {
       * THREE.MathUtils.smoothstep(h, -0.057, -0.021) * (1 + side * bias);
     if (!weight) continue;
     const wing = THREE.MathUtils.smoothstep(-u, -0.82, 0.75);
-    const arch = Math.exp(-(((u - 0.16) / 0.76) ** 2 + ((v - 0.51) / 0.49) ** 2));
-    const rim = THREE.MathUtils.smoothstep(r, 0.30, 0.97);
+    const arch = Math.exp(-(((u - 0.16) / 0.76) ** 2 + ((v - 0.48) / 0.54) ** 2));
+    const flare = THREE.MathUtils.smoothstep(-v, -0.61, 0.57);
+    const rim = THREE.MathUtils.smoothstep(r, 0.34, 1.11);
+    // Leave room for the thinner rings at the bridge. A hard inhale
+    // must not turn the moving top of the wing inside out.
+    const clearance = position.getY(i - i % HEAD_SIDES) - h;
+    const lift = weight * (0.009 * v + 0.004 * wing + (0.010 + side * bias * 0.024) * arch);
+    // Spread the outer wall while the edge nearest the bridge peels
+    // up and inwards. The two sides have slightly different leverage.
     expanded.setXYZ(i,
-      x + dx + weight * (0.009 * Math.min(0, u) + 0.002 * Math.max(0, u)),
-      h + weight * (0.008 * v + 0.004 * wing + 0.009 * arch),
-      z + side * weight * (rim * (0.013 + 0.012 * wing) - 0.008 + 0.006 * arch));
+      x + dx + weight * (0.010 * Math.min(0, u) + 0.002 * Math.max(0, u) + 0.003 * flare * rim),
+      h + Math.min(lift, 0.27 * clearance),
+      z + side * weight * (rim * (0.007 + 0.012 * wing + 0.014 * flare) - 0.011 - 0.003 * arch));
   }
   head.setAttribute("position", expanded).setAttribute("normal", normal.clone());
   head.computeVertexNormals();
@@ -208,7 +227,11 @@ const lipSection: SectionAngle = (x, top, bottom, angle) => {
   const a = Math.min(angle, 2 * Math.PI - angle);
   const ordinal = a * HEAD_SIDES / (2 * Math.PI);
   const band = 0.12;
-  const target = ordinal < 18 ? (split - band) * ordinal / 18
+  // Concentrate samples where the wall rolls over the nostril, keeping
+  // the mouth crease and the row on the bridge in their original places.
+  const u = ordinal / 18;
+  const wing = u + 0.81 * u * (1 - u) * (0.65 - u) * THREE.MathUtils.smoothstep(x, 0.55, 0.60);
+  const target = ordinal < 18 ? (split - band) * wing
     : ordinal <= 22 ? split + (ordinal - 20) * band / 2
     : THREE.MathUtils.lerp(split + band, Math.PI, (ordinal - 22) / 6);
   return angle + weight * (target - a) * (angle < Math.PI ? 1 : -1);
@@ -241,9 +264,7 @@ export function headShape(seed = 0) {
     [0.707, 0.042, -0.074, 0.075], [0.718, 0.010, -0.067, 0.058], [0.722, -0.027, -0.054, 0.035],
   ], HEAD_SIDES, (x, y) => {
     // The raised alar fold wraps around the hollow, above a soft upper lip.
-    const dx = x - NOSTRIL.x;
-    const u = dx / NOSTRIL.rx, v = (y - NOSTRIL.y - dx * NOSTRIL.slope) / NOSTRIL.ry;
-    const nostril = Math.hypot(u + 0.08 * Math.min(v, 0), v * (1 + 0.13 * u));
+    const nostril = alarProfile(x, y);
     const split = y - mouthLine(x);
     const lips = THREE.MathUtils.smoothstep(x, 0.513, 0.55) * (1 - THREE.MathUtils.smoothstep(x, 0.682, 0.713));
     // Broad frontal plane between the eyes, transitioning to the two
@@ -269,11 +290,12 @@ export function headShape(seed = 0) {
       - 0.008 * muscle(x, y, 0.425, -0.046, 0.149, 0.023, -0.1)
       + 0.007 * muscle(x, y, 0.561, 0.025, 0.074, 0.043, -0.32)
       - 0.013 * muscle(x, y, 0.592, 0.057, 0.085, 0.025, 0.14)
-      + 0.009 * muscle(x, y, 0.672, -0.054, 0.056, 0.018, -0.03)
-      + 0.016 * Math.exp(-(((nostril - 1.10) / 0.39) ** 2)) - 0.036 * Math.exp(-1.9 * nostril ** 2)
-      + 0.011 * muscle(x, y, 0.623, 0.054, 0.036, 0.018, -0.21)
-      + 0.014 * muscle(x, y, 0.653, 0.027, 0.040, 0.013, -0.36)
-      - 0.008 * muscle(x, y, 0.582, 0.025, 0.021, 0.016, -0.55)
+      + 0.012 * muscle(x, y, 0.668, -0.050, 0.056, 0.021, -0.03)
+      + 0.015 * Math.exp(-(((nostril - 1.08) / 0.37) ** 2)) - 0.043 * Math.exp(-1.68 * nostril ** 2)
+      + 0.010 * muscle(x, y, 0.614, 0.053, 0.028, 0.016, -0.19)
+      + 0.010 * muscle(x, y, 0.651, 0.024, 0.041, 0.014, -0.36)
+      - 0.011 * muscle(x, y, 0.580, 0.025, 0.021, 0.016, -0.55)
+      - 0.008 * muscle(x, y, 0.635, 0.059, 0.055, 0.016, -0.28)
       + lips * (0.008 * Math.exp(-(((split - 0.012) / 0.013) ** 2))
         + 0.014 * Math.exp(-(((split + 0.012) / 0.014) ** 2)) - 0.016 * Math.exp(-((split / 0.0067) ** 2)))
       + 0.021 * muscle(x, y, EYE.x - 0.006, EYE.y + 0.032, 0.068, 0.028, 0.18)
