@@ -84,13 +84,18 @@ export const POLL_NORMAL = /* glsl */ `
       float gap = bottom - local.y;
       float flank = 1.0 - smoothstep(0.012, 0.088, abs(local.z));
       float throat = smoothstep(-0.40, -0.33, local.x) * (1.0 - smoothstep(-0.15, -0.09, local.x));
-      // In the centre, d = gap becomes d + R*t*t. At -R its slope
-      // reaches zero against the neck. At +R it meets the unbent jaw.
-      const float R = 0.051;
+      // Move along the actual windpipe. A fixed diagonal offset ends
+      // below the rising neck, leaving a small ledge as the head nods.
+      const float R = 0.061;
       float t = clamp((R - gap) / (2.0 * R), 0.0, 1.0);
       float fold = t * t * flank * throat * smoothstep(-2.0 * R, -R, gap)
         * smoothstep(0.10, 0.135, -local.y);
-      vec3 move = vec3(-0.044, -R, 0.0) * fold;
+      float back = -0.034 * fold;
+      lookup.x += back / ${SPAN};
+      float under = -${SPAN / 2} * textureLod(uPoll, lookup, 0.0).a;
+      // A quadratic meets the straight jaw at +R. Bury its tangent
+      // at -R just inside the skin to absorb the quantised contour.
+      vec3 move = vec3(back, (under - bottom) - 0.96 * R * fold, 0.0);
       local += move;
       pollShift = turnHead(toFace, move);
       vec3 down = turnHead(toFace, vec3(-0.10, -0.995, 0.0));

@@ -33,6 +33,25 @@ it.each([0, 0xffffffff])("頬下の咬筋に丸みがあり、下顎は鼻革の
   head.dispose();
 });
 
+it.each([0, 255 << 4, 255 << 21, 0xffffffff])("下顎の左右に厚みがあり、頬から口角まで折れ目がない（%i）", seed => {
+  const head = headShape(seed), face = headSurface(head);
+  const p = head.getAttribute("position");
+  // Ten millimetres above the lowest point, the jaw is still broad
+  // behind the cheekpiece. Its two branches narrow towards the bit.
+  const breadth = (x: number) => face.flank(x, face.rim(x, Math.PI).y + 0.010);
+  expect(breadth(0.255)).toBeGreaterThan(0.057);
+  expect(breadth(0.36)).toBeGreaterThan(0.048);
+  expect(breadth(0.46)).toBeLessThan(breadth(0.36));
+  const slope = (i: number) => Math.atan2(p.getY(i) - p.getY(i - HEAD_SIDES), p.getX(i) - p.getX(i - HEAD_SIDES));
+  let turn = 0;
+  for (let i = HEAD_SIDES / 2; i < p.count; i += HEAD_SIDES) {
+    if (p.getX(i) < 0.230 || p.getX(i) > 0.50) continue;
+    turn = Math.max(turn, Math.abs(slope(i + HEAD_SIDES) - slope(i)));
+  }
+  expect(turn).toBeLessThan(0.11);
+  head.dispose();
+});
+
 it.each([0, 0xffffffff])("頬骨の下にくぼみがあり、左右の咬筋に同じ角度で光が当たる（%i）", seed => {
   const head = headShape(seed), face = headSurface(head);
   const p = head.getAttribute("position"), n = head.getAttribute("normal");
@@ -495,7 +514,7 @@ it.each([-1, 1])("喉を持ち上げても頸静脈溝の法線が踏み込み�
   geometry.dispose();
 });
 
-it.each([0, 0xffffffff])("keeps the leather return below both sides of the jaw, seed %i", seed => {
+it.each([0, 0xffffffff])("joins both ends of the throatlash below the jaw, seed %i", seed => {
   const head = new THREE.Group(), shape = headShape(seed), face = headSurface(shape);
   const materials = [new THREE.MeshBasicMaterial(), new THREE.MeshBasicMaterial(), new THREE.MeshBasicMaterial()] as const;
   fitBridle(head, face, (g, m) => new THREE.Mesh(g, m), ...materials);
@@ -504,13 +523,21 @@ it.each([0, 0xffffffff])("keeps the leather return below both sides of the jaw, 
     if (!(part instanceof THREE.Mesh)) continue;
     const position = part.geometry.getAttribute("position");
     if (part.material === materials[0]) {
-      let clearance = Infinity;
+      let clearance = Infinity, near = Infinity, far = -Infinity;
       for (let i = 0; i < position.count; i++) {
-        const x = position.getX(i), y = position.getY(i);
-        if (x < 0.18 || x > 0.23 || y > -0.2 || Math.abs(position.getZ(i)) > 0.01) continue;
+        const x = position.getX(i), y = position.getY(i), z = position.getZ(i);
+        if (x < 0.18 || x > 0.23 || y > -0.2) continue;
+        near = Math.min(near, z);
+        far = Math.max(far, z);
+        if (Math.abs(z) > 0.01) continue;
         clearance = Math.min(clearance, face.rim(x, Math.PI).y - y);
       }
-      if (Number.isFinite(clearance)) clearances.push(clearance);
+      if (Number.isFinite(clearance)) {
+        // Each half crosses the centreline even on the broadest jaw.
+        expect(near).toBeLessThan(-0.001);
+        expect(far).toBeGreaterThan(0.001);
+        clearances.push(clearance);
+      }
     }
     part.geometry.dispose();
   }

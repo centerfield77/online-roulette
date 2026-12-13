@@ -834,7 +834,9 @@ const COAT_COLOR = /* glsl */ `
       // The transverse facial vein in the portrait has a baked highlight
       // and shadow. Reproject those two slopes as shallow relief so the
       // line softens on the shaded side when the horse turns its head.
-      float masseter = (1.0 - smoothstep(0.25, 0.39, vCoatPart.x))
+      // Follow the lower cheek towards the bit, where the photograph
+      // already has a strong shadow under the branch of the jaw.
+      float masseter = (1.0 - smoothstep(0.25, 0.435, vCoatPart.x + 0.56 * min(0.0, vCoatPart.y + 0.024)))
         * (1.0 - smoothstep(-0.035, 0.052, vCoatPart.y));
       vec3 softPlate = sqrt(scale);
       scale = mix(scale, softPlate, max(0.76 * brow, masseter));
@@ -891,8 +893,10 @@ const COAT_COLOR = /* glsl */ `
           * smoothstep(0.37, 0.39, x) * (1.0 - smoothstep(0.40, 0.45, x));
       vessel *= smoothstep(0.24, 0.31, x) * (1.0 - smoothstep(0.47, 0.55, x))
         * smoothstep(0.055, 0.106, abs(vCoatPart.z)) * (1.0 - smoothstep(0.002, 0.009, length(fwidth(vCoatPart))));
-      raisedEdge += (0.00072 + 0.00134 * uGroom.x) * vessel;
-      diffuseColor.rgb *= 1.0 - 0.15 * vessel;
+      // The portrait supplies a second fork here. Keep the relief
+      // shallow and let the incident light shade it on the cheek.
+      raisedEdge += (0.00072 + 0.00134 * uGroom.x) * vessel * (1.0 - 0.42 * sideMask);
+      diffuseColor.rgb *= 1.0 - 0.15 * vessel * (1.0 - sideMask);
       // Local contact shadows under the noseband and the cheek strap.
       float cheekBand = abs(vCoatPart.y + 0.13 * vCoatPart.x - 0.01 - max(0.22 - vCoatPart.x, 0.0) * 0.27);
       float cheekRun = smoothstep(0.01, 0.10, vCoatPart.x) * (1.0 - smoothstep(0.47, 0.54, vCoatPart.x));

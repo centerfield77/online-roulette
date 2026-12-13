@@ -25,13 +25,14 @@ function tangent(before: number, after: number) {
   return before * after > 0 ? (2 * before * after) / (before + after) : 0;
 }
 
-// Preserve each original third, even where the alar cartilage needs
-// additional rings to follow the tight turn into the nasal cavity.
+// Preserve the original thirds. Give the transition into the bit an
+// extra row between chords and follow each turn inside the nostril.
 function muzzleSamples(sections: Section[]) {
   const samples: number[] = [];
   for (let i = 0; i + 1 < sections.length; i++) {
     const x = sections[i][0], width = sections[i + 1][0] - x;
-    const steps = x >= 0.57 && x < 0.707 ? 3 * Math.ceil(width / 0.014) : 3;
+    const steps = x >= 0.57 && x < 0.707 ? 3 * Math.ceil(width / 0.014)
+      : x >= 0.408 && x < 0.475 ? 6 : 3;
     for (let k = 0; k < steps; k++) samples.push(i + k / steps);
   }
   samples.push(sections.length - 1);
@@ -337,16 +338,16 @@ export function headShape(seed = 0) {
   const head = contour([
     [-0.090, 0.054, -0.09, 0.043], [-0.048, 0.132, -0.173, 0.11], [0.022, 0.171, -0.211, 0.147],
     [0.104, 0.186 + brow, -0.248 - cheek, 0.169 + cheek],
-    // Keep the lower jaw deep through the cheek before tapering into
-    // the noseband. The eye, bit and timing plane do not move.
-    [0.165, 0.186 + brow, -0.265 - cheek, 0.175 + cheek],
-    [EYE.x, 0.177 + brow, -0.257 - cheek, 0.170 + cheek],
-    [0.268, 0.171 + brow, -0.240 - cheek, 0.161 + cheek],
-    [0.309, 0.159, -0.218 - cheek, 0.149 + cheek],
-    [0.357, 0.143 + nose, -0.201 - cheek * 0.42, 0.136 + nose],
-    [0.408, 0.121 + nose, -0.165, 0.119 + nose],
-    [0.475, 0.106 + nose * 0.4, -0.128, 0.103 + nose],
-    [0.526, 0.101, -0.123, 0.099], [0.57, 0.098, -0.139, 0.106],
+    // Roll the angle of the mandible into a shallow arc in front of
+    // the masseter. Taper individual cheek depth along the same arc.
+    [0.165, 0.186 + brow, -0.269 - cheek, 0.175 + cheek],
+    [EYE.x, 0.177 + brow, -0.258 - cheek, 0.170 + cheek],
+    [0.268, 0.171 + brow, -0.245 - cheek * 0.92, 0.161 + cheek],
+    [0.309, 0.159, -0.225 - cheek * 0.73, 0.149 + cheek],
+    [0.357, 0.143 + nose, -0.197 - cheek * 0.40, 0.136 + nose],
+    [0.408, 0.121 + nose, -0.161 - cheek * 0.12, 0.119 + nose],
+    [0.475, 0.106 + nose * 0.4, -0.127, 0.103 + nose],
+    [0.526, 0.101, -0.118, 0.099], [0.57, 0.098, -0.139, 0.106],
     [0.588, 0.094, -0.151, 0.113 + nose * 0.23], [0.605, 0.089, -0.158, 0.117 + nose * 0.55],
     [0.622, 0.084, -0.1585, 0.119 + nose * 0.82], [0.64, 0.079, -0.153, 0.116 + nose],
     [0.68, 0.064, -0.126, 0.093 + nose],
@@ -377,16 +378,16 @@ export function headShape(seed = 0) {
       + 0.0055 * muscle(x, y, 0.187, -0.116, 0.080, 0.040, 0.35)
       + 0.012 * muscle(x, y, 0.128, -0.164, 0.085, 0.054, 0.38)
       - 0.013 * muscle(x, y, 0.193, -0.048, 0.122, 0.064, -0.22)
-      - 0.009 * muscle(x, y, 0.294, -0.130, 0.048, 0.065, 0.34)
-      + 0.015 * muscle(x, y, 0.245, -0.181, 0.134, 0.032, 0.45);
+      - 0.006 * muscle(x, y, 0.294, -0.130, 0.057, 0.061, 0.34)
+      + 0.008 * muscle(x, y, 0.222, -0.191, 0.092, 0.044, 0.41);
     return rim + crest + jaw + 0.027 * muscle(x, y, 0.177, 0.147, 0.167, 0.039, -0.091)
       + 0.026 * muscle(x, y, 0.355, 0.106, 0.126, 0.037, -0.21)
-      + 0.010 * muscle(x, y, 0.346, -0.104, 0.112, 0.043, 0.23)
+      + 0.011 * muscle(x, y, 0.346, -0.110, 0.100, 0.052, 0.33)
       - 0.006 * muscle(x, y, 0.459, 0.073, 0.112, 0.020, -0.17)
       + 0.012 * muscle(x, y, 0.385, 0.003, 0.137, 0.025, 0.13)
       - 0.006 * muscle(x, y, 0.420, 0.041, 0.081, 0.022, -0.16)
-      + 0.009 * muscle(x, y, 0.429, -0.071, 0.163, 0.029, 0.01)
-      - 0.008 * muscle(x, y, 0.425, -0.046, 0.149, 0.023, -0.1)
+      + 0.006 * muscle(x, y, 0.429, -0.078, 0.136, 0.034, 0.08)
+      - 0.004 * muscle(x, y, 0.425, -0.046, 0.133, 0.026, -0.1)
       + 0.007 * muscle(x, y, 0.561, 0.025, 0.074, 0.043, -0.32)
       - 0.013 * muscle(x, y, 0.592, 0.057, 0.085, 0.025, 0.14)
       + 0.012 * muscle(x, y, 0.668, -0.050, 0.056, 0.021, -0.03)
@@ -411,12 +412,18 @@ export function headShape(seed = 0) {
     const x = p.getX(row), top = p.getY(row);
     const spread = smoothstep(x, 0.03, 0.20) * (1 - smoothstep(x, 0.423, 0.559));
     if (spread === 0) continue;
+    const bottom = p.getY(row + HEAD_SIDES / 2);
+    const jaw = smoothstep(x, 0.074, 0.215) * (1 - smoothstep(x, 0.396, 0.508));
     for (let j = row; j < row + HEAD_SIDES; j++) {
+      // The two branches of the jaw carry the lower cheek out to each
+      // side. Flatten the underside without moving its centre or the bit.
+      const rise = p.getY(j) - bottom;
+      const roll = 0.55 * rise * jaw * (1 - smoothstep(rise, 0.005, 0.090));
       const drop = top - p.getY(j);
       const lift = drop * 0.45 * (1 - smoothstep(drop, 0.008, 0.069));
       const ridge = 0.0015 * smoothstep(drop, 0, 0.004)
         * muscle(Math.abs(p.getZ(j)), drop, 0.037, 0, 0.015, 0.024, 0);
-      p.setY(j, p.getY(j) + spread * (lift + ridge));
+      p.setY(j, p.getY(j) + spread * (lift + ridge) - roll);
     }
   }
   shapeMuzzle(head);
