@@ -86,8 +86,8 @@ const forequarter: Relief[] = [
 const hindquarter: Relief[] = [
   [-0.695, 1.563, 0.15, 0.16, 0.23, 0.022],
   [-0.564, 1.284, 0.090, 0.19, -0.39, 0.024],
-  [-0.67, 1.254, 0.060, 0.171, -0.32, -0.010],
-  [-0.793, 1.222, 0.084, 0.208, -0.31, 0.021],
+  [-0.67, 1.254, 0.077, 0.171, -0.32, -0.007],
+  [-0.793, 1.222, 0.094, 0.208, -0.31, 0.021],
   [-0.733, 1.025, 0.056, 0.112, 0.48, -0.011],
 ];
 
@@ -426,6 +426,9 @@ const braceChest: Fibre[] = [
   // the triceps draws up behind the point of the shoulder.
   [0.928, 1.188, 0.145, 0.196, 0.151, 0.112, 0.13, 0.023, 0.012, 0.011],
   [0.842, 1.246, 0.235, 0.156, 0.138, 0.105, -0.25, -0.012, 0.003, -0.009],
+  // Carry the lower edge around to the arm. The transverse part fans
+  // out below the descending part, leaving the sternum between them.
+  [0.782, 1.162, 0.283, 0.157, 0.122, 0.118, 0.58, 0.007, 0.009, 0.013],
   [0.532, 1.282, 0.332, 0.158, 0.249, 0.172, 0.27, -0.015, 0.025, 0.004],
   [0.687, 1.237, 0.307, 0.112, 0.178, 0.124, -0.35, 0.009, 0.016, 0.007],
   // The trunk settles between the two blades during support. Raise
@@ -433,18 +436,36 @@ const braceChest: Fibre[] = [
   [0.586, 1.548, 0.370, 0.144, 0.244, 0.192, -0.54, -0.010, 0.016, 0.004],
   [0.473, 1.472, 0.365, 0.106, 0.161, 0.157, -0.36, -0.009, 0.006, -0.012],
 ];
+// As the hind leg comes under the flank the oblique sheet running
+// back from the last ribs tightens. The outer edge rolls in while the
+// underside draws up. Stop below the cloth and short of the girth.
+const braceFlank: Fibre[] = [
+  [-0.139, 1.145, 0.233, 0.218, 0.131, 0.150, 1.39, -0.008, 0.014, -0.004],
+  [-0.205, 1.220, 0.240, 0.192, 0.114, 0.143, 1.21, 0, 0.005, -0.004],
+];
 const driveHip: Fibre[] = [
   // Draw the outer thigh up and back while the forward head pulls
   // towards the stifle. Leave the root of the tail stationary.
   [-0.677, 1.482, 0.342, 0.192, 0.240, 0.163, 0.16, -0.014, 0.019, 0.009],
   [-0.861, 1.277, 0.250, 0.181, 0.281, 0.178, -0.25, -0.025, 0.012, 0.013],
-  [-0.705, 1.247, 0.340, 0.097, 0.232, 0.144, -0.34, 0.006, 0.017, -0.018],
+  // Continue the separation of biceps and semitendinosus towards
+  // the gluteal mass. The widest point sits high on the outer thigh.
+  [-0.716, 1.294, 0.381, 0.119, 0.263, 0.145, -0.34, 0.003, 0.015, -0.013],
   [-0.535, 1.205, 0.332, 0.152, 0.201, 0.158, -0.46, 0.024, 0.018, 0.010],
   // Tension behind the gaskin continues down to the point of the hock.
   [-0.756, 0.802, 0.230, 0.059, 0.152, 0.088, -0.04, -0.011, 0.004, 0],
   [-0.700, 0.789, 0.279, 0.037, 0.154, 0.070, -0.12, 0.002, 0.006, -0.009],
 ];
 const reachFore: Fibre[] = [
+  // Draw the descending pectoral up and forward with the humerus.
+  // Its lower end narrows, while the long head of the triceps above
+  // the elbow starts bracing before hoof strike.
+  // https://pmc.ncbi.nlm.nih.gov/articles/PMC10218737/
+  [0.878, 1.170, 0.183, 0.191, 0.168, 0.143, 0.61, 0.019, 0.024, -0.010],
+  [0.507, 1.267, 0.389, 0.145, 0.172, 0.124, 0.35, -0.009, 0.006, 0.010],
+  // Spread the upper attachment against the sternum as the shoulder
+  // advances, keeping the leading edge flush with the base of the neck.
+  [0.991, 1.214, 0.137, 0.169, 0.162, 0.106, 0.60, -0.021, 0.007, 0.004],
   // With the foreleg reaching, draw the lower end of the blade
   // forward and tighten the long band along the side of the neck.
   // Keep this pull out of the saddle, withers and opposite shoulder.
@@ -465,6 +486,10 @@ const reachFore: Fibre[] = [
   [0.691, 0.893, 0.224, 0.092, 0.190, 0.114, 0.13, 0.010, 0.002, 0.005],
 ];
 const foldFore: Fibre[] = [
+  // The upper arm rolls back over the rib cage on recovery. Let the
+  // chest broaden on that side, clear of the breast collar and midline.
+  [0.884, 1.167, 0.174, 0.198, 0.171, 0.134, 0.53, -0.009, -0.012, 0.017],
+  [0.819, 1.232, 0.306, 0.155, 0.151, 0.136, 0.57, 0.005, 0.006, 0.016],
   // The elbow draws back as the knee closes. Carry that tension up
   // the back of the blade, flattening the leading head of the deltoid.
   [0.501, 1.376, 0.392, 0.155, 0.244, 0.143, 0.07, -0.019, 0.012, 0.018],
@@ -520,6 +545,9 @@ function sculptContractions(geometry: THREE.BufferGeometry, offsets: THREE.Buffe
       const fore = x > 0;
       apply(i, side + (fore ? 2 : 0), braceFetlock, fore ? 0.62 : -0.64, Math.sign(z) * (fore ? 0.225 : 0.23));
     }
+    // The abdominal wall crosses x=0. Keep its support tied to the
+    // hind leg on that side even on the last ribs ahead of the origin.
+    if (x > -0.50 && x < 0.16 && y > 1.01 && y < 1.34 && Math.abs(z) > 0.07) apply(i, side, braceFlank);
     if (y < (x < 0 ? 0.63 : 0.69) || y > (x < 0 ? 1.74 : 1.86) || Math.abs(z) < 0.03 || Math.abs(x) < 0.26) continue;
     if (x < 0) apply(i, side, driveHip);
     else {

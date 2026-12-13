@@ -585,6 +585,85 @@ it.each([-1, 1])("踏み込みで首と肩が一緒に張り、前に伸ばす�
   skin.dispose();
 });
 
+function sampleMuscles(points: number[], direction: [number, number, number]) {
+  const p = new THREE.Float32BufferAttribute(points, 3);
+  const n = new THREE.Float32BufferAttribute(p.count * 3, 3);
+  for (let i = 0; i < p.count; ++i) n.setXYZ(i, ...direction);
+  const skin = new THREE.BufferGeometry().setAttribute("position", p).setAttribute("normal", n)
+    .setAttribute("skinIndex", new THREE.Uint8BufferAttribute(p.count * 4, 4))
+    .setAttribute("skinWeight", new THREE.Float32BufferAttribute(p.count * 4, 4));
+  shapeRacehorse(skin);
+  return { p, n, skin };
+}
+
+it.each([-1, 1])("前肢を伸ばすと胸筋が前上方に引かれ、畳むと同じ側だけが広がる（%i）", side => {
+  // Descending pectoral, its upper attachment, sternum and breast collar.
+  const { p, n, skin } = sampleMuscles([
+    0.86, 1.144, side * 0.212, 0.986, 1.24, side * 0.127,
+    0.882, 1.17, 0, 0.98, 1.41, side * 0.17,
+  ], [0.8, 0, side * 0.6]);
+  const reach = side < 0 ? 4 : 5, fold = reach + 2;
+  const motion = skin.morphAttributes.position!;
+  expect(motion[reach].getX(0)).toBeGreaterThan(0.01);
+  expect(motion[reach].getY(0)).toBeGreaterThan(0.01);
+  expect(motion[reach].getZ(0) * side).toBeLessThan(0);
+  expect(motion[reach].getX(1)).toBeLessThan(0);
+  expect(motion[fold].getX(0)).toBeLessThan(0);
+  expect(motion[fold].getZ(0) * side).toBeGreaterThan(0.01);
+  for (const target of [reach, fold]) {
+    for (let i = 0; i < p.count; i++) {
+      const displacement = new THREE.Vector3().fromBufferAttribute(motion[target], i);
+      const normal = new THREE.Vector3().fromBufferAttribute(n, i);
+      normal.add(new THREE.Vector3().fromBufferAttribute(skin.morphAttributes.normal![target], i));
+      expect(displacement.length()).toBeLessThan(0.035);
+      expect(normal.length()).toBeCloseTo(1, 6);
+      if (i >= 2) expect(displacement.length()).toBe(0);
+      expect(new THREE.Vector3().fromBufferAttribute(motion[target - side], i).length()).toBe(0);
+    }
+  }
+  skin.dispose();
+});
+
+it.each([-1, 1])("後肢に体重が乗ると脇腹から肋骨の後端までが引き上がり、腹帯と鞍下は動かない（%i）", side => {
+  const { p, n, skin } = sampleMuscles([
+    -0.142, 1.15, side * 0.23, -0.140, 1.15, side * 0.23, -0.138, 1.15, side * 0.23,
+    0.03, 1.20, side * 0.29, 0.253, 1.175, side * 0.32, -0.2, 1.36, side * 0.29,
+  ], [0, -0.6, side * 0.8]);
+  const target = side < 0 ? 0 : 1;
+  const lift = skin.morphAttributes.position![target];
+  expect(lift.getY(1)).toBeGreaterThan(0.01);
+  expect(lift.getY(3)).toBeGreaterThan(0);
+  expect(lift.getY(3)).toBeLessThan(lift.getY(1));
+  for (const [index, delta] of skin.morphAttributes.position!.entries()) {
+    for (let i = 0; i < p.count; ++i) {
+      const amount = new THREE.Vector3().fromBufferAttribute(delta, i).length();
+      if (index !== target || i >= 4) expect(amount).toBe(0);
+      else expect(amount).toBeLessThan(0.02);
+    }
+  }
+  const loaded = (i: number) => new THREE.Vector3().fromBufferAttribute(p, i)
+    .add(new THREE.Vector3().fromBufferAttribute(lift, i));
+  const normal = new THREE.Vector3().fromBufferAttribute(n, 1)
+    .add(new THREE.Vector3().fromBufferAttribute(skin.morphAttributes.normal![target], 1));
+  expect(normal.dot(loaded(2).sub(loaded(0)).normalize())).toBeCloseTo(0, 3);
+  skin.dispose();
+});
+
+it("踏み込んだ後肢のももは筋肉の境目が浅くくぼみ、両側に丸みが残る", () => {
+  // Sample across the semitendinosus and biceps in 22 mm steps.
+  const points = Array.from({ length: 11 }, (_, i) => [-0.81 + 0.022 * i, 1.294, 0.39]);
+  const { skin } = sampleMuscles(points.flat(), [0, 0, 1]);
+  const load = skin.morphAttributes.position![1];
+  expect(load.getZ(0)).toBeGreaterThan(0.01);
+  expect(load.getZ(10)).toBeGreaterThan(0.01);
+  expect(load.getZ(5)).toBeLessThan(0);
+  expect(load.getY(5)).toBeGreaterThan(0.01);
+  for (let i = 1; i < points.length; ++i) {
+    expect(Math.abs(load.getZ(i) - load.getZ(i - 1))).toBeLessThan(0.01);
+  }
+  skin.dispose();
+});
+
 it.each([true, false])("releases the muscle as the limb folds (front = %s)", front => {
   const bend = front ? -0.094 : 0.4;
   const loaded = muscleTension(front, -0.1, bend, 1);
