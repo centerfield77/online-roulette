@@ -8,36 +8,41 @@ import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 // from the toe towards +Z. The skin covers the first ring at the coronet.
 export function hoof() {
   const positions: number[] = [], colors: number[] = [], indices: number[] = [], metal: number[] = [];
-  const horn = new THREE.Color("#49443e"), sole = new THREE.Color("#65513d");
-  const plate = new THREE.Color("#cbc8ba"), frog = new THREE.Color("#49392e");
+  const horn = new THREE.Color("#49453f"), sole = new THREE.Color("#65513d");
+  const plate = new THREE.Color("#adaca7"), frog = new THREE.Color("#49392e");
   const vertex = (x: number, depth: number, z: number, tint: THREE.Color, value: number, region = 0) => {
     positions.push(x, -depth, z);
     colors.push(tint.r * value, tint.g * value, tint.b * value);
     metal.push(region);
   };
   const quad = (a: number, b: number, c: number, d: number) => indices.push(a, b, c, b, d, c);
-  const sides = 36;
+  const sides = 44;
   // depth, toe, heel, half-width, ambient occlusion
   const rings = [
-    [0.065, 0.068,  0.007, 0.031, 0.28], [0.074, 0.084, -0.009, 0.041, 0.46],
-    [0.081, 0.091, -0.015, 0.045, 0.62], [0.090, 0.096, -0.022, 0.049, 0.78],
-    [0.098, 0.100, -0.026, 0.052, 0.86], [0.106, 0.104, -0.029, 0.054, 0.96],
-    [0.119, 0.111, -0.028, 0.057, 1.00], [0.136, 0.121, -0.024, 0.061, 1.00],
-    [0.155, 0.132, -0.021, 0.064, 0.90], [0.161, 0.133, -0.019, 0.065, 0.79],
-    [0.165, 0.130, -0.017, 0.064, 0.60], [0.166, 0.123, -0.014, 0.057, 0.47],
+    [0.065, 0.067,  0.004, 0.031, 0.26], [0.074, 0.079, -0.012, 0.039, 0.44],
+    [0.086, 0.088, -0.025, 0.044, 0.67], [0.092, 0.091, -0.031, 0.046, 0.76],
+    [0.098, 0.094, -0.036, 0.049, 0.88], [0.106, 0.098, -0.039, 0.052, 1.00],
+    [0.119, 0.107, -0.037, 0.055, 1.00], [0.136, 0.119, -0.027, 0.059, 0.98],
+    [0.155, 0.129, -0.018, 0.063, 0.95], [0.161, 0.130, -0.017, 0.063, 0.82],
+    [0.164, 0.128, -0.017, 0.062, 0.58], [0.165, 0.123, -0.014, 0.057, 0.41],
     [0.163, 0.105, -0.011, 0.044, 0.68], [0.156, 0.091, -0.006, 0.031, 0.97],
     [0.151, 0.078, 0.011, 0.018, 0.62],
   ];
   rings.forEach(([depth, toe, heel, width, ao], i) => {
     for (let j = 0; j < sides; j++) {
       const t = j * 2 * Math.PI / sides, c = Math.cos(t), s = Math.sin(t);
-      const cleft = Math.max(0, -c) ** 27;
+      const cleft = Math.max(0, -c) ** 32;
       // Paired heel bulbs and a wider quarter merging into a rounded toe.
-      const bulb = Math.exp(-(((depth - 0.110) / 0.026) ** 2));
-      const x = THREE.MathUtils.lerp(heel, toe, (1 + c) / 2) + (0.009 + 0.007 * bulb) * cleft;
-      const z = s * width * (1 + 0.018 * c + 0.34 * bulb * Math.max(0, -c) ** 5);
-      const grain = 1 + 0.075 * Math.sin(7 * t) + 0.052 * Math.cos(5 * t);
-      vertex(x, depth - 0.006 * cleft, z, i < 11 ? horn : sole, ao * grain * (1 - 0.5 * cleft));
+      const bulb = Math.exp(-(((depth - 0.111) / 0.019) ** 2));
+      const quarter = Math.max(0, -c);
+      // Round the quarter back over the end of each shoe branch, while
+      // keeping the cleft between the bulbs and the bearing points open.
+      const seat = THREE.MathUtils.smoothstep(depth, 0.119, 0.161);
+      const x = THREE.MathUtils.lerp(heel, toe, (1 + c) / 2)
+        + (0.007 + 0.013 * bulb) * cleft - 0.030 * seat * quarter ** 4 * s * s;
+      const z = s * width * (1 + (0.15 + 0.41 * bulb) * quarter ** 5);
+      const grain = 1 + 0.046 * Math.sin(7 * t) + 0.039 * Math.cos(5 * t);
+      vertex(x, depth - (0.003 + 0.008 * bulb) * cleft, z, i < 11 ? horn : sole, ao * grain * (1 - 0.6 * cleft));
       const a = i * sides + j, b = i * sides + (j + 1) % sides;
       if (i) quad(a - sides, b - sides, a, b);
     }
@@ -60,10 +65,11 @@ export function hoof() {
     }
   }
 
-  // Open aluminium plate with a bevel on both edges and a recessed
-  // nail channel. Only the two bearing strips touch the track.
+  // From the wall, round the outer shoulder of the aluminium plate to
+  // the two fixed bearing strips either side of the recessed nail channel.
   const section = [
-    [-0.002, 0.009, 0.33], [-0.002, 0.002, 0.65], [0, 0, 0.95],
+    [-0.001, 0.011, 0.19], [-0.002, 0.0095, 0.30], [-0.002, 0.0077, 0.74],
+    [-0.002, 0.003, 0.56], [-0.0013, 0.0014, 0.92], [0, 0, 0.95],
     [0.004, 0, 0.86], [0.007, 0.003, 0.21], [0.009, 0.003, 0.23],
     [0.011, 0, 0.86], [0.015, 0, 0.79], [0.017, 0.002, 0.49], [0.017, 0.011, 0.24],
   ];
@@ -75,14 +81,19 @@ export function hoof() {
       const [inset, lift, value] = section[j];
       const x = 0.051 + (TOE - 0.051 - inset) * Math.cos(angle) + (HEEL - 0.051) * run;
       const z = (0.060 - 0.028 * run ** 2 - inset * (1 - 0.30 * run ** 2)) * Math.sin(angle);
-      const nail = (j === 4 || j === 5) && [4, 7, 10, 13].includes(Math.abs(i));
+      const nail = (inset === 0.007 || inset === 0.009) && [4, 7, 10, 13].includes(Math.abs(i));
       const k = positions.length / 3;
       vertex(x, SOLE_DEPTH - (nail ? 0.0004 : lift), z, plate, nail ? 1 : value * (0.89 + 0.13 * Math.cos(i * 4)), 1);
       if (i > -16 && j) quad(k - n - 1, k - 1, k - n, k);
     }
   }
+  // A fan across the recessed nail channel folds back on itself and
+  // casts a black wedge on the heel. Close each end around the recess.
   const last = positions.length / 3 - n;
-  for (let j = 1; j < n - 1; j++) indices.push(first, first + j, first + j + 1, last, last + j + 1, last + j);
+  const profile = section.map(([inset, lift]) => new THREE.Vector2(inset, lift));
+  for (const [a, b, c] of THREE.ShapeUtils.triangulateShape(profile, [])) {
+    indices.push(first + a, first + b, first + c, last + a, last + c, last + b);
+  }
 
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
@@ -116,7 +127,7 @@ export function hoofMaterial(socks: number, sand: { value: THREE.Vector2 }, swea
         vec3 p = vHoof.xyz;
         float depth = -p.y;
         float detail = 1.0 - smoothstep(0.0008, 0.004, length(fwidth(p)));
-        vec2 axis = (p.xz - vec2(0.037 + 0.32 * (depth - 0.097), 0.0)) / (0.72 + 2.9 * depth);
+        vec2 axis = (p.xz - vec2(0.030 + 0.44 * (depth - 0.103), 0.0)) / (0.72 + 2.9 * depth);
         vec4 fibers = noise3(vec3(axis * 17.6, depth * 0.89) + vPigment);
         vec4 vein = noise3(vec3(axis * 4.9, depth * 0.62) + vPigment);
         vec4 grit = noise3(p * 13.1 + vPigment);
@@ -124,35 +135,67 @@ export function hoofMaterial(socks: number, sand: { value: THREE.Vector2 }, swea
         float wall = (1.0 - vHoof.w) * smoothstep(0.037, 0.050, length(axis));
         // The hairline descends behind the quarters. Vary its fringe along
         // the same fibres that run down the wall, fading subpixel detail.
-        float line = depth + 0.26 * p.x - 0.109 + 0.010 * (vein.g - 0.5)
-          + detail * (0.013 * (fibers.g - 0.5) + 0.003 * (grit.g - 0.5));
-        float fringe = 1.0 - smoothstep(-0.005, 0.003, line);
-        float rim = 1.0 - smoothstep(0.002, 0.016, abs(line));
+        float heel = 1.0 - smoothstep(-0.034, 0.014, p.x);
+        float crown = 0.102 - 0.260 * p.x + 0.012 * heel + 0.009 * (vein.r - 0.5);
+        float line = depth - crown + 0.011 * (vein.g - 0.5)
+          + detail * (0.017 * (fibers.g - 0.5) + 0.003 * (grit.g - 0.5));
+        float fringe = 1.0 - smoothstep(-0.006, 0.003, line);
+        float rim = 1.0 - smoothstep(0.001, 0.009, abs(line));
         float mud = smoothstep(0.139, 0.177, depth + uSand.x * 0.041 + 0.058 * (stain - 0.5) + 0.014 * (grit.g - 0.5));
         float metal = vHoof.w * (1.0 - 0.58 * mud);
-        float stria = 0.76 * (vein.g - 0.5) + detail * 1.24 * (fibers.g - 0.5);
-        diffuseColor.rgb *= 1.0 + wall * (vStocking * vec3(1.31, 0.83, 0.37)
-          + 0.42 * (vPigment - 0.5) + 0.65 * (vein.r - 0.5));
+        // Growth bands follow the slope of the coronet and flatten as
+        // they approach the shoe. Vary spacing rather than drawing rings.
+        float growth = (depth - crown) / max(0.025, 0.164 - crown);
+        vec2 bands = noise3(vec3(axis * 1.8, growth * 0.77 + vPigment)).rg - 0.5;
+        float stria = 0.52 * (vein.g - 0.5) + detail * 0.81 * (fibers.g - 0.5);
+        diffuseColor.rgb *= 1.0 + wall * (vStocking * vec3(1.14, 0.76, 0.48)
+          + 0.56 * (vPigment - 0.5) + 0.98 * (vein.r - 0.5) + 0.45 * bands.r + 0.49 * detail * bands.g);
         diffuseColor.rgb *= max(0.24, 0.60 + 0.8 * stain + wall * stria + detail * 0.58 * (grit.g - 0.5));
         // The fringe is the last few millimetres of the same white marking,
         // darkening towards the heel on the same stride as the pastern.
         vec3 white = mix(vec3(0.69, 0.66, 0.60), vec3(0.52, 0.435, 0.339), uSweat);
         vec3 hair = mix(uHair, white, vStocking);
-        float highlight = 0.78 - 0.29 * rim + 0.27 * stria + 0.28 * (grit.r - 0.5);
-        highlight *= 1.0 - vStocking * 0.33 * (1.0 - smoothstep(-0.034, 0.047, p.x));
-        diffuseColor.rgb = mix(diffuseColor.rgb * (1.0 - 0.43 * rim), hair * max(0.12, highlight), fringe);
+        float highlight = 0.96 - 0.51 * rim + 0.62 * stria + 0.43 * (grit.r - 0.5);
+        highlight *= 1.0 - vStocking * (0.14 + 0.41 * heel);
+        diffuseColor.rgb = mix(diffuseColor.rgb * (1.0 - 0.29 * rim), hair * max(0.12, highlight), fringe);
         // Flattened nail ends on both quarters, with the darker seat below.
-        float nailX = abs(mod(p.x - 0.033 + 0.15 * (depth - 0.141), 0.020) - 0.010);
-        float nailY = depth - 0.141 + 0.083 * (p.x - 0.071) + 0.003 * (stain - 0.5);
-        float nail = max(nailX * 0.76, abs(nailY));
-        float seat = wall * step(0.033, p.x) * step(p.x, 0.113) * detail;
-        float clinch = seat * (1.0 - smoothstep(0.0007, 0.0020, nail));
-        diffuseColor.rgb *= 1.0 - 0.76 * seat * (1.0 - smoothstep(0.002, 0.004, nail));
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.33, 0.31, 0.28) * (1.0 - 250.0 * nailY), clinch);
+        float seat = wall * step(0.019, p.x) * step(p.x, 0.103) * detail;
+        float run = p.x - 0.019 + 0.22 * (depth - 0.141) + 0.004 * (vein.r - 0.5);
+        float tilt = sin(floor(run / 0.021) * 7.38 + vPigment * 6.28);
+        float nailX = mod(run, 0.021) - 0.0105;
+        float nailY = depth - 0.143 + 0.108 * (p.x - 0.066) + 0.0015 * tilt + 0.21 * tilt * nailX;
+        float nail = max(abs(nailX) * 0.70, abs(nailY));
+        float clinch = seat * (1.0 - smoothstep(0.0007, 0.0017, nail));
+        diffuseColor.rgb *= 1.0 - 0.62 * seat * (1.0 - smoothstep(0.001, 0.003, nail));
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.26, 0.25, 0.23) * clamp(1.0 - 400.0 * nailY, 0.25, 1.7), clinch);
         metal += 0.72 * clinch;
-        vec3 dust = mix(vec3(0.29, 0.20, 0.12), vec3(0.062, 0.040, 0.027), uSand.y);
+        // Mud also coats the hair over the wall. The same kickback and
+        // droplet scale as the pastern keep a wet white leg from ending
+        // in a clean, bright cuff. The plate still wears through at ground level.
+        float deposit = mud * 0.54;
+        if (uSand.x > 0.0) {
+          vec4 spatter = noise3(p * vec3(4.6,3.2,4.6) + vPigment);
+          float spots = 1.0 - smoothstep(0.08,0.25,spatter.b + 0.18 * stria - 0.092 * spatter.a);
+          float splash = 0.25 + 0.63 * spatter.r + 0.21 * fibers.r + (0.19 + 0.65 * uSand.y) * spots;
+          float stuck = uSand.x * min(0.94,splash) * max(fringe,0.71 * wall);
+          deposit = max(deposit, stuck);
+        }
+        vec3 dust = mix(vec3(0.34, 0.232, 0.136), vec3(0.095, 0.058, 0.036), uSand.y);
         vec3 soil = mix(vec3(0.091, 0.066, 0.036), dust, uSand.x);
-        diffuseColor.rgb = mix(diffuseColor.rgb, soil * (grit.g + 0.5), mud * 0.54);
+        diffuseColor.rgb = mix(diffuseColor.rgb, soil * (grit.g + 0.48), deposit);
+        float shoeEdge = 1.0 - smoothstep(0.0003,0.0022,abs(depth - 0.164));
+        diffuseColor.rgb *= 1.0 - 0.42 * shoeEdge;
+      `)
+      .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
+        // Ridges grow across the horn fibres. Follow the curved surface
+        // in view space and fade them out with the same footprint as the
+        // clinches, before a galloping foot covers only a few pixels.
+        float relief = 0.0011 * bands.r + 0.00038 * bands.g + 0.00021 * vein.g + 0.00016 * fibers.g;
+        vec3 ex = dFdx(-vViewPosition), ey = dFdy(-vViewPosition);
+        vec3 bx = cross(ey, normal), by = cross(normal, ex);
+        float det = dot(ex, bx);
+        vec3 slope = bx * dFdx(relief) + by * dFdy(relief);
+        normal = normalize(max(abs(det), 1e-12) * normal - sign(det) * slope * detail * wall * (1.0 - fringe));
       `)
       .replace("#include <metalnessmap_fragment>", "#include <metalnessmap_fragment>\nmetalnessFactor = 0.68 * metal;")
       .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor += 0.18 * mud - 0.24 * metal + 0.15 * (stain - 0.5) + 0.13 * fringe + 0.11 * wall * stria;");
