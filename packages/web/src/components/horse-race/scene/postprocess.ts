@@ -587,7 +587,10 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
     // sides of the occlusion boundary, including cuts onto a long lens.
     float pixel = 1.0 / float(textureSize(tColor, 0).y);
     float railSpread = min(uMaxCoc * 0.115, 1.35 * pixel);
-    coc = max(coc, rail * uTracking * railSpread);
+    // The run-out portrait dials back the pan but rails still cross
+    // the frame. Expose both sides of each rail as soon as motion resumes.
+    float sweepingRails = float(uCount > 0 && uShutter > 0.0);
+    coc = max(coc, rail * sweepingRails * railSpread);
     vec3 center = scene.rgb;
     // ぶれもぼけもほとんどない所は、そのまま出す（大半のピクセルはここで終わるので軽い）
     float footprint = max(motion * 0.5, coc) / pixel;
@@ -632,7 +635,7 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
         // Thin supports crossing the turf expose neighbouring pixels.
         // Preserve the exclusion of sharp silhouettes on all other taps.
         float coverage = clamp(tap.a - 1.0, 0.0, 1.0);
-        weight = mix(weight, 1.0, uTracking * (1.0 - runner) * coverage);
+        weight = mix(weight, 1.0, sweepingRails * (1.0 - runner) * coverage);
       }
       sum += tap.rgb * weight;
       weightSum += weight;
