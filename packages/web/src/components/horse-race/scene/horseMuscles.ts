@@ -144,6 +144,16 @@ export function glideThigh(bone: THREE.Bone, sweep: number, gallop: number) {
   bone.position.set(0.042 * extension, 0.018 * extension, 0);
 }
 
+/** The stifle swings forward while the hock is still high behind the
+ * rump. Carry the back of the thigh towards the raised tendon, leaving
+ * the stifle free to advance. This child of the thigh carries skin only. */
+export function gatherHamstring(bone: THREE.Bone, sweep: number, bend: number, gallop: number) {
+  const { smoothstep } = THREE.MathUtils;
+  const recovery = gallop * smoothstep(-sweep, 0.12, 0.84) * smoothstep(bend, 0.15, 1.10);
+  bone.rotation.z = -0.303 * recovery;
+  bone.position.set(-0.057 * recovery, 0.008 * recovery, 0);
+}
+
 /** The folded shafts squeeze the skin on the inside of the hinge.
  * Carry it along the bisector to avoid a notch through the cannon.
  * Outside, the point of the hock turns a little farther with the
@@ -684,8 +694,13 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
         ? smoothstep(y, 0.81, 1.22 - 0.064 * hamstring)
         : smoothstep(y, 0.961 - 0.225 * pectoral, 1.265 - 0.22 * pectoral);
       const shoulder = pack(limb * proximal);
-      indices.setXYZW(i, 0, joint, 1, 14 + (joint - 2) / 3);
-      weights.setXYZW(i, Math.max(0, 1 - limb - neck), limb - shoulder, neck, shoulder);
+      const leg = (joint - 2) / 3;
+      // The two hind limbs have no neck influence. Reuse that weight
+      // for the skin over the common tendon, tapering into the croup.
+      const rear = leg < 2 && x < -0.62 ? pack(shoulder * smoothstep(-x, 0.62, 0.766)
+        * (1 - smoothstep(y, 0.994, 1.235))) : 0;
+      indices.setXYZW(i, 0, joint, rear > 0 ? 30 + leg : 1, 14 + leg);
+      weights.setXYZW(i, Math.max(0, 1 - limb - neck), limb - shoulder, neck + rear, shoulder - rear);
     }
 
     // Flare the forearm into the elbow.

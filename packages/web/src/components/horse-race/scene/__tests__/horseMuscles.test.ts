@@ -1,5 +1,8 @@
 import * as THREE from "three";
-import { glideShoulder, glideThigh, muscleTension, refineLimbJoints, rollLimbJoint, rollUpperLeg, shapeRacehorse } from "../horseMuscles";
+import {
+  gatherHamstring, glideShoulder, glideThigh, muscleTension,
+  refineLimbJoints, rollLimbJoint, rollUpperLeg, shapeRacehorse,
+} from "../horseMuscles";
 
 it("keeps a single curved surface across neighbouring triangles when a fetlock turns", () => {
   const skin = new THREE.BufferGeometry().setIndex([0, 1, 2, 2, 1, 3])
@@ -113,6 +116,57 @@ it("keeps the hamstring under the pelvis as the hind limb trails and releases it
   expect(skin.localToWorld(rear.clone()).distanceTo(rigid)).toBeLessThan(1e-8);
   glideThigh(skin, 0.56, 1);
   expect(skin.rotation.z).toBe(0);
+});
+
+it("lifts the back of the thigh towards a folded hock, releasing it on reach or walk", () => {
+  const femur = new THREE.Group(), thigh = new THREE.Bone(), tendon = new THREE.Bone();
+  femur.add(thigh);
+  thigh.add(tendon);
+  femur.rotation.z = -0.454;
+  glideThigh(thigh, femur.rotation.z, 1);
+  const rear = new THREE.Vector3(-0.14, -0.256, 0);
+  const relaxed = thigh.localToWorld(rear.clone());
+  gatherHamstring(tendon, -1.108, 1.245, 1);
+  const gathered = tendon.localToWorld(rear.clone());
+  expect(gathered.y - relaxed.y).toBeGreaterThan(0.06);
+  expect(gathered.x - relaxed.x).toBeLessThan(-0.045);
+  expect(thigh.localToWorld(rear.clone()).distanceTo(relaxed)).toBeLessThan(1e-8);
+  for (const [sweep, bend, gallop] of [[0.23, 1.245, 1], [-1.108, 0.14, 1], [-1.108, 1.245, 0]]) {
+    gatherHamstring(tendon, sweep, bend, gallop);
+    expect(tendon.localToWorld(rear.clone()).distanceTo(relaxed)).toBeLessThan(1e-8);
+  }
+});
+
+it.each([true, false])("isolates the hamstring weights from stifle, croup and lower leg (packed = %s)", packed => {
+  const points: number[] = [], joints: number[] = [];
+  for (const side of [-1, 1]) {
+    const joint = side < 0 ? 2 : 5;
+    for (const [x, y] of [[-0.78, 1.01], [-0.52, 1.01], [-0.92, 1.27], [-0.78, 0.811]]) {
+      points.push(x, y, side * 0.23);
+      joints.push(0, joint, joint + 1, joint + 2);
+    }
+  }
+  const weights = packed ? new THREE.Uint8BufferAttribute(joints.length, 4, true)
+    : new THREE.Float32BufferAttribute(joints.length, 4);
+  const indices = new THREE.Uint8BufferAttribute(joints, 4);
+  const normals = new THREE.Float32BufferAttribute(points.length, 3);
+  for (let i = 0; i < weights.count; i++) {
+    normals.setX(i, -1);
+    weights.setY(i, 1);
+  }
+  const skin = new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(points, 3))
+    .setAttribute("normal", normals).setAttribute("skinIndex", indices).setAttribute("skinWeight", weights);
+  shapeRacehorse(skin);
+  for (let i = 0; i < weights.count; i++) {
+    expect(weights.getX(i) + weights.getY(i) + weights.getZ(i) + weights.getW(i)).toBeCloseTo(1, 6);
+    if (i % 4 === 0) {
+      expect(indices.getZ(i)).toBe(i === 0 ? 30 : 31);
+      expect(weights.getZ(i)).toBeGreaterThan(0.4);
+    } else {
+      expect(weights.getZ(i)).toBeLessThan(0.001);
+    }
+  }
+  skin.dispose();
 });
 
 it("couples stifle recovery to hock flexion only while the tibia trails the horse", () => {

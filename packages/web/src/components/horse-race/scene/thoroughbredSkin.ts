@@ -1,7 +1,10 @@
 import * as THREE from "three";
 import { fitCoatUV } from "./coatProjection";
 import { addBuildTargets } from "./horseBuild";
-import { glideShoulder, glideThigh, muscleTension, refineLimbJoints, rollLimbJoint, rollUpperLeg, shapeRacehorse } from "./horseMuscles";
+import {
+  gatherHamstring, glideShoulder, glideThigh, muscleTension,
+  refineLimbJoints, rollLimbJoint, rollUpperLeg, shapeRacehorse,
+} from "./horseMuscles";
 import { loadModel } from "./models";
 import { MarchingCubes } from "three/addons/objects/MarchingCubes.js";
 import { mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
@@ -164,7 +167,7 @@ export function fitSkin(body: THREE.Group, neck: THREE.Group, legs: { shoulder: 
   const skin = new THREE.SkinnedMesh(detailed ?? fallback!, material);
   // Keep the indices used by shapeRacehorse. Body and neck occupy 0–1,
   // four three-link chains 2–13, shoulders 14–17, caps 18–21, fetlocks
-  // 22–25 and the compressed inner face of each knee and hock 26–29.
+  // 22–25, the inner crease of each knee and hock 26–29, hamstrings 30–31.
   const joints = [body, neck, ...legs.flatMap(leg => [leg.upper, leg.lower, leg.foot]), ...legs.map(leg => leg.shoulder)];
   const bones = joints.map(joint => {
     const bone = new THREE.Bone();
@@ -189,6 +192,11 @@ export function fitSkin(body: THREE.Group, neck: THREE.Group, legs: { shoulder: 
     return cap;
   });
   const creases = hingeBones();
+  const hamstrings = [new THREE.Bone(), new THREE.Bone()];
+  hamstrings.forEach((bone, i) => {
+    bones[14 + i].add(bone);
+    bones.push(bone);
+  });
   body.add(skin);
   body.updateWorldMatrix(true, true);
   skin.bind(new THREE.Skeleton(bones));
@@ -208,7 +216,10 @@ export function fitSkin(body: THREE.Group, neck: THREE.Group, legs: { shoulder: 
       for (let i = 0; i < caps.length; i++) {
         const { upper, lower, load, foot, shoulder } = legs[i];
         if (LIMBS[i].front) skin.morphTargetInfluences![2 + i] = glideShoulder(bones[14 + i], upper.rotation.z, gallop);
-        else glideThigh(bones[14 + i], shoulder.rotation.z, gallop);
+        else {
+          glideThigh(bones[14 + i], shoulder.rotation.z, gallop);
+          gatherHamstring(hamstrings[i], upper.rotation.z, lower.rotation.z, gallop);
+        }
         const roll = rollUpperLeg(bones[2 + 3 * i], UPPER_LENGTH, LIMBS[i].front, upper.rotation.z, gallop, lower.rotation.z);
         rollLimbJoint(caps[i], creases[i], UPPER_LENGTH, LIMBS[i].front, roll, lower.rotation.z);
         if (LIMBS[i].front) {
