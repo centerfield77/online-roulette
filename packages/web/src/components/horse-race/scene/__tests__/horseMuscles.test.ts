@@ -312,6 +312,52 @@ it.each([true, false])("releases the muscle as the limb folds (front = %s)", fro
   expect(muscleTension(front, -0.1, front ? -1.7 : 1.7, 0)).toBe(0);
 });
 
+it("prepares the advancing hindquarter for contact and releases it once the hoof trails", () => {
+  const approach = muscleTension(false, 0.36, 0.36, 0);
+  const support = muscleTension(false, -0.60, 0.53, 0.75);
+  const trailing = muscleTension(false, -1.15, 0.16, 0);
+  const recovery = muscleTension(false, -1.16, 1.09, 0);
+  expect(approach).toBeGreaterThan(0.4);
+  expect(support).toBeGreaterThan(0.75);
+  expect(support).toBeGreaterThan(approach);
+  expect(trailing).toBeLessThan(0.15);
+  expect(recovery).toBeLessThan(trailing);
+});
+
+it.each([-1, 1])("shifts the working muscle along the limb and keeps the opposing side still (%i)", side => {
+  const p = new THREE.Float32BufferAttribute([
+    0.91, 1.17, 0.139, 0.51, 1.29, 0.31, -0.87, 1.28, 0.23,
+    -0.535, 1.18, 0.266, 0.62, 1.14, 0.307, 0.92, 1.195, 0, 0.17, 1.24, 0.30,
+  ], 3);
+  const n = new THREE.Float32BufferAttribute(p.count * 3, 3);
+  for (let i = 0; i < p.count; i++) {
+    p.setZ(i, side * p.getZ(i));
+    n.setXYZ(i, 0.6, 0, side * 0.8);
+  }
+  const skin = new THREE.BufferGeometry().setAttribute("position", p).setAttribute("normal", n)
+    .setAttribute("skinIndex", new THREE.Uint8BufferAttribute(p.count * 4, 4))
+    .setAttribute("skinWeight", new THREE.Float32BufferAttribute(p.count * 4, 4));
+  shapeRacehorse(skin);
+  const moves = skin.morphAttributes.position!, turns = skin.morphAttributes.normal!;
+  expect(moves).toHaveLength(8);
+  const hip = side < 0 ? 0 : 1, chest = hip + 2, reach = hip + 4;
+  expect(moves[chest].getX(0)).toBeGreaterThan(0.01);
+  expect(moves[chest].getY(1)).toBeGreaterThan(0.012);
+  expect(moves[hip].getX(2)).toBeLessThan(-0.01);
+  expect(moves[hip].getX(3)).toBeGreaterThan(0.01);
+  expect(moves[reach].getX(4)).toBeGreaterThan(0.003);
+  for (const target of [hip, chest, reach]) {
+    const opposite = target - side;
+    for (let i = 0; i < p.count; i++) {
+      const normal = new THREE.Vector3().fromBufferAttribute(n, i).add(new THREE.Vector3().fromBufferAttribute(turns[target], i));
+      expect(normal.length()).toBeCloseTo(1, 6);
+      expect(new THREE.Vector3().fromBufferAttribute(moves[opposite], i).length()).toBe(0);
+      if (i >= 5) expect(new THREE.Vector3().fromBufferAttribute(moves[target], i).length()).toBe(0);
+    }
+  }
+  skin.dispose();
+});
+
 it("tapers the forearm and preserves the tip of the hock on both sides", () => {
   const skin = new THREE.BufferGeometry();
   const points: number[] = [], directions: number[] = [];

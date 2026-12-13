@@ -11,8 +11,12 @@ const contours: Relief[] = [
   // Gluteus medius, biceps femoris and the channel beside the hamstrings.
   [-0.734, 1.675, 0.19, 0.123, 0.34, 0.026],
   [-0.625, 1.434, 0.124, 0.20, 0.41, 0.031],
-  [-0.749, 1.383, 0.066, 0.235, -0.30, -0.022],
-  [-0.852, 1.417, 0.101, 0.237, -0.28, 0.019],
+  [-0.749, 1.383, 0.079, 0.235, -0.30, -0.016],
+  [-0.852, 1.417, 0.107, 0.237, -0.28, 0.017],
+  // The lower head of the biceps turns towards the patella, with a
+  // shallower groove running down to the head of the gastrocnemius.
+  [-0.588, 1.248, 0.103, 0.140, -0.72, 0.010],
+  [-0.648, 1.178, 0.063, 0.123, -0.62, -0.012],
   [-0.538, 1.168, 0.113, 0.187, -0.46, 0.016],
   [-0.427, 1.317, 0.086, 0.130, -0.58, -0.013],
   [-0.562, 1.041, 0.071, 0.143, 0.45, 0.014],
@@ -85,13 +89,16 @@ const throatProfile = [
   [0.83, 0.23, -0.054], // taper inside the cheek
 ] as const;
 
-/** Hold through the support phase and release over the first part of
- * recovery. Angles are in the bind plane, independent of the camera. */
+/** Pre-activate in late swing, brace through support and unload as
+ * the heel rises. In particular, a hind hoof trailing well behind the
+ * hip is no longer driving. The gait solver supplies the contact pulse.
+ * https://pmc.ncbi.nlm.nih.gov/articles/PMC10252091/ */
 export function muscleTension(front: boolean, sweep: number, bend: number, load: number) {
   const { smoothstep } = THREE.MathUtils;
-  const push = front ? 1 - smoothstep(sweep, -0.28, 0.84) : 1 - smoothstep(sweep, -0.82, 0.52);
+  const advance = front ? smoothstep(sweep, -0.50, 0.59) : smoothstep(sweep, -0.98, 0.17);
+  const brace = front ? 0.19 + 0.18 * advance : 0.09 + 0.44 * advance;
   const folded = smoothstep(Math.abs(bend), front ? 0.28 : 0.6, front ? 1.46 : 1.52);
-  return (0.76 * push + load * (1 - 0.76 * push)) * (1 - folded);
+  return (brace + load * (1 - brace)) * (1 - folded);
 }
 
 /** The upper IK link spans two anatomical segments. Pivot the surface
@@ -121,7 +128,7 @@ export function glideShoulder(bone: THREE.Bone, sweep: number, gallop: number) {
   const extension = gallop * THREE.MathUtils.smoothstep(sweep, 0.38, 1.05);
   bone.position.x = -0.08 * extension;
   bone.rotation.z = 0.116 * extension;
-  return gallop * THREE.MathUtils.smoothstep(sweep, 0.58, 1.22);
+  return gallop * THREE.MathUtils.smoothstep(sweep, 0.40, 1.16);
 }
 
 /** As the tibia trails the body, the skin over the hamstrings glides
@@ -322,6 +329,83 @@ function sculptCarpi(geometry: THREE.BufferGeometry, offsets: THREE.BufferAttrib
     const nx = (n.getX(i) + 2 * t * flare * nz / 0.082) / (1 + dx);
     direction.set(nx, n.getY(i) - nx * dy + 2 * h * flare * nz / 0.059, nz).normalize();
     turns[target].setXYZ(i, direction.x - n.getX(i), direction.y - n.getY(i), direction.z - n.getZ(i));
+  }
+}
+
+// Each muscle shortens along its own line of action. Restrict movement to
+// an oblique ellipsoid around the working side, clear of strap and spine.
+type Fibre = [x: number, y: number, z: number, rx: number, ry: number, rz: number,
+  slope: number, dx: number, dy: number, dz: number];
+const braceChest: Fibre[] = [
+  // The descending pectoral rolls forward beside the sternum while
+  // the triceps draws up behind the point of the shoulder.
+  [0.928, 1.188, 0.145, 0.196, 0.151, 0.112, 0.13, 0.023, 0.012, 0.011],
+  [0.842, 1.246, 0.235, 0.156, 0.138, 0.105, -0.25, -0.012, 0.003, -0.009],
+  [0.532, 1.282, 0.332, 0.158, 0.249, 0.172, 0.27, -0.015, 0.025, 0.004],
+  [0.687, 1.237, 0.307, 0.112, 0.178, 0.124, -0.35, 0.009, 0.016, 0.007],
+];
+const driveHip: Fibre[] = [
+  // Draw the outer thigh up and back while the forward head pulls
+  // towards the stifle. Leave the root of the tail stationary.
+  [-0.677, 1.482, 0.342, 0.192, 0.240, 0.163, 0.16, -0.014, 0.019, 0.009],
+  [-0.861, 1.277, 0.250, 0.181, 0.281, 0.178, -0.25, -0.025, 0.012, 0.013],
+  [-0.705, 1.247, 0.340, 0.097, 0.232, 0.144, -0.34, 0.006, 0.017, -0.018],
+  [-0.535, 1.205, 0.332, 0.152, 0.201, 0.158, -0.46, 0.024, 0.018, 0.010],
+];
+const reachFore: Fibre[] = [
+  // Preserve the long extensor and the hollow behind it as the arm
+  // straightens. This is applied after relaxing the folded elbow.
+  [0.491, 0.994, 0.222, 0.167, 0.180, 0.186, -0.22, 0.044, 0.011, -0.006],
+  [0.528, 1.225, 0.312, 0.168, 0.207, 0.160, 0.36, 0.014, 0.004, -0.018],
+  [0.636, 1.136, 0.333, 0.137, 0.212, 0.166, 0.16, 0.010, 0.008, 0.020],
+  [0.668, 0.978, 0.302, 0.091, 0.166, 0.140, 0.18, 0.011, 0.001, 0.018],
+  [0.597, 0.997, 0.313, 0.059, 0.181, 0.133, -0.07, 0.004, 0.003, -0.017],
+];
+
+/** Add longitudinal displacement to the same targets as the existing
+ * lateral bulge. Apply the inverse transpose of each displacement field
+ * to the loaded normal so highlights travel with the contracting belly. */
+function contractFibre(point: THREE.Vector3, normal: THREE.Vector3, profile: Fibre[]) {
+  const side = Math.sign(point.z);
+  let changed = false;
+  for (const [x, y, z, rx, ry, rz, slope, dx, dy, dz] of profile) {
+    const v = (point.y - y) / ry;
+    if (Math.abs(v) >= 1) continue;
+    const u = (point.x - x - slope * (point.y - y)) / rx;
+    const w = (side * point.z - z) / rz;
+    const r = 1 - u * u - v * v - w * w;
+    if (r <= 0) continue;
+    changed = true;
+    const gx = -4 * r * u / rx, gy = -4 * r * v / ry - slope * gx, gz = -4 * r * w / rz;
+    const k = (normal.x * dx + normal.y * dy + side * normal.z * dz) / (1 + gx * dx + gy * dy + gz * dz);
+    normal.set(normal.x - gx * k, normal.y - gy * k, normal.z - side * gz * k);
+    point.set(point.x + dx * r * r, point.y + dy * r * r, point.z + side * dz * r * r);
+  }
+  return changed;
+}
+
+function sculptContractions(geometry: THREE.BufferGeometry, offsets: THREE.BufferAttribute[], turns: THREE.BufferAttribute[]) {
+  const { position, normal } = geometry.attributes;
+  const point = new THREE.Vector3(), direction = new THREE.Vector3();
+  const apply = (i: number, target: number, profile: Fibre[]) => {
+    const offset = offsets[target], tilt = turns[target];
+    const x = position.getX(i), y = position.getY(i), z = position.getZ(i);
+    point.set(x + offset.getX(i), y + offset.getY(i), z + offset.getZ(i));
+    direction.set(normal.getX(i) + tilt.getX(i), normal.getY(i) + tilt.getY(i), normal.getZ(i) + tilt.getZ(i));
+    if (!contractFibre(point, direction, profile)) return;
+    direction.normalize();
+    offset.setXYZ(i, point.x - x, point.y - y, point.z - z);
+    tilt.setXYZ(i, direction.x - normal.getX(i), direction.y - normal.getY(i), direction.z - normal.getZ(i));
+  };
+  for (let i = 0; i < position.count; i++) {
+    const x = position.getX(i), y = position.getY(i), z = position.getZ(i);
+    if (y < 0.81 || y > 1.74 || Math.abs(z) < 0.03 || Math.abs(x) < 0.26) continue;
+    const side = z > 0 ? 1 : 0;
+    if (x < 0) apply(i, side, driveHip);
+    else {
+      apply(i, side + 2, braceChest);
+      apply(i, side + 4, reachFore);
+    }
   }
 }
 
@@ -664,6 +748,7 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
   }
   sculptElbows(geometry, bulge, turn);
   sculptCarpi(geometry, bulge, turn);
+  sculptContractions(geometry, bulge, turn);
   geometry.morphTargetsRelative = true;
   geometry.morphAttributes.position = bulge;
   geometry.morphAttributes.normal = turn;
