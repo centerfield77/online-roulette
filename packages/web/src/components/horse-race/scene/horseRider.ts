@@ -316,11 +316,12 @@ function earShape(side: number, size: number) {
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
     const r = Math.hypot(x, y);
-    const helix = Math.exp(-(((r - 0.84) / 0.13) ** 2)) * (0.75 + 0.25 * y);
-    const bowl = Math.exp(-(((x - 0.18) / 0.49) ** 2 + ((y + 0.12) / 0.41) ** 2));
-    const fold = Math.exp(-(((x + 0.34 - 0.68 * y * y) / 0.20) ** 2 + (y / 0.56) ** 2));
-    const tragus = Math.exp(-(((x - 0.58) / 0.19) ** 2 + ((y + 0.23) / 0.22) ** 2));
-    const relief = 0.0048 * helix - 0.0055 * bowl + 0.0046 * fold + 0.0056 * tragus;
+    const helix = Math.exp(-(((r - 0.83) / 0.12) ** 2)) * THREE.MathUtils.smoothstep(y, -0.80, 0.1);
+    const bowl = Math.exp(-(((x - 0.17) / 0.42) ** 2 + ((y + 0.12) / 0.34) ** 2));
+    const fold = Math.exp(-(((x + 0.34 - 0.84 * y * y) / 0.17) ** 2 + (y / 0.56) ** 2));
+    const fork = Math.exp(-(((y - 0.20 - 0.28 * x) / 0.11) ** 2 + (x / 0.32) ** 2));
+    const tragus = Math.exp(-(((x - 0.58) / 0.15) ** 2 + ((y + 0.23) / 0.19) ** 2));
+    const relief = 0.005 * helix - 0.007 * bowl + 0.005 * fold + 0.003 * fork + 0.006 * tragus;
     const out = THREE.MathUtils.smoothstep(z * side, 0, 0.42);
     p.setXYZ(i, 0.0178 * x * (1 + y * 0.24) - 0.0038 * y, 0.0295 * size * y,
       0.011 * z + side * out * (relief - 0.0025 * x + 0.0015 * y) - side * 0.003 * Math.max(0, -y));
@@ -347,9 +348,9 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory, see
       #include <color_fragment>
       float ear = step(0.3, vNape.y);
       float shade = 0.61 + 0.34 * smoothstep(0.017, 0.081, vNape.y) - 0.25 * smoothstep(0.035, 0.077, vNape.x);
-      float cartilage = 0.47 + 0.37 * smoothstep(0.087, 0.097, abs(vNape.z));
+      float cartilage = 0.41 + 0.51 * smoothstep(0.087, 0.099, abs(vNape.z));
       vec2 bowl = (vNape.xy - vec2(0.407, 0.533)) / vec2(0.006, 0.009);
-      cartilage *= 1.0 - 0.40 * exp(-dot(bowl, bowl)) * (1.0 - smoothstep(0.094, 0.097, abs(vNape.z)));
+      cartilage *= 1.0 - 0.61 * exp(-dot(bowl, bowl)) * (1.0 - smoothstep(0.094, 0.097, abs(vNape.z)));
       cartilage *= 1.0 - 0.39 * smoothstep(0.542, 0.563, vNape.y);
       diffuseColor.rgb *= mix(vec3(1.0), vec3(1.13, 0.88, 0.79), ear);
       float pores = noise3(vNape * 7.2).g - 0.5;
@@ -367,7 +368,7 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory, see
     [-0.025, -0.031, 0, 0.059, 0.061], [0.002, 0.001, 0, 0.061, 0.061],
     [0.032, 0.051, 0, 0.060, 0.056], [0.057, 0.080, 0, 0.060, 0.063],
     [0.081, 0.112, 0, 0.055, 0.058],
-  ], 18), mat.skin));
+  ], 32), mat.skin));
   function addShape(g: THREE.BufferGeometry, m: THREE.Material, position: Point) {
     const part = mesh(g, m); part.position.set(...position); head.add(part); return part;
   }
@@ -466,10 +467,7 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory, see
     const locks = hairSurface(hair);
     locks.position.set(...side(0.357, 0.545 + 0.006 * profile, 0.042));
     locks.rotation.z = 0.29;
-    head.add(locks, hairSurface(sweptForm([
-      [0.379, 0.574, 0.080 * s, 0.009, 0.008], [0.409, 0.561, 0.084 * s, 0.011, 0.008],
-      [0.428, 0.548, 0.085 * s, 0.009, 0.006], [0.427, 0.528 + 0.007 * profile, 0.085 * s, 0.003, 0.002],
-    ], 10)));
+    head.add(locks);
     const ear = addShape(earShape(s, earSize), mat.skin, side(0.404, 0.537, 0.084));
     p([side(0.319, 0.561, 0.051), side(0.345, 0.561, 0.076),
       side(0.379, 0.562, 0.086), side(0.383, 0.535, 0.082)], 0.012, mat.boot);
@@ -572,7 +570,9 @@ function faceShape(features: THREE.Vector3) {
     [-0.025, 0.102, -0.093, 0.085], [-0.017, 0.103, -0.092, 0.087],
     [-0.009, 0.104, -0.091, 0.089], [0.001, 0.103, -0.089, 0.090], [0.017, 0.102, -0.088, 0.091],
     [0.032, 0.106, -0.087, 0.09], [0.05, 0.106, -0.09, 0.086], [0.073, 0.089, -0.088, 0.082], [0.10, 0.071, -0.068, 0.066],
-  ], 72).rotateZ(Math.PI / 2);
+  // Concentrate the same number of meridians over the nose and lips.
+  // The front of the skull is at pi before rotating into the rider frame.
+  ], 72, undefined, (_x, _top, _bottom, a) => a + 0.54 * Math.sin(a)).rotateZ(Math.PI / 2);
   const pos = g.getAttribute("position"), colors: number[] = [];
   const color = new THREE.Color(), flesh = new THREE.Color("#c68f7e"), lips = new THREE.Color("#875149"), stubble = new THREE.Color("#997c73");
   const { x: boneWidth, y: mouthSet, z: projection } = features;
@@ -580,23 +580,25 @@ function faceShape(features: THREE.Vector3) {
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), y = pos.getY(i), z = Math.abs(pos.getZ(i));
     const front = THREE.MathUtils.smoothstep(x, 0.02, 0.083);
-    const noseTip = feature(y, z, -0.012 - 0.003 * projection, 0, 0.015, 0.020 + boneWidth * 0.004);
-    const bridge = feature(y, z, 0.011, 0, 0.031, 0.013 + 0.003 * boneWidth);
-    const wing = feature(y, z, -0.017, 0.016 + 0.002 * boneWidth, 0.009, 0.010);
+    const noseTip = feature(y, z, -0.015 - 0.003 * projection, 0, 0.013, 0.017 + boneWidth * 0.003);
+    const bridge = feature(y, z, 0.009, 0, 0.031, 0.013 + 0.003 * boneWidth);
+    const wing = feature(y, z, -0.018, 0.016 + 0.002 * boneWidth, 0.009, 0.008);
     const socket = feature(y, z, 0.026, 0.045, 0.014, 0.021), cheek = feature(y, z, -0.01, 0.056, 0.026, 0.023);
-    const lipHeight = -0.054 + (0.5 - projection * 2.7) * z * z + mouthSet * 0.042 * pos.getZ(i);
+    const lipHeight = -0.052 - (1.3 + projection * 1.6) * z * z + mouthSet * 0.042 * pos.getZ(i);
     const upperLip = feature(y, z, lipHeight + 0.004, 0.008, 0.004, 0.021);
     const lowerLip = feature(y, z, lipHeight - 0.005, 0, 0.005, 0.026);
-    const mouth = feature(y, z, lipHeight, 0, 0.0029, 0.031), nostril = feature(y, z, -0.021, 0.015, 0.0035, 0.007);
+    const mouth = feature(y, z, lipHeight, 0, 0.0029, 0.031);
+    const nostril = feature(y, z, -0.024 - 0.002 * projection, 0.014 + 0.002 * boneWidth, 0.0034, 0.006);
     const smileLine = feature(y, z - 0.32 * (-y - 0.019), -0.04, 0.025, 0.024, 0.006);
     const jaw = feature(y, z, -0.084, 0.017, 0.014, 0.041);
     const philtrum = feature(y, z, -0.035, 0, 0.010, 0.005);
     const hollow = feature(y, z, -0.040, 0.061, 0.024, 0.024);
-    const nose = (0.015 + 0.003 * projection) * noseTip + (0.016 + 0.003 * projection) * bridge
-      + 0.011 * wing - 0.003 * nostril - 0.002 * philtrum;
-    const midFace = -0.009 * socket + (0.010 + 0.004 * boneWidth) * cheek - 0.003 * smileLine
+    const nose = (0.017 + 0.002 * projection) * noseTip + (0.014 + 0.002 * projection) * bridge
+      + 0.009 * wing - 0.003 * nostril - 0.0015 * philtrum;
+    const maxilla = feature(y, z, -0.043, 0, 0.020, 0.025);
+    const midFace = 0.0055 * maxilla - 0.009 * socket + (0.010 + 0.004 * boneWidth) * cheek - 0.003 * smileLine
       - (0.005 + 0.003 * mouthSet) * hollow;
-    const chin = (0.010 + projection * 0.004) * jaw + (0.0045 - 0.0015 * mouthSet) * upperLip
+    const chin = (0.007 + projection * 0.003) * jaw + (0.0045 - 0.0015 * mouthSet) * upperLip
       + (0.004 + 0.0015 * mouthSet) * lowerLip - 0.002 * mouth;
     pos.setX(i, x + front * (nose + midFace + chin));
     const lower = THREE.MathUtils.smoothstep(-y, 0.012, 0.076);
