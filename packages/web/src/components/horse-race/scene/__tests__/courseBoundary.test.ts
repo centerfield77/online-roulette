@@ -1,6 +1,22 @@
 import { nearestCoursePoint } from "../../../../utils/trackPath";
-import { boundaryHouses, boundaryPoles, gardenLanes, parkingBays, streetPoles } from "../courseBoundary";
+import { boundaryHouses, boundaryPoles, gardenLanes, parkingBays, streetPoles, vergeGardens } from "../courseBoundary";
 import { racePlantings } from "../infieldLayout";
+
+it.each([0, 3])("外周の路地はつながり、生垣と出入口が走路や引込線に近づかない（%i）", side => {
+  const plots = vergeGardens(side);
+  expect(plots.length).toBeGreaterThan(8);
+  for (const [index, { x, z, dx, dz, width, entrance, road }] of plots.entries()) {
+    expect(entrance).toBeGreaterThan(3);
+    for (const u of [0, width, width + entrance]) {
+      expect(nearestCoursePoint(x + dx * u + dz * 7, z + dz * u - dx * 7).clearance).toBeGreaterThan(30);
+    }
+    const next = plots[index + 1];
+    if (next) {
+      expect(x + dx * (width + entrance) - dz * road).toBeCloseTo(next.x - dz * next.road);
+      expect(z + dz * (width + entrance) + dx * road).toBeCloseTo(next.z + dx * next.road);
+    }
+  }
+});
 
 it("keeps the buildings and power line behind the course and its start chutes", () => {
   const plots = boundaryHouses(), poles = boundaryPoles();

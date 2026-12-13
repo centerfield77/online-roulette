@@ -1,11 +1,12 @@
 import * as THREE from "three";
 import { createCourseWoods } from "./courseWoods";
+import { vergeGardens } from "./courseBoundary";
 import { canopyExposure, createSceneryShade } from "./sceneryShade";
 import { COURSE_UNIFORMS_GLSL, WIND_GLSL, type CourseUniforms } from "./surfaceCommon";
 import { LEAF_EDGE_GLSL, TREE_CROWN_GLSL } from "./treeCrown";
 
 interface Area { x: number; z: number; halfX: number; halfZ: number }
-interface Tree { x: number; z: number; height: number; width: number; tile: number; variation: number }
+interface Tree { x: number; z: number; height: number; width: number; tile: number; variation: number; shrub?: boolean }
 
 /** The same planted trees are seen from either side of the oval. Their
  * upright cutouts preserve thousands of small gaps between twigs in long shots,
@@ -80,14 +81,27 @@ export function createBoundaryTrees(
     const variety = new THREE.InstancedBufferAttribute(new Float32Array(trees.length * 4), 4);
     geometry.setAttribute("variety", variety);
     const batch = new THREE.InstancedMesh(geometry, material, trees.length);
-    const shade = createSceneryShade(trees.length, destination === perimeter ? 0.54 : 0.32);
+    const canopyCount = trees.some(tree => tree.shrub) ? trees.filter(tree => !tree.shrub).length : 0;
+    const shade = createSceneryShade(trees.length + canopyCount, destination === perimeter ? 0.54 : 0.32);
+    let projected = trees.length;
+    const sun = uniforms.uSunDir.value, scales = new THREE.Vector3();
+    const azimuth = Math.atan2(-sun.z, sun.x);
     const matrix = new THREE.Matrix4();
     trees.forEach((tree, i) => {
       // A radial tree can face either axis. Use a cubic instance scale for culling too.
       const y = groundAt(tree.x, tree.z);
-      batch.setMatrixAt(i, matrix.makeScale(tree.width, tree.height, tree.width).setPosition(tree.x, y, tree.z));
+      const root = tree.shrub ? y - tree.height * 0.31 : y;
+      batch.setMatrixAt(i, matrix.makeScale(tree.width, tree.height, tree.width).setPosition(tree.x, root, tree.z));
       const span = tree.width * 0.82;
       shade.setMatrixAt(i, matrix.makeScale(span, 1, span * 0.92).setPosition(tree.x, y + 0.008, tree.z));
+      if (canopyCount && !tree.shrub) {
+        // The sunlit edge of the site lies outside the dynamic shadow
+        // camera. Lay the crown shade along the sun axis in the same batch.
+        const reach = tree.height * 0.48 / Math.max(0.32, sun.y);
+        matrix.makeRotationY(azimuth).scale(scales.set(1.42 * span, 1, span));
+        shade.setMatrixAt(projected++,
+          matrix.setPosition(tree.x - sun.x * reach, y + 0.023, tree.z - sun.z * reach));
+      }
       variety.setXYZW(i, tree.tile, tree.variation, exposure(tree, tree.x, y + tree.height * 0.32, tree.z),
         exposure(tree, tree.x, y + tree.height * 0.89, tree.z));
     });
@@ -104,6 +118,32 @@ export function createBoundaryTrees(
       const x = side < 2 ? -297 + along * 864 : side === 2 ? -249 - depth : 570 + depth;
       const z = side < 2 ? (side === 0 ? 556 + depth : -219 - depth) : -176 + along * 705;
       trees.push(makeTree(x, z, false));
+    }
+    // Place undergrowth on both sides of the wall, leaving entrances
+    // clear. A separate phase keeps the established trees unchanged.
+    for (const { x, z, dx, dz, width } of vergeGardens(side)) {
+      for (let s = 1.8; s < width - 1; s += 2.9 + 1.5 * Math.cos(s + z)) {
+        const phase = x + z + s * 7.9;
+        const depth = Math.sin(phase) > 0.33 ? -2.3 - 1.1 * Math.cos(phase) : 2.1 + Math.cos(phase);
+        const height = 4.3 + 2 * Math.sin(phase * 0.69);
+        trees.push({ x: x + dx * s - dz * depth, z: z + dz * s + dx * depth,
+          height, width: height * (1.5 + 0.33 * Math.cos(phase)), tile: Math.sin(s + x) > 0 ? 1 : 3,
+          variation: 0.5 + 0.48 * Math.cos(phase * 3.15), shrub: true });
+      }
+      // The service lane lies midway between the rows of housing. Its
+      // lower trees and the skyline trees are staggered so their crowns
+      // separate when the camera pans across a gap between apartments.
+      for (let u = 2; u < width; u += 10.5) {
+        const seed = Math.sin(x * 0.36 + z * 0.45 + u);
+        const lane = 72 + seed * 1.7;
+        const rise = 6.3 + 1.6 * Math.cos(z + x + u);
+        trees.push({ x: x + dx * u - dz * lane, z: z + dz * u + dx * lane,
+          height: rise, width: rise * 1.53, tile: seed < 0 ? 1 : 3, variation: 0.54 - 0.33 * seed, shrub: true });
+        const depth = 144 + 10 * seed;
+        const height = 8.8 + 3.3 * Math.cos(u + x + z);
+        trees.push({ x: x + dx * u - dz * depth, z: z + dz * u + dx * depth,
+          height, width: height * 1.46, tile: seed > 0 ? 1 : 3, variation: 0.5 + 0.45 * seed });
+      }
     }
     makeBatch(trees, perimeter);
   }

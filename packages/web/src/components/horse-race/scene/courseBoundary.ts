@@ -85,6 +85,30 @@ export const parkingBays = [
   [85.5,344.5,3.45,0.44], [102.35,342.2,3.45,1.23], [123.5,340.3,3.66,0.29],
 ] as const;
 
+// Two stretches of the residential verge visible through the perimeter
+// trees. Local +v runs away from the track, +u follows the lane. Leave
+// breaks at the entrances rather than carrying one wall around the bend.
+export function vergeGardens(side: number) {
+  if (side !== 0 && side !== 3) return [];
+  const across = side === 0;
+  const end = across ? 523 : -204;
+  const verge = across ? 555 : 597;
+  const gardens = [];
+  for (let u = across ? 198 : -487; u < end;) {
+    const phase = u * 0.793;
+    const width = 18 + 7 * Math.sin(phase);
+    const entrance = 4.6 + 1.5 * Math.cos(phase * 0.38);
+    const height = 0.95 + 0.32 * Math.cos(phase);
+    const offset = verge + 0.8 * Math.sin(phase * 0.62);
+    gardens.push({
+      x: across ? u : offset, z: across ? offset : -u, dx: across ? 1 : 0, dz: across ? 0 : -1,
+      width, entrance, height, road: verge + 4.4 - offset,
+    });
+    u += width + entrance;
+  }
+  return gardens;
+}
+
 export function serviceDrop(x: number, z: number) {
   // Bring a drop to the nearest second-floor corner facing this pole.
   // The frontage of a two-storey cottage can step back on that floor.

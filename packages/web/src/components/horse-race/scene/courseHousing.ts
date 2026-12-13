@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { boundaryHouses, boundaryPoles, gardenLanes, parkingBays, serviceDrop, streetPoles } from "./courseBoundary";
+import { boundaryHouses, boundaryPoles, gardenLanes, parkingBays, serviceDrop, streetPoles, vergeGardens } from "./courseBoundary";
 import { racePlantings } from "./infieldLayout";
 
 // One sheet for the street seen through the trees behind the start. Each
@@ -352,6 +352,39 @@ function streetPaving(positions: number[], colors: number[], uv: number[], indic
 
 // Use one static mesh for the whole street. The gables, eaves and balcony
 // returns share the wall atlas and need no per-frame updates.
+/** The narrow lane beyond the planting remains visible between trunks.
+ * Share the housing atlas and bake the shade along the wall and kerb. */
+function gardenEdges(positions: number[], colors: number[], uv: number[], indices: number[]) {
+  for (const side of [0, 3]) {
+    for (const { x, z, dx, dz, width, entrance, height, road } of vergeGardens(side)) {
+      const strip = (start: number, end: number, front: number, rear: number, low: number, high: number,
+        tint: string, shade: number, screen = false) => {
+        const color = new THREE.Color(tint);
+        const base = positions.length / 3;
+        const point = (u: number, v: number, y: number, light: number, a: number, b: number) => {
+          positions.push(x + dx * u - dz * v, y, z + dz * u + dx * v);
+          colors.push(color.r * light, color.g * light, color.b * light);
+          if (screen) uv.push((1.02 + 0.96 * a) / 4, (0.05 + 0.9 * b) / 8);
+          else uv.push(0.875, 0.0625);
+        };
+        point(start, front, low, shade, 0, 0);
+        point(start, rear, high, 1, 0, 1);
+        point(end, rear, high, 1, 1, 1);
+        point(end, front, low, shade, 1, 0);
+        indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+      };
+      const top = height + 0.07;
+      strip(0, width, 0, 0, -0.06, height, height > 1.1 ? "#797b75" : "#918d81", 0.23);
+      strip(0, width, -0.08, -0.08, height, top, "#abaea7", 0.48);
+      strip(0, width, -0.08, 0.28, top, top, "#b4b5ac", 0.9);
+      if (height < 1.05) strip(0.15, width - 0.15, 0.08, 0.08, top, top + 0.69, "#8b958f", 0.68, true);
+      strip(0, width, -1.5, 0, 0.025, 0.025, "#354132", 1.9);
+      strip(width, width + entrance, -1.5, road, 0.023, 0.023, "#86847c", 0.56);
+      strip(0, width + entrance, road, road + 5.1, 0.021, 0.021, "#737574", 0.64);
+    }
+  }
+}
+
 export function courseHousingGeometry() {
   const positions: number[] = [], colors: number[] = [], uv: number[] = [], triangles: number[] = [];
   const roofColors = ["#484a49", "#714f43", "#81837f", "#495d78", "#5d5d5c", "#41545e", "#89695b"];
@@ -505,6 +538,7 @@ export function courseHousingGeometry() {
   }
   streetPaving(positions, colors, uv, triangles);
   streetLines(positions, colors, uv, triangles);
+  gardenEdges(positions, colors, uv, triangles);
   const geometry = new THREE.BufferGeometry();
   geometry.setIndex(triangles);
   geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
