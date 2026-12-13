@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { glideShoulder, glideThigh, muscleTension, refineLimbJoints, rollUpperLeg, shapeRacehorse } from "../horseMuscles";
+import { glideShoulder, glideThigh, muscleTension, refineLimbJoints, rollLimbJoint, rollUpperLeg, shapeRacehorse } from "../horseMuscles";
 
 it("keeps a single curved surface across neighbouring triangles when a fetlock turns", () => {
   const skin = new THREE.BufferGeometry().setIndex([0, 1, 2, 2, 1, 3])
@@ -40,6 +40,27 @@ it("slides the shoulder skin on protraction and resets it on the very next walki
   expect(glideShoulder(skin, 1.2, 0)).toBe(0);
   skin.updateMatrix();
   expect(skin.matrix.equals(new THREE.Matrix4())).toBe(true);
+});
+
+it("samples both the crest and sides of the hock on the close mesh", () => {
+  const skin = new THREE.BufferGeometry().setIndex([0, 1, 2])
+    .setAttribute("position", new THREE.Float32BufferAttribute([
+      -0.73, 0.665, 0.255, -0.69, 0.665, 0.280, -0.69, 0.700, 0.280,
+    ], 3))
+    .setAttribute("skinIndex", new THREE.Uint8BufferAttribute(12, 4))
+    .setAttribute("skinWeight", new THREE.Uint8BufferAttribute(12, 4, true));
+  skin.computeVertexNormals();
+  refineLimbJoints(skin);
+  expect(skin.index!.count).toBe(12);
+  shapeRacehorse(skin);
+  const { position, skinIndex, skinWeight } = skin.attributes;
+  expect(position.count).toBe(6);
+  for (let i = 3; i < position.count; i++) {
+    expect(skinIndex.getX(i)).toBe(19);
+    expect(skinWeight.getX(i)).toBeGreaterThan(0);
+    expect(skinWeight.getX(i) + skinWeight.getY(i) + skinWeight.getZ(i)).toBeCloseTo(1, 6);
+  }
+  skin.dispose();
 });
 
 it("relaxes each folded elbow independently without moving the breast collar or carpus", () => {
@@ -192,10 +213,11 @@ it.each([-1, 1])("rounds the folded carpus without moving the shoe or opposite l
   skin.dispose();
 });
 
-it("keeps skin samples in order on the compressed inside of a folded fore knee", () => {
+it.each([true, false])("keeps the inner skin in order through flexion and release (front = %s)", front => {
   const heights = [0.595, 0.61, 0.625, 0.64, 0.655];
-  const p = new THREE.Float32BufferAttribute(heights.flatMap(y => [0.557, y, 0.225]), 3);
-  const n = new THREE.Float32BufferAttribute(heights.flatMap(() => [-1, 0, 0]), 3);
+  const sign = front ? 1 : -1, x = front ? 0.62 : -0.64;
+  const p = new THREE.Float32BufferAttribute(heights.flatMap(y => [x - sign * 0.063, y, front ? 0.225 : 0.23]), 3);
+  const n = new THREE.Float32BufferAttribute(heights.flatMap(() => [-sign, 0, 0]), 3);
   const w = new THREE.Uint8BufferAttribute(p.count * 4, 4, true);
   heights.forEach((y, i) => {
     const upper = THREE.MathUtils.smoothstep(y, 0.54, 0.73);
@@ -206,12 +228,43 @@ it("keeps skin samples in order on the compressed inside of a folded fore knee",
   shapeRacehorse(skin);
   // Project each skinned point onto the tangent in the bisector frame.
   // The two shafts turn in opposite directions in this frame.
-  const roll = rollUpperLeg(new THREE.Bone(), 0.64, true, 1, 1);
-  const bend = -2.28;
-  const half = (roll - bend) / 2;
-  const along = heights.map((y, i) => (y - 0.625) * (w.getX(i) + (1 - w.getX(i)) * Math.cos(half))
-    + (p.getX(i) - 0.62) * (w.getY(i) - w.getZ(i)) * Math.sin(half));
-  for (let i = 1; i < along.length; i++) expect(along[i]).toBeGreaterThan(along[i - 1]);
+  const cap = new THREE.Bone(), crease = new THREE.Bone();
+  expect(skin.getAttribute("skinIndex").getX(2)).toBe(front ? 29 : 27);
+  for (let step = 20; step >= 0; step--) {
+    const bend = (front ? -2.28 : 1.83) * step / 20;
+    const roll = rollUpperLeg(new THREE.Bone(), 0.64, front, sign, step / 20, bend);
+    rollLimbJoint(cap, crease, 0.64, front, roll, bend);
+    const half = (roll - bend) / 2;
+    const slide = (crease.position.y + 0.64) * Math.cos(crease.rotation.z) - crease.position.x * Math.sin(crease.rotation.z);
+    const along = heights.map((_, i) => (p.getY(i) - 0.625) * (w.getX(i) + (1 - w.getX(i)) * Math.cos(half))
+      + (p.getX(i) - x) * (w.getY(i) - w.getZ(i)) * Math.sin(half) + slide * w.getX(i));
+    for (let i = 1; i < along.length; i++) expect(along[i]).toBeGreaterThan(along[i - 1]);
+  }
+  for (const bone of [cap, crease]) {
+    expect(bone.position.distanceTo(new THREE.Vector3(0, -0.64, 0))).toBe(0);
+    expect(bone.rotation.z).toBe(0);
+  }
+  skin.dispose();
+});
+
+it.each([-1, 1])("tensions the calcaneal tendon above the hock and keeps the bony tip in place (side %i)", side => {
+  const p = new THREE.Float32BufferAttribute([
+    -0.740, 0.667, side * 0.23, -0.754, 0.801, side * 0.23,
+    -0.615, 0.801, side * 0.23, -0.754, 0.801, -side * 0.23,
+  ], 3);
+  const n = new THREE.Float32BufferAttribute([-1,0,0, -1,0,0, 1,0,0, -1,0,0], 3);
+  const skin = new THREE.BufferGeometry().setAttribute("position", p).setAttribute("normal", n)
+    .setAttribute("skinIndex", new THREE.Uint8BufferAttribute(p.count * 4, 4))
+    .setAttribute("skinWeight", new THREE.Float32BufferAttribute(p.count * 4, 4));
+  shapeRacehorse(skin);
+  const target = side < 0 ? 0 : 1;
+  const move = skin.morphAttributes.position![target], tilt = skin.morphAttributes.normal![target];
+  expect(p.getX(0)).toBeLessThan(-0.765);
+  expect(p.getY(0)).toBeGreaterThan(0.672);
+  expect(move.getX(1)).toBeLessThan(-0.008);
+  for (const i of [0, 2, 3]) expect(Math.abs(move.getX(i))).toBeLessThan(0.002);
+  const loaded = new THREE.Vector3().fromBufferAttribute(n, 1).add(new THREE.Vector3().fromBufferAttribute(tilt, 1));
+  expect(loaded.length()).toBeCloseTo(1, 6);
   skin.dispose();
 });
 

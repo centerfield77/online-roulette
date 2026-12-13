@@ -139,6 +139,27 @@ export function glideThigh(bone: THREE.Bone, sweep: number, gallop: number) {
   bone.position.set(0.042 * extension, 0.018 * extension, 0);
 }
 
+/** The folded shafts squeeze the skin on the inside of the hinge.
+ * Carry it along the bisector to avoid a notch through the cannon.
+ * Outside, the point of the hock turns a little farther with the
+ * metatarsus, stretching the tendon behind the lower leg. */
+export function rollLimbJoint(cap: THREE.Bone, crease: THREE.Bone, length: number,
+  front: boolean, roll: number, bend: number) {
+  const half = (bend + roll) * 0.5;
+  const arc = 1 - Math.cos(half - roll);
+  const dx = Math.cos(half) * arc, dy = Math.sin(half) * arc;
+  const outer = front ? 0.017 : -0.024;
+  // The inside guide is shared with the shafts. Its maximum influence
+  // is 32% at the carpus and 24% at the hock. Let the compressed skin
+  // slide towards the forearm rather than folding over the tendon.
+  const inner = front ? -0.215 : 0.134;
+  const slide = front ? 0.073 : 0;
+  cap.rotation.z = front ? half : half + (bend - roll) * 0.14;
+  cap.position.set(outer * dx, -length + outer * dy, 0);
+  crease.rotation.z = half;
+  crease.position.set(inner * dx - slide * dy, -length + inner * dy + slide * dx, 0);
+}
+
 /** Give the close-up skin extra samples across the turning surfaces.
  * The bind mesh can span half a fetlock with one edge. Split it before
  * assigning the hinge weights so the new samples follow the arc too. */
@@ -150,8 +171,9 @@ export function refineLimbJoints(geometry: THREE.BufferGeometry) {
   const pairs: number[] = [], triangles: number[] = [];
   const split = (a: number, b: number) => {
     const y = (p.getY(a) + p.getY(b)) / 2;
-    if (Math.abs(p.getY(a) - p.getY(b)) < 0.012) return -1;
-    if (Math.abs(y - 0.145) > 0.055 && (p.getX(a) < 0 || Math.abs(y - 0.625) > 0.092)) return -1;
+    const ankle = Math.abs(y - 0.145) <= 0.055;
+    if (!ankle && Math.abs(y - 0.625) > 0.115) return -1;
+    if (Math.abs(p.getY(a) - p.getY(b)) < 0.012 && (ankle || Math.abs(p.getX(a) - p.getX(b)) < 0.023)) return -1;
     const key = Math.min(a, b) * p.count + Math.max(a, b);
     const existing = edges.get(key);
     if (existing !== undefined) return existing;
@@ -303,6 +325,10 @@ const carpalProfile = [
   [0.677, 0.623, 0.049, 0.076, 0.006],
   [0.669, 0.764, 0.054, 0.095, 0.013],
   [0.571, 0.797, 0.048, 0.080, -0.011],
+  // In deep flexion the flexor line bridges the folded carpus and
+  // the straight cannon, rather than dipping into the bone blend.
+  [0.556, 0.553, 0.061, 0.069, -0.010],
+  [0.560, 0.447, 0.052, 0.082, 0.009],
 ] as const;
 
 function sculptCarpi(geometry: THREE.BufferGeometry, offsets: THREE.BufferAttribute[], turns: THREE.BufferAttribute[]) {
@@ -310,7 +336,7 @@ function sculptCarpi(geometry: THREE.BufferGeometry, offsets: THREE.BufferAttrib
   const direction = new THREE.Vector3();
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
-    if (x < 0.42 || x > 0.84 || y < 0.48 || y > 0.985) continue;
+    if (x < 0.42 || x > 0.84 || y < 0.246 || y > 0.985) continue;
     const target = z < 0 ? 6 : 7;
     let shift = 0, dx = 0, dy = 0;
     for (const [cx, cy, width, height, amount] of carpalProfile) {
@@ -336,6 +362,15 @@ function sculptCarpi(geometry: THREE.BufferGeometry, offsets: THREE.BufferAttrib
 // an oblique ellipsoid around the working side, clear of strap and spine.
 type Fibre = [x: number, y: number, z: number, rx: number, ry: number, rz: number,
   slope: number, dx: number, dy: number, dz: number];
+const hockProfile: Fibre[] = [
+  // Rear projection of the calcaneus, the hollow under its point,
+  // then the flat side between the insertion and the tibial malleolus.
+  [-0.763, 0.667, 0.230, 0.070, 0.056, 0.108, -0.16, -0.012, 0.008, 0],
+  [-0.733, 0.593, 0.230, 0.061, 0.070, 0.122, -0.18, 0.011, -0.002, 0],
+  [-0.694, 0.689, 0.276, 0.041, 0.118, 0.065, -0.28, 0.002, 0.001, -0.012],
+  [-0.642, 0.644, 0.281, 0.056, 0.060, 0.066, -0.26, 0.003, 0.006, 0.008],
+  [-0.602, 0.581, 0.237, 0.067, 0.068, 0.095, 0.20, -0.009, 0.005, 0],
+];
 const braceChest: Fibre[] = [
   // The descending pectoral rolls forward beside the sternum while
   // the triceps draws up behind the point of the shoulder.
@@ -351,6 +386,9 @@ const driveHip: Fibre[] = [
   [-0.861, 1.277, 0.250, 0.181, 0.281, 0.178, -0.25, -0.025, 0.012, 0.013],
   [-0.705, 1.247, 0.340, 0.097, 0.232, 0.144, -0.34, 0.006, 0.017, -0.018],
   [-0.535, 1.205, 0.332, 0.152, 0.201, 0.158, -0.46, 0.024, 0.018, 0.010],
+  // Tension behind the gaskin continues down to the point of the hock.
+  [-0.756, 0.802, 0.230, 0.059, 0.152, 0.088, -0.04, -0.011, 0.004, 0],
+  [-0.700, 0.789, 0.279, 0.037, 0.154, 0.070, -0.12, 0.002, 0.006, -0.009],
 ];
 const reachFore: Fibre[] = [
   // Preserve the long extensor and the hollow behind it as the arm
@@ -399,7 +437,7 @@ function sculptContractions(geometry: THREE.BufferGeometry, offsets: THREE.Buffe
   };
   for (let i = 0; i < position.count; i++) {
     const x = position.getX(i), y = position.getY(i), z = position.getZ(i);
-    if (y < 0.81 || y > 1.74 || Math.abs(z) < 0.03 || Math.abs(x) < 0.26) continue;
+    if (y < (x < 0 ? 0.63 : 0.81) || y > 1.74 || Math.abs(z) < 0.03 || Math.abs(x) < 0.26) continue;
     const side = z > 0 ? 1 : 0;
     if (x < 0) apply(i, side, driveHip);
     else {
@@ -415,6 +453,7 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
   const p = geometry.getAttribute("position"), n = geometry.getAttribute("normal");
   const indices = geometry.getAttribute("skinIndex"), weights = geometry.getAttribute("skinWeight");
   const normal = new THREE.Vector3();
+  const hock = new THREE.Vector3();
   // Four load targets, two elbow extensions and two carpal flexions.
   const target = () => Array.from({ length: 8 }, () => new THREE.Float32BufferAttribute(p.count * 3, 3));
   const bulge = target(), turn = target();
@@ -502,7 +541,7 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
       const centreZ = Math.sign(z) * (fore ? 0.225 : 0.23);
       const kneeSpan = fore ? 0.068 : 0.098;
       const knee = (y - 0.616) / kneeSpan, fetlock = (y - 0.151) / 0.054;
-      const swell = (fore ? -0.095 : 0.066) * Math.exp(-knee * knee);
+      const swell = (fore ? -0.095 : -0.023) * Math.exp(-knee * knee);
       const joint = (fore ? -0.024 : 0.052) * Math.exp(-fetlock * fetlock);
       const shaft = (y - 0.364) / 0.118, waist = (fore ? 0.016 : 0.071) * Math.exp(-shaft * shaft);
       const width = 1 + swell + joint - waist;
@@ -530,15 +569,16 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
         // on the inside. Spread compression over the two adjacent shafts
         // so the inner surface never folds into a single edge.
         const outside = smoothstep(face, 0, 0.041);
-        // In deep flexion the inner carpal skin also rolls a little.
-        // With a pure two-bone blend the inner surface turns inside out.
-        const tuck = fore ? 0.30 * smoothstep(-face, -0.003, 0.065) : 0;
-        const span = fore ? 0.152 - 0.052 * outside : offset > 0 ? 0.10 : 0.152;
-        const cap = pack((0.96 * outside + tuck) * (1 - smoothstep(Math.abs(offset), 0, span)));
+        // Use a separate guide inside the fold. Both guides have zero
+        // weight where they meet on the flat side of the joint.
+        const tuck = (fore ? 0.32 : 0.24) * smoothstep(-face, 0, 0.056);
+        const arc = 1 - smoothstep(Math.abs(offset), 0, fore ? 0.152 - 0.052 * outside : 0.152);
+        const crease = 1 - smoothstep(Math.abs(offset), 0.012, fore ? 0.152 : 0.143);
+        const cap = pack(0.96 * outside * arc + tuck * crease);
         const fold = smoothstep(-face, 0, 0.036);
         const share = THREE.MathUtils.lerp(weights.getY(i), smoothstep(offset, -0.15, 0.15), fold);
         const upper = pack((1 - cap) * share);
-        indices.setXYZW(i, 18 + leg, 2 + 3 * leg, 3 + 3 * leg, 0);
+        indices.setXYZW(i, (face < 0 ? 26 : 18) + leg, 2 + 3 * leg, 3 + 3 * leg, 0);
         weights.setXYZW(i, cap, upper, Math.max(0, 1 - cap - upper), 0);
       } else if (y > 0.09 && y < 0.246) {
         // The fetlock flexes in both directions. Round the knuckle
@@ -575,6 +615,13 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
       const nz = n.getZ(i) / breadth;
       const nx = (n.getX(i) - nz * crossSlope) / (length + 6 * rear * (1 - rear) * depth / 0.063);
       normal.set(nx, n.getY(i) - nx * slopeX - nz * slopeZ, nz).normalize();
+      if (!fore && y > 0.51) {
+        hock.fromBufferAttribute(p, i);
+        if (contractFibre(hock, normal, hockProfile)) {
+          p.setXYZ(i, hock.x, hock.y, hock.z);
+          normal.normalize();
+        }
+      }
       n.setXYZ(i, normal.x, normal.y, normal.z);
       // As the fetlock takes weight, the flexor tendons stand out along
       // the back of the cannon. Leave both ends and the bony face fixed.

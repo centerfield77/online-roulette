@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { fitCoatUV } from "./coatProjection";
-import { glideShoulder, glideThigh, muscleTension, refineLimbJoints, rollUpperLeg, shapeRacehorse } from "./horseMuscles";
+import { glideShoulder, glideThigh, muscleTension, refineLimbJoints, rollLimbJoint, rollUpperLeg, shapeRacehorse } from "./horseMuscles";
 import { loadModel } from "./models";
 import { MarchingCubes } from "three/addons/objects/MarchingCubes.js";
 import { mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
@@ -158,22 +158,24 @@ export function fitSkin(body: THREE.Group, neck: THREE.Group, legs: { shoulder: 
   }
   const skin = new THREE.SkinnedMesh(detailed ?? fallback!, material);
   // Keep the indices used by shapeRacehorse. Body and neck occupy 0–1,
-  // four three-link chains 2–13, shoulders 14–17, caps 18–21 and fetlocks 22–25.
+  // four three-link chains 2–13, shoulders 14–17, caps 18–21, fetlocks
+  // 22–25 and the compressed inner face of each knee and hock 26–29.
   const joints = [body, neck, ...legs.flatMap(leg => [leg.upper, leg.lower, leg.foot]), ...legs.map(leg => leg.shoulder)];
   const bones = joints.map(joint => {
     const bone = new THREE.Bone();
     joint.add(bone);
     return bone;
   });
-  // Half-angle bones keep the outside of the carpus and hock round when
-  // folded. Only the skin moves over the joint. The shoe stays planted.
-  const caps = legs.map(({ upper, lower }) => {
+  // Separate guides carry the skin over the inside and outside of a
+  // folded joint. Neither changes the pose of the cannon or the shoe.
+  const hingeBones = () => legs.map(({ upper, lower }) => {
     const cap = new THREE.Bone();
     cap.position.copy(lower.position);
     upper.add(cap);
     bones.push(cap);
     return cap;
   });
+  const caps = hingeBones();
   const fetlocks = legs.map(({ lower, foot }) => {
     const cap = new THREE.Bone();
     cap.position.copy(foot.position);
@@ -181,6 +183,7 @@ export function fitSkin(body: THREE.Group, neck: THREE.Group, legs: { shoulder: 
     bones.push(cap);
     return cap;
   });
+  const creases = hingeBones();
   body.add(skin);
   body.updateWorldMatrix(true, true);
   skin.bind(new THREE.Skeleton(bones));
@@ -196,17 +199,11 @@ export function fitSkin(body: THREE.Group, neck: THREE.Group, legs: { shoulder: 
         if (LIMBS[i].front) skin.morphTargetInfluences![2 + i] = glideShoulder(bones[14 + i], upper.rotation.z, gallop);
         else glideThigh(bones[14 + i], shoulder.rotation.z, gallop);
         const roll = rollUpperLeg(bones[2 + 3 * i], UPPER_LENGTH, LIMBS[i].front, upper.rotation.z, gallop, lower.rotation.z);
-        const half = (lower.rotation.z + roll) * 0.5;
-        const cap = caps[i];
-        cap.rotation.z = half;
+        rollLimbJoint(caps[i], creases[i], UPPER_LENGTH, LIMBS[i].front, roll, lower.rotation.z);
         if (LIMBS[i].front) {
           // Measure the fold between the two skin bones. Each cannon
           // opens independently, well before the foot takes weight.
           skin.morphTargetInfluences![4 + i] = THREE.MathUtils.smoothstep(roll - lower.rotation.z, 0.39, 2.08);
-          // Roll the skin over the carpal bones as the cannon folds back.
-          // Offset along the bisector so neither shaft gets any longer.
-          const arc = 0.017 * (1 - Math.cos(half - roll));
-          cap.position.set(arc * Math.cos(half), -UPPER_LENGTH + arc * Math.sin(half), 0);
         }
         // The pastern counters body bank and adduction as well as pitch.
         fetlocks[i].quaternion.identity().slerp(foot.quaternion, 0.5);
