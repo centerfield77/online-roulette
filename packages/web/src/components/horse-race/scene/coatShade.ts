@@ -8,6 +8,7 @@ import type { JockeySide } from "./jockeyPose";
 export class CoatShade {
   readonly uMounted = { value: false };
   readonly uRider = { value: [] as Vector3[] };
+  readonly uReins = { value: Array.from({ length: 12 }, () => new Vector3()) };
   // Each row holds the knee/hock, fetlock and hoof. The skin and instanced
   // shoes both use these body-local matrices before banking on a turn.
   readonly uLegs = { value: Array.from({ length: 12 }, () => new Vector3()) };
@@ -36,7 +37,27 @@ export const COAT_SHADE_VERTEX = /* glsl */ `
   uniform bool uMounted;
   uniform vec3 uRider[12];
   uniform vec3 uLegs[12];
+  uniform vec3 uReins[12];
   varying float vOpenSky;
+  varying vec3 vReinGap;
+
+  // The 16 mm leather can be smaller than a shadow texel. Interpolate
+  // the signed separation, not the occlusion: a rein often falls well
+  // between two rows of skin vertices, even on a medium shot.
+  vec3 reinGap(vec3 p) {
+    vec3 gap = vec3(0.0, 0.0, 0.25);
+    if (!uMounted || p.x < 0.43 || p.y < 1.30) return gap;
+    int start = p.z < 0.0 ? 0 : 6;
+    for (int i = 0; i < 5; ++i) {
+      vec3 a = uReins[start + i];
+      vec3 axis = uReins[start + i + 1] - a;
+      float t = clamp(dot(p - a, axis) / max(dot(axis, axis), 0.0001), 0.0, 1.0);
+      vec3 offset = a + axis * t - p;
+      if (dot(offset, offset) < dot(gap, gap)) gap = offset;
+    }
+    gap.z = abs(gap.z);
+    return gap;
+  }
 
   float blocked(vec3 p, vec3 n, vec3 a, vec3 b, float radius) {
     vec3 axis = b - a;
@@ -95,7 +116,13 @@ export const COAT_INDIRECT = /* glsl */ `
   // The residual fill beneath a rider comes mostly from the turf or dirt.
   float visibility = vPackSky;
   #ifdef COAT_SKIN
-    visibility *= vOpenSky;
+    // Integrate the narrow shadow over a pixel. Keep the unfiltered
+    // gap for distance falloff so the band fades as the camera pulls out.
+    vec3 footprint = fwidth(vReinGap);
+    float r2 = dot(vReinGap, vReinGap) + 0.17 * dot(footprint, footprint);
+    float leather = max(0.0, 0.00024 / (0.00024 + r2) - 0.004);
+    float localSky = vOpenSky * (1.0 - 0.79 * leather);
+    visibility *= localSky;
   #endif
   // The horizon at the track is greener than the sky over the course.
   // Only downward-facing hairs pick up the reflected ground colour,

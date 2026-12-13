@@ -3,6 +3,7 @@ import { NECK_ANGLE, NECK_LENGTH, NECK_ROOT, neckShape } from "../horseAnatomy";
 import { addBuildTargets } from "../horseBuild";
 import { shapeRacehorse } from "../horseMuscles";
 import { Reins } from "../horseReins";
+import { CoatShade } from "../coatShade";
 
 function makeRig() {
   const material = new THREE.MeshBasicMaterial();
@@ -89,7 +90,8 @@ it("clears the actual jugular ridge of a broad neck on both sides while keeping 
   neck.rotation.z = 0.55;
   head.rotation.z = -1.30;
   const hands = [new THREE.Vector3(0.77, 2, -0.12), new THREE.Vector3(0.77, 2, 0.12)] as const;
-  const reins = new Reins(material, skin);
+  const shade = new CoatShade();
+  const reins = new Reins(material, skin, shade.uReins.value);
   // Sample the morphed surface independently with lateral rays. The skin
   // above the shoulder turns rigidly about the root of the neck.
   const surface = new THREE.Mesh(shape, material);
@@ -105,6 +107,15 @@ it("clears the actual jugular ridge of a broad neck on both sides while keeping 
       mesh.morphTargetInfluences![mesh.morphTargetDictionary!.frame] = -width;
     }
     reins.pose(neck, head, hands, { phase: 4.3, speed: 17 });
+    const shadow = shade.uReins.value;
+    for (const [k, hand] of hands.entries()) {
+      const run = shadow.slice(k * 6, k * 6 + 6);
+      expect(run[0]).toEqual(hand);
+      for (let i = 1; i < run.length; i++) {
+        expect(run[i].x).toBeGreaterThan(run[i - 1].x);
+        expect(Math.sign(run[i].z)).toBe(Math.sign(hand.z));
+      }
+    }
     let clearance = Infinity, extent = 0, samples = 0;
     for (let i = 0; i < p.count; i++) {
       if (uv.getX(i) < 2.62 || uv.getX(i) > 3.08) continue;

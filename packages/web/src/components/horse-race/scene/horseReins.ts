@@ -21,6 +21,9 @@ const fraction = Array.from({ length: 21 }, (_, i) => i)
   .flatMap(i => i >= 4 && i < 11 ? [i, i + 1 / 3, i + 2 / 3] : [i])
   .map(i => 0.5 * (1 - Math.cos(i * Math.PI / 20)));
 const spans = fraction.length - 1;
+// Six centreline points per side cover the neck from the glove to the
+// point where the leather leaves the hide on the way to the bit.
+const shadowRows = [0, 0.14, 0.25, 0.34, 0.42, 0.58].map(t => fraction.findIndex(u => u >= t));
 // Ease the rubber out from beneath the curled fingers over the first few cm.
 const fingerCurve = fraction.map(t => 76 * t * Math.exp(-28 * t));
 const fold = Array.from({ length: 8 }, (_, i) => {
@@ -49,7 +52,7 @@ export class Reins {
   private readonly positions = new THREE.BufferAttribute(new Float32Array(2 * rows * n * 3), 3);
   private readonly normals = new THREE.BufferAttribute(new Float32Array(2 * rows * n * 3), 3);
 
-  constructor(material: THREE.Material, private readonly skin?: THREE.SkinnedMesh) {
+  constructor(material: THREE.Material, private readonly skin?: THREE.SkinnedMesh, private readonly shadow?: THREE.Vector3[]) {
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", this.positions.setUsage(THREE.DynamicDrawUsage));
     g.setAttribute("normal", this.normals.setUsage(THREE.DynamicDrawUsage));
@@ -158,6 +161,9 @@ export class Reins {
         p.z += side * (bow + 0.5 * (gap + Math.sqrt(gap * gap + 0.0001)) * smoothstep(t, 0, 0.076));
       }
       this.followNeck(side);
+      if (this.shadow) {
+        for (let i = 0; i < shadowRows.length; ++i) this.shadow[k * shadowRows.length + i].copy(path[shadowRows[i]]);
+      }
       for (let row = 0; row < strapRows; row++) {
         const roll = fold[row - spans - 1];
         if (!roll) {

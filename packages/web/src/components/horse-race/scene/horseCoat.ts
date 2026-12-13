@@ -911,7 +911,7 @@ const COAT_LIGHT = /* glsl */ `
       float skyWrap = smoothstep(0.10, 0.85, vCoatUp) * grazing;
       ambient += vec3(0.039, 0.044, 0.051) * skyWrap * (1.0 - 0.4 * sweatFilm);
       #ifdef COAT_SKIN
-        ambient *= vOpenSky;
+        ambient *= localSky;
       #endif
     #endif
     vec3 lustre = directionalLights[0].color * sunSheen * lit + ambient * vPackSky;
@@ -987,8 +987,8 @@ export const createCoatMaterial = (uniforms: CoatUniforms, options: CoatOptions)
         + coatVarying + COAT_SHADE_VERTEX + shader.vertexShader
         .replace("#include <skinnormal_vertex>", WRAP_NORMAL + "\n#include <skinnormal_vertex>")
         .replace(
-          "#include <project_vertex>", "vOpenSky = coatProjection.w * coatSky(transformed, normalize(objectNormal), position);\n#include <project_vertex>");
-      shader.fragmentShader = "uniform vec2 uSand; uniform sampler2D uCoatImage; varying float vOpenSky; varying vec3 vCoatUV;\n"
+          "#include <project_vertex>", "vOpenSky = coatProjection.w * coatSky(transformed, normalize(objectNormal), position);\nvReinGap = reinGap(transformed);\n#include <project_vertex>");
+      shader.fragmentShader = "uniform vec2 uSand; uniform sampler2D uCoatImage; varying float vOpenSky; varying vec3 vReinGap; varying vec3 vCoatUV;\n"
         + WRAP_GLSL + shader.fragmentShader;
       shader.uniforms.uSocks = { value: options.skin.socks };
       shader.uniforms.uWebbing = { value: options.skin.webbing };
