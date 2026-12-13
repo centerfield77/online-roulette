@@ -134,6 +134,26 @@ it("samples a complete face for every near spectator and distinguishes the back 
   crowd.dispose();
 });
 
+it("separates adjacent portraits across accessories and avoids pulling trouser cuffs through the opposite leg", () => {
+  const { crowd, batches, viewers } = buildCrowd();
+  const faces = new Map<number,number>();
+  const matrix = new THREE.Matrix4();
+  for (const batch of batches) {
+    const { position, surface, portrait } = batch.geometry.attributes;
+    const legs = new Set<number>();
+    for (let i = 0; i < position.count; i++) {
+      if (surface.getW(i) === 2) legs.add(surface.getY(i));
+    }
+    expect(legs).toEqual(new Set([-1, 1]));
+    for (let i = 0; i < batch.count; i++) {
+      batch.getMatrixAt(i, matrix);
+      faces.set(matrix.elements[12], portrait.getX(i));
+    }
+  }
+  for (let i = 1; i < 36; i++) expect(faces.get(viewers[i][0])).not.toBe(faces.get(viewers[i-1][0]));
+  crowd.dispose();
+});
+
 it("tracks a passing horse with a delayed camera lift and relaxes after it leaves", () => {
   const crowd = new THREE.InstancedMesh(new THREE.PlaneGeometry(), new THREE.MeshBasicMaterial(), 1);
   const uTime = {value: 0};

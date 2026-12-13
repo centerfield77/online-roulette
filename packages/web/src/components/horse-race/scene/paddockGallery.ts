@@ -1,4 +1,5 @@
-import { createCrowdVariants, createCrowdMaterial, createSpectatorGeometry, type LitCrowd } from "./stands";
+import { createCrowdMaterial, createSpectatorGeometry, type LitCrowd } from "./stands";
+import { paddockLooks } from "./paddockLooks";
 import * as THREE from "three";
 import { createSceneryShade } from "./sceneryShade";
 import type { StadiumShape } from "../../../utils/paddock";
@@ -40,7 +41,11 @@ function terrace(shape: StadiumShape, viewers: PaddockViewer[], random: () => nu
         // those gaps, leaving sight lines to the ring and space for cameras.
         const cluster = Math.sin(station * 1.24 + step * 1.83) * Math.cos(station * 0.33);
         const gap = line ? 0.44 + 0.28 * cluster : 0.115 - 0.14 * cluster;
-        if (random() < gap) continue;
+        const opening = random();
+        // On the west bend the camera sees all eight rows between the
+        // rails. Leave room to pass behind the groups in the front row.
+        const bend = THREE.MathUtils.smoothstep(at, 0.21, 0.59);
+        if (opening < gap + (line ? 0.25 : 0.11) * bend) continue;
         const light = (line ? 0.66 : 1.0) * (1 - 0.085 * step);
         viewers.push([p.x, rise, p.z, Math.PI / 2 + Math.max(at, 0), light, line]);
       }
@@ -249,7 +254,8 @@ export function createPaddockViewers(spots: PaddockViewer[], random: () => numbe
   const energies = new Float32Array(viewers.length);
   const transform = new THREE.Object3D();
   const color = new THREE.Color();
-  const variants = createCrowdVariants();
+  const variants = new THREE.InstancedBufferAttribute(new Float32Array(viewers.length * 4), 4);
+  const seeds = new Float32Array(viewers.length);
   viewers.forEach(([x, y, z, angle, exposure = 1], i) => {
     const height = (1.55 + random() * 0.34) / 1.56;
     transform.position.set(x, y + height, z);
@@ -257,13 +263,19 @@ export function createPaddockViewers(spots: PaddockViewer[], random: () => numbe
     transform.scale.set(height * (0.86 + random() * 0.24), height, height);
     transform.updateMatrix();
     mesh.setMatrixAt(i, transform.matrix);
-    mesh.setColorAt(i, color.set(coats[Math.floor(random() * coats.length)]));
-    variants.add(x, y, z, random(), exposure * (0.82 + random() * 0.27));
+    seeds[i] = random();
+    variants.setW(i, random());
+    variants.setY(i, exposure * (0.82 + random() * 0.27));
     phases[i] = random() * Math.PI * 2;
     energies[i] = random() * 0.35 + 0.18;
   });
+  paddockLooks(viewers, seeds, coats.length).forEach(({tile, mirror, coat}, i) => {
+    variants.setX(i, tile);
+    variants.setZ(i, mirror);
+    mesh.setColorAt(i, color.set(coats[coat]));
+  });
   geometry.setAttribute("aPhase", new THREE.InstancedBufferAttribute(phases, 1));
-  geometry.setAttribute("aVariant", variants.attribute());
+  geometry.setAttribute("aVariant", variants);
   geometry.setAttribute("aEnergy", new THREE.InstancedBufferAttribute(energies, 1));
   geometry.setAttribute("aThrowAt", new THREE.InstancedBufferAttribute(new Float32Array(viewers.length).fill(1000), 1));
   // A small dark core at the shoes and broader occlusion towards the back

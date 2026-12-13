@@ -46,7 +46,7 @@ export function spectatorGeometry(style: Outfit | "cheer" | "clap", detailed = f
         positions.push(x + Math.cos(a) * width, y, z + front * depth + nose);
         // A wide trouser cuff can cross x = 0. Move every vertex with
         // its own leg, using the ring centre to identify the planted foot.
-        const v = setting === "race" && part === 2 ? Math.sign(x) : (1.595 - y) / 0.101;
+        const v = part === 2 ? Math.sign(x) : (1.595 - y) / 0.101;
         surface.push(Math.cos(a), v, front, part);
         colors.push(tint.r * shade, tint.g * shade, tint.b * shade);
         lift.push(0, 0, 0);
@@ -140,7 +140,7 @@ export function spectatorGeometry(style: Outfit | "cheer" | "clap", detailed = f
     }
     // Forward knees and a staggered stance should not drag the entire
     // thigh through the coat when the viewer leans over the rail.
-    const thigh: Ring[] = overcoat || photographer
+    const thigh: Ring[] = long || photographer
       ? [[side*0.082,0.636,0.008,0.078,0.08,0.81]] : [];
     // The trouser leg breaks on the shoe, tapers at the ankle, then
     // widens behind the shin. Keep the extra folds for the front rows.
@@ -153,13 +153,14 @@ export function spectatorGeometry(style: Outfit | "cheer" | "clap", detailed = f
       [x,0.48,step*0.45+0.059,0.077,0.092], ...thigh, [side*0.093,0.83,0,0.1,0.12,0.56]);
   }
 
-  const waist = long ? 0.61 : style === "parka" ? 0.757 : 0.82;
+  const waist = long ? 0.61 : style === "parka" ? 0.757 : setting === "race" ? 0.82 : 0.79;
   const fit = long ? 0.18 : style === "hood" ? 0.203 : 0.191;
   // Race viewers vary the drop of the hem by up to 15 cm per person.
   // Start the long coat above the knee and flare it forward for the step.
   const skirt: Ring[] = overcoat
     ? [[0,0.752,0.021,0.229,0.19,0.52], [0,0.782,0.018,0.227,0.188]]
-    : [[0,waist,0,0.215,0.145,0.52], [0,waist+0.03,0,0.216,0.158]];
+    : long ? [[0,waist,0.015,0.232,0.185,0.52], [0,waist+0.03,0.015,0.23,0.184]]
+      : [[0,waist,0,0.215,0.145,0.52], [0,waist+0.03,0,0.216,0.158]];
   // Both rows face the same telephoto lens. Give the terrace jackets
   // the same neckline so that their collars can turn behind the jaw.
   const shapedProfile = detailed || setting === "race";
@@ -852,7 +853,8 @@ export function addTerraceSpectators(
         }
         if (fabric == 2.0 || (fabric == 0.0 && position.y < 0.14)) {
           transformed.y -= 0.01 * (1.0-smoothstep(0.02,0.10,position.y));
-          float stance = (1.0-smoothstep(0.17,0.83,position.y)) * sign(position.x);
+          float side = fabric == 2.0 ? surface.y : sign(position.x);
+          float stance = (1.0-smoothstep(0.17,0.66,position.y)) * side;
           transformed.x += stance * (motion.z - 0.4) * 0.087;
           transformed.z += stance * (motion.w - 0.75) * 0.23;
         }
@@ -907,11 +909,37 @@ export function addTerraceSpectators(
   // profiled camera. Keep the rest of the bank on the lightweight geometry.
   const groups = Array.from({ length: 2 * outfits.length }, (): PaddockViewer[] => []);
   const models: THREE.InstancedMesh[] = [];
+  // Pick the portrait before splitting by accessory and detail level.
+  // A line of alternating phones and cameras can still share one face.
+  const faces = new Map<PaddockViewer, number>();
+  const distance = new Float32Array(portraits.length);
+  const columns = new Map<number, PaddockViewer[]>();
   let previous = -1;
   for (const viewer of people) {
     let style = Math.floor(random() * outfits.length);
     if (style === previous) style = (style + 1 + Math.floor(random() * (outfits.length - 1))) % outfits.length;
     previous = style;
+    distance.fill(16);
+    const column = Math.floor(viewer[0]/4);
+    for (let j = column-1; j <= column+1; j++) {
+      for (const neighbour of columns.get(j) ?? []) {
+        const [x,y,z] = neighbour;
+        const dx = x-viewer[0], dy = y-viewer[1], dz = z-viewer[2];
+        const face = faces.get(neighbour)!;
+        distance[face] = Math.min(distance[face], dx*dx + dy*dy + 0.22*dz*dz);
+      }
+    }
+    const start = Math.floor(random() * portraits.length);
+    let selected = -1;
+    for (let i = 0; i < portraits.length; i++) {
+      const face = (start+i) % portraits.length;
+      if (outfits[style] === "coat" && face !== 1 && face !== 4 && face !== 7) continue;
+      if (selected === -1 || distance[face] > distance[selected]) selected = face;
+    }
+    faces.set(viewer, selected);
+    const group = columns.get(column);
+    if (group) group.push(viewer);
+    else columns.set(column, [viewer]);
     const close = viewer[5] === 0 && viewer[1] <= 0.90;
     groups[style + (close ? outfits.length : 0)].push(viewer);
   }
@@ -945,7 +973,7 @@ export function addTerraceSpectators(
       batch.setColorAt(i, tint.set(coats[Math.floor(random() * coats.length)]));
       tint.set(pants[Math.floor(random() * pants.length)]);
       trousers.setXYZ(i, tint.r, tint.g, tint.b);
-      const face = portraits[outfit === "coat" ? [1, 4, 7][Math.floor(random() * 3)] : Math.floor(random() * portraits.length)];
+      const face = portraits[faces.get(viewers[i])!];
       portrait.setXYZW(i, face[0], face[1], face[2], face[3]);
       trousers.setW(i, Math.floor(random() * jacketPanels.length));
       motion.setXYZW(i, random() * 6.28, exposure * (0.82 + 0.25 * random()), random(), random());

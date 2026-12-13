@@ -224,19 +224,17 @@ export const createCrowdMaterial = (uniforms: LitCrowd) => {
   material.addEventListener("dispose", release);
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
-    if (uniforms.uField) Object.assign(shader.uniforms, wardrobe);
+    Object.assign(shader.uniforms, wardrobe);
     shader.uniforms.uSupporters = { value: atlas.supporters };
     const crowdVarying = /* glsl */ `
       ${uniforms.uField ? "#define TRACK_FIELD" : ""}
-      #ifdef TRACK_FIELD
-        centroid varying vec3 vPortrait;
-        centroid varying vec4 vObjects;
-      #endif
+      centroid varying vec3 vPortrait;
+      centroid varying vec4 vObjects;
       varying vec3 vClothingTint;
       centroid varying vec2 vFigure;
       varying float vExposure;
       varying float vSupporter;
-      varying vec4 vRelief;
+      varying vec2 vRelief;
     `;
     shader.vertexShader = crowdVarying + CROWD_LIGHT_VERTEX + /* glsl */ `
       attribute float aPhase;
@@ -252,12 +250,12 @@ export const createCrowdMaterial = (uniforms: LitCrowd) => {
       uniform float uCloudCover;
       #ifdef TRACK_FIELD
         uniform vec2 uField;
-        uniform vec4 uPortrait[${spectatorCount}], uHands[${spectatorCount}], uHeld[${spectatorCount}];
-        uniform float uHem[${spectatorCount}];
-        vec2 toRegion(vec2 pixel, vec4 box) {
-          return (pixel - box.xy) / box.zw;
-        }
       #endif
+      uniform vec4 uPortrait[${spectatorCount}], uHands[${spectatorCount}], uHeld[${spectatorCount}];
+      uniform float uHem[${spectatorCount}];
+      vec2 toRegion(vec2 pixel, vec4 box) {
+        return (pixel - box.xy) / box.zw;
+      }
     ` + shader.vertexShader
       .replace("#include <uv_vertex>", /* glsl */ `
         #include <uv_vertex>
@@ -290,15 +288,13 @@ export const createCrowdMaterial = (uniforms: LitCrowd) => {
           vMapUv.y = (3.0 - floor(id * 0.25) + 0.0215 + 0.973 * height) * 0.25;
         }
         if (id == 10.0 || id == 3.0) vSupporter = -1.0;
-        #ifdef TRACK_FIELD
-          // Sample the same point on a mirrored or leaning figure. The
-          // extra regions share the existing atlas fetch and mesh.
-          vec2 pixel = vec2(vMapUv.x, 1.0 - vMapUv.y) * (id < 16.0 ? 1024.0 : 887.0) * vec2(1.0, 2.0);
-          int person = int(id);
-          vPortrait = vec3(toRegion(pixel, uPortrait[person]), uHem[person] - pixel.y);
-          vPortrait.xy *= vec2(1.0 - 2.0 * aVariant.z, -1.0);
-          vObjects = vec4(toRegion(pixel, uHands[person]), toRegion(pixel, uHeld[person]));
-        #endif
+        // Preserve the face, hands and props on the paddock terraces as
+        // well as the track. Both use the same two full-length sheets.
+        vec2 pixel = vec2(vMapUv.x, 1.0 - vMapUv.y) * (id < 16.0 ? 1024.0 : 887.0) * vec2(1.0, 2.0);
+        int person = int(id);
+        vPortrait = vec3(toRegion(pixel, uPortrait[person]), uHem[person] - pixel.y);
+        vPortrait.xy *= vec2(1.0 - 2.0 * aVariant.z, -1.0);
+        vObjects = vec4(toRegion(pixel, uHands[person]), toRegion(pixel, uHeld[person]));
         vFigure = vec2(uv.x,height);
         vExposure = aVariant.y;
         vClothingTint = vec3(1.0);
@@ -365,14 +361,12 @@ export const createCrowdMaterial = (uniforms: LitCrowd) => {
           float arm = smoothstep(0.5, 0.91, photoU) * smoothstep(0.46, 0.7, uv.y);
           p.xz += across * top * sway * (0.043 + 0.13 * uAmp);
           p.y += top * (max(sway, 0.0) * uAmp * aEnergy * 0.23 + cheer * (0.075 + arm * 0.22));
-          vClothingTint *= 0.56 + 0.93 * fract(aPhase * 6.17);
+          vClothingTint *= 0.51 + 0.78 * aVariant.w;
           vExposure *= 0.93 + 0.18 * dot(facing, sunshine);
         #endif
         vec2 axis = normalize(sight + facing * 0.52 + across * (0.12 * scan));
         vec2 right = vec2(axis.y, -axis.x);
-        float headX = id == 13.0 ? 0.78 : id == 12.0 ? 0.375 : id == 11.0 ? 0.43 : 0.5;
-        float headY = id == 8.0 || id == 11.0 ? 0.83 : 0.912;
-        vRelief = vec4(mix(headX, 1.0-headX, aVariant.z), headY, dot(right,sunshine), fract(aPhase*39.1));
+        vRelief = vec2(dot(right,sunshine), fract(aPhase*39.1));
         float lean = top * (0.12 + 0.09 * sin(aPhase * 3.0) + 0.085 * scan);
         p.xz += right * position.x * width;
         p.xz += facing * lean + across * top * 0.027 * scan;
@@ -394,12 +388,15 @@ export const createCrowdMaterial = (uniforms: LitCrowd) => {
           vExposure *= 0.76 + 0.24*smoothstep(0.46,1.0,height);
         #else
           vec2 turn = facing + across * scan;
+          // The transparent band below the shoes is at most three
+          // atlas pixels. Seat the sole against the concrete tread.
+          p.y -= 0.011 * (1.0 - smoothstep(0.0,0.18,height));
         #endif
         p.xz += top * (axis * (0.136 * chest) + head * turn * 0.049);
         vec2 n = normalize(axis * (1.0 - 0.62*abs(acrossChest)) + right * acrossChest);
         float direct = openSun(height);
         vExposure *= openSky(n,height) * (1.0 - (1.0-direct) * (1.0-uCloudCover) * 0.42);
-        vRelief.z *= direct;
+        vRelief.x *= direct;
         p.y += position.y * length(world[1].xyz);
         vec4 mvPosition = viewMatrix * vec4(p, 1.0);
         gl_Position = projectionMatrix * mvPosition;
@@ -410,29 +407,20 @@ export const createCrowdMaterial = (uniforms: LitCrowd) => {
       `)
       .replace("#include <color_fragment>", /* glsl */ `
         // Retain the photographed face, shoes and cloth folds while varying the coats.
-        #ifdef TRACK_FIELD
-          vec2 face = vPortrait.xy;
-        #else
-          vec2 face = (vFigure - vRelief.xy) * vec2(7.3,12.5);
-        #endif
+        vec2 face = vPortrait.xy;
         float head = 1.0 - smoothstep(0.74,1.2,length(face));
         float fabric = smoothstep(0.14, 0.36, vFigure.y) * (1.0 - smoothstep(0.77, 0.91, vFigure.y));
-        #ifdef TRACK_FIELD
-          // Warm coats share the red/blue ratio of skin. Protect the
-          // hands, papers and cameras by position instead of hue.
-          float props = min(dot(vObjects.xy,vObjects.xy), dot(vObjects.zw,vObjects.zw));
-          float jacket = smoothstep(-8.0,12.0,vPortrait.z);
-          // Separate a yellow sleeve at the edge of a hand or paper.
-          // Both skin and grey newsprint have a much weaker green/blue
-          // contrast than warm wool relative to their red/green contrast.
-          vec3 c = diffuseColor.rgb;
-          float cuff = smoothstep(0.025,0.11, (c.g - c.b) - 0.86 * (c.r - c.g));
-          float protect = (1.0 - smoothstep(0.59,1.14,props)) * (1.0 - cuff);
-          fabric = max(fabric * 0.45, jacket) * (1.0 - head) * (1.0 - protect);
-        #else
-          float skin = smoothstep(0.044,0.13,diffuseColor.r-diffuseColor.b);
-          fabric *= (1.0-head) * (1.0 - 0.90*skin);
-        #endif
+        // Warm coats share the red/blue ratio of skin. Protect the
+        // hands, papers and cameras by position instead of hue.
+        float props = min(dot(vObjects.xy,vObjects.xy), dot(vObjects.zw,vObjects.zw));
+        float jacket = smoothstep(-8.0,12.0,vPortrait.z);
+        // Separate a yellow sleeve at the edge of a hand or paper.
+        // Both skin and grey newsprint have a much weaker green/blue
+        // contrast than warm wool relative to their red/green contrast.
+        vec3 c = diffuseColor.rgb;
+        float cuff = smoothstep(0.025,0.11, (c.g - c.b) - 0.86 * (c.r - c.g));
+        float protect = (1.0 - smoothstep(0.59,1.14,props)) * (1.0 - cuff);
+        fabric = max(fabric * 0.45, jacket) * (1.0 - head) * (1.0 - protect);
         float lightness = dot(diffuseColor.rgb, vec3(0.27, 0.63, 0.10));
         vec3 coat = mix(diffuseColor.rgb, vec3(lightness), 0.78) * vClothingTint;
         float cap = step(vSupporter, -0.5) * smoothstep(0.916, 0.953, vFigure.y);
@@ -442,13 +430,9 @@ export const createCrowdMaterial = (uniforms: LitCrowd) => {
         // Lift dyed wool out of shadow without tinting white form guides.
         float wool = smoothstep(0.003,0.045,lightness) * (1.0 - smoothstep(0.08,0.36,lightness));
         coat += textile * textile * (0.063 * wool);
-        #ifdef TRACK_FIELD
-          // Keep the photographed creases while allowing pale and
-          // mustard jackets to take a different dye in the next block.
-          coat = mix(coat, mix(vec3(lightness), diffuseColor.rgb, 0.17) * dye, bright);
-        #else
-          coat = mix(coat, diffuseColor.rgb * dye, bright);
-        #endif
+        // Keep the photographed creases while allowing pale and
+        // mustard jackets to take a different dye in the next block.
+        coat = mix(coat, mix(vec3(lightness), diffuseColor.rgb, 0.17) * dye, bright);
         diffuseColor.rgb *= mix(vec3(1.0), dye * 0.78, cap);
         diffuseColor.rgb = mix(diffuseColor.rgb, coat, fabric);
         float falloff = 0.48 + 0.52 * smoothstep(0.08, 0.88, vFigure.y);
@@ -456,10 +440,10 @@ export const createCrowdMaterial = (uniforms: LitCrowd) => {
         // Round the face separately from the shoulders. The cheek catching
         // the sun switches sides as the camera pans across the stand.
         float across = mix((vFigure.x-0.5)*2.7,face.x,head);
-        float rim = smoothstep(0.1,0.9,across*vRelief.z) * smoothstep(0.57,0.94,vFigure.y);
+        float rim = smoothstep(0.1,0.9,across*vRelief.x) * smoothstep(0.57,0.94,vFigure.y);
         float chin = (1.0-smoothstep(0.5,1.2,length(face+vec2(0.0,1.02))));
-        float bounce = 1.03 + 0.19*across*vRelief.z - 0.16*across*across - 0.32*chin;
-        diffuseColor.rgb *= mix(vec3(1.0),mix(vec3(0.81,0.73,0.68),vec3(1.14,1.13,1.11),vRelief.w),head);
+        float bounce = 1.03 + 0.19*across*vRelief.x - 0.16*across*across - 0.32*chin;
+        diffuseColor.rgb *= mix(vec3(1.0),mix(vec3(0.81,0.73,0.68),vec3(1.14,1.13,1.11),vRelief.y),head);
         diffuseColor.rgb *= skylight * vExposure * falloff * (bounce + 0.29 * rim);
       `);
   };
