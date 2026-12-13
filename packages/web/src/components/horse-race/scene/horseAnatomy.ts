@@ -126,6 +126,20 @@ export const HEAD_SIDES = 56;
 // The palpebral fissure rises relative to the long axis of the skull.
 // Keep the sculpt, lid, lashes and iris in the same orbital frame.
 export const EYE = { x: 0.232, y: 0.069, angle: 0.28 } as const;
+// In the orbital frame +x points towards the tear duct. The lateral
+// canthus is rounded, while the nasal corner tapers. Both the lash roots
+// and the moving outline in horseEyeOptics use this profile.
+// https://catalogimages.wiley.com/images/db/pdf/9781119047742.excerpt.pdf#page=2
+export const LID = { arch: 0.938, bowl: 0.921, tilt: 0.047, round: 0.29, lateral: 0.47, shut: -0.63 } as const;
+export function lidProfile(u: number) {
+  const span = Math.max(0, 1 - u * u);
+  const curve = (LID.round - LID.lateral * u) * u * u;
+  return {
+    upper: span * (LID.arch + curve - LID.tilt * u),
+    lower: span * (-LID.bowl - curve - LID.tilt * u),
+    closed: span * LID.shut,
+  };
+}
 export const EYE_FRAME = `mat2(${Math.cos(EYE.angle)}, -${Math.sin(EYE.angle)}, ${Math.sin(EYE.angle)}, ${Math.cos(EYE.angle)})`;
 // Local coordinates shared by the sculpt, moving wing and shaded cavity.
 export const NOSTRIL = { x: 0.645, y: 0.013, slope: -0.19, rx: 0.055, ry: 0.036 } as const;
@@ -432,8 +446,10 @@ export function horseEye(surface: ReturnType<typeof headSurface>, side: number) 
   function vertex(x: number, y: number, radius: number) {
     const px = EYE.x + x * c - y * s, py = EYE.y + x * s + y * c;
     const z = corneaDepth(orbit, x, y);
+    // Tuck the rim into the face just beyond the wet edge. The
+    // photographed outer skin continues the fold over the socket.
     const depth = radius <= 1.02 ? z : THREE.MathUtils.lerp(z, surface.flank(px, py) - 0.0025,
-      THREE.MathUtils.smoothstep(radius, 1.02, 1.33));
+      THREE.MathUtils.smoothstep(radius, 1.02, 1.21));
     points.push(px, py, side * depth);
     uv.push(0.5 + x * 10, 0.5 + y * 17);
     // Use the cornea's gradient all the way under the lid. Averaging
@@ -444,7 +460,7 @@ export function horseEye(surface: ReturnType<typeof headSurface>, side: number) 
   }
   vertex(0, 0, 0);
   const segments = 36;
-  for (const radius of [0.16, 0.32, 0.48, 0.64, 0.78, 0.88, 0.96, 1.02, 1.09, 1.16, 1.24, 1.33]) {
+  for (const radius of [0.16, 0.32, 0.48, 0.64, 0.78, 0.88, 0.96, 1.02, 1.08, 1.14, 1.21, 1.33]) {
     const row = points.length / 3;
     for (let j = 0; j < segments; ++j) {
       const a = side * j * Math.PI * 2 / segments;
@@ -484,12 +500,14 @@ export function faceFringe(head: THREE.BufferGeometry, surface: ReturnType<typeo
   }
   for (const side of [-1, 1]) {
     for (let i = 0; i < 37; i++) {
-      const u = (i + rand()) / 37 * 2 - 1;
-      const span = 1 - u * u, lid = (0.83 - 0.19 * u) * span * 0.020;
+      // The dense lashes stop short of the medial third of the lid.
+      const u = (i + rand()) / 37 * 1.42 - 0.97;
+      const { upper, closed } = lidProfile(u);
+      const span = 1 - u * u, lid = upper * 0.020;
       const x = EYE.x + u * 0.036 * Math.cos(EYE.angle) - lid * Math.sin(EYE.angle);
       const y = EYE.y + u * 0.036 * Math.sin(EYE.angle) + lid * Math.cos(EYE.angle);
       hair(x, y, side * (corneaDepth(orbit, u * 0.036, lid) - 0.0009), 0.009 * u + 0.003, 0.001 + rand() * 0.007,
-        side * (0.008 + 0.023 * span * rand()), 0.00028 + 0.00037 * rand(), lid + 0.0126 * span);
+        side * (0.008 + 0.023 * span * rand()), 0.00028 + 0.00037 * rand(), lid - closed * 0.020);
     }
     for (let i = 0; i < 48; i++) {
       const row = Math.floor((pos.count / HEAD_SIDES - 1) * (0.64 + 0.33 * rand()));

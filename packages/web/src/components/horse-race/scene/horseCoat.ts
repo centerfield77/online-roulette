@@ -780,7 +780,13 @@ const COAT_COLOR = /* glsl */ `
       float sideMask = smoothstep(0.12, 0.72, abs(vFaceNormal.z)) * plate.a;
       float behindEar = 1.0 - smoothstep(0.01, 0.15, vCoatPart.x + 0.10 * vCoatPart.y);
       sideMask *= (1.0 - behindEar) * smoothstep(-0.24, -0.10, vCoatPart.y) * (1.0 - vPoll.w);
+      vec2 orbit = ${EYE_FRAME} * (vCoatPart.xy - vec2(${EYE.x}, ${EYE.y}));
+      float lid = length(orbit / vec2(0.041, 0.023)) + 0.07 * abs(orbit.x * orbit.y) / 0.0008;
       vec3 scale = clamp(plate.rgb / vec3(0.155, 0.062, 0.033), 0.065, 2.70);
+      // The photograph's brow fold already sits in shadow. Compress
+      // its contrast before it receives the light on the moving head.
+      float brow = smoothstep(0.009, 0.025, orbit.y) * (1.0 - smoothstep(1.57, 2.11, lid));
+      scale = mix(scale, sqrt(scale), 0.76 * brow);
       vec3 pigment = diffuseColor.rgb * mix(vec3(dot(scale, vec3(0.28, 0.54, 0.18))), scale, 0.42);
       pigment = mix(pigment, plate.rgb, 0.63 * muzzle);
       diffuseColor.rgb = mix(diffuseColor.rgb, pigment, sideMask);
@@ -790,11 +796,13 @@ const COAT_COLOR = /* glsl */ `
       float crestShade = 0.22 * (1.0 - smoothstep(0.02, 0.20, abs(vPoll.z)));
       diffuseColor.rgb *= 1.0 - mix((0.09 + 0.20 * hollow) * behindEar, crestShade, vPoll.w);
       // The brow bone catches light over the thin, dark orbital skin.
-      vec2 orbit = ${EYE_FRAME} * (vCoatPart.xy - vec2(${EYE.x}, ${EYE.y}));
-      float lid = length(orbit / vec2(0.041, 0.023)) + 0.13 * abs(orbit.x * orbit.y) / 0.0008;
-      float socket = (1.0 - smoothstep(0.88, 2.37, lid + 0.19 * (hair - 0.5)))
+      float socket = (1.0 - smoothstep(0.91, 2.04, lid + 0.19 * (hair - 0.5)))
         * smoothstep(0.073, 0.12, abs(vCoatPart.z));
-      float crease = 1.0 - smoothstep(0.03, 0.22, abs(lid - 1.21 + 0.21 * uLid));
+      // The plate already contains both canthi and a shadow in the
+      // orbit. Keep the sculpted folds above and below the globe from
+      // joining into a second dark ring at either corner.
+      float arch = smoothstep(0.001, 0.023, abs(orbit.y));
+      float crease = arch * (1.0 - smoothstep(0.025, 0.19, abs(lid - 1.24 + 0.21 * uLid)));
       float browLine = (1.0 - smoothstep(0.03, 0.27, abs(lid - 1.63))) * smoothstep(0.009, 0.026, orbit.y);
       float tear = exp(-pow(abs(orbit.y - 0.003 + 0.33 * orbit.x) / 0.006, 2.0))
         * smoothstep(0.023, 0.037, orbit.x) * (1.0 - smoothstep(0.046, 0.091, orbit.x));
@@ -808,9 +816,11 @@ const COAT_COLOR = /* glsl */ `
       #else
         socket *= 1.0 - 0.21 * fur;
       #endif
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.012, 0.008, 0.008), 0.82 * socket);
-      diffuseColor.rgb *= 1.0 - (0.55 - 0.23 * down) * crease * socket - 0.15 * browLine - 0.28 * tear;
-      raisedEdge = (0.0014 * crease - 0.0014 * browLine) * socket - 0.0016 * tear;
+      float pigmentation = (0.81 - 0.29 * sideMask) * socket;
+      pigmentation += 0.31 * socket * (1.0 - smoothstep(1.00, 1.38, lid)) * sideMask;
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.018, 0.014, 0.013), pigmentation);
+      diffuseColor.rgb *= 1.0 - (0.36 - 0.21 * down) * crease * socket - 0.08 * browLine - 0.20 * tear;
+      raisedEdge = (0.0010 * crease - 0.0011 * browLine) * socket - 0.0012 * tear;
       neckDetail(vPoll.xyz, join, coatRelief, raisedEdge);
       diffuseColor.rgb *= 1.0 + 0.71 * min(coatRelief, 0.0) + 0.38 * max(coatRelief, 0.0);
       // The facial vessels cross the edge of the masseter and fork
