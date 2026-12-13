@@ -1,6 +1,6 @@
 import { Group, Vector3 } from "three";
 import { gallopCadence, gallopElevation, gallopPhase, gallopPitch } from "../horseGait";
-import { articulateHoof, GallopContacts, gallopBeat, gallopContactTime, GallopLeg, gallopRoll, gallopStance, poseThigh } from "../horseGallop";
+import { articulateHoof, GallopContacts, gallopBeat, gallopContactTime, GallopLeg, gallopRoll, gallopStance, hockBend, poseThigh } from "../horseGallop";
 import { SOLE_CENTER, SOLE_DEPTH, supportHoof, TOE } from "../hoofSupport";
 
 const speed = 17;
@@ -76,6 +76,16 @@ it("keeps the hind hoof low behind the body and folds it higher on recovery", ()
     expect(trail.height).toBeLessThan(fold.height - 0.10);
     expect(Math.abs(fold.ankle)).toBeLessThan(0.16);
   }
+});
+
+it("踏み込む後肢の飛節には曲げを残し、蹴り出した後だけ大きく伸びる", () => {
+  const vertical = hockBend(0, 0, 0, 0);
+  const reach = hockBend(0.93, 0, 0.92, 0);
+  expect(reach - vertical).toBeGreaterThan(0.12);
+  expect(reach).toBeLessThan(0.60);
+  expect(hockBend(0, 0, 0, 1)).toBeGreaterThan(vertical);
+  expect(hockBend(-1.20, 1, 0, 0)).toBe(vertical);
+  expect(hockBend(-1.20, 1, 0.2, 0)).toBeLessThan(vertical - 0.16);
 });
 
 it("飛節に合わせて膝を畳み、足先の位置を変えずに太ももを骨盤の周りで回す", () => {

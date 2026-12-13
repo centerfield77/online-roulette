@@ -12,17 +12,17 @@ const contours: Relief[] = [
   [-0.734, 1.675, 0.186, 0.128, 0.53, 0.022],
   [-0.771, 1.574, 0.106, 0.127, 0.86, -0.009],
   [-0.625, 1.434, 0.124, 0.20, 0.41, 0.026],
-  [-0.761, 1.378, 0.081, 0.216, -0.41, -0.018],
-  [-0.852, 1.387, 0.105, 0.222, -0.39, 0.016],
+  [-0.761, 1.378, 0.099, 0.209, -0.41, -0.010],
+  [-0.852, 1.387, 0.129, 0.238, -0.39, 0.015],
   // The lower head of the biceps turns towards the patella, with a
   // shallower groove running down to the head of the gastrocnemius.
   [-0.588, 1.248, 0.103, 0.140, -0.72, 0.010],
-  [-0.648, 1.178, 0.063, 0.123, -0.62, -0.012],
-  [-0.538, 1.168, 0.113, 0.187, -0.46, 0.016],
+  [-0.648, 1.178, 0.084, 0.130, -0.62, -0.006],
+  [-0.538, 1.168, 0.132, 0.197, -0.46, 0.016],
   [-0.427, 1.317, 0.086, 0.130, -0.58, -0.013],
   [-0.562, 1.041, 0.071, 0.143, 0.45, 0.014],
-  [-0.711, 0.961, 0.057, 0.155, 0.06, 0.016],
-  [-0.655, 0.953, 0.044, 0.148, -0.08, -0.012],
+  [-0.715, 0.994, 0.087, 0.213, -0.10, 0.019],
+  [-0.650, 0.953, 0.048, 0.148, -0.08, -0.008],
   [-0.571, 0.965, 0.043, 0.146, 0.38, 0.009],
   [-0.618, 0.916, 0.034, 0.133, 0.26, -0.007],
   // Serratus meeting the last ribs, above the abdominal tuck.
@@ -114,6 +114,14 @@ export function muscleTension(front: boolean, sweep: number, bend: number, load:
   return (brace + load * (1 - brace)) * (1 - folded);
 }
 
+// While the cannon folds under the belly, the patella comes forward
+// and the back of the thigh spreads over the upper end of the tibia.
+function stifleFold(sweep: number, bend: number) {
+  const { smoothstep } = THREE.MathUtils;
+  return smoothstep(bend, 0.86, 1.63) * smoothstep(sweep, -0.88, -0.24)
+    * (1 - smoothstep(sweep, -0.16, 0.19));
+}
+
 /** The upper IK link spans two anatomical segments. Pivot the surface
  * about the carpus or hock to let the elbow or stifle slide separately
  * under the trunk. This child bone carries skin only. */
@@ -122,6 +130,9 @@ export function rollUpperLeg(bone: THREE.Bone, length: number, front: boolean, s
   // The stifle folds with the hock as the trailing limb starts recovery.
   // Release the extra lift as the hock passes under the body.
   const recovery = front ? 0 : smoothstep(bend, 0.35, 1.24) * smoothstep(-sweep, 0.22, 0.91);
+  // As the hock comes beneath the pelvis, carry the head of the
+  // tibia forward with the patella. Keep the shaft behind it.
+  const gather = front ? 0 : stifleFold(sweep, bend);
   // The radius starts opening before the folded cannon clears the
   // chest. Don't pull its skin back through the flexor tendons.
   const fold = front ? smoothstep(-bend, 1.61, 2.20) * smoothstep(sweep, 0.42, 0.94) : 0;
@@ -132,7 +143,8 @@ export function rollUpperLeg(bone: THREE.Bone, length: number, front: boolean, s
   const roll = gallop * (front
     ? 0.333 * smoothstep(sweep, 0.24, 1.11) + 0.047 * smoothstep(sweep, 0.89, 1.24)
       - 0.093 * fold - 0.096 * smoothstep(-sweep, 0.05, 0.36) + 0.228 * tuck
-    : 0.147 * smoothstep(sweep, 0.09, 0.54) - 0.116 * smoothstep(-sweep, 0.08, 0.73) + 0.079 * recovery);
+    : 0.142 * smoothstep(sweep, 0.25, 0.94) - 0.116 * smoothstep(-sweep, 0.08, 0.73)
+      + 0.079 * recovery - 0.081 * gather);
   bone.rotation.z = roll;
   // T(0,-length) R(roll) T(0,length) keeps the joint centre fixed.
   bone.position.set(-length * Math.sin(roll), length * (Math.cos(roll) - 1), 0);
@@ -180,8 +192,10 @@ export function gatherHamstring(bone: THREE.Bone, sweep: number, bend: number, g
   // On forward reach the lower end of the hamstring travels with the
   // stifle. Lift the fold under the buttock as the hock opens again.
   const reach = gallop * smoothstep(sweep, -0.28, 0.48) * (1 - smoothstep(bend, 0.48, 1.03));
-  bone.rotation.z = -0.303 * recovery - 0.064 * reach;
-  bone.position.set(-0.057 * recovery + 0.068 * reach, 0.008 * recovery + 0.042 * reach, 0);
+  const gather = gallop * stifleFold(sweep, bend);
+  bone.rotation.z = -0.303 * recovery - 0.064 * reach - 0.16 * gather;
+  bone.position.set(-0.057 * recovery + 0.068 * reach - 0.047 * gather,
+    0.008 * recovery + 0.042 * reach - 0.031 * gather, 0);
 }
 
 /** The folded shafts squeeze the skin on the inside of the hinge.
@@ -193,13 +207,13 @@ export function rollLimbJoint(cap: THREE.Bone, crease: THREE.Bone, length: numbe
   const half = (bend + roll) * 0.5;
   const arc = 1 - Math.cos(half - roll);
   const dx = Math.cos(half) * arc, dy = Math.sin(half) * arc;
-  const outer = front ? 0.017 : -0.024;
+  const outer = front ? 0.017 : -0.016;
   // The inside guide is shared with the shafts. Its maximum influence
   // is 32% at the carpus and 24% at the hock. Let the compressed skin
   // slide towards the forearm rather than folding over the tendon.
   const inner = front ? -0.215 : 0.134;
   const slide = front ? 0.073 : 0;
-  cap.rotation.z = front ? half : half + (bend - roll) * 0.14;
+  cap.rotation.z = front ? half : half + (bend - roll) * 0.062;
   cap.position.set(outer * dx, -length + outer * dy, 0);
   crease.rotation.z = half;
   crease.position.set(inner * dx - slide * dy, -length + inner * dy + slide * dx, 0);
@@ -456,8 +470,8 @@ type Fibre = [x: number, y: number, z: number, rx: number, ry: number, rz: numbe
 const hockProfile: Fibre[] = [
   // Rear projection of the calcaneus, the hollow under its point,
   // then the flat side between the insertion and the tibial malleolus.
-  [-0.763, 0.667, 0.230, 0.070, 0.056, 0.108, -0.16, -0.012, 0.008, 0],
-  [-0.733, 0.593, 0.230, 0.061, 0.070, 0.122, -0.18, 0.011, -0.002, 0],
+  [-0.763, 0.667, 0.230, 0.070, 0.064, 0.108, -0.16, -0.011, 0.011, 0],
+  [-0.733, 0.593, 0.230, 0.061, 0.070, 0.122, -0.18, 0.006, -0.002, 0],
   [-0.694, 0.689, 0.276, 0.041, 0.118, 0.065, -0.28, 0.002, 0.001, -0.012],
   [-0.642, 0.644, 0.281, 0.056, 0.060, 0.066, -0.26, 0.003, 0.006, 0.008],
   [-0.602, 0.581, 0.237, 0.067, 0.068, 0.095, 0.20, -0.009, 0.005, 0],
@@ -529,6 +543,8 @@ const rumpProfile: Fibre[] = [
   [-0.745, 1.057, 0, 0.247, 0.206, 0.173, -0.39, 0.053, 0.065, 0],
   [-0.951, 1.329, 0.193, 0.208, 0.274, 0.151, -0.34, -0.031, 0.011, 0],
   [-0.831, 1.109, 0.220, 0.163, 0.217, 0.145, -0.41, 0.004, 0.020, 0],
+  [-0.803, 1.117, 0.227, 0.148, 0.206, 0.144, -0.16, -0.024, -0.026, 0],
+  [-0.485, 1.122, 0.249, 0.136, 0.207, 0.145, 0.22, 0.022, 0.008, 0],
 ];
 const driveHip: Fibre[] = [
   // Draw the outer thigh up and back while the forward head pulls
@@ -537,8 +553,13 @@ const driveHip: Fibre[] = [
   [-0.861, 1.277, 0.250, 0.191, 0.281, 0.178, -0.36, -0.022, 0.024, 0.011],
   // Continue the separation of biceps and semitendinosus towards
   // the gluteal mass. The widest point sits high on the outer thigh.
-  [-0.716, 1.294, 0.381, 0.119, 0.263, 0.145, -0.34, 0.003, 0.015, -0.013],
+  [-0.716, 1.294, 0.381, 0.136, 0.263, 0.145, -0.34, 0.003, 0.015, -0.006],
   [-0.535, 1.205, 0.332, 0.152, 0.201, 0.158, -0.46, 0.024, 0.018, 0.010],
+  // Keep the patella ahead of the upper tibia. The calf widens
+  // behind it and thins into the tendon above the point of the hock.
+  [-0.497, 1.043, 0.250, 0.126, 0.197, 0.153, 0.29, 0.025, 0.004, 0.008],
+  [-0.763, 1.024, 0.247, 0.120, 0.226, 0.153, -0.13, -0.023, -0.006, 0.009],
+  [-0.676, 0.922, 0.312, 0.084, 0.179, 0.108, 0.17, -0.004, 0.006, 0.012],
   // Tension behind the gaskin continues down to the point of the hock.
   [-0.756, 0.802, 0.230, 0.059, 0.152, 0.088, -0.04, -0.011, 0.004, 0],
   [-0.700, 0.789, 0.279, 0.037, 0.154, 0.070, -0.12, 0.002, 0.006, -0.009],
@@ -680,7 +701,7 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
       const u = (x + 0.64) / 0.42, v = (y - 0.96) / 0.28;
       const a = 1 - u * u, b = 1 - v * v;
       const t = THREE.MathUtils.clamp((Math.abs(z) - 0.02) / 0.15, 0, 1);
-      const side = t * t * (3 - 2 * t), strength = 0.193;
+      const side = t * t * (3 - 2 * t), strength = 0.157;
       const shrink = strength * a * a * b * b * side;
       const dx = -4 * strength * a * u * b * b * side / 0.42;
       const dy = -4 * strength * a * a * b * v * side / 0.28;
@@ -932,7 +953,7 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
       n.setXYZ(i, normal.x, normal.y, normal.z);
     }
     let reliefX = x, reliefY = y;
-    if (x < -0.44 && y < 1.61) {
+    if (x < -0.30 && y < 1.61) {
       jointPoint.set(x, y, z);
       normal.fromBufferAttribute(n, i);
       if (contractFibre(jointPoint, normal, rumpProfile)) {

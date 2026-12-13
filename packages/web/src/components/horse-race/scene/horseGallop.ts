@@ -19,6 +19,15 @@ export function gallopStance(front: boolean, speed: number) {
   return (front ? 0.19 : 0.21) + 0.092 * (1 - MathUtils.smoothstep(speed, 5, 17));
 }
 
+// Bound extension with the hoof target already known. Keep the hock
+// behind the advancing fetlock under the belly, brace it under load,
+// and open it only when the toe has broken over behind the pelvis.
+export function hockBend(forward: number, trailing: number, swing: number, load: number) {
+  const underBody = MathUtils.smootherstep(forward, 0.16, 0.91);
+  const pushOff = trailing * MathUtils.smoothstep(swing, 0, 0.18);
+  return 0.36 + 0.16 * load + 0.173 * underBody - 0.219 * pushOff;
+}
+
 // The withers rock slightly even on the straight. Low harmonics of the
 // alternating hind and fore supports keep the trunk quieter than the
 // individual legs. The amplitude is tuned for this model's ground pivot.
@@ -41,7 +50,10 @@ export function poseThigh(thigh: Group, upper: Group, hock: Group,
   const x = upper.position.x - hock.position.y * Math.sin(upper.rotation.z);
   const y = upper.position.y + hock.position.y * Math.cos(upper.rotation.z) * Math.cos(upper.rotation.x);
   const sweep = Math.atan2(x - hipX, hipY - y);
-  const flex = MathUtils.clamp(sweep + 0.44 * hock.rotation.z - 0.216, -1.02, 0.77);
+  // When the tucked hock passes under the rump the patella leads
+  // towards the flank. Release that lift as the cannon straightens.
+  const gathered = MathUtils.smoothstep(hock.rotation.z, 0.77, 1.58) * MathUtils.smoothstep(sweep, -0.73, -0.14);
+  const flex = MathUtils.clamp(sweep + 0.44 * hock.rotation.z + 0.124 * gathered - 0.216, -1.02, 0.77);
   const angle = 0.83 * flex;
   const cos = Math.cos(angle), sin = Math.sin(angle);
   thigh.position.x = MathUtils.lerp(thigh.position.x, hipX + 0.061 * cos + 0.212 * sin, gallop);

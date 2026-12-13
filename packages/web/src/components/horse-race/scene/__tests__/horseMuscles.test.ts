@@ -241,6 +241,24 @@ it("lifts the rear fold on forward reach without moving the femur or changing a 
   expect(tendon.localToWorld(fold.clone()).distanceTo(relaxed)).toBeLessThan(1e-8);
 });
 
+it("後肢を畳むと膝が前へ出て、腿の裏が飛節の上に残る", () => {
+  const tibia = new THREE.Bone(), hamstring = new THREE.Bone();
+  const hinge = new THREE.Vector3(0, -0.64, 0);
+  const pose = (bend: number) => {
+    rollUpperLeg(tibia, 0.64, false, -0.20, 1, bend);
+    gatherHamstring(hamstring, -0.20, bend, 1);
+    expect(tibia.localToWorld(hinge.clone()).distanceTo(hinge)).toBeLessThan(1e-8);
+    return {
+      stifle: tibia.localToWorld(new THREE.Vector3(0.062, -0.24, 0)),
+      rear: hamstring.localToWorld(new THREE.Vector3(-0.13, -0.24, 0)),
+    };
+  };
+  const open = pose(0.52), folded = pose(1.61);
+  expect(folded.stifle.x - open.stifle.x).toBeGreaterThan(0.02);
+  expect(open.rear.x - folded.rear.x).toBeGreaterThan(0.04);
+  expect(folded.rear.distanceTo(open.rear)).toBeLessThan(0.1);
+});
+
 it("separates the hamstrings below the dock and follows the new contour with the surface normal", () => {
   const p = new THREE.Float32BufferAttribute([
     -1.05, 1.53, 0, -0.81, 1.018, 0, -0.965, 1.245, 0,
