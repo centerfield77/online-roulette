@@ -40,8 +40,12 @@ it("curves both goggle seals away from the bridge and keeps them symmetric", () 
   }
 });
 
-it.each([-1, 1])("seats each temple vent flush against a single outward-facing lens (side %d)", side => {
-  const { lens, vent, gasket } = racingGoggle(side);
+it.each([
+  [-1, -1], [1, -1],
+  [-1, 0], [1, 0],
+  [-1, 1], [1, 1],
+])("seats each temple vent flush against a single outward-facing lens (side %d, fit %i)", (side, fit) => {
+  const { lens, vent, gasket } = racingGoggle(side, fit);
   const normal = lens.getAttribute("normal");
   let forward = 1;
   for (let i = 0; i < normal.count; i++) forward = Math.min(forward, normal.getX(i));

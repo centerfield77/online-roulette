@@ -9,7 +9,7 @@ import { fitGloveCuff, racingGlove } from "./jockeyGlove";
 import { gloveLeather } from "./jockeyGloveLeather";
 import { shapeElbow } from "./jockeyElbow";
 import { shadeClothes } from "./jockeyShade";
-import { fitRiderContact, goggleStud, helmetCover, helmetElastic, poseRiderFace, racingGoggle } from "./jockeyHeadgear";
+import { croppedHair, fitRiderContact, goggleStud, helmetCover, helmetElastic, poseRiderFace, racingGoggle } from "./jockeyHeadgear";
 import type { createRiderFace } from "./horsePortraits";
 import { BREECHES_SIDES, easeKnee, makeBreeches } from "./jockeyBreeches";
 import { cutJacket, fillJacket, gatherSleeve, sewSleeve, SLEEVE_SIDES } from "./jockeySilks";
@@ -299,9 +299,12 @@ function makeJacket(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory, 
 }
 
 // One piece of cartilage, from the rolled helix into the concha.
-function earShape(side: number, size: number) {
+function earShape(side: number, features: THREE.Vector3) {
   const ear = new THREE.SphereGeometry(1, 36, 24);
   const p = ear.getAttribute("position");
+  const size = 1 + 0.12 * features.z;
+  const width = 0.0178 + 0.0026 * features.x;
+  const slant = 0.0038 + 0.0026 * features.y;
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
     const r = Math.hypot(x, y);
@@ -312,8 +315,11 @@ function earShape(side: number, size: number) {
     const tragus = Math.exp(-(((x - 0.58) / 0.15) ** 2 + ((y + 0.23) / 0.19) ** 2));
     const relief = 0.005 * helix - 0.007 * bowl + 0.005 * fold + 0.003 * fork + 0.006 * tragus;
     const out = THREE.MathUtils.smoothstep(z * side, 0, 0.42);
-    p.setXYZ(i, 0.0178 * x * (1 + y * 0.24) - 0.0038 * y, 0.0295 * size * y,
-      0.011 * z + side * out * (relief - 0.0025 * x + 0.0015 * y) - side * 0.003 * Math.max(0, -y));
+    const lobe = THREE.MathUtils.smoothstep(-y, 0.44, 0.94);
+    p.setXYZ(i, width * x * (1 + y * 0.24 + 0.13 * features.y * lobe) - slant * y,
+      0.0295 * size * y + 0.0024 * features.y * lobe,
+      0.011 * z + side * out * (relief - 0.0025 * x + 0.0015 * y)
+        - side * (0.002 + 0.002 * features.y) * lobe);
   }
   ear.computeVertexNormals();
   return ear;
@@ -330,13 +336,13 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory, see
   // into the head, so their rest coordinates are well above the neck.
   mat.skin.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, noise3DUniform(), { uExpression: mat.face.expression });
-    const surface = "varying vec3 vNape; varying float vHair; varying float vNeckShade;\n";
+    const surface = "varying vec3 vNape; varying vec2 vHair; varying float vNeckShade;\n";
     shader.vertexShader = "uniform vec4 uExpression;\n" + surface + shader.vertexShader.replace("#include <begin_vertex>", `
       #include <begin_vertex>
       vNape = position;
-      vHair = step(1.5, uv.x);
+      vHair = uv.x > 1.5 ? uv : vec2(0.0);
       vNeckShade = 1.0;
-      if (position.y < 0.3 && vHair < 0.5) {
+      if (position.y < 0.3 && vHair.x < 0.5) {
         // Follow the diagonal from the collarbone to the ear. The paired
         // muscles stand out on the drive, framing the moving throat.
         float along = dot(position.xy, vec2(0.58, 0.815));
@@ -350,13 +356,17 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory, see
         vec2 throat = vec2(position.z, along - 0.050 - 0.006 * uExpression.x) / vec2(0.019, 0.015);
         float larynx = smoothstep(0.035, 0.050, forward) * exp(-dot(throat, throat));
         transformed += normal * (0.005 * ridge - 0.002 * hollow + 0.004 * larynx);
-        vNeckShade += 0.40 * ridge - 0.55 * hollow + 0.23 * larynx;
+        vNeckShade += 0.32 * ridge - 0.39 * hollow + 0.20 * larynx;
+        // Soften the meeting of the two moving surfaces. The helmet
+        // shades the back of the neck, the collar shelters its base.
+        float occiput = smoothstep(0.028, 0.096, along) * (1.0 - smoothstep(-0.044, 0.009, forward));
+        vNeckShade *= (1.0 - 0.49 * occiput) * (0.64 + 0.36 * smoothstep(-0.008, 0.046, along));
       }
     `);
     shader.fragmentShader = NOISE3D_GLSL + surface + shader.fragmentShader.replace("#include <color_fragment>", `
       #include <color_fragment>
       float ear = step(0.3, vNape.y);
-      float shade = 0.61 + 0.34 * smoothstep(0.017, 0.081, vNape.y) - 0.25 * smoothstep(0.035, 0.077, vNape.x);
+      float shade = 0.60 + 0.26 * smoothstep(0.003, 0.055, vNape.y) - 0.27 * smoothstep(0.033, 0.095, vNape.x);
       float cartilage = 0.41 + 0.51 * smoothstep(0.087, 0.099, abs(vNape.z));
       vec2 bowl = (vNape.xy - vec2(0.407, 0.533)) / vec2(0.006, 0.009);
       cartilage *= 1.0 - 0.61 * exp(-dot(bowl, bowl)) * (1.0 - smoothstep(0.094, 0.097, abs(vNape.z)));
@@ -364,12 +374,15 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory, see
       diffuseColor.rgb *= mix(vec3(1.0), vec3(1.13, 0.88, 0.79), ear);
       float pores = noise3(vNape * 7.2).g - 0.5;
       diffuseColor.rgb *= mix(shade * vNeckShade, cartilage, ear) * (1.0 + 0.23 * pores);
-      if (vHair > 0.5) {
-        vec3 comb = vec3(vNape.x - 0.33 * vNape.y, vNape.y, vNape.z);
-        vec2 locks = noise3(comb * vec3(11.6, 1.1, 8.8)).rg;
-        float fringe = 1.0 - smoothstep(0.525, 0.562, vNape.y);
-        diffuseColor.rgb = vec3(0.017, 0.012, 0.010) * (0.10 + 1.28 * locks.x + 0.74 * locks.y)
-          * (0.38 + 0.62 * fringe);
+      if (vHair.x > 0.5) {
+        // The strands fan out under the elastic and lift at the nape.
+        // Follow the cut's own UVs so the sides aren't stretched in profile.
+        float fringe = 1.0 - smoothstep(0.504, 0.569, vNape.y);
+        vec2 locks = noise3(vec3((vHair.x - 2.0) * 4.0, vHair.y * 0.064, 0.71)).rg;
+        float roots = 1.0 - smoothstep(0.06, 0.36, vHair.y + 0.17 * (locks.y - 0.5));
+        vec3 fibres = vec3(0.029, 0.021, 0.017) * (0.08 + 1.43 * locks.x + 1.36 * locks.y)
+          * (0.58 + 0.42 * fringe);
+        diffuseColor.rgb = mix(fibres, diffuse * 0.45, roots * roots);
       }
     `);
   };
@@ -381,19 +394,12 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory, see
   function addShape(g: THREE.BufferGeometry, m: THREE.Material, position: Point) {
     const part = mesh(g, m); part.position.set(...position); head.add(part); return part;
   }
-  // A separate UV tile lets the hair share the ear draw call and shadow.
-  function hairSurface(g: THREE.BufferGeometry) {
-    const uv = g.getAttribute("uv");
-    for (let i = 0; i < uv.count; i++) uv.setX(i, uv.getX(i) + 2);
-    return mesh(g, mat.skin);
-  }
   // The relief and shader share the same jaw width, lip tension and chin
   // projection. The texture underneath can vary without moving the features.
   const features = mat.face.features.value;
   features.set(((seed >>> 5) % 19 - 9) / 9, ((seed >>> 7) % 107 - 53) / 53, ((seed >>> 21) % 63 - 31) / 31);
   // Skull depth and the fit of the cap vary separately from the colour of the silks.
   const profile = features.z;
-  const earSize = 1 + 0.12 * profile;
   const complexion = ((seed >>> 13) % 127 - 63) / 63;
   mat.face.color.setRGB(1 + complexion * 0.30, 1 + complexion * 0.37, 1 + complexion * 0.40);
   if (mat.skin instanceof THREE.MeshStandardMaterial) mat.skin.color.multiply(mat.face.color);
@@ -478,25 +484,12 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory, see
   const drop = features.z * 0.006, fit = features.x * 0.006;
   // Small cushioned return under the jaw where the two straps meet.
   addShape(oval(0.020, 0.012, 0.043), mat.boot, [0.452, 0.427 - drop, 0]).rotation.z = -0.31;
+  head.add(mesh(croppedHair(seed), mat.skin));
   for (const s of [-1, 1]) {
     const side = (x: number, y: number, z: number): Point => [x, y, s * z];
     const p = (points: Point[], radius: number, m: THREE.Material) => head.add(mesh(piping(points, radius), m));
-    // Cropped hair runs down behind the ear and into the nape.
-    const hair = oval(0.051, 0.047, 0.036);
-    const fringe = hair.getAttribute("position");
-    for (let i = 0; i < fringe.count; i++) {
-      const x = fringe.getX(i), y = fringe.getY(i), z = fringe.getZ(i);
-      const lock = Math.sin(478 * z + 103 * x) * THREE.MathUtils.smoothstep(-y, 0.004, 0.03);
-      const taper = THREE.MathUtils.smoothstep(-y, 0.016, 0.044);
-      fringe.setXYZ(i, x + 0.002 * lock + 0.008 * taper, y + 0.005 * lock, z * (1 - 0.37 * taper));
-    }
-    hair.computeVertexNormals();
-    const locks = hairSurface(hair);
-    locks.position.set(...side(0.359, 0.546 + 0.005 * profile, 0.043));
-    locks.rotation.z = 0.29;
-    head.add(locks);
-    const ear = addShape(earShape(s, earSize), mat.skin, side(0.404, 0.537, 0.084));
-    const goggle = racingGoggle(s);
+    const ear = addShape(earShape(s, features), mat.skin, side(0.404, 0.537, 0.084));
+    const goggle = racingGoggle(s, features.y);
     const eye = side(0.508, 0.558, 0.048);
     const lens = addShape(goggle.lens, mat.lens, eye);
     lens.rotation.y = -s * (0.56 + 0.052 * features.x);

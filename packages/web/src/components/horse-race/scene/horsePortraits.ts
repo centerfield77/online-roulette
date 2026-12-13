@@ -250,7 +250,7 @@ export function createRiderFace(map: THREE.Texture, portrait: number, { uGroom, 
         float underEar = (1.0 - smoothstep(-0.023, 0.014, vSkull.x)) * smoothstep(0.013, 0.055, -vSkull.y);
         float temple = smoothstep(0.039, 0.081, abs(vSkull.z)) * smoothstep(-0.047, 0.018, vSkull.y);
         diffuseColor.rgb *= (1.0 + philtrum * (0.17 * ridge - 0.26 * midline))
-          * (1.0 - 0.46 * jawline - 0.24 * temple) * (1.0 - 0.58 * underEar);
+          * (1.0 - 0.38 * jawline - 0.24 * temple) * (1.0 - 0.40 * underEar);
         float blush = smoothstep(0.024, 0.067, abs(vSkull.z)) * (1.0 - smoothstep(0.01, 0.054, abs(vSkull.y + 0.014)));
         float flush = blush * (0.55 + 0.72 * uExpression.y);
         diffuseColor.rgb *= mix(vec3(1.0), vec3(1.15, 0.93, 0.87), flush);
@@ -264,17 +264,18 @@ export function createRiderFace(map: THREE.Texture, portrait: number, { uGroom, 
         diffuseColor.rgb *= 1.0 + cheek * (0.18 * exp(-dot(malar, malar))
           - (0.19 + 0.25 * uExpression.y) * exp(-dot(hollow, hollow))
           + 0.29 * uExpression.y * exp(-dot(jaw, jaw)));
-        // The nasolabial fold deepens under strain, leaving a thin
-        // highlight on the cheek side and a soft shadow on the lip side.
-        // Follow the arch around the moving corner of the mouth.
-        // Pull the fold obliquely under the raised cheek on the drive.
+        // Follow the cheek's fitted arch. It starts beside the nostril
+        // and diffuses out over the rounded tissue beside the lips.
         float depth = clamp(-vSkull.y - 0.018, 0.0, 0.057);
-        float crease = abs(vSkull.z) - (nostrilX + 0.010)
-          - depth * (0.52 - 3.6 * depth + 0.081 * uExpression.y) + 0.00071 * grain;
-        float fold = corner * (1.0 - smoothstep(0.009, 0.026, abs(vSkull.y + 0.043)))
-          * (0.14 + 0.28 * uExpression.y + 0.09 * uExpression.x - 0.082 * uFeatures.x);
-        diffuseColor.rgb *= 1.0 - fold * (1.0 - smoothstep(0.0, 0.0035 + aaSkin, abs(crease)));
-        diffuseColor.rgb *= 1.0 + 0.49 * fold * (1.0 - smoothstep(0.0, 0.006, abs(crease - 0.005)));
+        float crease = abs(vSkull.z) - (nostrilX + 0.009)
+          - depth * (0.78 + 0.12 * uFeatures.y - 8.8 * depth + 0.06 * uExpression.y) + 0.0011 * grain;
+        float fold = corner * smoothstep(0.014, 0.023, -vSkull.y)
+          * (1.0 - smoothstep(0.012, 0.044, depth))
+          * (0.121 + 0.17 * uExpression.y + 0.07 * uExpression.x - 0.065 * uFeatures.x);
+        float softness = 0.0048 + 0.11 * depth + aaSkin;
+        float channel = 1.0 - smoothstep(0.0, softness, abs(crease));
+        diffuseColor.rgb *= 1.0 - fold * channel;
+        diffuseColor.rgb *= 1.0 + 0.38 * fold * (1.0 - smoothstep(0.0, softness * 1.5, abs(crease - 0.008)));
         float compress = smoothstep(0.022, 0.039, depth) * (1.0 - smoothstep(0.043, 0.057, depth));
         float furrow = corner * compress * uExpression.y * detail
           * (1.0 - smoothstep(0.0003, 0.0019 + aaSkin, abs(crease - 0.0046 + 0.097 * depth)));
@@ -324,7 +325,7 @@ export function createRiderFace(map: THREE.Texture, portrait: number, { uGroom, 
         float relief = vermilion + (0.00012 * skin.r + 0.00023 * skin.b) * skinDetail + 0.00022 * grain
           - 0.00046 * furrow + 0.00028 * sweat * droplets
           + 0.00053 * philtrum * (ridge - midline)
-          - 0.0032 * fold * (1.0 - smoothstep(0.001, 0.005 + aaSkin, abs(crease)));
+          - 0.0025 * fold * channel;
         // Across the lip and nostril rims the fitted surface can be
         // almost tangent to the view. Limit the slope, not the colour.
         vec3 slope = (tx * dFdx(relief) + ty * dFdy(relief)) / max(1e-12, abs(det));

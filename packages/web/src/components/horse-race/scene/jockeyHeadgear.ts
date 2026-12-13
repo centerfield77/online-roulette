@@ -78,6 +78,34 @@ export function fitRiderContact(face: THREE.Mesh, fittings: THREE.Mesh[]) {
   face.geometry.setAttribute("contact", contact);
 }
 
+/** One close crop runs from behind one ear to the other. Sink the tips
+ * into the neck and the roots under the elastic, without a join at the
+ * back of the skull. The UV margin distinguishes hair from ear cartilage
+ * in the common skin batch. */
+export function croppedHair(seed: number) {
+  const crop = new THREE.PlaneGeometry(1, 1, 66, 8);
+  const { position, uv } = crop.attributes;
+  const length = ((seed >>> 0) % 127) / 126;
+  const curl = ((seed >>> 4) % 251) / 251 * Math.PI * 2;
+  for (let i = 0; i < position.count; i++) {
+    const u = uv.getX(i), t = 1 - uv.getY(i);
+    const a = (u - 0.5) * 2.78;
+    const ear = THREE.MathUtils.smoothstep(Math.abs(a), 0.68, 1.39);
+    const lock = Math.sin(19 * a + curl + t * 0.78) + 0.64 * Math.sin(37 * a + t * 2.4);
+    const sweep = a + 0.052 * Math.sin(curl + 2.1 * a) * t;
+    const edge = THREE.MathUtils.smoothstep(t, 0.65, 1);
+    const comb = Math.sin(Math.PI * t) * (0.005 + 0.005 * length + 0.0018 * lock);
+    const tip = 0.523 - 0.051 * length + (0.011 + 0.015 * length) * ear + 0.0053 * lock;
+    const y = THREE.MathUtils.lerp(0.588 - 0.012 * ear, tip, t);
+    const x = 0.417 - (0.103 + comb - 0.043 * edge) * Math.cos(sweep);
+    const z = (0.087 + 0.58 * comb - 0.029 * edge - 0.012 * ear) * Math.sin(sweep);
+    position.setXYZ(i, x, y, z);
+    uv.setX(i, 2 + u);
+  }
+  crop.computeVertexNormals();
+  return crop;
+}
+
 /** Fit a six-panel cover to the shell. The small amount of slack above
  * the elastic changes with each fit, but the button and rim stay put. */
 export function helmetCover(seed = 0) {
@@ -167,7 +195,7 @@ export function goggleStud(radius: number) {
 
 /** Curve both the lens and its continuous rubber seal back towards the
  * temple. Relieve the inner corners above the bridge of the nose. */
-export function racingGoggle(side: number) {
+export function racingGoggle(side: number, fit = 0) {
   // Spread the grid across a single moulded sheet. Its gentle curvature
   // keeps the skyline from pinching into a bright line along the seal.
   const lens = new THREE.PlaneGeometry(2, 2, 24, 18).rotateY(Math.PI / 2);
@@ -180,7 +208,7 @@ export function racingGoggle(side: number) {
   // of the glass and use the same tinted batch as the strap fasteners.
   const vent = new THREE.TorusGeometry(0.0063, 0.00155, 8, 24).rotateY(Math.PI / 2)
     .translate(0.0012, -0.0065, 0.029 * side);
-  const metal = new THREE.Color("#a89871");
+  const metal = new THREE.Color("#a89871").lerp(new THREE.Color("#b7bec2"), 0.5 + 0.5 * fit);
   const dye = new THREE.Float32BufferAttribute(vent.getAttribute("position").count * 3, 3);
   for (let i = 0; i < dye.count; i++) {
     const polish = 0.54 + 0.46 * vent.getAttribute("normal").getX(i);
@@ -195,7 +223,11 @@ export function racingGoggle(side: number) {
       const y = p.getY(i);
       const bridge = 0.013 * THREE.MathUtils.smoothstep(-u, 0.26, 0.87)
         * THREE.MathUtils.smoothstep(-y, -0.005, 0.018);
-      const rim = 1 + 0.21 * u * u - 0.084 * u;
+      // Fit a shallow or deep lower cup over the rider's cheek. Warp
+      // all three surfaces together, leaving the bridge and studs fixed.
+      const cup = THREE.MathUtils.smoothstep(-y, -0.009, 0.029)
+        * (1 - THREE.MathUtils.smoothstep(Math.abs(u - 0.17), 0.18, 0.77));
+      const rim = 1 + 0.21 * u * u - 0.084 * u + 0.109 * fit * cup;
       const depth = g === gasket ? 0 : 0.002 + 0.011 * (1 - u * u - (y / 0.032) ** 2);
       p.setXYZ(i, p.getX(i) + depth - 0.008 * u * u, y * rim + 0.004 * u + bridge, p.getZ(i));
     }

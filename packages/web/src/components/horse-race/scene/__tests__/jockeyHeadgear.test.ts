@@ -1,7 +1,29 @@
 import * as THREE from "three";
-import { fitRiderContact, goggleStud, helmetCover, helmetElastic, poseRiderFace } from "../jockeyHeadgear";
+import { croppedHair, fitRiderContact, goggleStud, helmetCover, helmetElastic, poseRiderFace } from "../jockeyHeadgear";
 
 const racing = { phase: 3, speed: 16, effort: 1, bodyLift: 0, bodyPitch: 0, neckPitch: 0.9, raceElapsed: 1.7 };
+
+it("tucks the cropped hair beneath the strap and into the nape without a gap down the middle", () => {
+  const lengths: number[] = [];
+  for (const seed of [0, 126, 3303216448]) {
+    const hair = croppedHair(seed);
+    const { position, normal, uv } = hair.attributes;
+    const cols = hair.parameters.widthSegments + 1;
+    let lowest = Infinity;
+    for (let i = 0; i < position.count; i++) {
+      expect(uv.getX(i)).toBeGreaterThanOrEqual(2);
+      if (i < cols) expect(position.getY(i)).toBeGreaterThan(0.574);
+      if (i % cols !== (cols - 1) / 2) continue;
+      expect(Math.abs(position.getZ(i))).toBeLessThan(0.006);
+      expect(normal.getX(i)).toBeLessThan(0);
+      expect(position.getY(i)).toBeLessThan(lowest);
+      lowest = position.getY(i);
+    }
+    lengths.push(lowest);
+    hair.dispose();
+  }
+  expect(lengths[0] - lengths[1]).toBeGreaterThan(0.012);
+});
 
 it("braces the jaw under load, independently of the slower breath and blink", () => {
   const at = (phase: number, runOut = 0) => poseRiderFace(new THREE.Vector4(), 0, {

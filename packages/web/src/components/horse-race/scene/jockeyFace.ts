@@ -37,7 +37,12 @@ export function faceShape(features: THREE.Vector3) {
     const lowerLip = feature(y, z, lipHeight - 0.0057, 0, 0.0069, 0.020);
     const mouth = feature(y, z, lipHeight, 0, 0.0029, 0.031);
     const nostril = feature(y, z, -0.024 - 0.002 * projection, 0.014 + 0.002 * boneWidth, 0.0034, 0.006);
-    const smileLine = feature(y, z - 0.32 * (-y - 0.019), -0.04, 0.025, 0.024, 0.006);
+    // Wrap from the outside of the nostril around the corner of the
+    // mouth. Carry most of the volume on the cheek side of the fold.
+    const depth = THREE.MathUtils.clamp(-y - 0.018, 0, 0.048);
+    const fold = 0.023 + 0.002 * boneWidth + depth * (0.78 + 0.12 * mouthSet - 8.8 * depth);
+    const smileLine = feature(y, z, -0.034, fold, 0.018, 0.007 + 0.11 * depth);
+    const cushion = feature(y, z, -0.031, fold + 0.010, 0.018, 0.014);
     const jaw = feature(y, z, -0.084, 0.012, 0.013, 0.034);
     const underLip = feature(y, z, lipHeight - 0.015, 0, 0.0067, 0.018);
     const corner = feature(y, z, lipHeight - 0.002, 0.028 + boneWidth * 0.003, 0.0074, 0.0095);
@@ -52,14 +57,18 @@ export function faceShape(features: THREE.Vector3) {
       + 0.0105 * wing + 0.0033 * columella - 0.004 * nostril - 0.0012 * philtrum
       + 0.0018 * dome - 0.0017 * sulcus;
     const maxilla = feature(y, z, -0.043, 0, 0.020, 0.025);
-    const midFace = (0.0053 + 0.0018 * mouthSet) * maxilla - 0.009 * socket
-      + (0.009 + 0.0032 * boneWidth) * cheek - (0.0024 - 0.0006 * mouthSet) * smileLine
+    const midFace = (0.0053 + 0.0034 * mouthSet) * maxilla - 0.009 * socket
+      + (0.009 + 0.0032 * boneWidth) * cheek - (0.00145 - 0.0005 * mouthSet) * smileLine
+      + (0.0019 + 0.001 * boneWidth) * cushion
       - (0.0049 + 0.003 * mouthSet) * hollow;
     // Round the slope into the chin. The crease beneath the lip is
     // shallow even when the lower lip protrudes during an exhale.
-    const chin = (0.0078 + projection * 0.005) * jaw + (0.0042 - 0.0014 * mouthSet) * upperLip
-      + (0.0040 + 0.0013 * mouthSet) * lowerLip - 0.0024 * mouth - 0.0017 * underLip - 0.0024 * corner;
-    pos.setX(i, x + front * (nose + midFace + chin));
+    const chin = (0.0078 + projection * 0.005) * jaw + (0.0038 - 0.0014 * mouthSet) * upperLip
+      + (0.0048 + 0.0015 * mouthSet) * lowerLip - 0.00185 * mouth - 0.0013 * underLip - 0.0024 * corner;
+    // Round the chin through to the underside, leaving the strap's
+    // contact point behind it fixed across the range of jaw shapes.
+    const pad = feature(y, z, -0.088, 0, 0.016, 0.033) * THREE.MathUtils.smoothstep(x, 0.027, 0.06);
+    pos.setX(i, x + front * (nose + midFace + chin) + pad * (0.004 + 0.002 * mouthSet - 0.001 * projection));
     const lower = THREE.MathUtils.smoothstep(-y, 0.012, 0.076);
     const jawline = THREE.MathUtils.smoothstep(-y, 0.051, 0.100);
     // The underside rises back towards the earlobe. Vary the angle of
@@ -106,7 +115,8 @@ export function faceShape(features: THREE.Vector3) {
         + 0.0017 * sidePlane * malar));
     color.copy(flesh).lerp(stubble, front * THREE.MathUtils.smoothstep(-y, 0.042, 0.105) * 0.48);
     color.lerp(lips, front * Math.min(1, upperLip * 0.62 + lowerLip * 0.55 + mouth));
-    color.multiplyScalar(1 - front * (0.15 * socket + nostril * 0.67 + mouth * 0.50 + smileLine * 0.12)); colors.push(color.r, color.g, color.b);
+    color.multiplyScalar(1 - front * (0.15 * socket + nostril * 0.67 + mouth * 0.45 + smileLine * 0.065));
+    colors.push(color.r, color.g, color.b);
   }
   // Baking normals for both poses makes the highlights follow the moving
   // lip and cheek, including when seen from the shaded side of the track.
