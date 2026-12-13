@@ -15,7 +15,7 @@ import { PATROL_TOWER_X, serviceSpurs } from "./infieldLayout";
 import { createGateCrew } from "./gateCrew";
 import { gateStaffLayout } from "./gateStaffLayout";
 import { cullStaticBatch } from "./staticBatch";
-import { horseTransport, seatHorseTransport } from "./horseTransport";
+import { horseTransport, seatHorseTransport, transportContacts } from "./horseTransport";
 import { loadModel, takeNode, type ModelNode, type ModelPart } from "./models";
 import { createConcreteMaterial } from "./props";
 import { createRustyMetalMaterial } from "./rust";
@@ -70,6 +70,12 @@ const INFIELD = {
   hedgeZ: TRACK_HALF_WIDTH + 64,
 };
 const HEDGE_HALF_TURN = new THREE.Matrix4().makeScale(-1, 1, -1);
+
+// Park just beyond the steep section, on the level shoulder by the hedge.
+// The rear loading ramp points away from the dirt course.
+export const horseboxParking = {
+  node: "HorseAmbulance", x: serviceSpurs[0] - 0.78, z: INFIELD.hedgeZ + 1.5, angle: FACE.stands,
+} as const;
 
 // 入線後に勝ち馬を追う内馬場のカメラより奥に停める。幅6.6mのハローを
 // 管理道路へ張り出させず、手前の生け垣と奥の横断路の間で縦列に並べる。
@@ -436,10 +442,34 @@ function createCourseShadows() {
         else patch(matrix, center, 5.8, 4.7, 0.65, 3);
       }
     },
-    vehicles(tires: THREE.BufferGeometry, transforms: THREE.Matrix4[], ambulance: boolean) {
+    vehicles(tires: THREE.BufferGeometry, transforms: THREE.Matrix4[], name: ExtraNode, sun: THREE.Vector3) {
       const bounds = tires.boundingBox!;
       const size = bounds.getSize(new THREE.Vector3()), center = bounds.getCenter(new THREE.Vector3());
-      if (ambulance) {
+      if (name === "HorseAmbulance") {
+        // The long loading box shades the pavement well beyond the axle
+        // centres. Follow the crest with cells shorter than 60 cm to
+        // keep the middle of the shadow from clipping through the road.
+        const cast = new THREE.Vector3(-sun.x, 0, -sun.z).divideScalar(Math.max(0.15, sun.y));
+        const shifted = new THREE.Matrix4();
+        for (const matrix of transforms) {
+          for (const x of [-1.82, 1.72]) {
+            const axle = new THREE.Vector3(x, 0, 0);
+            patch(matrix, axle, 6.23, 3.62, 0.65, 11);
+            // The roof over the stalls sits higher than the cab.
+            const reach = x < 0 ? 2.2 : 1.65;
+            shifted.copy(matrix);
+            shifted.elements[12] += cast.x * reach;
+            shifted.elements[14] += cast.z * reach;
+            patch(shifted, axle, 6.4, 4.78, 0.23, 11);
+          }
+          for (const wheel of transportContacts) {
+            patch(matrix, wheel, 1.52, 1.29, 0.56, 2);
+            patch(matrix, wheel, 0.62, 0.54, 0.81, 1);
+          }
+        }
+        return;
+      }
+      if (name === "Ambulance") {
         // Place the contact directly under the compressed tread. Taking the
         // first vertex of a flattened tire shifts the shadow off the axle.
         for (const matrix of transforms) {
@@ -635,8 +665,7 @@ export class CourseExtras {
     const inside = TRACK_HALF_WIDTH;
     // 馬運車・ハロー車・散水車は内馬場の直線側で待機（ハロー車と散水車はレースの合間に馬場を整える）
     placements.push(
-      // 積み降ろし用の後部が走路を向かないよう、内馬場の管理道路の支線に待機。
-      { node: "HorseAmbulance", x: serviceSpurs[0], z: INFIELD.serviceZ + 8, angle: FACE.stands },
+      horseboxParking,
       ...maintenanceParking
     );
     // 写真判定のカメラはゴール線の延長上から、ゴール線に沿って走路を写す
@@ -809,7 +838,7 @@ export class CourseExtras {
       }
       for (const part of node.parts) {
         if (isCrew && part.materialName !== "Wood") continue;
-        if (part.materialName === "Tire") contact.vehicles(part.geometry, matrices, name === "Ambulance");
+        if (part.materialName === "Tire") contact.vehicles(part.geometry, matrices, name, this.uniforms.uSunDir.value);
         if (name === "FlowerBed" && (part.materialName === "Flower" || part.materialName === "Foliage")) continue;
         if (part.materialName === "Foliage" && (name === "HedgeSegment" || name === "SteepleHedge")) {
           const batches = hedgeBatches(

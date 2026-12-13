@@ -1,6 +1,6 @@
 import { planBroadcast } from "../../../../utils/raceCamera";
 import { FINISH_S, NAKAYAMA_INNER, racePathFor } from "../../../../utils/trackPath";
-import { maintenanceParking } from "../courseExtras";
+import { horseboxParking, maintenanceParking } from "../courseExtras";
 import { serviceSpurs } from "../infieldLayout";
 
 // No texture or GLTF loader is needed to check the fixed parking sites.
@@ -27,7 +27,16 @@ it("整備車両が管理道路にはみ出さず、互いに重ならない", (
   }
 });
 
-it.each(["dirt", "turf"] as const)("%sの中継と入線後の追走で整備車両が馬を遮らない", surface => {
+it("馬運車は支線の急坂を上ったところで待機し、車輪が側溝にかからない", () => {
+  const { x, z } = horseboxParking;
+  // The spur reaches the top of the cutting at the z=78.5 terrain seam.
+  expect(z).toBeGreaterThanOrEqual(78.5);
+  expect(z + 4).toBeLessThan(117 - 2.4);
+  expect(Math.abs(x - serviceSpurs[0]) + 1.08).toBeLessThan(1.93);
+});
+
+it.each(["dirt", "turf"] as const)("%sの中継と入線後の追走で待機車両が馬を遮らない", surface => {
+  const parked = [...vehicles, { ...horseboxParking, centerY: 1.5, radius: Math.hypot(4.02, 1.42, 2) }];
   for (const meters of [1200, 1800, 2400, 3200]) {
     const path = racePathFor(surface, meters);
     const { cuts, winner } = planBroadcast(path, meters);
@@ -40,10 +49,15 @@ it.each(["dirt", "turf"] as const)("%sの中継と入線後の追走で整備車
         for (const lane of [-9, 0, 10]) {
           const horse = path.pointAt(s, lane);
           const dx = horse.x - camera.x, dz = horse.z - camera.z;
-          for (const vehicle of vehicles) {
+          for (const vehicle of parked) {
             const x = vehicle.x - camera.x, z = vehicle.z - camera.z;
-            const t = Math.max(0, Math.min(1, (dx * x + dz * z) / (dx * dx + dz * dz)));
-            margin = Math.min(margin, Math.hypot(x - t * dx, z - t * dz) - vehicle.radius);
+            // The third-turn sightline passes over the horsebox at 23 m.
+            // Account for the roof while keeping the full horizontal
+            // clearance test for the tractor and the water truck.
+            const y = "centerY" in vehicle ? vehicle.centerY - camera.y : 0;
+            const dy = "centerY" in vehicle ? horse.y - camera.y : 0;
+            const t = Math.max(0, Math.min(1, (dx * x + dy * y + dz * z) / (dx * dx + dy * dy + dz * dz)));
+            margin = Math.min(margin, Math.hypot(x - t * dx, y - t * dy, z - t * dz) - vehicle.radius);
           }
         }
       }

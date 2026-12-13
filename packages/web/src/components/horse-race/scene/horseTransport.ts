@@ -4,6 +4,29 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 import type { ModelNode, ModelPart } from "./models";
 
 const rearAxle = -2.36, frontAxle = 2.65;
+const halfTrack = 0.959, hub = 0.444;
+export const transportContacts = [rearAxle, frontAxle].flatMap(x =>
+  [-halfTrack, halfTrack].map(z => new THREE.Vector3(x, 0, z))
+);
+
+// Roll the shoulder around the rim and flatten the tread under load.
+function truckTire(side: number) {
+  const profile = [
+    [0, -0.116], [0.397, -0.126], [0.445, -0.113], [0.46, -0.092],
+    [0.46, 0.092], [0.445, 0.113], [0.418, 0.129], [0.362, 0.144],
+    [0.311, 0.131], [0.286, 0.135], [0.264, 0.111],
+  ];
+  const tire = new THREE.LatheGeometry(profile.map(([r, z]) => new THREE.Vector2(r, z)), 32);
+  tire.rotateX(side * Math.PI / 2);
+  const position = tire.getAttribute("position");
+  for (let i = 0; i < position.count; i++) {
+    const y = position.getY(i) + hub;
+    position.setY(i, Math.max(0, y) - hub);
+    const bulge = 1 + 0.086 * (1 - THREE.MathUtils.smoothstep(y, 0, 0.19));
+    position.setZ(i, position.getZ(i) * bulge);
+  }
+  return tire;
+}
 
 // The access road climbs out of the dirt-course cutting. Use the grade
 // between the axles so the front and rear tires share the same contact plane.
@@ -15,7 +38,7 @@ export function seatHorseTransport(matrix: THREE.Matrix4, height: (x: number, z:
   const rear = at(rearAxle), front = at(frontAxle);
   const grade = (front - rear) / (frontAxle - rearAxle);
   matrix.multiply(new THREE.Matrix4().makeRotationZ(Math.atan(grade)));
-  matrix.elements[13] = rear - rearAxle * grade - 0.012;
+  matrix.elements[13] = rear - rearAxle * grade - 0.005;
 }
 
 // Two-axle cab-over horsebox, metres. +X is the front, Y=0 the road.
@@ -36,7 +59,10 @@ export function horseTransport(): ModelNode {
     const colours = new THREE.BufferAttribute(new Float32Array(positions.count * 3), 3);
     for (let i = 0; i < positions.count; i++) {
       // Road grime and the shade beneath the overhanging sill.
-      const shade = 0.58 + 0.42 * THREE.MathUtils.smoothstep(positions.getY(i), 0, 1.38);
+      const y = positions.getY(i);
+      const shade = name === "Tire"
+        ? (0.42 + 0.58 * THREE.MathUtils.smoothstep(y, 0, 0.18)) * (1 - 0.78 * THREE.MathUtils.smoothstep(y, 0.55, 0.9))
+        : 0.58 + 0.42 * THREE.MathUtils.smoothstep(y, 0, 1.38);
       colours.setXYZ(i, base.r * shade, base.g * shade, base.b * shade);
     }
     geometry.setAttribute("color", colours);
@@ -76,11 +102,10 @@ export function horseTransport(): ModelNode {
     for (const side of [-1, 1]) {
       const wheel = (offset: number, radius: number, depth: number, color: string, name?: string) =>
         add(new THREE.CylinderGeometry(radius, radius, depth, 24).rotateX(Math.PI / 2),
-          color, x, 0.444, side * offset, name);
+          color, x, hub, side * offset, name);
       box(x - 0.51, 0.45, side * 0.96, 0.04, 0.52, 0.34, seal);
       // Recessed wheel dish, rolled rim, vent holes and hub bolts.
-      wheel(0.959, 0.442, 0.236, "#232528", "Tire");
-      add(new THREE.TorusGeometry(0.354, 0.084, 8, 28), "#232528", x, 0.444, side * 1.025, "Tire");
+      add(truckTire(side), "#333539", x, hub, side * halfTrack, "Tire");
       wheel(1.081, 0.276, 0.055, iron, "Brightwork");
       wheel(1.111, 0.225, 0.018, satin, "Brightwork");
       wheel(1.127, 0.119, 0.055, bright, "Brightwork");
