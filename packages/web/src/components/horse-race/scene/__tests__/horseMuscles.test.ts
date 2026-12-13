@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { articulateHoof } from "../horseGallop";
 import {
-  gatherHamstring, glideShoulder, glideThigh, muscleTension,
+  gatherHamstring, glideShoulder, glideThigh, muscleTension, poseScapula,
   refineLimbJoints, rollLimbJoint, rollUpperLeg, shapeRacehorse,
 } from "../horseMuscles";
 
@@ -32,6 +32,26 @@ it("keeps a single curved surface across neighbouring triangles when a fetlock t
     expect(skin.getAttribute("skinWeight").getX(i)).toBeGreaterThan(0.6);
   }
   skin.dispose();
+});
+
+it("同じ前腕角でも、引き上げた肩は伸ばした肩より後ろに残り、着地すると胸が肩の間に沈む", () => {
+  const pose = (sweep: number, bend: number, load: number, gallop = 1) => {
+    const blade = new THREE.Group();
+    blade.position.set(0.71, 1.24, 0.225);
+    blade.rotation.z = sweep;
+    poseScapula(blade, 0.62, 1.265, bend, load, gallop);
+    return blade;
+  };
+  const folded = pose(0.72, -1.86, 0), open = pose(0.72, -0.21, 0);
+  expect(folded.position.y - open.position.y).toBeGreaterThan(0.02);
+  expect(folded.position.x).toBeLessThan(open.position.x);
+  const support = pose(0.11, -0.06, 1), airborne = pose(0.11, -0.06, 0);
+  expect(support.position.y - airborne.position.y).toBeGreaterThan(0.015);
+  expect(support.rotation.z).toBeLessThan(airborne.rotation.z);
+  expect(support.position.z).toBe(0.225);
+  const walk = pose(0.44, -0.74, 0.28, 0);
+  expect(walk.position.toArray()).toEqual([0.71, 1.24, 0.225]);
+  expect(walk.rotation.z).toBe(0.44);
 });
 
 it("slides the shoulder skin on protraction and resets it on the very next walking frame", () => {
@@ -1075,6 +1095,27 @@ it("joins the forearm to the paired pectorals and hands off the elbow to the sho
   expect(weights.getW(5)).toBeGreaterThan(weights.getW(4));
   for (let i = 0; i < positions.count; i++) {
     expect(new THREE.Vector3().fromBufferAttribute(normals, i).length()).toBeCloseTo(1, 6);
+  }
+  skin.dispose();
+});
+
+it.each([true, false])("肘の前後で胸と肩を動かす重みが段差なく変わる（量子化 %s）", packed => {
+  const samples = [0.54, 0.618, 0.622, 0.67];
+  const position = new THREE.Float32BufferAttribute(samples.flatMap(x => [x, 1.11, 0.258]), 3);
+  const bones = new THREE.Uint8BufferAttribute(samples.length * 4, 4);
+  const weights = packed ? new THREE.Uint8BufferAttribute(samples.length * 4, 4, true)
+    : new THREE.Float32BufferAttribute(samples.length * 4, 4);
+  for (let i = 0; i < samples.length; ++i) {
+    bones.setXYZW(i, 0, 11, 0, 0);
+    weights.setXYZW(i, 0.48, 0.52, 0, 0);
+  }
+  const skin = new THREE.BufferGeometry().setAttribute("position", position)
+    .setAttribute("normal", new THREE.Float32BufferAttribute(samples.flatMap(() => [0, 0, 1]), 3))
+    .setAttribute("skinIndex", bones).setAttribute("skinWeight", weights);
+  shapeRacehorse(skin);
+  expect(weights.getW(3)).toBeGreaterThan(weights.getW(0) + 0.15);
+  for (let j = 0; j < 4; j++) {
+    expect(Math.abs(weights.getComponent(2, j) - weights.getComponent(1, j))).toBeLessThan(0.025);
   }
   skin.dispose();
 });

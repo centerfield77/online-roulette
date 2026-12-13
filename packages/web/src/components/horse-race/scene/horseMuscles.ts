@@ -130,13 +130,28 @@ export function rollUpperLeg(bone: THREE.Bone, length: number, front: boolean, s
   // releasing the extra roll as the blade starts to slide forward.
   const tuck = front ? smoothstep(-bend, 0.48, 1.60) * (1 - smoothstep(sweep, 0.04, 0.88)) : 0;
   const roll = gallop * (front
-    ? 0.235 * smoothstep(sweep, 0.32, 1.19) + 0.078 * smoothstep(sweep, 0.89, 1.24)
+    ? 0.333 * smoothstep(sweep, 0.24, 1.11) + 0.047 * smoothstep(sweep, 0.89, 1.24)
       - 0.093 * fold - 0.096 * smoothstep(-sweep, 0.05, 0.36) + 0.228 * tuck
     : 0.147 * smoothstep(sweep, 0.09, 0.54) - 0.116 * smoothstep(-sweep, 0.08, 0.73) + 0.079 * recovery);
   bone.rotation.z = roll;
   // T(0,-length) R(roll) T(0,length) keeps the joint centre fixed.
   bone.position.set(-length * Math.sin(roll), length * (Math.cos(roll) - 1), 0);
   return roll;
+}
+
+/** The same forearm angle occurs twice in swing. On the way up the
+ * folded knee lifts the shoulder point while the elbow trails. As the
+ * leg opens the shoulder advances, then the ribs settle between the
+ * blades on landing. Only move the skin carrier after solving the foot. */
+export function poseScapula(shoulder: THREE.Group, hipX: number, hipY: number, bend: number, load: number, gallop: number) {
+  const { smoothstep } = THREE.MathUtils;
+  const sweep = shoulder.rotation.z;
+  const advance = smoothstep(sweep, 0.42, 1.23);
+  const folded = smoothstep(-bend, 0.34, 1.85);
+  const recovery = folded * (1 - advance);
+  shoulder.position.x += gallop * (0.50 * (hipX - shoulder.position.x) + 0.190 * advance - 0.030 * recovery - 0.014 * load);
+  shoulder.position.y += gallop * (0.76 * (hipY - shoulder.position.y) + 0.164 * advance + 0.038 * folded + 0.028 * load);
+  shoulder.rotation.z += gallop * (-0.67 * sweep + 0.058 * recovery - 0.037 * load);
 }
 
 /** Let the hide slide back over the advancing shoulder blade. The neck
@@ -493,6 +508,8 @@ const braceChest: Fibre[] = [
   [0.797, 1.065, 0.125, 0.155, 0.112, 0.091, 0.65, 0.014, -0.004, -0.006],
   [0.532, 1.282, 0.332, 0.158, 0.249, 0.172, 0.27, -0.015, 0.025, 0.004],
   [0.687, 1.237, 0.307, 0.112, 0.178, 0.124, -0.35, 0.009, 0.016, 0.007],
+  [0.538, 1.128, 0.320, 0.119, 0.224, 0.138, -0.13, -0.011, 0.008, 0.014],
+  [0.499, 0.962, 0.219, 0.110, 0.124, 0.136, -0.24, -0.012, 0.015, -0.003],
   // The trunk settles between the two blades during support. Raise
   // the spine of the loaded blade and release the hollow behind it.
   [0.586, 1.548, 0.370, 0.144, 0.244, 0.192, -0.54, -0.010, 0.016, 0.004],
@@ -535,7 +552,8 @@ const reachFore: Fibre[] = [
   // Lift the transverse fibres over the reaching arm. Keep the fold
   // under the rib cage clear of the advancing elbow on this side.
   [0.650, 1.026, 0.116, 0.179, 0.141, 0.086, 0.63, -0.010, 0.021, 0.009],
-  [0.475, 1.008, 0.206, 0.152, 0.118, 0.159, -0.25, 0.026, 0.021, -0.005],
+  [0.442, 0.988, 0.194, 0.141, 0.143, 0.149, -0.25, 0.038, 0.037, -0.013],
+  [0.769, 1.081, 0.268, 0.173, 0.226, 0.132, 0.40, 0.026, 0.008, 0.018],
   [0.507, 1.267, 0.389, 0.145, 0.172, 0.124, 0.35, -0.009, 0.006, 0.010],
   // Spread the upper attachment against the sternum as the shoulder
   // advances, keeping the leading edge flush with the base of the neck.
@@ -549,14 +567,15 @@ const reachFore: Fibre[] = [
   // leading edge rises into the base of the neck above the collar.
   [0.544, 1.674, 0.319, 0.173, 0.185, 0.178, -0.51, -0.031, 0.009, 0.015],
   [0.710, 1.583, 0.327, 0.113, 0.188, 0.173, -0.55, 0.013, 0.011, 0.019],
-  // Preserve the long extensor and the hollow behind it as the arm
-  // straightens. This is applied after relaxing the folded elbow.
-  [0.491, 0.994, 0.222, 0.167, 0.180, 0.186, -0.22, 0.044, 0.011, -0.006],
+  // Lift the skin behind the elbow, but keep the point of the elbow
+  // below the fold, carrying the long head down towards the radius.
+  [0.465, 1.008, 0.231, 0.130, 0.176, 0.152, -0.22, 0.032, 0.027, -0.008],
+  [0.541, 1.112, 0.313, 0.121, 0.253, 0.146, -0.23, -0.009, -0.008, 0.022],
   [0.528, 1.225, 0.312, 0.168, 0.207, 0.160, 0.36, 0.014, 0.004, -0.018],
   [0.636, 1.136, 0.333, 0.137, 0.212, 0.166, 0.16, 0.010, 0.008, 0.020],
   [0.668, 0.978, 0.302, 0.091, 0.166, 0.140, 0.18, 0.011, 0.001, 0.018],
   [0.597, 0.997, 0.313, 0.059, 0.181, 0.133, -0.07, 0.004, 0.003, -0.017],
-  [0.554, 0.900, 0.227, 0.099, 0.192, 0.127, -0.17, -0.021, 0.005, 0.005],
+  [0.550, 0.957, 0.227, 0.112, 0.213, 0.127, -0.17, -0.031, 0.009, 0.009],
   [0.691, 0.893, 0.224, 0.092, 0.190, 0.114, 0.13, 0.010, 0.002, 0.005],
 ];
 const foldFore: Fibre[] = [
@@ -564,7 +583,7 @@ const foldFore: Fibre[] = [
   // chest broaden on that side, clear of the breast collar and midline.
   [0.884, 1.167, 0.174, 0.198, 0.171, 0.134, 0.53, -0.009, -0.012, 0.017],
   [0.743, 1.047, 0.139, 0.179, 0.123, 0.108, 0.61, -0.016, -0.006, 0.010],
-  [0.819, 1.232, 0.306, 0.155, 0.151, 0.136, 0.57, 0.005, 0.006, 0.016],
+  [0.803, 1.184, 0.287, 0.161, 0.194, 0.135, 0.42, 0.010, 0.002, 0.021],
   // The elbow draws back as the knee closes. Carry that tension up
   // the back of the blade, flattening the leading head of the deltoid.
   [0.501, 1.376, 0.392, 0.155, 0.244, 0.143, 0.07, -0.019, 0.012, 0.018],
@@ -575,7 +594,7 @@ const foldFore: Fibre[] = [
   [0.524, 0.919, 0.226, 0.114, 0.212, 0.143, -0.25, -0.019, 0.008, 0.004],
   [0.679, 0.864, 0.230, 0.086, 0.170, 0.115, 0.14, 0.015, 0.004, 0.010],
   [0.626, 0.877, 0.307, 0.048, 0.161, 0.093, 0.10, 0.002, 0, -0.010],
-  [0.550, 0.977, 0.312, 0.119, 0.180, 0.093, -0.31, -0.006, 0.016, 0.015],
+  [0.550, 1.019, 0.312, 0.119, 0.224, 0.115, -0.31, -0.009, 0.016, 0.020],
 ];
 
 /** Add longitudinal displacement to the same targets as the existing
@@ -869,9 +888,10 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
       // Let the skin slide up the front of the breast instead of
       // bunching at the short forward edge of the baked leg weights.
       let attachment = baked >= 2 ? weights.getY(i) : 0;
-      if (x > 0.62 && y < 1.37) {
+      if (x > 0.53 && y < 1.37) {
         const lowerChest = (1 - smoothstep(y, 0.92, 1.52)) * (1 - smoothstep(x, 0.705, 1.228));
-        attachment = THREE.MathUtils.lerp(lowerChest, attachment, smoothstep(y, 1.13, 1.37));
+        const fan = smoothstep(x, 0.53, 0.68) * (1 - smoothstep(y, 1.13, 1.37));
+        attachment = THREE.MathUtils.lerp(attachment, lowerChest, fan);
       }
       const base = Math.max(attachment, hamstring, breast) * THREE.MathUtils.lerp(1, spread * girth, chest);
       const limb = pack(base + (1 - base) * glide);
@@ -879,7 +899,7 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
       const neck = pack(smoothstep(alongNeck, -0.04, 0.40) * (1 - limb));
       // The shoulder bones follow scapular glide and pelvis rotation
       // without pulling the whole shoulder around the knee's pivot.
-      const pectoral = THREE.MathUtils.lerp(1, smoothstep(x, 0.57, 0.88), smoothstep(Math.abs(restZ), 0.02, 0.24));
+      const pectoral = THREE.MathUtils.lerp(1, smoothstep(x, 0.58, 0.85), smoothstep(Math.abs(restZ), 0.02, 0.24));
       // The distal skin ends at 0.81 m. Start the thigh at zero weight
       // there so the Achilles contour stays continuous in full flexion.
       const proximal = x < 0
