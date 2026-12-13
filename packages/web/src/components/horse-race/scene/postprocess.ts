@@ -656,6 +656,13 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
     // Jitter along the path would clump several shutter times together.
     vec2 axis = velocity * vec2(uAspect, 1.0) / max(motion, 0.00001);
     float streak = smoothstep(2.0, 8.0, motion / max(pixel, coc));
+    // Transform both pupil axes once. All shutter strata use the same
+    // ellipse, film aspect and depth conversion at this pixel.
+    vec2 squeeze = axis * (streak * 0.94);
+    vec2 film = vec2(coc / uAspect, coc);
+    pupil[0] = (pupil[0] - squeeze * dot(pupil[0], axis)) * film;
+    pupil[1] = (pupil[1] - squeeze * dot(pupil[1], axis)) * film;
+    float depthScale = 2.0 * uProjectionInverse[2][3] * uFocusDistance * uFocusDistance;
     float rolling = distal * smoothstep(2.5, 6.5, footprint);
     float weightSum = mix(1.0, 0.14, smoothstep(0.65, 3.2, footprint));
     vec3 sum = center * weightSum;
@@ -665,15 +672,13 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
       // pan smears one side of the highlight and leaves the other sharp.
       float along = stratum.w - 0.5 + jitter;
       float radius = stratum.z * coc;
-      vec2 spread = pupil * stratum.xy;
-      spread -= axis * dot(spread, axis) * (streak * 0.94);
-      vec2 offset = velocity * along + spread * coc / vec2(uAspect, 1.0);
+      vec2 offset = velocity * along + pupil * stratum.xy;
       vec2 sampleUv = clamp(vUv + offset, vec2(0.001), vec2(0.999));
       float sampleDepth = texture2D(tDepth, sampleUv).x;
       vec4 tap = texture2D(tColor, sampleUv);
       // 手前にあるピントの合ったもの（馬など）が、奥のぼけた背景へにじみ出さないようにする
       float weight = 1.0;
-      float dz = 2.0 * (sampleDepth - depth) * uProjectionInverse[2][3] * uFocusDistance * uFocusDistance;
+      float dz = (sampleDepth - depth) * depthScale;
       if (dz > 0.4) {
         // Also reject sharp foreground edges when the background is panning
         // inside the focus plane. Ignore sub-metre changes along the track.
