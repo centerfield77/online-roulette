@@ -3,6 +3,7 @@ import { centroidColors } from "./centroidColors";
 import { boundaryPoles } from "./courseBoundary";
 import { POND } from "./environment";
 import { createPondBank } from "./pondBank";
+import { infieldGlass } from "./infieldGlass";
 import { DIRT_HALF_WIDTH, NAKAYAMA_DIRT } from "../../../utils/trackPath";
 import {
   bankRail, chaseOffset, chaseRailAt, chaseSegment, pavilion, serviceBuildings, vergeCoverOffset, vergeCoverRuns,
@@ -19,7 +20,7 @@ export function createInfield(groundAt: (x: number, z: number) => number, unifor
   const unit = new THREE.BoxGeometry();
   const material = createConcreteMaterial(uniforms, { color: "#ffffff", joints: true, jointSpacing: 2.9 });
   const rail = new THREE.MeshStandardMaterial({ roughness: 0.64 });
-  const glass = new THREE.MeshStandardMaterial({ roughness: 0.16, metalness: 0.52 });
+  const glass = infieldGlass(uniforms);
   const windows: THREE.Matrix4[] = [];
   const pose = new THREE.Object3D();
   const matrices: THREE.Matrix4[] = [], colors: THREE.Color[] = [];
@@ -55,13 +56,28 @@ export function createInfield(groundAt: (x: number, z: number) => number, unifor
 
   const {x, z, width, depth} = pavilion;
   const edge = z - depth / 2;
+  const landingStart = width * 15 / 40, landingEnd = width * 16 / 40;
+  const aluminium = "#87918c", reveal = "#454f50", sill = "#a2ada9";
+  function guard(cx: number, cz: number, span: number, yaw = 0) {
+    // Round cap, shaded return, two mid rails and a low kick plate.
+    box(cx, 5.412, cz, span, 0.057, 0.111, light, yaw);
+    box(cx, 5.348, cz, span, 0.08, 0.091, reveal, yaw);
+    box(cx, 4.966, cz, span, 0.043, 0.065, aluminium, yaw);
+    box(cx, 4.66, cz, span, 0.059, 0.075, sill, yaw);
+    box(cx, 4.298, cz, span, 0.14, 0.113, reveal, yaw);
+  }
   box(x, 1.79, z, width, 4.0, depth, "#303b3d");
-  box(x, 0.32, z, width + 3, 0.68, depth + 3, fascia);
-  box(x, 3.71, z, width + 5, 0.4, depth + 5, light);
+  box(x, 0.32, z, width + 3, 0.68, depth + 3, "#aab1a8");
+  box(x, 0.064, z, width + 3.06, 0.18, depth + 3.08, "#515954");
+  box(x, 0.575, edge-1.52, width+3, 0.085, 0.045, "#69736e");
+  box(x, 0.662, edge-1.5, width+3.1, 0.09, 0.19, sill);
+  box(x, 3.71, z, width + 5, 0.4, depth + 5, "#bfc3bb");
   box(x, 4.02, z, width + 5.15, 0.22, depth + 5.15, teal);
   box(x, 4.18, z, width + 4.9, 0.10, depth + 4.9, fascia);
   box(x, 3.48, edge-1.21, width+4.8, 0.08, 2.45, shadow);
   box(x, 3.55, edge-2.48, width+5, 0.12, 0.15, green);
+  box(x, 3.83, edge-2.53, width+5.06, 0.053, 0.083, light);
+  box(x, 4.206, edge-2.51, width+5.04, 0.057, 0.11, aluminium);
   box(x, 0.65, edge-0.91, width+2, 0.09, 0.75, shadow);
   // Open stairwells at either end and a raised clerestory over the hall.
   for (const sign of [-1, 1]) {
@@ -70,34 +86,81 @@ export function createInfield(groundAt: (x: number, z: number) => number, unifor
     box(tower, 6.86, z, 9, 1.27, 13.2, glass);
     box(tower, 7.72, z, 9.9, 0.45, 14.2, light);
     box(tower, 7.99, z, 10.1, 0.14, 14.4, green);
-    for (let j = -3; j <= 3; j++) box(tower+j*1.22, 6.88, z-6.63, 0.12, 1.26, 0.15, light);
-    for (let step = 0; step < 18; step++) {
-      const rise = 4.24 * (step + 1) / 18;
-      const sx = tower - sign * (17.2 - step * 0.43);
-      box(sx, rise / 2, edge - 3.57, 0.45, rise, 2.7, fascia);
-      if (step % 3 === 0 || step === 17) box(sx, rise + 0.46, edge - 4.87, 0.06, 0.98, 0.06, shadow);
+    box(tower, 7.48, z, 9.85, 0.083, 14.17, reveal);
+    box(tower, 6.23, z, 9.16, 0.092, 13.34, aluminium);
+    box(tower, 6.12, z, 8.92, 0.11, 13.12, "#767e78");
+    for (const end of [-1, 1]) {
+      box(tower, 7.16, z + 6.65 * end, 9.06, 0.055, 0.09, sill);
+      box(tower + 4.53 * end, 7.16, z, 0.09, 0.055, 13.33, sill);
+      box(tower + 4.34 * end, 5.21, z-6.58, 0.16, 2, 0.15, aluminium);
     }
-    box(tower - sign * 13.54, 3.16, edge - 4.87, 8.82, 0.075, 0.085, shadow, 0, 0, sign * 0.50);
-    box(tower - sign * 10.6, 4.08, edge - 2.41, 2.9, 0.3, 5.2, light);
+    for (let j = -3; j <= 3; j++) box(tower+j*1.22, 6.88, z-6.63, 0.12, 1.26, 0.15, light);
+    const sides = [edge - 4.94, edge - 2.64];
+    for (let step = 0; step < 18; step++) {
+      const rise = 4.23 * (step + 1) / 18;
+      const sx = tower - sign * (17.2 - step * 0.43);
+      box(sx, (rise - 0.05) / 2, edge - 3.79, 0.43, rise - 0.05, 2.35, "#969f99");
+      box(sx, rise - 0.0305, edge - 3.79, 0.48, 0.061, 2.4, "#bdc2ba");
+      if (step % 3 === 0) {
+        for (const rz of sides) box(sx, rise + 0.46, rz, 0.06, 0.98, 0.06, shadow);
+      }
+    }
+    // Follow the rises on the exposed stair cheek. Keep the top of the
+    // landing clear where the flight turns onto the public roof.
+    box(tower - sign * 13.54, 1.95, edge - 4.96, 8.82, 0.18, 0.085, aluminium, 0, 0, sign * 0.50);
+    for (const rz of sides) {
+      box(tower - sign * 13.54, 2.77, rz, 8.86, 0.052, 0.085, shadow, 0, 0, sign * 0.50);
+      box(tower - sign * 13.54, 3.16, rz, 8.86, 0.075, 0.085, shadow, 0, 0, sign * 0.50);
+    }
+    box(tower - sign * 13.54, 0.075, edge - 4.961, 7.69, 0.2, 0.055, "#59625e");
+    // The landing begins after the last nosing. Return the deck railing
+    // around its exposed sides, leaving one full bay as a passage.
+    const outer = x + sign * landingEnd;
+    const turn = tower - sign * (17.2 - 17 * 0.43 - 0.24);
+    const length = Math.abs(outer - turn);
+    box((turn+outer)/2 + sign*0.03, 4.08, edge-3.73, length+0.06, 0.30, 2.56, fascia);
+    box((turn+outer)/2, 3.871, edge-4.82, length+0.12, 0.14, 0.3, reveal);
+    box(outer-sign*0.11, 1.97, edge-3.65, 0.34, 3.97, 2.54, "#858f8a");
+    box(outer-sign*0.11, 0.12, edge-3.65, 0.41, 0.34, 2.66, reveal);
+    box(turn, 4.77, edge-2.64, 0.079, 1.10, 0.079, shadow);
+    for (const px of [turn, (turn+outer)/2, outer]) {
+      box(px, 4.81, edge-4.94, 0.079, 1.18, 0.079, shadow);
+    }
+    box(outer, 4.81, edge-3.64, 0.079, 1.18, 0.079, shadow);
+    guard((turn+outer)/2, edge-4.94, length+0.08);
+    guard(outer, edge-3.635, 2.61, Math.PI/2);
+    const wing = width/2 - landingEnd;
+    guard(outer + sign * wing/2, edge-2.33, wing);
   }
   box(x, 5.22, z+3, width - 32, 2.03, 7.9, glass);
   box(x, 6.39, z+3, width - 30, 0.31, 8.8, fascia);
   box(x, 6.59, z+3, width - 29.8, 0.11, 8.98, teal);
+  box(x, 6.21, z-1.31, width - 30.2, 0.10, 0.31, reveal);
+  box(x, 5.91, z-1.01, width - 32, 0.064, 0.11, aluminium);
+  box(x, 4.44, z-1.01, width - 32, 0.34, 0.12, "#59625e");
   for (let i = 0; i <= 40; i++) {
     const dx = width * (i / 40 - 0.5);
-    box(x+dx, 2.08, edge-0.65, 0.31, 3, 0.49, fascia);
+    box(x+dx, 2.08, edge-0.65, 0.31, 3, 0.49, "#a1aba8");
+    box(x+dx, 0.816, edge-0.65, 0.36, 0.26, 0.56, "#65716d");
+    box(x+dx, 3.027, edge-0.72, 0.37, 0.49, 0.68, "#6c7b78");
     if (i < 40) {
       box(x+dx+1.45, 1.94, edge-0.02, 2.78, 2.47, 0.06, glass);
-      box(x+dx+1.45, 1.88, edge-0.09, 0.065, 2.43, 0.07, fascia);
-      box(x+dx+1.45, 2.62, edge-0.09, 2.78, 0.07, 0.07, fascia);
+      box(x+dx+1.45, 1.88, edge-0.09, 0.065, 2.43, 0.07, aluminium);
+      box(x+dx+1.45, 2.62, edge-0.09, 2.78, 0.07, 0.07, sill);
+      box(x+dx+1.45, 0.73, edge-0.25, 2.78, 0.092, 0.5, reveal);
       box(x+dx+1.45, 3.06, edge-0.58, 2.7, 0.32, 0.13, i % 8 < 4 ? teal : "#808f86");
       box(x+dx+1.45, 3.26, edge-1.01, 2.78, 0.06, 0.9, shadow);
       box(x+dx, 3.22, edge-1.49, 0.12, 0.2, 2.04, "#758480");
+      if (i % 4 === 0) {
+        // Rainwater head and the downpipe on the outside face of a pier.
+        box(x+dx, 1.917, edge-0.967, 0.118, 2.49, 0.14, reveal);
+        box(x+dx, 3.075, edge-1.09, 0.23, 0.25, 0.26, aluminium);
+      }
     }
     box(x+dx, 4.81, edge-2.33, 0.079, 1.18, 0.079, shadow);
     if (Math.abs(dx) < 41) box(x+dx, 5.27, z-0.99, 0.14, 1.94, 0.24, light);
   }
-  for (const height of [4.66, 5.39]) box(x, height, edge-2.33, width, 0.078, 0.085, light);
+  guard(x, edge-2.33, 2*landingStart);
 
   // Light tensile shade canopies over the end bays. A dark soffit and slim
   // rafters keep their outline legible at long focal lengths.
@@ -107,7 +170,12 @@ export function createInfield(groundAt: (x: number, z: number) => number, unifor
       for (const sign of [-1, 1]) {
         box(centre + sign * 1.98, 8.14, edge + 2.3, 4.17, 0.16, 8.3, light, 0, -0.03, -sign * 0.27);
         box(centre + sign * 1.98, 7.98, edge - 1.71, 4.12, 0.10, 0.12, shadow, 0, 0, -sign * 0.27);
+        box(centre + sign * 1.99, 7.991, edge + 1.89, 4.12, 0.12, 0.11, aluminium, 0, 0, -sign * 0.27);
+        box(centre + sign * 3.41, 7.414, edge - 1.425, 1.32, 0.10, 0.116, aluminium, 0, 0, -sign * 0.64);
       }
+      box(centre, 8.566, edge + 2.28, 0.13, 0.12, 8.26, aluminium, 0, -0.03);
+      box(centre, 7.49, edge - 1.42, 8.06, 0.121, 0.141, "#71847f");
+      box(centre, 8.016, edge - 1.42, 0.096, 1.066, 0.122, aluminium);
       box(centre - side * 4, 5.92, edge - 1.42, 0.145, 3.58, 0.145, light);
       box(centre, 5.98, edge + 5.62, 0.15, 3.62, 0.15, light);
     }
