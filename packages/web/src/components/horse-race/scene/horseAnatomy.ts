@@ -228,7 +228,7 @@ function muzzleNormals(head: THREE.BufferGeometry) {
  * Author both normals and positions in the same frame. This also moves
  * the silhouette in the shadow and photo-finish passes. */
 function fitNostrils(head: THREE.BufferGeometry, seed: number) {
-  const position = head.getAttribute("position"), normal = head.getAttribute("normal");
+  const position = head.getAttribute("position");
   const expanded = position.clone();
   const { x, y, slope, rx, ry } = NOSTRIL;
   const bias = ((seed >>> 12) % 157 / 157 - 0.5) * 0.19;
@@ -266,6 +266,11 @@ function fitNostrils(head: THREE.BufferGeometry, seed: number) {
       h + Math.min(lift + 0.002 * pull, 0.27 * clearance),
       z + side * (weight * (rim * (0.007 + 0.012 * wing + 0.014 * flare) - 0.011 - 0.003 * arch) - 0.004 * pull));
   }
+  addFacePose(head, expanded);
+}
+
+function addFacePose(head: THREE.BufferGeometry, expanded: THREE.BufferAttribute | THREE.InterleavedBufferAttribute) {
+  const position = head.getAttribute("position"), normal = head.getAttribute("normal");
   head.setAttribute("position", expanded).setAttribute("normal", normal.clone());
   muzzleNormals(head);
   const tilted = head.getAttribute("normal");
@@ -275,9 +280,8 @@ function fitNostrils(head: THREE.BufferGeometry, seed: number) {
   }
   head.setAttribute("position", position).setAttribute("normal", normal);
   head.morphTargetsRelative = true;
-  head.morphAttributes.position = [expanded];
-  head.morphAttributes.normal = [tilted];
-  return head;
+  (head.morphAttributes.position ??= []).push(expanded);
+  (head.morphAttributes.normal ??= []).push(tilted);
 }
 
 /** Both lips are part of the head. The crease starts at the bit, curves up
@@ -287,14 +291,52 @@ export function mouthLine(x: number) {
   return lipBends.reduce((y, [dy, a, b]) => y + dy * THREE.MathUtils.smoothstep(x, a, b), -0.081);
 }
 
-// Use the same landmarks on the CPU, the muzzle and its separately batched whiskers.
+// The lower lip yields around the bit. Ease the skin under the cheek
+// without displacing the leather, the mouthpiece or the leading lip.
+function fitLowerJaw(head: THREE.BufferGeometry, seed: number) {
+  const p = head.getAttribute("position").clone();
+  const sideBias = ((seed >>> 11) % 109 / 108 - 0.5) * 0.006;
+  const { smoothstep } = THREE.MathUtils;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    const split = y - mouthLine(x);
+    if (split >= 0 || x < 0.085) continue;
+    // The corner around the iron stays fixed. The pad rotates back
+    // beneath the nose, with a little extra give along its free margin.
+    const release = smoothstep(x, 0.552, 0.659) * smoothstep(-split, 0, 0.021);
+    const pad = muscle(x, split, 0.635, -0.019, 0.049, 0.012, 0.0);
+    const side = Math.sign(z);
+    const chin = smoothstep(Math.abs(z), 0.021, 0.077);
+    const under = smoothstep(-split, 0.010, 0.074);
+    const tendon = muscle(x, y, 0.285, -0.139, 0.108, 0.029, 0.24);
+    const muscleBelly = muscle(x, y, 0.184, -0.153, 0.070, 0.067, -0.22);
+    const cheek = smoothstep(x, 0.10, 0.15) * (1 - smoothstep(x, 0.34, 0.47)) * under;
+    p.setXYZ(i, x - release * (0.0047 - 0.0026 * pad),
+      y - (0.012 + 0.0021 * pad) * release - 0.0031 * cheek,
+      z + release * (sideBias + 0.0036 * side * pad * chin)
+        + side * chin * cheek * (0.0029 * tendon - 0.0054 * muscleBelly));
+  }
+  addFacePose(head, p);
+}
+
+/** The nostrils follow the stride. Short releases of the bit have their
+ * own rhythm. Sample from the race clock so a replay can seek directly
+ * to any stride without integrating a jaw spring from the start. */
+export function jawRelease(seed: number, seconds: number, phase: number, gallop: number, effort: number) {
+  const habit = (seed >>> 16) % 131 / 130;
+  const offset = (seed % 233) * (Math.PI * 2 / 233);
+  const cycle = seconds * (3.62 + 2.02 * habit) + offset + 0.71 * Math.sin(1.87 * seconds - offset);
+  const pulse = (0.5 + 0.5 * Math.sin(cycle)) ** 3;
+  const amplitude = 0.46 + 0.31 * Math.sin(1.19 * seconds + offset) + 0.15 * habit;
+  const give = 0.5 + 0.5 * Math.sin(phase + 0.47 + habit);
+  return 0.067 + pulse * amplitude * (0.80 - 0.32 * gallop)
+    + gallop * (0.12 + 0.088 * effort + give * (0.10 + 0.17 * effort));
+}
+
+// The fragment shader uses the same unposed landmarks as the mesh.
 export const MOUTH_GLSL = /* glsl */ `
   float lipDistance(vec3 p) {
     return p.y + 0.081 ${lipBends.map(([dy, a, b]) => `- (${dy}) * smoothstep(${a}, ${b}, p.x)`).join("\n")};
-  }
-  vec3 jawMotion(vec3 p, float flare) {
-    float jaw = smoothstep(0.54, 0.64, p.x) * (1.0 - smoothstep(-0.010, 0.003, lipDistance(p)));
-    return vec3(-0.0034, -0.0078, 0.0) * (0.08 + flare) * jaw;
   }
 `;
 
@@ -427,7 +469,9 @@ export function headShape(seed = 0) {
     }
   }
   shapeMuzzle(head);
-  return fitNostrils(head, seed);
+  fitNostrils(head, seed);
+  fitLowerJaw(head, seed);
+  return head;
 }
 
 /** Sample actual vertices of the symmetric sculpt at assembly time. A band
@@ -505,6 +549,9 @@ export function horseEye(surface: ReturnType<typeof headSurface>, side: number) 
   eye.setAttribute("position", new THREE.Float32BufferAttribute(points, 3));
   eye.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
   eye.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
+  // The eyes and fringe share a single draw. Only the whiskers move with the lips.
+  eye.setAttribute("lipPull", new THREE.Float32BufferAttribute(points.length, 3));
+  eye.setAttribute("chinDrop", new THREE.Float32BufferAttribute(points.length, 3));
   eye.setIndex(indices);
   return eye;
 }
@@ -513,6 +560,7 @@ export function horseEye(surface: ReturnType<typeof headSurface>, side: number) 
  * distance down to the closed lid, V the fraction from root to tip. */
 export function faceFringe(head: THREE.BufferGeometry, surface: ReturnType<typeof headSurface>) {
   const pos = head.getAttribute("position");
+  const roots: { first: number; edge: number; next: number; t: number }[] = [];
   const orbit = surface.flank(EYE.x, EYE.y);
   const points: number[] = [], uv: number[] = [], indices: number[] = [];
   let seed = 109;
@@ -561,6 +609,10 @@ export function faceFringe(head: THREE.BufferGeometry, surface: ReturnType<typeo
       const z = THREE.MathUtils.lerp(pos.getZ(j), pos.getZ(j + 1), t) - 0.0015;
       const length = 0.013 + rand() ** 2 * (upper ? 0.044 : 0.031);
       const rake = upper ? 0.13 + 0.67 * along : 0.22;
+      // The other lip has a different breath bias and the chin can
+      // move off centre. Mirror the edge indices, not the deformation.
+      const edge = side > 0 ? j : ring + HEAD_SIDES - (j - ring);
+      roots.push({ first: points.length / 3, edge, next: edge + side, t });
       hair(x, height, side * z, length * (rake + 0.53 * (rand() - 0.5)),
         -length * (0.25 + 0.63 * rand()), length * side * (0.67 + 0.31 * rand()), 0.00029 + 0.00020 * rand());
     }
@@ -568,6 +620,18 @@ export function faceFringe(head: THREE.BufferGeometry, surface: ReturnType<typeo
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.Float32BufferAttribute(points, 3));
   g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+  // Use the very edge supporting the root. Testing the tip's own height
+  // would bend long upper whiskers down as they cross the mouth line.
+  for (const [index, name] of ["lipPull", "chinDrop"].entries()) {
+    const delta = new THREE.Float32BufferAttribute(points.length, 3);
+    const pose = head.morphAttributes.position![index];
+    const a = new THREE.Vector3(), b = new THREE.Vector3();
+    for (const { first, edge, next, t } of roots) {
+      a.fromBufferAttribute(pose, edge).lerp(b.fromBufferAttribute(pose, next), t);
+      for (let k = first; k < first + 5; k++) delta.setXYZ(k, a.x, a.y, a.z);
+    }
+    g.setAttribute(name, delta);
+  }
   g.setIndex(indices);
   g.computeVertexNormals();
   return g;

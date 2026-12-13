@@ -38,6 +38,7 @@ export interface CoatUniforms {
   uGroom: { value: THREE.Vector3 };
   /** Nasal dilation resumes at the current stride after a replay cut. */
   uFlare: { value: number };
+  uJaw: { value: number };
   uLid: { value: number };
   uHeadToNeck: { value: THREE.Quaternion };
   uPoll: { value: THREE.DataTexture | null };
@@ -68,6 +69,7 @@ export const createCoatUniforms = (fur: THREE.DataTexture, seed: number): CoatUn
   uHorseFur: { value: fur },
   uGroom: { value: new THREE.Vector3((seed >>> 0) % 173 / 173, (seed >>> 7) % 109 / 109, (seed >>> 12) % 157 / 157) },
   uFlare: { value: 0 },
+  uJaw: { value: 0 },
   uLid: { value: 0 },
   uHeadToNeck: { value: new THREE.Quaternion() },
   uPoll: { value: null },
@@ -133,6 +135,7 @@ export interface CoatOptions {
 const MUZZLE = /* glsl */ `
   ${MOUTH_GLSL}
   uniform float uFlare;
+  uniform float uJaw;
   uniform float uLid;
   vec2 nostrilAt(vec3 p) {
     vec2 q = p.xy - vec2(${NOSTRIL.x}, ${NOSTRIL.y});
@@ -150,7 +153,7 @@ const COAT_VERTEX = /* glsl */ `
     transformed.xz += wrapOffset;
   #endif
   #ifdef COAT_MUZZLE
-    transformed += jawMotion(position, uFlare) + pollShift;
+    transformed += pollShift;
   #endif
   #if defined(COAT_HORSE_SPACE) && !defined(COAT_SKIN)
     vCoatPos = (uRootInverse * modelMatrix * vec4(transformed, 1.0)).xyz;
@@ -975,7 +978,7 @@ const COAT_COLOR = /* glsl */ `
       // The front edge turns under the upper pad and disappears behind it.
       // Fade its contact shadow before it can paint a line across the chin.
       float lipSide = smoothstep(0.021, 0.073, sideLip);
-      float gap = 0.0008 + (0.0017 + uFlare * 0.0028) * corner;
+      float gap = 0.0008 + (0.0017 + uJaw * 0.0032) * corner;
       float mouth = (1.0 - smoothstep(gap, gap + 0.0045, abs(split))) * lip * (0.54 + 0.46 * lipSide);
       float roll = lip * (1.0 - smoothstep(0.001, 0.013, abs(split + 0.010 + gap)))
         * (0.32 + 0.68 * corner) * (0.66 + 0.62 * coatGrain.g);

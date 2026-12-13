@@ -3,7 +3,7 @@ import { centroidColors } from "./centroidColors";
 import { horseWeight } from "../../../utils/paddock";
 import { adjustWithers, horseBuild, ribExpansion } from "./horseBuild";
 import { earMaterial } from "./horseEar";
-import { earShell, EYE, faceFringe, HEAD_SIDES, headShape, headSurface, horseEye, NECK_ROOT, NECK_LENGTH, noseProjection } from "./horseAnatomy";
+import { earShell, EYE, faceFringe, HEAD_SIDES, headShape, headSurface, horseEye, jawRelease, NECK_ROOT, NECK_LENGTH, noseProjection } from "./horseAnatomy";
 import { hoof, hoofMaterial } from "./horseHoof";
 import { HorseMane, groomedMane, ManeContact } from "./horseMane";
 import { poseScapula } from "./horseMuscles";
@@ -404,11 +404,14 @@ export class HorseModel {
     this.hem[1] = gallop * Math.sin(ripple);
     this.hem[2] = gallop * Math.cos(ripple);
     this.updateHemShade();
-    this.coatUniforms.uLid.value = horseBlink(courseTime ?? gallopTime ?? this.idleTime, this.spec.seed, gallop);
+    const expressionTime = courseTime ?? gallopTime ?? this.idleTime;
+    this.coatUniforms.uLid.value = horseBlink(expressionTime, this.spec.seed, gallop);
+    this.coatUniforms.uJaw.value = jawRelease(this.spec.seed, expressionTime, this.phase, gallop, effort);
     this.coatUniforms.uFlare.value = THREE.MathUtils.lerp(
       0.12 + 0.10 * Math.sin(this.idleTime * 2),
       0.61 + 0.11 * effort + 0.28 * Math.sin(this.phase - 0.76), gallop);
     this.muzzle.morphTargetInfluences![0] = this.coatUniforms.uFlare.value;
+    this.muzzle.morphTargetInfluences![1] = this.coatUniforms.uJaw.value;
     if (!this.walking.active) this.poseEars(gallop);
     this.mane.update(dt, speed, this.phase, this.idleTime, newRacePose);
     frame.phase = this.phase;

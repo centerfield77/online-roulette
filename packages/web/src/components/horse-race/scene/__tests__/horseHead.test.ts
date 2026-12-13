@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { corneaDepth, EYE, faceFringe, HEAD_SIDES, headShape, headSurface, horseEye, lidProfile, mouthLine,
+import { corneaDepth, EYE, faceFringe, HEAD_SIDES, headShape, headSurface, horseEye, jawRelease, lidProfile, mouthLine,
   NECK_ANGLE, NECK_ROOT, neckShape, NOSTRIL } from "../horseAnatomy";
 import { shapeRacehorse } from "../horseMuscles";
 import { BIT_RING, fitBridle, Reins } from "../horseTack";
@@ -235,6 +235,59 @@ it("varies the cheek, brow and bridge independently without moving the upper lip
       else expect(Math.abs(measurement - base[i])).toBeLessThan(0.002);
     });
   });
+});
+
+it("鼻翼の開きが同じでも顎の緩みが変わり、巻き戻すと同じ表情に戻る", () => {
+  const sample = (t: number, speed: number, seed = 3303216448) => jawRelease(seed, t, 0.8, speed, 1);
+  for (const gallop of [0, 1]) {
+    const values = Array.from({ length: 64 }, (_, i) => sample(i * 0.42, gallop));
+    expect(Math.min(...values)).toBeGreaterThanOrEqual(0);
+    expect(Math.max(...values)).toBeLessThanOrEqual(1);
+    expect(Math.max(...values) - Math.min(...values)).toBeGreaterThan(0.22);
+    expect(sample(0.84, gallop)).toBe(values[2]);
+    expect(sample(0.84, gallop, 47)).not.toBe(values[2]);
+  }
+});
+
+it.each([0, 3303216448, 0xffffffff])("下顎が開いても鼻とハミは動かず、ひげはそれぞれの唇に追従する（%i）", seed => {
+  const head = headShape(seed), p = head.getAttribute("position");
+  const jaw = head.morphAttributes.position![1], turn = head.morphAttributes.normal![1];
+  const n = head.getAttribute("normal"), delta = new THREE.Vector3(), rest = new THREE.Vector3();
+  let still = 0, angle = 1, cheek = 0, drop = 0;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i);
+    delta.fromBufferAttribute(jaw, i);
+    if (y >= mouthLine(x) || (x > 0.47 && x <= BIT_RING.x)) still = Math.max(still, delta.length());
+    if (x < 0.38) cheek = Math.max(cheek, Math.abs(delta.z));
+    drop = Math.max(drop, -delta.y);
+    rest.fromBufferAttribute(n, i);
+    angle = Math.min(angle, rest.dot(delta.fromBufferAttribute(turn, i).add(rest)));
+  }
+  expect(still).toBe(0);
+  expect(angle).toBeGreaterThan(0.93);
+  expect(angle).toBeLessThan(0.99);
+  expect(cheek).toBeGreaterThan(0.003);
+  expect(drop).toBeGreaterThan(0.012);
+  expect(drop).toBeLessThan(0.015);
+  const fringe = faceFringe(head, headSurface(head)), roots = fringe.getAttribute("position");
+  let lower = 0, upper = 0, stretch = 0, crossover = 0;
+  for (const name of ["lipPull", "chinDrop"]) {
+    const shift = fringe.getAttribute(name);
+    for (let i = 0; i < shift.count; i += 5) {
+      const chin = roots.getX(i) > 0.5 && roots.getY(i) < mouthLine(roots.getX(i));
+      rest.fromBufferAttribute(shift, i);
+      if (chin !== (name === "chinDrop") || roots.getX(i) < 0.5) crossover = Math.max(crossover, rest.length());
+      if (chin) lower = Math.max(lower, -rest.y);
+      else upper = Math.max(upper, rest.length());
+      for (let j = i + 1; j < i + 5; j++) stretch = Math.max(stretch, delta.fromBufferAttribute(shift, j).distanceTo(rest));
+    }
+  }
+  expect(stretch).toBe(0);
+  expect(crossover).toBe(0);
+  expect(upper).toBeGreaterThan(0.0005);
+  expect(lower).toBeGreaterThan(0.011);
+  fringe.dispose();
+  head.dispose();
 });
 
 it("keeps the same leading nose contour through a gallop at the finish", () => {

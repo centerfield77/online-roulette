@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { EYE, EYE_CURVE, EYE_FRAME, EYE_SLOPE, LID, MOUTH_GLSL } from "./horseAnatomy";
+import { EYE, EYE_CURVE, EYE_FRAME, EYE_SLOPE, LID } from "./horseAnatomy";
 import type { CoatUniforms } from "./horseCoat";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 
@@ -50,7 +50,7 @@ const vertex = /* glsl */ `
     float travel = drop * uLid;
     float height = vOrbit.y - uv.y * 0.004;
     transformed.z += sign(position.z) * travel * (${EYE_CURVE} * (2.0 * height - travel) - ${EYE_SLOPE});
-    transformed += jawMotion(position, uFlare);
+    transformed += lipPull * uFlare + chinDrop * uJaw;
   } else {
     vec2 p = vOrbit / vec2(0.036, 0.020);
     vec2 lids = lidProfile(p.x);
@@ -248,7 +248,7 @@ const fragment = /* glsl */ `
   #include <opaque_fragment>
 `;
 
-export function eyeMaterial({ uGroom, uLid, uFlare }: Pick<CoatUniforms, "uGroom" | "uLid" | "uFlare">,
+export function eyeMaterial({ uGroom, uLid, uFlare, uJaw }: Pick<CoatUniforms, "uGroom" | "uLid" | "uFlare" | "uJaw">,
   { body, dapple }: { body: string; dapple: boolean }) {
   const material = new THREE.MeshStandardMaterial({ color: "#16100e", roughness: 0.16 });
   // Keep the iris brown even on a grey. Copper coats bias it towards
@@ -261,11 +261,11 @@ export function eyeMaterial({ uGroom, uLid, uFlare }: Pick<CoatUniforms, "uGroom
   material.customProgramCacheKey = () => "horse-eye";
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, noise3DUniform(), {
-      uGroom, uLid, uFlare, uSilver: { value: dapple ? 1 : 0 },
+      uGroom, uLid, uFlare, uJaw, uSilver: { value: dapple ? 1 : 0 },
       uLidCoat: { value: coat.clone().multiplyScalar(dapple ? 0.42 : 0.72) },
       uIrisPigment: { value: pigment },
     });
-    shader.vertexShader = MOUTH_GLSL + "uniform float uFlare;\n" + orbit +
+    shader.vertexShader = "attribute vec3 lipPull, chinDrop; uniform float uFlare, uJaw;\n" + orbit +
       shader.vertexShader.replace("#include <begin_vertex>", vertex);
     shader.fragmentShader = NOISE3D_GLSL + orbit + iris +
       shader.fragmentShader.replace("#include <opaque_fragment>", fragment);

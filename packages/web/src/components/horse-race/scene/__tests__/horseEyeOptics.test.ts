@@ -5,7 +5,7 @@ jest.mock("../noise3d", () => ({ NOISE3D_GLSL: "", noise3DUniform: () => ({}) })
 
 function optics(body: string, dapple = false, variation = 0.5) {
   const controls = {
-    uGroom: { value: new THREE.Vector3(0.2, variation, 0.8) }, uLid: { value: 0 }, uFlare: { value: 0 },
+    uGroom: { value: new THREE.Vector3(0.2, variation, 0.8) }, uLid: { value: 0 }, uFlare: { value: 0 }, uJaw: { value: 0 },
   };
   const material = eyeMaterial(controls, { body, dapple });
   const shader = { ...THREE.ShaderLib.standard, uniforms: {} } as Parameters<typeof material.onBeforeCompile>[0];
