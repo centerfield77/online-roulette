@@ -176,9 +176,9 @@ export const LIMB_TRAVEL = /* glsl */ `
     float contact = 1.0 - smoothstep(0.011, 0.043, nearest);
     int acceleration = ${ROWS * 3} + hit.x;
     correction = mix(anchor(acceleration, hit.y), anchor(acceleration, hit.y + 1), along) * contact;
-    // Keep the shoe and fetlock on the track's exposure even when
-    // tucked up high. Taper continuously through the cannon to the knee.
-    distal = contact * (1.0 - smoothstep(0.82, 2.16, float(hit.y) + along));
+    // The cannon sweeps with the shoe. At the carpus/hock (2) retain
+    // most of that exposure, then ease into the trunk's shutter by 3.
+    distal = contact * (1.0 - smoothstep(1.72, 2.96, float(hit.y) + along));
     return mix(a, b, along) * contact;
   }
 `;

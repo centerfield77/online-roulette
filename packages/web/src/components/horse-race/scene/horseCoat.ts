@@ -1458,9 +1458,10 @@ export const createCoatMaterial = (uniforms: CoatUniforms, options: CoatOptions)
         .replace("#include <opaque_fragment>", COAT_LIGHT + `
           #include <opaque_fragment>
           #ifdef COAT_SKIN
-            // The HDR target records lower-leg coverage below one, rail
-            // coverage above one. Use rest height even with a folded knee.
-            gl_FragColor.a = smoothstep(0.44, 0.64, vCoatPart.y);
+            // passingFoot needs coverage (alpha < 1) across the entire
+            // carpus/hock at 0.625 m, even folded above the belly. Fade
+            // up the rest-pose forearm as limbMotion shortens the exposure.
+            gl_FragColor.a = smoothstep(0.70, 0.94, vCoatPart.y);
           #endif
         `)
         .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\n" + COAT_ROUGHNESS);
