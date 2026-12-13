@@ -1,4 +1,6 @@
+import { Euler, Vector3 } from "three";
 import { GallopCarriage, gallopPitch } from "../horseGait";
+import { gallopRoll } from "../horseGallop";
 import { headShape, NECK_LENGTH, NECK_ROOT, noseProjection } from "../horseAnatomy";
 
 it("extends through the stride without dipping the face as far as the neck", () => {
@@ -35,12 +37,41 @@ it("reaches forward at cruising speed and lifts the poll again in the run-out", 
   }
 });
 
+it("コーナーでは鼻先を内に向け、胴体よりも両目の傾きを小さく保つ", () => {
+  for (const seed of [47, 3303216448, 4115619848]) {
+    const horse = new GallopCarriage(seed);
+    for (let i = 0; i < 120; i++) {
+      const phase = i * Math.PI / 12, roll = gallopRoll(phase);
+      horse.pose(phase, 1, 0.5, 0);
+      const look = (bank: number) => {
+        horse.balance(phase, bank, roll, 1);
+        const skull = new Euler(horse.headRoll, horse.headYaw, horse.head);
+        const neck = new Euler(0, horse.neckYaw, horse.neck);
+        const nose = new Vector3(0.707, 0.042, 0).applyEuler(skull);
+        nose.x += NECK_LENGTH;
+        const eyes = new Vector3(0, 0, 1).applyEuler(skull).applyEuler(neck)
+          .applyEuler(new Euler(bank + roll, 0, gallopPitch(phase, 1)));
+        if (bank) expect(Math.abs(eyes.y)).toBeLessThan(Math.abs(bank + roll));
+        return nose.applyEuler(neck).z;
+      };
+      const straight = look(0);
+      expect(Math.abs(straight)).toBeLessThan(0.065);
+      expect(look(0.13)).toBeGreaterThan(straight + 0.03);
+      expect(look(-0.13)).toBeLessThan(straight - 0.03);
+      expect(look(0)).toBe(straight);
+    }
+  }
+});
+
 it("uses the foremost point of the actual lip, even when the head pitches", () => {
   const mesh = headShape(), p = mesh.getAttribute("position");
   const horse = new GallopCarriage(3303216448);
   for (let i = 0; i < 60; i++) {
     const phase = i * Math.PI / 30, pitch = gallopPitch(phase, 1);
     horse.pose(phase, 1, 1, 0);
+    horse.balance(phase, 0.12, gallopRoll(phase), 1);
+    horse.balance(phase, 0.12, gallopRoll(phase), 0);
+    expect(Math.abs(horse.headRoll) + Math.abs(horse.headYaw) + Math.abs(horse.neckYaw)).toBe(0);
     const neck = pitch + horse.neck, face = neck + horse.head;
     const poll = NECK_ROOT[0] * Math.cos(pitch) - NECK_ROOT[1] * Math.sin(pitch) + NECK_LENGTH * Math.cos(neck);
     let foremost = -Infinity;

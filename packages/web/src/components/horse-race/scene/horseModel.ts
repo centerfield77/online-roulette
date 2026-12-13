@@ -452,8 +452,8 @@ export class HorseModel {
       const breathe = Math.sin(this.idleTime * 2 + this.phase) * 0.015;
       this.body.position.set(0, breathe, 0);
       this.body.rotation.z = 0;
-      this.neck.rotation.z = 0.95 + Math.sin(this.idleTime * 0.9 + this.phase) * 0.06;
-      this.head.rotation.z = -1.65;
+      this.neck.rotation.set(0, 0, 0.95 + Math.sin(this.idleTime * 0.9 + this.phase) * 0.06);
+      this.head.rotation.set(0, 0, -1.65);
       for (const leg of this.legs) {
         leg.upper.position.z = leg.hipZ;
         this.placeHoof(leg, leg.front ? 0.025 : -0.04, 0, 0);
@@ -483,8 +483,14 @@ export class HorseModel {
     // Hold the poll out through the transition to a speed-driven stride,
     // opening the angle under the jaw as the horse reaches.
     const extension = 0.14 * (1 - THREE.MathUtils.smootherstep(startTime, 0.84, 1.8)) * (1 - launch);
-    this.neck.rotation.z = THREE.MathUtils.lerp(this.carriage.neck, 0.94 - 0.35 * thrust - 0.20 * landing, launch) - extension;
-    this.head.rotation.z = THREE.MathUtils.lerp(this.carriage.head, -1.62 + 0.41 * thrust + 0.13 * landing, launch) + extension;
+    // Leave the break and the calibrated photo-finish plane untouched.
+    const freedom = (1 - this.finishAlignment) * THREE.MathUtils.smootherstep(startTime, 0.91, 1.8)
+      * THREE.MathUtils.smoothstep(speed, WALK_MAX_SPEED, 13);
+    this.carriage.balance(p, this.bank, this.body.rotation.x - this.bank, freedom);
+    this.neck.rotation.set(0, this.carriage.neckYaw,
+      THREE.MathUtils.lerp(this.carriage.neck, 0.94 - 0.35 * thrust - 0.20 * landing, launch) - extension);
+    this.head.rotation.set(this.carriage.headRoll, this.carriage.headYaw,
+      THREE.MathUtils.lerp(this.carriage.head, -1.62 + 0.41 * thrust + 0.13 * landing, launch) + extension);
     // Shift the weight over the feet before solving the legs. The actual
     // nose reaches the line on time, even if two runners nod out of phase.
     if (this.finishAlignment > 0) {

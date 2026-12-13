@@ -56,14 +56,19 @@ export function poseEar(ear: Object3D, seed: number, side: number, turn: number,
 export class GallopCarriage {
   neck = RACE_NECK;
   head = RACE_FACE - RACE_NECK;
+  neckYaw = 0;
+  headYaw = 0;
+  headRoll = 0;
   private readonly height: number;
   private readonly poll: number;
   private readonly delay: number;
+  private readonly offset: number;
 
   constructor(seed: number) {
     this.height = ((seed >>> 8) % 113 / 112 - 0.5) * 0.112;
     this.poll = ((seed >>> 16) % 97 / 96 - 0.5) * 0.092;
     this.delay = ((seed >>> 5) % 89 / 88 - 0.5) * 0.42;
+    this.offset = (seed % 937) * 0.069;
   }
 
   pose(phase: number, fraction: number, effort: number, runOut: number) {
@@ -81,6 +86,25 @@ export class GallopCarriage {
     const face = RACE_FACE + this.poll + extend * 0.052
       - fraction * (0.031 * Math.cos(p - 0.41) + 0.045 * Math.sin(p - 0.86));
     this.head = face - this.neck;
+  }
+
+  // Keep the eyes steadier than the withers, with slight flexion into
+  // the bend. Angles are tuned to this rig, not measured racing angles.
+  // https://pmc.ncbi.nlm.nih.gov/articles/PMC2768006/
+  balance(phase: number, bank: number, roll: number, freedom: number) {
+    const stride = phase - this.delay;
+    const line = 0.017 * Math.sin(0.113 * stride + this.offset)
+      + 0.008 * Math.sin(0.049 * stride - this.offset);
+    // Positive bank leans towards +Z. The horse faces +X, so a turn
+    // in that direction has negative yaw. The poll trails the shoulder.
+    this.neckYaw = freedom * (line - 0.22 * bank + 0.012 * Math.sin(stride - 0.79));
+    const yaw = freedom * (0.47 * line - 0.12 * bank - 0.011 * Math.sin(stride - 1.12));
+    const counter = -freedom * (0.27 * bank + 0.61 * roll);
+    // The skull is a child of the inclined neck. Transform the two
+    // small rotations into that frame before applying the jaw pitch.
+    const c = Math.cos(this.neck), s = Math.sin(this.neck);
+    this.headRoll = c * counter + s * yaw;
+    this.headYaw = c * yaw - s * counter;
   }
 }
 
