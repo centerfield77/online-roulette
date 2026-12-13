@@ -3,9 +3,34 @@ import * as THREE from "three";
 // The six-metre model has a cross section every 30 cm. Each row is a
 // different planting rhythm. Low points sit between neighbouring crowns.
 const crowns = [
-  [0, 2, 4, -1, -10, -5, 3, 6, 7, 3, -7, -13, -3, 4, 2, -5, -6, 1, 5, 4, 0],
-  [0, -6, -9, -3, 4, 6, 3, 1, 0, -2, -9, -13, -6, -2, 1, 4, 1, -3, -4, -2, 0],
+  [0, 1, 0, 3, 6, 7, 5, 6, 3, 0, -6, -11, -10, -6, -2, -1, -3, 0, 2, 1, 0],
+  [0, -3, -5, -10, -12, -9, -3, 0, 4, 5, 7, 4, 5, 2, -1, -6, -4, -1, 3, 2, 0],
 ];
+
+/** Vary the distance between crowns without opening the row. Move each
+ * shared boundary once, keeping the free ends beside access paths fixed.
+ * The local X axis can point in either direction after a half-turn. */
+export function staggerHedgeJoints(matrices: THREE.Matrix4[]) {
+  const delta = new THREE.Vector3();
+  for (let i = 1; i < matrices.length; i++) {
+    const a = matrices[i - 1].elements, b = matrices[i].elements;
+    delta.set(b[12] - a[12], 0, b[14] - a[14]);
+    const distance = delta.length();
+    if (distance < 5.2 || distance > 6.7) continue;
+    delta.divideScalar(distance);
+    const phase = 0.51 * a[12] + 0.36 * a[14];
+    const shift = 0.64 * Math.sin(phase) + 0.29 * Math.cos(0.67 * a[14] - 0.32 * a[12]);
+    for (const e of [a, b]) {
+      const sign = Math.sign(delta.x * e[0] + delta.z * e[2]) * (e === a ? 1 : -1);
+      // The base spans -3..3 in model space. Scale and translate around
+      // the opposite end to carry both the leaf sprays and shadow along.
+      e[0] += sign * shift * delta.x / 6;
+      e[2] += sign * shift * delta.z / 6;
+      e[12] += shift * delta.x / 2;
+      e[14] += shift * delta.z / 2;
+    }
+  }
+}
 
 /** Round the shoulders and let the exposed sides swell out under the new
  * growth. Matching end rings and roots keep the rows closed after rotation. */
@@ -65,7 +90,7 @@ export function hedgeShade(
   patch: (matrix: THREE.Matrix4, center: THREE.Vector3, length: number, width: number, strength: number, steps: number) => void
 ) {
   const e = matrix.elements;
-  const dx = -(sun.x * e[0] + sun.z * e[2]) / Math.max(0.15, sun.y);
+  const dx = -(sun.x * e[0] + sun.z * e[2]) / (Math.max(0.15, sun.y) * (e[0] ** 2 + e[2] ** 2));
   const dz = -(sun.x * e[8] + sun.z * e[10]) / Math.max(0.15, sun.y);
   patch(matrix, new THREE.Vector3(), 7.6, 2.58, 0.61, 3);
   for (const x of [-2, 0, 2]) {

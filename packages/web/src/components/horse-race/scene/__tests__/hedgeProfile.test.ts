@@ -1,5 +1,24 @@
 import * as THREE from "three";
-import { clippedHedge, hedgeShade, roundBrushFence } from "../hedgeProfile";
+import { clippedHedge, hedgeShade, roundBrushFence, staggerHedgeJoints } from "../hedgeProfile";
+
+it("changes the spacing along a hedge without splitting joins or moving either edge of a service gate", () => {
+  const yaw = 0.65;
+  const direction = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+  const stations = [0, 6, 12, 18, 30, 36, 42];
+  const sections = stations.map((s, i) =>
+    new THREE.Matrix4().makeRotationY(yaw + (i % 2) * Math.PI).setPosition(direction.clone().multiplyScalar(s)));
+  staggerHedgeJoints(sections);
+  const end = (i: number, sign: number) => new THREE.Vector3((i % 2 ? -3 : 3) * sign, 0, 0).applyMatrix4(sections[i]);
+  const spans = sections.map((_, i) => end(i, 1).distanceTo(end(i, -1)));
+  expect(Math.min(...spans)).toBeGreaterThan(4);
+  expect(Math.max(...spans)).toBeLessThan(8);
+  expect(Math.max(...spans) - Math.min(...spans)).toBeGreaterThan(0.6); // Two original profile intervals.
+  for (const i of [0, 1, 2, 4, 5]) expect(end(i, 1).distanceTo(end(i + 1, -1))).toBeLessThan(1e-6);
+  for (const [i, sign] of [[0, -1], [3, 1], [4, -1], [6, 1]]) {
+    const original = direction.clone().multiplyScalar(stations[i] + 3 * sign);
+    expect(end(i, sign).distanceTo(original)).toBeLessThan(1e-6);
+  }
+});
 
 it.each([0, 0.48, 1.37])("projects a taller hedge farther from the sun after a half-turn at %f", angle => {
   const sun = new THREE.Vector3(-0.53, 0.704, -0.47).normalize();
