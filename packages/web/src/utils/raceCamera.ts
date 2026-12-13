@@ -121,8 +121,9 @@ export function planBroadcast(course: CoursePath, distance: number, fieldSize = 
     }
     return { shot, from, position };
   });
-  // 入線後だけ内馬場の低い撮影台へ。馬の後ろにスタンドを入れ、レンズで追う。
-  const winner: BroadcastCut = { shot: "winner", from: FINISH_S, position: { x: line.x + 65, y: line.y + 4.6, z: 70 } };
+  // 入線後は1角の内側から正面寄りに迎え、馬が近づくにつれて横顔へ。
+  // ダートの内ラチと監視塔の間から撮り、塔の脚を視野に入れない。
+  const winner: BroadcastCut = { shot: "winner", from: FINISH_S, position: { x: line.x + 105, y: line.y + 5.35, z: 56.25 } };
   const recovery = FINISH_S + 99 + 1.9 * fieldSize;
   const pullUp: BroadcastCut = { shot: "pullUp", from: FINISH_S,
     position: tripod(course, recovery, -46, fieldSize > 12 ? 29 : 19) };
@@ -171,11 +172,12 @@ export function frameBroadcast(
   if (cut.shot === "winner" && winner) {
     const close = ease((leader - FINISH_S - 22) / 29);
     const wide = ease((aspect - 0.88) / 0.56);
-    aim.x = winner.x + (1.02 + 0.30 * close) * subject.dirX;
-    aim.y = winner.y + 1.5 + (0.27 + 0.25 * close) * wide;
-    aim.z = winner.z + (1.02 + 0.30 * close) * subject.dirZ;
+    const lead = 1.06 + 0.14 * close;
+    aim.x = winner.x + lead * subject.dirX;
+    aim.y = winner.y + 1.5 + (0.55 + 0.13 * close) * wide;
+    aim.z = winner.z + lead * subject.dirZ;
     const distance = Math.max(1, Math.hypot(aim.x - cut.position.x, aim.y - cut.position.y, aim.z - cut.position.z));
-    const height = Math.max(3.12 - close * 0.72, 4.05 / Math.max(0.1, aspect));
+    const height = Math.max(2.14 - close * 0.29, (4.05 - 0.88 * wide) / Math.max(0.1, aspect));
     return 2 * Math.atan(height * 0.5 / distance) * 180 / Math.PI;
   }
   const after = cut.shot === "pullUp" || cut.shot === "winner";

@@ -232,9 +232,9 @@ it("grounds both eaves of the service buildings and leaves their loading bays cl
   }
 });
 
-it.each(["turf", "dirt"] as const)("keeps the %s third turn in view past the patrol towers", surface => {
+it.each(["turf", "dirt"] as const)("keeps the %s turns and run-out in view past the patrol towers", surface => {
   const path = racePathFor(surface, 1200);
-  const { cuts } = planBroadcast(path, 1200);
+  const { cuts, winner } = planBroadcast(path, 1200);
   // course_props.py: the aerial is at 14.04 m. A square around the
   // rotated feet also covers the roof at every orientation.
   const towers = PATROL_TOWER_X.map(s => {
@@ -246,11 +246,13 @@ it.each(["turf", "dirt"] as const)("keeps the %s third turn in view past the pat
   });
   const sight = new THREE.Ray();
   const hit = new THREE.Vector3();
-  for (const [i, cut] of cuts.entries()) {
-    if (cut.shot !== "thirdTurn" && cut.shot !== "fourthTurn") continue;
+  for (const [i, cut] of [...cuts, winner].entries()) {
+    const runOut = cut.shot === "winner";
+    if (!runOut && cut.shot !== "thirdTurn" && cut.shot !== "fourthTurn") continue;
     sight.origin.copy(cut.position);
     // The tail of the field can still be on the preceding section.
-    for (let s = cut.from - 36; s <= cuts[i + 1].from; s += 1) {
+    const end = runOut ? FINISH_S + 80 : cuts[i + 1].from;
+    for (let s = cut.from - (runOut ? 0 : 36); s <= end; s += 1) {
       for (const lateral of [-11, -6, 0, 6, 11]) {
         const horse = path.pointAt(s, lateral);
         for (const height of [0, 1.5, 3]) {
