@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { boundaryHouses } from "./courseBoundary";
+import { boundaryHouses, boundaryPoles, serviceDrop, streetPoles } from "./courseBoundary";
 import { racePlantings } from "./infieldLayout";
 
 // One sheet for the street seen through the trees behind the start. Each
@@ -129,6 +129,78 @@ function streetAtlas() {
 
 type Point = [x: number, y: number, z: number];
 
+function streetLines(positions: number[], colors: number[], uv: number[], indices: number[]) {
+  const poles = streetPoles();
+  const paint = new THREE.Color();
+  const up = new THREE.Vector3(0, 1, 0), across = new THREE.Vector3(1, 0, 0);
+  function tube(a: THREE.Vector3, b: THREE.Vector3, radius: number, color: string, endRadius = radius, sides = 6) {
+    const axis = b.clone().sub(a).normalize();
+    const u = axis.clone().cross(Math.abs(axis.y) > 0.9 ? across : up).normalize();
+    const v = axis.clone().cross(u);
+    const start = positions.length / 3;
+    paint.set(color);
+    for (let k = 0; k < sides; k++) {
+      const angle = Math.PI * 2 * k / sides;
+      const offset = u.clone().multiplyScalar(Math.cos(angle)).addScaledVector(v, Math.sin(angle));
+      for (const point of [a, b]) {
+        const r = point === a ? radius : endRadius;
+        positions.push(point.x + offset.x * r, point.y + offset.y * r, point.z + offset.z * r);
+        colors.push(paint.r, paint.g, paint.b);
+        uv.push(0.875, 0.0625);
+      }
+      const left = start + k * 2, right = start + ((k + 1) % sides) * 2;
+      indices.push(left, right, left + 1, left + 1, right, right + 1);
+    }
+  }
+  // A bundled circuit is wide enough to hold its contour on a long-lens
+  // pan. Avoid drawing individual subpixel strands on top of one another.
+  function cable(start: THREE.Vector3, end: THREE.Vector3, sag: number) {
+    let a = start;
+    for (let k = 1; k <= 6; k++) {
+      const t = k / 6;
+      const b = start.clone().lerp(end, t);
+      b.y -= 4 * sag * t * (1 - t);
+      tube(a, b, 0.027, "#474b4e");
+      a = b;
+    }
+  }
+  const steel = "#555759", alloy = "#a5a69d";
+  function connect(source: THREE.Vector3, drop: NonNullable<ReturnType<typeof serviceDrop>>) {
+    const entry = new THREE.Vector3(drop.x, drop.y, drop.z);
+    cable(source, entry, 0.32);
+    tube(entry.clone().addScaledVector(up, -0.11), entry, 0.104, steel);
+  }
+  for (const [i, p] of poles.entries()) {
+    const next = poles[i + 1], direction = next ?? poles[i - 1];
+    const base = new THREE.Vector3(p.x, 0, p.z);
+    const tangent = new THREE.Vector3(direction.x - p.x, 0, direction.z - p.z).normalize();
+    const at = (height: number, offset = 0) => base.clone().addScaledVector(up, height).addScaledVector(tangent, offset);
+    tube(base, at(p.height), 0.169, "#97948e", 0.104, 9);
+    const h = p.cable;
+    for (const y of [h - 1.14, h, p.height - 0.32])
+      tube(at(y - 0.068), at(y + 0.068), 0.151, steel);
+    tube(at(h - 0.17, -0.36), at(h - 0.17, 0.36), 0.063, steel);
+    if (i % 3 === 1) {
+      // A transformer sits off the pole on a bracket with two dark rims.
+      tube(at(h + 0.17), at(h + 0.17, 0.86), 0.11, steel);
+      tube(at(h + 0.21, 0.49), at(h + 1.12, 0.49), 0.3, alloy, 0.3, 10);
+      for (const y of [h + 0.24, h + 1.08]) tube(at(y, 0.49), at(y + 0.09, 0.49), 0.327, steel);
+    }
+    if (next) cable(at(h), new THREE.Vector3(next.x, next.cable, next.z), 0.48 + (i % 3) * 0.09);
+    if (p.drop) connect(at(h - 0.17), p.drop);
+  }
+  // The front row is fed from the existing line on the racecourse side.
+  for (const p of boundaryPoles()) {
+    if (p.s < 1260 || p.s > 1510) continue;
+    const drop = serviceDrop(p.x, p.z);
+    if (!drop) continue;
+    const tap = new THREE.Vector3(p.x, p.height - 3.28, p.z);
+    tube(tap.clone().addScaledVector(up, -0.09), tap.clone().addScaledVector(up, 0.09), 0.174, steel);
+    tube(tap.clone().addScaledVector(up, -0.61), tap.clone().addScaledVector(up, -0.38), 0.167, alloy);
+    connect(tap, drop);
+  }
+}
+
 // The public lanes behind the trees lie on the flat part of the terrain.
 // Keep the paving, kerbs and garden walls in the same draw as the houses.
 // Leave the copse between the two cul-de-sacs untouched.
@@ -180,8 +252,11 @@ function streetPaving(positions: number[], colors: number[], uv: number[], indic
       face(u, length, 385.7, height, 385.7, 0.12, concrete, 1.5);
       face(u, length, 385.46, height, 385.7, height, "#95958a");
       face(u, length, 385.46, 0.12, 385.46, height, concrete, 0.45);
-      for (let post = u; post < length; post += 2.55)
+      for (let post = u; post < length; post += 2.5 + 0.4 * Math.cos(u))
         face(post, post + 0.19, 385.33, 0.12, 385.33, height + 0.06, "#93958b", 0.34);
+      // A taller jamb carries a recessed letter slot beside the drive.
+      face(length - 0.58, length, 385.28, 0.12, 385.28, height + 0.27, "#a7a499", 0.34);
+      face(length - 0.51, length - 0.06, 385.2, height - 0.09, 385.2, height + 0.06, "#333736");
     }
   }
 }
@@ -339,6 +414,7 @@ export function courseHousingGeometry() {
     }
   }
   streetPaving(positions, colors, uv, triangles);
+  streetLines(positions, colors, uv, triangles);
   const geometry = new THREE.BufferGeometry();
   geometry.setIndex(triangles);
   geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));

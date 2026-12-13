@@ -45,10 +45,45 @@ export function boundaryHouses() {
 // keep the overhead service drop behind the broadcast tripods.
 export function boundaryPoles() {
   const poles = [];
-  for (let s = 748; s < 1670; s += 28.8) {
+  // The line follows the same setback as it bends around the gardens,
+  // with shorter spans at the trees and longer spans across driveways.
+  const gaps: Record<number, number> = { 19: 1292.4, 24: 1432.2, 25: 1463.6, 26: 1494.6 };
+  for (let i = 0; 748 + i * 28.8 < 1670; i++) {
+    const s = gaps[i] ?? 748 + i * 28.8;
     const p = NAKAYAMA_OUTER.pointAt(s, -46);
     if (nearestCoursePoint(p.x, p.z).clearance < 30) continue;
     poles.push({ ...p, s, height: 9.4 + Math.sin(s * 0.27) * 0.46 });
   }
   return poles;
+}
+
+// Distribution poles on the lane between the two rows of houses. Its
+// alignment changes at the junction with the outer chute. Leave the
+// corners and the garden walls clear even on the inside of the bend.
+export function streetPoles() {
+  const stations = [1268, 1298, 1318, 1332, 1388, 1412, 1436, 1452, 1470, 1491, 1513];
+  return stations.map(s => {
+    const { x, z } = NAKAYAMA_OUTER.pointAt(s, s < 1420 ? -70 : -71);
+    return { x, z, height: 8.8 + Math.sin(s * 1.17) * 0.45, cable: 5.88 + 0.36 * Math.cos(s), drop: serviceDrop(x, z) };
+  });
+}
+
+export function serviceDrop(x: number, z: number) {
+  // Bring a drop to the nearest second-floor corner facing this pole.
+  // The frontage of a two-storey cottage can step back on that floor.
+  let drop: { x: number; y: number; z: number } | undefined;
+  let distance = 17;
+  for (const h of boundaryHouses()) {
+    const dx = x - h.x, dz = z - h.z, d = Math.hypot(dx, dz);
+    if (d >= distance) continue;
+    const c = Math.cos(h.angle), t = Math.sin(h.angle);
+    if (t * dx + c * dz < h.depth / 2 + 1) continue;
+    const u = Math.sign(c * dx - t * dz) * (h.width / 2 - 0.12);
+    const recessed = h.height <= 7.65 && h.shade < 0.3 && h.width > 7.2;
+    const v = h.depth / 2 + 0.05 - (recessed ? 1.2 + 0.7 * h.shade : 0);
+    const y = 2 * h.height / (h.height > 7.65 ? 3 : 2) - 0.76;
+    drop = { x: h.x + c * u + t * v, y, z: h.z - t * u + c * v };
+    distance = d;
+  }
+  return drop;
 }

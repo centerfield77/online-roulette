@@ -23,7 +23,8 @@ it("keeps the actual roof edges, railings and aerials inside their reserved plot
   // the intervening copse, with upward-facing paving.
   expect(next).toBeLessThan(vertices.count);
   let pavementVertices = 0;
-  for (; next < vertices.count; next++) {
+  // The first pole rises from ground level just after the paving.
+  for (; next < vertices.count && vertices.getY(next) > 0; next++) {
     const x = vertices.getX(next), z = vertices.getZ(next);
     const along = 0.8 * x + 0.6 * z, setback = 0.8 * z - 0.6 * x;
     expect(setback).toBeGreaterThan(364);
@@ -32,5 +33,11 @@ it("keeps the actual roof edges, railings and aerials inside their reserved plot
     if (normals.getY(next) > 0.9) pavementVertices++;
   }
   expect(pavementVertices).toBeGreaterThan(0);
+  expect(next).toBeLessThan(vertices.count);
+  let minNormal = Infinity;
+  for (; next < vertices.count; next++) {
+    minNormal = Math.min(minNormal, Math.hypot(normals.getX(next), normals.getY(next), normals.getZ(next)));
+  }
+  expect(minNormal).toBeCloseTo(1, 5);
   geometry.dispose();
 });
