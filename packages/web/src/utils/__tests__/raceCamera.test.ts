@@ -21,13 +21,46 @@ describe("中山の中継カメラ", () => {
         expect(nearestCoursePoint(position.x, position.z).clearance).toBeGreaterThan(2);
       }
       const dx = gate.position.x - p.x, dz = gate.position.z - p.z;
-      expect((dx * p.dirX + dz * p.dirZ) / Math.hypot(dx, dz)).toBeGreaterThan(0.95);
+      const forward = dx * p.dirX + dz * p.dirZ;
+      const inside = dz * p.dirX - dx * p.dirZ;
       if (meters === 1200) {
-        // 手前の木立よりゲート側から撮り、発馬直後に奥行きが分かる角度を保つ。
-        const forward = dx * p.dirX + dz * p.dirZ;
-        const outside = dx * p.dirZ - dz * p.dirX;
-        expect(forward).toBeLessThan(65);
-        expect(Math.atan2(outside, forward)).toBeGreaterThan(Math.PI / 12);
+        // 発馬直後の斜め前からの画と、次の横位置で馬群の進行方向をそろえる。
+        const angle = Math.atan2(inside, forward);
+        expect(angle).toBeGreaterThan(Math.PI / 12);
+        expect(angle).toBeLessThan(Math.PI / 5);
+        const right = (side.position.z - field.z) * field.dirX - (side.position.x - field.x) * field.dirZ;
+        expect(right).toBeGreaterThan(0);
+      } else {
+        expect(forward / Math.hypot(dx, dz)).toBeGreaterThan(0.95);
+      }
+    }
+  });
+
+  it.each(["turf", "dirt"] as const)("%s 1200mの発馬で両端の馬番と足元まで収める", surface => {
+    const path = racePathFor(surface, 1200);
+    const start = FINISH_S - 1200;
+    const gate = planBroadcast(path, 1200).cuts[0];
+    const half = surface === "dirt" ? DIRT_HALF_WIDTH : TURF_HALF_WIDTH;
+    const p = path.pointAt(start);
+    for (const count of [2, 8, 18]) {
+      const spacing = Math.min(1.7, (2 * half - 3) / count);
+      const lanes = Array.from({ length: count }, (_, i) => (0.5 * (count - 1) - i) * spacing + 0.5);
+      const horses = lanes.map(z => ({ root: { position: path.pointAt(start, z) } }));
+      for (const aspect of [16 / 9, 9 / 16]) {
+        const aim = new Vector3();
+        const camera = new PerspectiveCamera(
+          frameBroadcast(gate, horses, lanes.map(() => start), p, aspect, 0, aim), aspect, 0.1, 800
+        );
+        camera.position.copy(gate.position);
+        camera.lookAt(aim);
+        camera.updateMatrixWorld();
+        for (const z of [lanes[0] + 0.24, lanes[count - 1] - 0.24]) {
+          for (const y of [0, 4.05]) {
+            const corner = new Vector3(p.x + 2.44 * p.dirX - z * p.dirZ, p.y + y,
+              p.z + 2.44 * p.dirZ + z * p.dirX).project(camera);
+            expect(Math.max(Math.abs(corner.x), Math.abs(corner.y))).toBeLessThan(0.99);
+          }
+        }
       }
     }
   });
