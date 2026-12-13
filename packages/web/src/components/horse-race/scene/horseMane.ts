@@ -56,25 +56,25 @@ export function groomedMane(color: string, body: string, map: THREE.Texture, con
       float fineHair = max(0.0, vRibbon.z);
       float undercoat = max(0.0, -vRibbon.z);
       float footprint = fwidth(across);
-      float part = 13.0 * across + 51.0 * vRibbon.y + 1.9 * sin(6.0 * vMapUv.y + 14.0 * vRibbon.y);
+      float part = (7.0 + 4.0 * vRibbon.y) * across + 51.0 * vRibbon.y + 1.9 * sin(6.0 * vMapUv.y + 14.0 * vRibbon.y);
       float detail = 1.0 - smoothstep(1.1, 4.5, fwidth(part));
       float tuft = sin(part) * detail;
-      float roots = smoothstep(0.62, 0.94, vMapUv.y);
+      float roots = smoothstep(0.67, 0.96, vMapUv.y);
       // The rest normals can point into the neck when a lock sweeps back.
       // Reconstruct the fibre axis from the moving surface before discard.
       vec3 axis = dFdx(vViewPosition) * dFdy(across) - dFdy(vViewPosition) * dFdx(across);
       axis *= inversesqrt(max(dot(axis, axis), 1e-19));
       float base = undercoat * smoothstep(0.04, 0.42, vMapUv.y);
       float split = (1.0 - roots) * (1.0 - base);
-      float edge = abs(across + 0.075 * split * tuft);
-      float rim = smoothstep(0.36 + 0.25 * undercoat, 1.07, edge);
-      float tips = 1.0 - smoothstep(0.0, 0.51, vMapUv.y);
+      float edge = abs(across + 0.105 * split * tuft);
+      float rim = smoothstep(0.19 + 0.39 * undercoat, 1.07, edge);
+      float tips = 1.0 - smoothstep(0.0, 0.63, vMapUv.y);
       float density = mix(sampledDiffuseColor.a, 1.0, roots);
-      density *= 1.0 - rim * (0.45 + 0.54 * split);
-      density *= 1.0 - split * (0.15 + 0.53 * tips) * (1.0 - tuft);
+      density *= 1.0 - rim * (0.68 + 0.31 * split);
+      density *= 1.0 - split * (0.24 + 0.46 * tips) * (1.0 - tuft);
       // Gradually lose the sparse flyaways below a pixel. Keep the solid
       // underlayer in wider shots. Alpha-to-coverage resolves the edges.
-      float fine = (1.0 - smoothstep(0.70, 2.46, footprint)) * (0.72 - 0.18 * tips);
+      float fine = (1.0 - smoothstep(0.70, 2.46, footprint)) * (0.82 - 0.18 * tips);
       diffuseColor.a = density * mix(1.0, fine, fineHair);
       diffuseColor.rgb *= 0.79 + sampledDiffuseColor.g * 0.49 - 0.25 * roots + 0.20 * tuft;
     `).replace("#include <alphatest_fragment>", `
@@ -154,13 +154,18 @@ function locks(seed: number, forelock: boolean) {
 
   function layer(side: number, count: number, kind: "locks" | "under" | "wisps" | "poll") {
     const wisps = kind === "wisps", under = kind === "under", behindEars = kind === "poll";
-    const steps = under ? 5 : wisps ? 6 : 8, columns = wisps || under ? 1 : 2;
+    const steps = under ? 5 : wisps ? 6 : 8;
     for (let i = 0; i < count; i++) {
-      const u = (i + 0.20 + 0.60 * random()) / count, span = Math.sin(u * Math.PI);
+      const u = (i + 0.06 + 0.88 * random()) / count, span = Math.sin(u * Math.PI);
       const base = positions.length / 3;
       const poll = forelock ? 0 : THREE.MathUtils.smoothstep(u, 0.84, 1);
       const clearHands = forelock ? 0 : 1 - THREE.MathUtils.smoothstep(u, 0.08, 0.36);
-      const width = (forelock ? 0.12 : 0.82) * (wisps ? 0.34 : under ? 1.92 : 1.95) / count * (0.74 + random() * 0.53) * (1 - 0.28 * poll);
+      // Reserve the raised centre ridge for broad locks. Spend the same
+      // triangles on finer, independently curling ribbons between them.
+      const broad = kind === "locks" && !forelock && i % 6 === 0;
+      const columns = !wisps && !under && (forelock || broad) ? 2 : 1;
+      const width = (forelock ? 0.12 : 0.82) * (wisps ? 0.34 : broad ? 2.37 : 1.92) / count
+        * (0.74 + random() * 0.53) * (1 - 0.28 * poll);
       const twist = (random() - 0.5) * (wisps ? 1.26 : under ? 0.25 : 0.88);
       const uvStart = 0.91 * random();
       // Neighbours share the broad bend but have distinct flyaway tips.
@@ -175,8 +180,8 @@ function locks(seed: number, forelock: boolean) {
       const reach = (0.65 + 0.31 * random() + 0.12 * group + 0.34 * loose) * (under ? 0.63 : 1)
         * (1 - 0.41 * clearHands);
       // A lock of the same length wraps farther around the narrow poll.
-      const fall = lay * (0.91 + 0.71 * u) - 0.29 * loose;
-      const sweep = (under ? 0.060 : 0.084) + 0.061 * random() + 0.024 * Math.sin(19 * u);
+      const fall = lay * (0.97 + 0.71 * u) - 0.29 * loose;
+      const sweep = (under ? 0.086 : 0.140) + 0.056 * random() + 0.027 * Math.sin(19 * u + parting);
       for (let j = 0; j <= steps; j++) {
         const t = j / steps, arch = Math.sin(Math.PI * t);
         const free = t * t * envelope * length * (behindEars ? 0.38 : 1 - 0.49 * clearHands);
@@ -194,7 +199,7 @@ function locks(seed: number, forelock: boolean) {
             // Follow the curve behind each ear. The outer tufts fan out
             // along the sides of the poll instead of vanishing into it.
             const fan = Math.abs(u - 0.5) * 2;
-            const x = -0.037 - 0.114 * Math.sin(1.88 * t) + 0.40 * ripple - (rise + 0.009 * group) * arch;
+            const x = -0.037 - 0.104 * Math.sin(1.62 * t) + 0.40 * ripple - (rise + 0.009 * group) * arch;
             const y = 0.117 - t * (0.222 + 0.045 * span) * length + 0.36 * ripple;
             const z = (u - 0.5) * (0.076 + 0.178 * t) + across + 0.62 * ripple;
             positions.push(x + 3.7 * z * z + 0.032 * t * t * fan - ridge, y, z);
@@ -209,18 +214,21 @@ function locks(seed: number, forelock: boolean) {
             draft.push(-0.033 * free, (0.010 + 0.024 * loose) * free, -0.021 * free * comb);
           } else {
             const root = 0.214 + 0.765 * u + across;
-            const x = root - (sweep - 0.055 * u) * envelope * t * length + curl * arch + ripple * 0.36;
+            // At rest the weight of a lock pulls its free end back along
+            // the top line. Keep the arch under the rider's hands short.
+            const trail = (sweep - 0.041 * u) * (1 - 0.36 * clearHands);
+            const x = root - trail * envelope * t * length + curl * arch + ripple * 0.36;
             const rest = crestSection(x);
             const shoulder = 1 - THREE.MathUtils.smoothstep(x, 0.18, 0.37);
             // Shorter hairs behind the ears lie flatter on the poll. Tuck
             // the dense base inside the long locks as the skull pitches.
             const angle = fall * t * envelope * length * (under ? 1 - 0.16 * poll : 1 + 0.23 * poll);
-            const lift = arch * ((under ? 0.020 : 0.048) + 0.025 * loose) * envelope + ridge + 0.33 * ripple
+            const lift = arch * ((under ? 0.023 : 0.036 + 0.005 * group) + 0.024 * loose) * envelope + ridge + 0.33 * ripple
               - (0.009 + 0.012 * poll + (under ? 0.018 : 0)) * (1 - t) ** 3 + 0.015 * loose * free;
             const y = rest.top - rest.half * (1 - Math.cos(angle)) + lift - 0.063 * shoulder * t;
-            const z = (rest.radius + (under ? 0.008 : 0.033)) * Math.sin(angle) + t * 0.019 + ridge + 0.38 * ripple;
+            const z = (rest.radius + (under ? 0.008 : 0.018)) * Math.sin(angle) + t * 0.011 + ridge + 0.38 * ripple;
             positions.push(x, y, side * z);
-            const dx = -0.214 * reach * envelope * length * t * (0.56 + 0.44 * t);
+            const dx = -0.189 * reach * envelope * length * t * (0.56 + 0.44 * t);
             const swept = crestSection(x + dx);
             const bend = angle * (1 - 0.53 * reach);
             const raised = Math.min(swept.top, rest.top + 0.057) - swept.half * (1 - Math.cos(bend))
@@ -256,7 +264,7 @@ function locks(seed: number, forelock: boolean) {
   }
   for (const side of forelock ? [1] : [-1, 1]) {
     layer(side, forelock ? 13 : 36, "under");
-    layer(side, forelock ? 28 : 58, "locks");
+    layer(side, forelock ? 28 : 99, "locks");
     layer(side, forelock ? 32 : 72, "wisps");
     if (forelock) layer(side, 30, "poll");
   }

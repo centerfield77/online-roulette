@@ -70,6 +70,22 @@ it("keeps the underlayer narrow and the short poll locks spread over both sides 
   }
 });
 
+it("breaks up the crest with narrow locks without increasing the race mesh triangle count", () => {
+  const crest = new HorseMane(42, new THREE.MeshPhysicalMaterial()).crest.geometry;
+  const ribbon = crest.getAttribute("hairRibbon"), uv = crest.getAttribute("uv");
+  const pos = crest.getAttribute("position");
+  let narrow = 0, wide = 0;
+  for (let i = 0; i < pos.count; i++) {
+    if (uv.getY(i) !== 1 || ribbon.getZ(i) !== 0 || ribbon.getX(i) !== -1) continue;
+    const end = ribbon.getX(i + 1) === 0 ? i + 2 : i + 1;
+    if (pos.getX(end) - pos.getX(i) < 0.018) narrow++;
+    else wide++;
+  }
+  expect(narrow).toBeGreaterThan(wide);
+  expect(wide).toBeGreaterThan(0);
+  expect(crest.getIndex()!.count / 3).toBeLessThanOrEqual(6160);
+});
+
 it.each(["crest", "forelock"] as const)("pins %s roots while the tips lift and move with the stride", part => {
   const mane = new HorseMane(47, new THREE.MeshPhysicalMaterial());
   const mesh = mane[part];
