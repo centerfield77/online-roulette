@@ -992,6 +992,26 @@ const COAT_LIGHT = /* glsl */ `
         float facingTrack = 1.0 - smoothstep(-0.57, 0.21, vCoatUp);
         ambient += (vec3(0.43, 0.39, 0.32) + tint) * underArm * dark
           * (0.008 + 0.021 * facingTrack) * (1.0 - 0.86 * lit);
+        #ifndef COAT_DAPPLE
+          // In the shadow of the stand the open infield is still bright.
+          // The short hair picks up that broad patch of sky as a muscle
+          // rolls into it. Keep the underside, feet and tack in shade.
+          vec3 fieldSky = normalize(1.45 * viewMatrix[1].xyz - sunDir);
+          vec3 halfway = 0.78 * fieldSky + viewDir;
+          float fieldFacing = dot(normal, fieldSky);
+          float tiltToField = dot(normal, halfway) * inversesqrt(max(0.01, dot(halfway, halfway)));
+          float scatter = smoothstep(-0.50, 0.82, fieldFacing);
+          float glint = smoothstep(0.44, 0.97, tiltToField);
+          float bodyShade = dark * (1.0 - lit) * (1.0 - fabric)
+            * smoothstep(0.10, 0.28, vCoatPart.y) * (1.0 - smoothstep(1.49, 1.83, vCoatPart.y));
+          // The forward-facing breast sees the open sky. The flank and
+          // finer leg hairs pick up a weaker reflection. Keep the brown
+          // of the underlying coat in the scattered light.
+          float breast = smoothstep(0.20, 0.55, vCoatPart.x) * smoothstep(0.68, 1.17, vCoatPart.y);
+          vec3 fieldLight = (vec3(0.12) + 3.30 * tint) * (0.021 * scatter)
+            + (vec3(0.54, 0.57, 0.62) + 1.56 * tint) * (0.029 * glint * glint * (0.50 + 0.50 * scatter));
+          ambient += bodyShade * fieldLight * (0.31 + 0.76 * breast);
+        #endif
         ambient *= localSky;
         float fetlock = 1.0 - smoothstep(0.11, 0.24, vCoatPart.y);
         sunSheen *= 1.0 - 0.42 * fetlock;

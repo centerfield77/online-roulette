@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { acquireHorseFur } from "../horseFur";
 import { coatDampness, createCoatMaterial, createCoatUniforms, racingCoat } from "../horseCoat";
 import { raceGear } from "../raceGear";
+import { receiveStandShadow } from "../standCanopy";
 
 it("輪郭の一部だけを覆う三角形でも毛艶の反射幅が負にならない", () => {
   const texture = new THREE.DataTexture();
@@ -15,6 +16,33 @@ it("輪郭の一部だけを覆う三角形でも毛艶の反射幅が負にな�
     expect(source).toContain("centroid varying vec4 vCoatUV");
   }
   expect(shader.fragmentShader).toContain("napSpread = clamp(vCoatUV.w * (1.0 - fabric), 0.0, 1.0)");
+  material.dispose();
+  texture.dispose();
+});
+
+it("庇が直射光を遮っても空の反射は残り、手綱と隣の馬の陰では弱まる", () => {
+  const seed = 4115619848, coat = racingCoat(seed), texture = new THREE.DataTexture();
+  const material = createCoatMaterial(createCoatUniforms(texture, seed), {
+    color: coat.body, roughness: 0.64, dapple: coat.dapple, gear: raceGear(seed), space: "part", neck: texture,
+    skin: { socks: 0, darkPoints: coat.darkPoints, webbing: 0, trim: "#fff", coat: texture },
+  });
+  const runner = new THREE.Mesh(new THREE.BufferGeometry(), material);
+  receiveStandShadow(runner);
+  const shader = { ...THREE.ShaderLib.physical, uniforms: {} } as Parameters<typeof material.onBeforeCompile>[0];
+  material.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
+  const source = shader.fragmentShader;
+  const canopy = source.indexOf("directLight.color *= standSun");
+  const sun = source.indexOf("float key = dot(reflectedLight.directDiffuse");
+  const sky = source.indexOf("ambient += bodyShade * fieldLight");
+  const tack = source.indexOf("ambient *= localSky");
+  expect(canopy).toBeGreaterThan(0);
+  expect(sun).toBeGreaterThan(canopy);
+  expect(sky).toBeGreaterThan(sun);
+  expect(source.slice(sun, sky)).toContain("dark * (1.0 - lit) * (1.0 - fabric)");
+  expect(source.slice(sun, sky)).not.toContain("standSun");
+  expect(tack).toBeGreaterThan(sky);
+  expect(source.indexOf("ambient * vPackSky")).toBeGreaterThan(tack);
+  runner.geometry.dispose();
   material.dispose();
   texture.dispose();
 });
