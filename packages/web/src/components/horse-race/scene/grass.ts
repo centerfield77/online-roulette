@@ -104,8 +104,12 @@ const TURF_COLOR = /* glsl */ `
   float raised = (tuft.x-0.5)*0.64 + (tuft.y-0.5)*0.36;
   float shade = max(0.0, overhang.x - tuft.x);
   float skylight = 1.0 - 0.73*uCloudCover;
-  float tuftDetail = healthy * closeDetail * (0.34 + 0.66 * stems);
-  base *= 1.0 + tuftDetail * (0.35*raised + 0.33*(tuft.z-0.5) - 0.68*shade*skylight - 0.092);
+  // The hollows between clumps are wider than the individual stalks.
+  // Retain this relief when a low angle averages several stalks together.
+  float tuftDetail = healthy * closeDetail * (0.64 + 0.36 * stems);
+  float crest = max(0.0, tuft.x - overhang.x);
+  base *= 1.0 + tuftDetail * (0.44*raised + 0.33*(tuft.z-0.5)
+    + (0.45*crest - 0.87*shade)*skylight - 0.092);
   // Flattened leaves form ribbons along the running line. The two
   // frequencies share a sample: resolve the blades up close and carry
   // the broader, uneven streaks through a telephoto pan.
@@ -261,10 +265,16 @@ const BLADE_VERTEX = /* glsl */ `
   float spring = 4.0*pressed*(1.0-pressed);
   vBladeShade *= 1.0 + uFullTurf * (0.31*rise + (0.23 + 0.29*spring)*caught*t
     + 0.43*(t-0.50) - 0.09*worn);
+  // The raised side of a tuft facing the sun is brighter than the
+  // stems packed in its lee. Shade across the whole fan of leaves,
+  // independently of the camera and the folds of individual blades.
+  float edge = position.x * dot(axis, uSunDir.xz);
+  float openSky = (1.0 - uCloudCover) * (1.0 - pressed);
+  vBladeShade *= 1.0 + uFullTurf * openSky * (0.76 * edge * t + 0.21 * (groupGrowth.x - 0.5));
   // Low-frequency colour of the tuft when the camera can no longer
   // resolve its individual faces. Keep the hoof shadow in both bands.
-  vBladeMean = (0.91 + 0.26 * clump - 0.34 * worn) * fieldLight;
-  vBladeStraw = 0.45 * (1.0 - clump) + 0.27 * worn;
+  vBladeMean = (0.91 + 0.26 * clump - 0.34 * worn + 0.33 * rise) * fieldLight;
+  vBladeStraw = 0.45 * (1.0 - clump) + 0.27 * worn - 0.49 * rise;
   vBladeFold = dot(axis, eye.xz + uSunDir.xz) * t;
   // ゴール線は芝の上から白く塗ってある
   // 周回コースなので、ゴール線との距離は 1 周の長さで折り返して測る
@@ -409,6 +419,11 @@ export class GrassField {
               float coverage = leaf.a * visible;
               float filtered = smoothstep(0.008,0.057,footprint)*uFullTurf;
               if (coverage < 0.22 - 0.116*filtered) discard;
+              // A tuft is still several pixels tall after its blades have
+              // merged. A second layer of leaves shows through gaps in
+              // the first, without thickening the cutout silhouette.
+              float tuft = filtered * (1.0 - smoothstep(0.053, 0.145, footprint));
+              coverage += 0.72 * tuft * coverage * (1.0 - coverage);
               diffuseColor.a = smoothstep(0.19-0.136*filtered,0.77-0.225*filtered,coverage);
               vec3 fiber = leaf.rgb / leaf.a;
               vec3 pigment = mix(vec3(0.63, 0.94, 0.94), vec3(1.44, 1.13, 0.68), max(fiber.g, vBladeStraw));
@@ -416,9 +431,10 @@ export class GrassField {
               // Turn that contrast down as it shrinks below a pixel.
               float curl = (0.67+0.48*uFullTurf) * vBladeFold * (fiber.b - 0.5);
               float detail = 1.0 - uFullTurf * smoothstep(0.012, 0.062, footprint);
-              float shade = mix(vBladeMean, vBladeShade, 0.32 + 0.68 * detail)
+              float relief = 0.32 + 0.68 * detail + 0.44 * tuft * (1.0 - detail);
+              float shade = mix(vBladeMean, vBladeShade, relief)
                 * max(0.18, 1.0 + ((0.94+0.44*uFullTurf) * (fiber.r - 0.58) + curl) * visible * detail);
-              diffuseColor.rgb = mix(diffuseColor.rgb * pigment, vec3(0.9), vBladePaint) * shade;`
+              diffuseColor.rgb = mix(diffuseColor.rgb * pigment, vec3(0.9), vBladePaint) * max(0.12 * uFullTurf, shade);`
           )
           // 裏面でも法線を反転させない（両面とも地面と同じ明るさにする）
           .replace("#include <normal_fragment_begin>", "#include <normal_fragment_begin>\n  normal = normalize(vNormal);")

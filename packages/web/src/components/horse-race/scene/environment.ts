@@ -199,28 +199,49 @@ const SKY_FRAGMENT = /* glsl */ `
   uniform sampler2D uSkyMap;
   uniform bool uSkyLoaded;
   varying vec3 vWorld;
+
+  // 反射にも使う1024×512のHDRは、望遠で見ると1画素が雲の輪郭に出る。
+  // 球面上で大小の雲の縁を崩し、青空と太陽の位置・明るさは保つ。
+  vec3 daylightClouds(vec3 dir) {
+    float altitude = smoothstep(0.0, 0.18, dir.y);
+    float strength = smoothstep(0.0, 0.065, dir.y) * (1.0 - smoothstep(0.89, 0.98, dot(dir, uSunDir)));
+    vec3 p = dir * 15.0;
+    vec3 bank = noise3(p).rgb - 0.5;
+    vec3 tuft = noise3(p * 2.37 + bank * 0.085).rgb - 0.5;
+    vec3 ray = normalize(dir + strength * (bank.rbg * vec3(0.009, 0.009, 0.002) + tuft.brg * 0.0025));
+    vec2 uv = vec2(atan(ray.z, ray.x) / 6.2831853 + 0.5, asin(clamp(ray.y, -1., 1.)) / 3.14159265 + 0.5);
+    vec3 light = texture2D(uSkyMap, uv).rgb;
+    // 地平線に近いほど霞で青空も白くなる。雲と空の境界だけに細かな起伏を加える。
+    float neutral = light.r / max(0.001, light.b);
+    float mass = smoothstep(0.76, 0.98, neutral + altitude * 0.24);
+    float rim = 4.0 * mass * (1.0 - mass);
+    float billow = -0.24 * bank.b + 0.13 * bank.g - 0.10 * tuft.b + 0.055 * tuft.g;
+    return light * (1.0 + strength * (0.78 * rim + 0.33 * mass) * billow);
+  }
+
   void main() {
     vec3 dir = normalize(vWorld - cameraPosition);
     vec3 col = skyColor(dir);
+    float daylight = uSkyLoaded ? 1.0 - smoothstep(0.1, 0.94, uWetness) : 0.0;
     // 雲: 視線を上空の水平な面に投影した座標で 3D ノイズを引き、風下へゆっくり流す。
     // 地平線に近いほど遠くの雲が詰まって見えるので、投影の分母に少し足して詰まりすぎないようにする
-    if (dir.y > 0.0) {
+    if (dir.y > 0.0 && daylight < 1.0) {
       vec2 plane = cloudPlane(cameraPosition, dir);
       float n = cloudMass(plane) * 0.65 + noise3(vec3(plane * 0.6, 0.37 + uTime * 0.003)).g * 0.35;
       // 雲の量が多いほど、しきい値を下げて空を覆う面積を広げる
       float threshold = mix(0.66, 0.26, uCloudCover);
       float cover = smoothstep(threshold, threshold + 0.14, n) * smoothstep(0.0, 0.1, dir.y);
-      // 雲の明るさ: 厚いところの底は灰色、太陽側の縁は明るく光る。曇天ほど全体に暗い灰色
-      vec3 cloud = mix(vec3(0.58, 0.61, 0.66), vec3(1.0), smoothstep(threshold, threshold + 0.35, n));
+      // 太陽側に雲が重なるほど灰色の底が暗くなる。縁には光が透ける。
+      float shade = smoothstep(threshold - 0.09, threshold + 0.18, cloudMass(plane + 0.22 * uSunDir.xz));
+      float depth = smoothstep(threshold, threshold + 0.32, n);
+      vec3 cloud = mix(vec3(1.0), vec3(0.58, 0.61, 0.66), 0.56 * depth + 0.44 * shade);
       cloud *= 1.0 - 0.38 * uCloudCover;
       float sunSide = pow(max(dot(dir, normalize(uSunDir)), 0.0), 6.0);
       cloud += uSkySun * sunSide * 0.5 * (1.0 - uCloudCover);
       col = mix(col, cloud, cover * 0.95);
     }
-    if (uSkyLoaded && dir.y > -0.12) {
-      vec2 uv = vec2(atan(dir.z, dir.x) / 6.2831853 + 0.5, asin(clamp(dir.y, -1., 1.)) / 3.14159265 + 0.5);
-      vec3 daytime = texture2D(uSkyMap, uv).rgb;
-      col = mix(col, daytime, (1.0 - smoothstep(0.1, 0.94, uWetness)) * smoothstep(-0.12, -0.015, dir.y));
+    if (daylight > 0.0 && dir.y > -0.12) {
+      col = mix(col, daylightClouds(dir), daylight * smoothstep(-0.12, -0.015, dir.y));
     }
     gl_FragColor = vec4(col, 1.0);
   }
