@@ -224,6 +224,32 @@ it.each([0, 0xffffffff])("吸気で鼻翼の外側が広がり、鼻梁側は折
   head.dispose();
 });
 
+it.each([0, 0xffffffff])("鼻翼の両側に同じ丸みがあり、吸気で上唇の頂点が前後に入れ替わらない（%i）", seed => {
+  const head = headShape(seed), { position: p, normal: n } = head.attributes;
+  const inhale = head.morphAttributes.position![0];
+  const left = new THREE.Vector3(), right = new THREE.Vector3();
+  let spacing = Infinity, gap = 0, agreement = 1;
+  for (let i = HEAD_SIDES; i < p.count; i++) {
+    const x = p.getX(i), before = i - HEAD_SIDES;
+    if (x < 0.57) continue;
+    spacing = Math.min(spacing, x + inhale.getX(i) - p.getX(before) - inhale.getX(before));
+    const dx = x - NOSTRIL.x, dy = p.getY(i) - NOSTRIL.y - dx * NOSTRIL.slope;
+    const radius = Math.hypot(dx / NOSTRIL.rx, dy / NOSTRIL.ry);
+    if (radius < 0.72 || radius > 1.35) continue;
+    gap = Math.max(gap, x - p.getX(before));
+    const column = i % HEAD_SIDES;
+    left.fromBufferAttribute(n, i);
+    right.fromBufferAttribute(n, i - column + (HEAD_SIDES - column) % HEAD_SIDES);
+    right.z *= -1;
+    agreement = Math.min(agreement, left.dot(right));
+  }
+  expect(spacing).toBeGreaterThan(0);
+  expect(gap).toBeGreaterThan(0);
+  expect(gap).toBeLessThan(0.005);
+  expect(agreement).toBeGreaterThan(0.9999);
+  head.dispose();
+});
+
 it.each([0, 3101127333, 0xffffffff])("keeps both lip pads ahead of the midline and all profile rows ordered (%i)", seed => {
   const head = headShape(seed), p = head.getAttribute("position");
   let separation = Infinity;

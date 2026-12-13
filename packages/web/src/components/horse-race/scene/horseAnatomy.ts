@@ -25,18 +25,33 @@ function tangent(before: number, after: number) {
   return before * after > 0 ? (2 * before * after) / (before + after) : 0;
 }
 
+// Preserve each original third, even where the alar cartilage needs
+// additional rings to follow the tight turn into the nasal cavity.
+function muzzleSamples(sections: Section[]) {
+  const samples: number[] = [];
+  for (let i = 0; i + 1 < sections.length; i++) {
+    const x = sections[i][0], width = sections[i + 1][0] - x;
+    const steps = x >= 0.57 && x < 0.707 ? 3 * Math.ceil(width / 0.014) : 3;
+    for (let k = 0; k < steps; k++) samples.push(i + k / steps);
+  }
+  samples.push(sections.length - 1);
+  return samples;
+}
+
 export function contour(sections: Section[], sides = 20, flank?: Flank, sectionAngle?: SectionAngle,
-  metricLowerProfile = false) {
+  metricLowerProfile = false, refine?: (sections: Section[]) => number[]) {
   const positions: number[] = [];
   const uvs: number[] = [];
   const indices: number[] = [];
-  const intervals = (sections.length - 1) * 3;
+  const samples = refine?.(sections);
+  const intervals = samples ? samples.length - 1 : (sections.length - 1) * 3;
   for (let row = 0; row <= intervals; row++) {
-    const i = Math.min(Math.floor(row / 3), sections.length - 2);
-    const t = row / 3 - i;
+    const station = samples?.[row] ?? row / 3;
+    const i = Math.min(Math.floor(station), sections.length - 2);
+    const t = station - i;
     const a = sections[i], b = sections[i + 1];
     const prev = sections[Math.max(i - 1, 0)], next = sections[Math.min(i + 2, sections.length - 1)];
-    const interpolate = (column: number) => {
+    const interpolate = (column: number, at = t) => {
       const d = b[column] - a[column];
       // Closely spaced sections around the chin need the same physical
       // slope on both sides of each knot. Leave the authored upper outline
@@ -47,10 +62,16 @@ export function contour(sections: Section[], sides = 20, flank?: Flank, sectionA
       const right = metric && b !== next ? span / (next[0] - b[0]) : 1;
       const m0 = tangent(left * (a[column] - prev[column]), d);
       const m1 = tangent(d, right * (next[column] - b[column]));
-      return a[column] + t * (m0 + t * (3 * d - 2 * m0 - m1 + t * (m0 + m1 - 2 * d)));
+      return a[column] + at * (m0 + at * (3 * d - 2 * m0 - m1 + at * (m0 + m1 - 2 * d)));
     };
     const x = THREE.MathUtils.lerp(a[0], b[0], t);
-    const top = interpolate(1), bottom = interpolate(2), width = interpolate(3);
+    // New vertices lie on the existing upper chords. Sampling the
+    // cubic here could put a new leading point beyond the finish plane.
+    const k = Math.min(2, Math.floor(3 * t));
+    const top = refine
+      ? THREE.MathUtils.lerp(interpolate(1, k / 3), interpolate(1, (k + 1) / 3), 3 * t - k)
+      : interpolate(1);
+    const bottom = interpolate(2), width = interpolate(3);
     for (let j = 0; j < sides; j++) {
       const step = j * 2 * Math.PI / sides;
       const angle = sectionAngle ? sectionAngle(x, top, bottom, step) : step;
@@ -116,7 +137,7 @@ function alarProfile(x: number, y: number) {
   const dx = x - NOSTRIL.x;
   const u = dx / NOSTRIL.rx, v = (y - NOSTRIL.y - dx * NOSTRIL.slope) / NOSTRIL.ry;
   const roll = Math.exp(-5.4 * (u - 0.23) ** 2) * THREE.MathUtils.smoothstep(v, -0.39, 0.51);
-  const across = u + 0.24 * Math.min(v, 0);
+  const across = u + 0.12 * (v - Math.sqrt(v * v + 0.04));
   const up = v * (1 + 0.14 * THREE.MathUtils.clamp(u, -1, 1)) + 0.29 * roll;
   return Math.hypot(across, up);
 }
@@ -145,10 +166,40 @@ function shapeMuzzle(head: THREE.BufferGeometry) {
     const chin = muscle(x, y, 0.605, -0.126, 0.035, 0.025, -0.15);
     const tuck = muscle(x, y, 0.654, -0.111, 0.016, 0.019, 0.48);
     p.setX(i, x - lip * (0.006 * groove + 0.0025 * (1 - pad)));
-    p.setZ(i, z + Math.sign(z) * edge * (0.009 * wing - 0.012 * column - 0.007 * hollow
+    p.setZ(i, z + Math.sign(z) * edge * (0.009 * wing - 0.009 * column - 0.007 * hollow
       + 0.009 * pad * lip + 0.009 * chin - 0.012 * tuck));
   }
+  muzzleNormals(head);
+}
+
+// The two sides of a tight fold share very different triangle areas.
+// Use the tangents along and around each ring instead of letting the
+// diagonal of the triangulation bias the highlight to one side.
+function muzzleNormals(head: THREE.BufferGeometry) {
   head.computeVertexNormals();
+  const p = head.getAttribute("position"), n = head.getAttribute("normal");
+  const along = new THREE.Vector3(), around = new THREE.Vector3(), tmp = new THREE.Vector3(), span = new THREE.Vector3();
+  for (let row = HEAD_SIDES; row < p.count - HEAD_SIDES; row += HEAD_SIDES) {
+    const blend = THREE.MathUtils.smoothstep(p.getX(row), 0.545, 0.57);
+    if (!blend) continue;
+    const roll = THREE.MathUtils.smoothstep(p.getX(row), 0.678, 0.702);
+    for (let j = 0; j < HEAD_SIDES; j++) {
+      const i = row + j;
+      around.fromBufferAttribute(p, row + (j + 1) % HEAD_SIDES)
+        .sub(tmp.fromBufferAttribute(p, row + (j + HEAD_SIDES - 1) % HEAD_SIDES));
+      // Let the light roll from the bridge onto the upper lip. The
+      // outline itself has to retain the sharp timing landmarks.
+      const tip = roll * (1 - THREE.MathUtils.smoothstep(Math.abs(p.getZ(i)), 0.034, 0.066))
+        * THREE.MathUtils.smoothstep(p.getY(i), -0.016, 0.018);
+      along.fromBufferAttribute(p, i + HEAD_SIDES).sub(tmp.fromBufferAttribute(p, i - HEAD_SIDES));
+      if (tip > 0 && i + 3 * HEAD_SIDES < p.count) {
+        span.fromBufferAttribute(p, i + 3 * HEAD_SIDES).sub(tmp.fromBufferAttribute(p, i - 3 * HEAD_SIDES));
+        along.normalize().lerp(span.normalize(), tip);
+      }
+      tmp.fromBufferAttribute(n, i).lerp(around.cross(along).normalize(), blend).normalize();
+      n.setXYZ(i, tmp.x, tmp.y, tmp.z);
+    }
+  }
 }
 
 /** Lift the muscular rear wing and roll the thinner front edge inwards.
@@ -169,7 +220,8 @@ function fitNostrils(head: THREE.BufferGeometry, seed: number) {
     const side = Math.sign(z);
     const weight = (1 - THREE.MathUtils.smoothstep(r, 1.02, 1.88))
       * THREE.MathUtils.smoothstep(Math.abs(z), 0.039, 0.078)
-      * THREE.MathUtils.smoothstep(h, -0.057, -0.021) * (1 + side * bias);
+      * THREE.MathUtils.smoothstep(h, -0.057, -0.021)
+      * (1 - THREE.MathUtils.smoothstep(dx, 0.048, 0.065)) * (1 + side * bias);
     if (!weight) continue;
     const wing = THREE.MathUtils.smoothstep(-u, -0.82, 0.75);
     const arch = Math.exp(-(((u - 0.16) / 0.76) ** 2 + ((v - 0.48) / 0.54) ** 2));
@@ -187,7 +239,7 @@ function fitNostrils(head: THREE.BufferGeometry, seed: number) {
       z + side * weight * (rim * (0.007 + 0.012 * wing + 0.014 * flare) - 0.011 - 0.003 * arch));
   }
   head.setAttribute("position", expanded).setAttribute("normal", normal.clone());
-  head.computeVertexNormals();
+  muzzleNormals(head);
   const tilted = head.getAttribute("normal");
   for (let i = 0; i < position.count; i++) {
     expanded.setXYZ(i, expanded.getX(i) - position.getX(i), expanded.getY(i) - position.getY(i), expanded.getZ(i) - position.getZ(i));
@@ -222,18 +274,26 @@ export const MOUTH_GLSL = /* glsl */ `
 // and one on either lip even where the jaw narrows toward the chin.
 const lipSection: SectionAngle = (x, top, bottom, angle) => {
   if (x <= 0.505 || x >= 0.707) return angle;
-  const weight = THREE.MathUtils.smoothstep(x, 0.505, 0.54) * (1 - THREE.MathUtils.smoothstep(x, 0.69, 0.707));
+  const weight = THREE.MathUtils.smoothstep(x, 0.505, 0.54) * (1 - THREE.MathUtils.smoothstep(x, 0.676, 0.707));
   const split = Math.acos(THREE.MathUtils.clamp(2 * (mouthLine(x) - bottom) / (top - bottom) - 1, -1, 1));
   const a = Math.min(angle, 2 * Math.PI - angle);
   const ordinal = a * HEAD_SIDES / (2 * Math.PI);
   const band = 0.12;
   // Concentrate samples where the wall rolls over the nostril, keeping
   // the mouth crease and the row on the bridge in their original places.
-  const u = ordinal / 18;
-  const wing = u + 0.81 * u * (1 - u) * (0.65 - u) * THREE.MathUtils.smoothstep(x, 0.55, 0.60);
-  const target = ordinal < 18 ? (split - band) * wing
+  const bend = THREE.MathUtils.smoothstep(x, 0.55, 0.60);
+  const wing = (u: number) => (split - band) * (u + 1.34 * u * (1 - u) * (0.72 - u) * bend);
+  let target = ordinal < 18 ? wing(ordinal / 18)
     : ordinal <= 22 ? split + (ordinal - 20) * band / 2
     : THREE.MathUtils.lerp(split + band, Math.PI, (ordinal - 22) / 6);
+  // Keep one row on the outside of the moving wing. Letting the crest
+  // jump from ring to ring leaves a sawtooth edge on a deep inhalation.
+  if (ordinal > 10 && ordinal < 18 && x > 0.55 && x < 0.676) {
+    const crest = 0.011 - 0.041 * THREE.MathUtils.smoothstep(x, 0.55, 0.666);
+    const at = Math.acos(2 * (crest - bottom) / (top - bottom) - 1);
+    target += (at - wing(14 / 18)) * (1 - ((ordinal - 14) / 4) ** 2) ** 2
+      * THREE.MathUtils.smoothstep(x, 0.55, 0.576) * (1 - THREE.MathUtils.smoothstep(x, 0.642, 0.676));
+  }
   return angle + weight * (target - a) * (angle < Math.PI ? 1 : -1);
 };
 
@@ -293,7 +353,7 @@ export function headShape(seed = 0) {
       + 0.007 * muscle(x, y, 0.561, 0.025, 0.074, 0.043, -0.32)
       - 0.013 * muscle(x, y, 0.592, 0.057, 0.085, 0.025, 0.14)
       + 0.012 * muscle(x, y, 0.668, -0.050, 0.056, 0.021, -0.03)
-      + 0.015 * Math.exp(-(((nostril - 1.08) / 0.37) ** 2)) - 0.043 * Math.exp(-1.68 * nostril ** 2)
+      + 0.013 * Math.exp(-(((nostril - 1.08) / 0.39) ** 2)) - 0.051 * Math.exp(-1.54 * nostril ** 2)
       + 0.010 * muscle(x, y, 0.614, 0.053, 0.028, 0.016, -0.19)
       + 0.010 * muscle(x, y, 0.651, 0.024, 0.041, 0.014, -0.36)
       - 0.011 * muscle(x, y, 0.580, 0.025, 0.021, 0.016, -0.55)
@@ -305,7 +365,7 @@ export function headShape(seed = 0) {
       - 0.012 * muscle(x, y, EYE.x, EYE.y, 0.044, 0.018, Math.tan(EYE.angle))
       + 0.015 * muscle(x, y, 0.287, -0.013, 0.105, 0.027, -0.24)
       - 0.012 * muscle(x, y, 0.321, 0.033, 0.078, 0.04, -0.3);
-  }, lipSection, true);
+  }, lipSection, true, muzzleSamples);
   // Flatten the bridge in cross-section. A shallow channel separates
   // the two nasal bones; the centreline and the entire muzzle stay put.
   const p = head.getAttribute("position");
