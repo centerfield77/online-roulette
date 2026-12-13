@@ -71,6 +71,13 @@ const INFIELD = {
 };
 const HEDGE_HALF_TURN = new THREE.Matrix4().makeScale(-1, 1, -1);
 
+// 入線後に勝ち馬を追う内馬場のカメラより奥に停める。幅6.6mのハローを
+// 管理道路へ張り出させず、手前の生け垣と奥の横断路の間で縦列に並べる。
+export const maintenanceParking = [
+  { node: "HarrowTractor", x: serviceSpurs[1] + 7, z: INFIELD.hedgeZ + 12, angle: FACE.stands },
+  { node: "WaterTruck", x: serviceSpurs[1] + 7, z: INFIELD.hedgeZ + 25, angle: FACE.stands },
+] as const;
+
 export interface CourseExtraModels {
   nodes: Map<ExtraNode, ModelNode>;
   /** 救急車のローカル座標で、回転灯を載せる位置 */
@@ -560,7 +567,7 @@ export class CourseExtras {
   private ambulanceXs(startX: number) {
     const stretchEntrance = FINISH_X - 85;
     const candidates = [startX + 18, (startX + stretchEntrance) / 2, stretchEntrance, FINISH_X + 25];
-    const avoid = [...PATROL_TOWER_X, serviceSpurs[0], FINISH_X, FINISH_X + 50, FINISH_X + 68];
+    const avoid = [...PATROL_TOWER_X, serviceSpurs[0], FINISH_X];
     const kept: number[] = [];
     for (const candidate of candidates) {
       let x = candidate;
@@ -583,8 +590,7 @@ export class CourseExtras {
     placements.push(
       // 積み降ろし用の後部が走路を向かないよう、内馬場の管理道路の支線に待機。
       { node: "HorseAmbulance", x: serviceSpurs[0], z: INFIELD.serviceZ + 8, angle: FACE.stands },
-      { node: "HarrowTractor", x: FINISH_X + 50, z: INFIELD.serviceZ + 1.5, angle: FACE.finish },
-      { node: "WaterTruck", x: FINISH_X + 68, z: INFIELD.serviceZ + 0.5, angle: FACE.finish }
+      ...maintenanceParking
     );
     // 写真判定のカメラはゴール線の延長上から、ゴール線に沿って走路を写す
     placements.push({ node: "PhotoFinishTower", x: FINISH_X, z: INFIELD.serviceZ + 0.5, angle: FACE.stands });
