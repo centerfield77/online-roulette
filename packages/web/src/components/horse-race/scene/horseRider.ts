@@ -3,7 +3,9 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { contour, oval, piping, sweptForm } from "./horseAnatomy";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 import type { CoatUniforms } from "./horseCoat";
+import { NUMBER_CLOTH, shadeSaddle } from "./saddleFabric";
 import { racingGlove } from "./jockeyGlove";
+import { shapeElbow } from "./jockeyElbow";
 import { shadeClothes } from "./jockeyShade";
 import { fitRiderContact, goggleStud, helmetCover, helmetElastic, poseRiderFace, racingGoggle } from "./jockeyHeadgear";
 import type { createRiderFace } from "./horsePortraits";
@@ -102,7 +104,7 @@ function articulatedCloth(stations: CrossSection[], proximal: number, distal: nu
     const compression = Math.exp(-(((f - hinge) / 0.19) ** 2));
     const wrinkle = Math.sin(t * 2.46 + 1.8 * Math.sin(a + 0.43 * t)) * compression;
     const turnback = Math.cos(t * 3.54 + 1.8 * Math.cos(a - 0.31 * t));
-    const ridge = cut === "sleeve" ? 0.0042 : cut === "breeches" ? 0.0031 : 0.0049;
+    const ridge = cut === "sleeve" ? 0.0022 : cut === "breeches" ? 0.0031 : 0.0049;
     const calf = cut === "boot" ? Math.exp(-(((f - 0.38) / 0.15) ** 2)) : 0;
     const pleat = (ridge * (wrinkle + 0.45 * turnback * compression)
       + 0.0019 * Math.sin(a * 7 + 1.3 * t)) * Math.sin(f * Math.PI)
@@ -178,9 +180,9 @@ function fitClothes(rig: JockeyArticulation, limb: JockeySide, seed: number, tor
     yoke(-0.089, 0.439, 0.107, 0.034), yoke(-0.065, 0.464, 0.139, 0.064),
     yoke(-0.024, 0.475, 0.153, 0.077), section(s, e, 0.094, 0.076, 0.070),
     section(s, e, 0.29, 0.071, 0.067), section(s, e, 0.46, 0.066, 0.062),
-    section(s, e, 0.59, 0.059, 0.055),
-    fold(0, 0.054), fold(0.25, 0.051), fold(0.5, 0.05), fold(0.75, 0.052), fold(1, 0.053),
-    section(e, wrist, 0.49, 0.052, 0.050, 1), section(e, wrist, 0.66, 0.046, 0.043, 1),
+    section(s, e, 0.59, 0.061, 0.057),
+    fold(0, 0.056), fold(0.25, 0.054), fold(0.5, 0.053), fold(0.75, 0.054), fold(1, 0.055),
+    section(e, wrist, 0.49, 0.055, 0.052, 1), section(e, wrist, 0.66, 0.047, 0.045, 1),
     section(e, wrist, 0.80, 0.040, 0.040, 1), section(e, wrist, 0.86, 0.043, 0.042, 1),
     section(e, wrist, 0.89, 0.036, 0.035, 1), section(e, wrist, 0.92, 0.037, 0.036, 1),
     section(e, wrist, 1.01, 0.035, 0.035, 1), section(e, wrist, 1.03, 0.033, 0.033, 1),
@@ -195,6 +197,7 @@ function fitClothes(rig: JockeyArticulation, limb: JockeySide, seed: number, tor
     armWeights.setXYZW(i, 1 - weight, 0, weight, 0);
   }
   gatherSleeve(arm, limb.side, seed);
+  shapeElbow(arm, limb.side);
   openPrintSeam(arm, SLEEVE_SIDES);
   return {thigh, shaft, arm};
 }
@@ -546,9 +549,10 @@ export function dressJockey(jockey: THREE.Group, mat: Materials, mesh: MeshFacto
     rig.pose(input);
     // With both hands on the reins, the shoulder-to-wrist span measures
     // how much slack has returned to the sleeves. No frame history needed.
-    const [left, right] = rig.sides;
-    const reach = 0.5 * (left.shoulder.position.distanceTo(left.wrist) + right.shoulder.position.distanceTo(right.wrist));
-    sleeveShape[0] = 1 - THREE.MathUtils.smoothstep(reach, 0.26, 0.40);
+    for (let i = 0; i < rig.sides.length; i++) {
+      const { shoulder, wrist } = rig.sides[i];
+      sleeveShape[i] = 1 - THREE.MathUtils.smoothstep(shoulder.position.distanceTo(wrist), 0.25, 0.49);
+    }
     const exertion = THREE.MathUtils.smoothstep(input.speed, 2.5, 15);
     const draw = 0.5 + 0.5 * Math.sin(input.phase * 0.37 + (seed % 41));
     // Shoulder rotation pulls the jacket tight while the elbow gathers the
@@ -616,7 +620,7 @@ const fabricDepth = { cap: 0.14, silk: 1, breeches: 1, saddlecloth: 0.32 };
 /** Filtered twill and folds read at paddock distance and average out in a wide shot. */
 export function wovenFabric(
   material: THREE.MeshStandardMaterial, cut: keyof typeof fabricDepth,
-  { uSand, uSpray, uGroom }: Pick<CoatUniforms, "uSand" | "uSpray" | "uGroom">,
+  { uSand, uSpray, uGroom, shade }: Pick<CoatUniforms, "uSand" | "uSpray" | "uGroom" | "shade">,
 ) {
   const relief = fabricDepth[cut];
   material.customProgramCacheKey = () => "woven-" + cut;
@@ -660,32 +664,7 @@ export function wovenFabric(
       float ridge = 0.0;
       float finish = 0.0;
       #ifdef WEAVE_SADDLECLOTH
-        // Occlusion from the cantle and skirt on the number cloth.
-        float cantle = smoothstep(1.64, 1.80, cp.y) * smoothstep(-0.54, -0.32, cp.x);
-        float flap = smoothstep(0.00, 0.13, cp.x) * smoothstep(1.51, 1.68, cp.y);
-        diffuseColor.rgb *= 1.0 - 0.44 * max(cantle, flap);
-        // Fold the cut edges under the two rows of topstitching. Both
-        // sides have their own UV orientation; measure from the nearer edge.
-        float edge = min(0.712 * min(vPanel.x, 1.0 - vPanel.x), 0.55 * vPanel.y);
-        float pixel = max(0.0007, 0.57 * length(fwidth(cp)));
-        float welt = 1.0 - smoothstep(0.002, 0.006 + pixel, abs(edge - 0.006));
-        float inset = 1.0 - smoothstep(0.0, 0.004 + pixel, abs(edge - 0.022));
-        float binding = (1.0 - smoothstep(0.004, 0.018, pixel)) * (1.0 - smoothstep(0.91, 1.0, vPanel.y));
-        float roll = (welt - inset) * binding;
-        diffuseColor.rgb *= 1.0 + 0.21 * roll;
-        ridge -= 0.83 * roll;
-        // The number print shares the deformation and remains matte.
-        float ink = smoothstep(0.36, 0.82, dot(diffuseColor.rgb, vec3(0.25,0.62,0.13)));
-        // 鞍の下から後ろの裾に扇状に広がる折り目。インクと布は同じ面に沿う。
-        float pull = smoothstep(-0.06, 0.44, -cp.x) * (1.0 - smoothstep(0.74, 0.95, vPanel.y));
-        float fan = atan(vPanel.y * 0.48 - 0.37, max(0.03, 0.14 - cp.x));
-        float dart = 31.0 * fan + 0.68 * sin(17.0 * cp.x + 4.0 * fan) + 2.0 * uGroom.z;
-        float resolve = pull * (1.0 - smoothstep(0.7, 2.4, fwidth(dart)));
-        float pinchLine = resolve * pow(0.5 + 0.5 * sin(dart), 6.0);
-        float rolledEdge = resolve * pow(0.5 + 0.5 * sin(dart - 1.45), 3.0);
-        ridge += 1.18 * pinchLine - 0.85 * rolledEdge;
-        diffuseColor.rgb *= 1.0 - 0.24 * pinchLine + 0.13 * rolledEdge;
-        finish = 0.09 * ink - 0.10 * welt * binding - 0.12 * rolledEdge;
+        ${NUMBER_CLOTH}
       #elif defined(WEAVE_CAP)
         // The peak, button and bridle trim share this material but only
         // the shell carries six bias-cut panels. Follow the original UVs
@@ -870,6 +849,7 @@ export function wovenFabric(
       float height = -0.0023 * ridge + 0.0036 * fold - 0.0040 * pinch + fibres * (0.00024 * threads.r + 0.00022 * twill.r);
       normal = normalize(max(abs(det), 1e-12) * normal - sign(det) * (tx * dFdx(height) + ty * dFdy(height)));
     `);
+    if (cut === "saddlecloth") shadeSaddle(shader, shade, true);
   };
   return Object.assign(material, { strain });
 }

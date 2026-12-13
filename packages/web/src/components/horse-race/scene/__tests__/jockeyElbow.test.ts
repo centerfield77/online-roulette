@@ -1,0 +1,30 @@
+import * as THREE from "three";
+import { sweptForm } from "../horseAnatomy";
+import { shapeElbow } from "../jockeyElbow";
+import { gatherSleeve, SLEEVE_SIDES } from "../jockeySilks";
+
+it.each([-1, 1] as const)("flexes sleeve %i independently and preserves the armhole and wrist", side => {
+  const sleeve = sweptForm(Array.from({ length: 17 }, (_, i) =>
+    [0.001 * i * i, -0.035 * i, side * 0.2, 0.05, 0.05]), SLEEVE_SIDES);
+  const { position, normal, uv } = sleeve.attributes;
+  for (let i = 0; i < uv.count; i++) uv.setY(i, 0.004 + 0.386 * uv.getY(i));
+  gatherSleeve(sleeve, side, 27);
+  shapeElbow(sleeve, side);
+  const index = side === -1 ? 0 : 1;
+  const poses = sleeve.morphAttributes.position!;
+  const normals = sleeve.morphAttributes.normal!;
+  expect(poses[1 - index]).toBe(position);
+  expect(normals[1 - index]).toBe(normal);
+  const p = new THREE.Vector3(), change = new THREE.Vector3();
+  let travel = 0;
+  for (let i = 0; i < position.count; i++) {
+    p.fromBufferAttribute(position, i);
+    change.fromBufferAttribute(poses[index], i).sub(p);
+    if (uv.getY(i) > 0.389 || uv.getY(i) < 0.04) expect(change.length()).toBe(0);
+    if (uv.getY(i) > 0.13 && uv.getY(i) < 0.17) travel = Math.max(travel, change.length());
+  }
+  expect(normals[index].array.every(Number.isFinite)).toBe(true);
+  expect(travel).toBeGreaterThan(0.004);
+  expect(travel).toBeLessThan(0.009);
+  sleeve.dispose();
+});
