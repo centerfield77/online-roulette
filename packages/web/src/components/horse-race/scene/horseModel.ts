@@ -4,6 +4,7 @@ import { earMaterial } from "./horseEar";
 import { earShell, EYE, faceFringe, HEAD_SIDES, headShape, headSurface, oval, NECK_ROOT, NECK_LENGTH, noseProjection } from "./horseAnatomy";
 import { hoof, hoofMaterial } from "./horseHoof";
 import { HorseMane, groomedMane, ManeContact } from "./horseMane";
+import { pollProfile } from "./pollProfile";
 import { batchRigidMeshes, BIT_RING, fitBridle, fitSaddle, numberCloth, Reins, workedLeather } from "./horseTack";
 import { acquirePortraits, createRiderFace, fitHeadPortrait, polishedGlass } from "./horsePortraits";
 import { dressJockey, wovenFabric, type JockeyRig } from "./horseRider";
@@ -140,13 +141,13 @@ export class HorseModel {
     const portraits = this.track(acquirePortraits());
     const socks = (seed >>> 4) % 4;
     const gear = raceGear(seed);
-    const coatOptions = { color: coat.body, roughness: 0.64, metalness: 0, dapple: coat.dapple, gear };
+    const coatOptions = { color: coat.body, roughness: 0.64, metalness: 0, dapple: coat.dapple, gear, neck: portraits.neck };
     // 皮膚全体の毛並みは、関節を曲げる前の立ち姿に固定する。
     const bodyMat = this.track(createCoatMaterial(this.coatUniforms, {
       ...coatOptions, space: "part",
       skin: {
         socks, darkPoints: coat.darkPoints,
-        webbing: seed % 4, trim: spec.color, coat: portraits.coat, neck: portraits.neck,
+        webbing: seed % 4, trim: spec.color, coat: portraits.coat,
       },
     }));
     // 顔の白斑（なし・星・流星）。流星のときは額の星もつける
@@ -265,6 +266,7 @@ export class HorseModel {
     this.skinDetail = this.track(fitSkin(this.body, this.neck, this.legs, bodyMat));
     this.poseHooves();
     const { skin } = this.skinDetail;
+    this.coatUniforms.uPoll.value = pollProfile(skin.geometry);
     fitSaddle(this.body, mesh, leatherMat, ironMat);
     const panel = mesh(numberCloth(), clothMat);
     this.hem = panel.morphTargetInfluences!;
@@ -709,6 +711,7 @@ export class HorseModel {
     const distance = camera?.position.distanceTo(this.root.position) ?? 1;
     const pixels = camera ? 1.3 * viewportHeight * camera.projectionMatrix.elements[5] / Math.max(0.1, distance) : Infinity;
     this.skinDetail.setProjectedHeight(pixels);
+    this.coatUniforms.uPoll.value = pollProfile(this.skinDetail.skin.geometry);
     this.coatUniforms.uRootInverse.value.copy(this.root.matrixWorld).invert();
   }
 
