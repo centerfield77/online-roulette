@@ -13,10 +13,10 @@ type Section = [row: number, left: number, right: number, depth: number];
 const legs: [Section[],Section[]] = [
   [[231,78,134,0.102], [292,76,127,0.099], [337,79,126,0.091], [358,75,122,0.09],
    [412,73,115,0.081], [451,74,115,0.079], [464,75,111,0.072], [470,76,110,0.07],
-   [481,76,113,0.074],[490,78,111,0.095], [498,78,111,0.093]],
+   [481,76,113,0.074],[490,78,111,0.112],[493,77,112,0.115],[498,77,112,0.115]],
   [[231,119,174,0.105],[292,128,177,0.094], [342,126,171,0.084], [363,134,175,0.088],
    [414,138,177,0.088], [451,141,179,0.077], [464,142,181,0.078], [470,144,178,0.07],
-   [481,143,179,0.078], [490,141,178,0.094],[498,141,178,0.093]],
+   [481,143,179,0.078],[490,141,178,0.112],[493,140,179,0.115],[498,140,179,0.115]],
 ];
 
 const faceIndex = [2,9,15,3,9,15,2,3,15,9,3,2,9,15,3,2];
@@ -58,6 +58,17 @@ export class GateAttendants extends THREE.SkinnedMesh<THREE.BufferGeometry, THRE
         .replace("#include <aomap_fragment>", `
         #include <aomap_fragment>
         reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(0.37, 0.38, 0.40);
+        if (vGuide.w > 4.5) {
+          // Gloss follows the dome rather than a painted mark on the hat.
+          vec3 view = normalize(vViewPosition);
+          vec3 reflection = reflect(-view, normal);
+          float sky = smoothstep(-0.12,0.48,(reflection*mat3(viewMatrix)).y);
+          reflectedLight.indirectDiffuse += vec3(0.044,0.052,0.064)*sky;
+          #if NUM_DIR_LIGHTS > 0
+            float sun = pow(saturate(dot(reflection,directionalLights[0].direction)),22.0);
+            reflectedLight.directDiffuse += vec3(0.42)*sun*length(reflectedLight.directDiffuse);
+          #endif
+        }
       `);
     };
     this.feet = new GateContact(stations.length * 3);
@@ -131,17 +142,22 @@ export class GateAttendants extends THREE.SkinnedMesh<THREE.BufferGeometry, THRE
       for (const [id,rows] of legs.entries()) {
         const start = pos.length/3;
         const stance = id ? 1 : -1;
-        const stride = stance*(walk ? 0.018 : 0.056 + 0.029*Math.sin(phase));
-        const spread = stance*(walk ? -0.012 : 0.027 + 0.025*Math.cos(phase));
+        const leaning = !walk && !deck && sign > 0;
+        // Brace on the outboard leg, opposite the hand reaching in.
+        const stride = stance*(walk ? 0.018 : leaning ? -0.115 : 0.056 + 0.029*Math.sin(phase));
+        const spread = stance*(walk ? -0.012 : leaning ? 0.032 : 0.027 + 0.025*Math.cos(phase));
         for (const [row,left,right,depth] of rows) {
           const y = (498-row) * height;
           const planted = 1 - THREE.MathUtils.smoothstep(y/scale,0.07,0.78);
           const toe = THREE.MathUtils.smoothstep(row,477,489);
           const gather = THREE.MathUtils.smoothstep(y/scale,0.715,0.9);
           const x = ((left+right)*0.5-128)*width*(1-0.17*gather) + planted*spread + stance*toe*0.012;
-          const z = planted*stride + 0.048*toe;
+          const kneeBend = Math.exp(-((row - 356)**2)/2700);
+          const z = planted*stride + 0.056*toe + kneeBend*(leaning && !id ? 0.078 : 0.025);
           const p = origin.clone().addScaledVector(side,x).addScaledVector(out,z);
-          if (row === 498) this.feet.place(p.x,p.z,0.49,0.32,0.8,0.13,facing,origin.y);
+          // The long axis of the contact patch is local X. The toe points
+          // along local Z, including on the two guides watching the field.
+          if (row === 498) this.feet.place(p.x,p.z,0.46,0.27,0.88,0.19,facing+Math.PI/2,origin.y);
           const [l,r] = id ? [133,157] : [87,108];
           for (let j=0; j<sides; j++) {
             const a = j * Math.PI * 2 / sides, u = Math.sin(a),v = Math.cos(a);
@@ -149,7 +165,7 @@ export class GateAttendants extends THREE.SkinnedMesh<THREE.BufferGeometry, THRE
             pos.push(point.x,origin.y+y,point.z);
             const edge = 1 - 0.26*Math.max(0,-u*stance);
             const hem = 1 - 0.54*THREE.MathUtils.smoothstep(y/scale,0.75,0.906);
-            const light = edge*hem*scaleColor*(row===470 ? 0.65 : 1);
+            const light = edge*hem*scaleColor*(row===470 || row===493 ? 0.62 : 1);
             colors.push(light,light,light);
             guide.push(u,v,y/scale,4);
             uv.push((l+(r-l)*(u*0.5+0.5))/512,1-THREE.MathUtils.clamp(row,302,487)/1024);
@@ -201,9 +217,14 @@ export class GateAttendants extends THREE.SkinnedMesh<THREE.BufferGeometry, THRE
       const follow = THREE.MathUtils.smootherstep(elapsed-delay,0,0.8+0.166*roll);
       const turn = THREE.MathUtils.smootherstep(elapsed-delay-0.16,0,0.96+0.092*roll);
       const glance = THREE.MathUtils.smootherstep(Math.sin(1.11*time + phase),0.12,0.93);
-      const inward = sign*(walk ? 0.034 : deck ? 0.02 : 0.074);
-      waist.rotation.z = -inward + sign*(0.017*beat+0.056*recoil+0.066*turn);
-      waist.rotation.x = 0.052+0.042*roll + 0.03*turn-0.036*recoil;
+      const guide = !walk && !deck && sign > 0;
+      const inward = sign*(walk ? 0.034 : deck ? 0.02 : guide ? 0.136 : 0.074);
+      waist.rotation.z = -inward + sign*(0.017*beat+0.056*recoil+0.066*turn)
+        + (guide ? 0.075*follow : 0);
+      // Lean in to check the stall, draw the near shoulder back as the
+      // door springs, then lift through the spine to follow the field.
+      const brace = guide ? 0.143*(1-follow)-0.055*recoil : 0;
+      waist.rotation.x = 0.052+0.042*roll + 0.03*turn-0.036*recoil + brace;
       // Check the nearest stall first, then follow the field down the track.
       // The eyes and chin lead. The shoulders stay behind through the first
       // stride. Rear handlers look toward their own wing before stepping out.
@@ -219,13 +240,17 @@ export class GateAttendants extends THREE.SkinnedMesh<THREE.BufferGeometry, THRE
         waist.rotation.y = yaw + 0.72*towards + sign*(start - (start-0.037)*turn);
         neck.rotation.y = Math.PI/2 - waist.rotation.y + sign*(check + glanceYaw - (check-0.102-0.065*roll)*follow);
       }
-      neck.rotation.x = (deck ? 0.095 : -0.081) - 0.056*beat + 0.075*recoil + (deck ? -0.11 : 0.04)*follow;
+      neck.rotation.x = (deck ? 0.095 : -0.081) - 0.056*beat + 0.075*recoil + (deck ? -0.11 : 0.04)*follow - 0.81*brace;
       neck.rotation.z = sign*(0.024*beat-0.052*recoil+0.017*follow);
       hands?.forEach((arm,id)=>{
         if (id && lookout) return;
         const side = id ? 1 : -1;
         arm.rotation.x = -0.136*sign*side + 0.038*beat + 0.086*recoil - 0.106*turn;
         arm.rotation.z = side*(0.006+0.021*roll+0.056*recoil+0.022*beat);
+        if (guide) {
+          arm.rotation.x -= brace + (id ? 0.47*(1-follow)-0.17*recoil : -0.055*(1-turn));
+          arm.rotation.z += side*((id ? 0.084 : -0.011) + 0.054*recoil);
+        }
       });
     }
   }

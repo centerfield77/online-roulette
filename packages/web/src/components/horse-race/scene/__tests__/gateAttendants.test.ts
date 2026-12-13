@@ -36,6 +36,9 @@ it("anchors a contact to each boot on the grass and the raised platform, even af
       const mid = under.reduce((sum, p) => sum.add(p), new THREE.Vector3()).divideScalar(under.length);
       expect(mid.x).toBeCloseTo(center.x, 4);
       expect(mid.z).toBeCloseTo(center.z, 4);
+      const heelToToe = under[0].clone().sub(mid).normalize();
+      const footprint = new THREE.Vector3().setFromMatrixColumn(matrix,0).normalize();
+      expect(Math.abs(footprint.dot(heelToToe))).toBeGreaterThan(0.99);
       const inverse = matrix.clone().invert();
       for (const p of under) {
         const local = p.clone().applyMatrix4(inverse);
@@ -43,6 +46,27 @@ it("anchors a contact to each boot on the grass and the raised platform, even af
       }
     }
   }
+  crew.dispose();
+});
+
+it("braces the guide on the outboard boot and withdraws the glove as the field leaves", () => {
+  const stations = gateStaffLayout([3.05,1.35,-0.35,-2.05],1.7,13.5);
+  const crew = new GateAttendants(new THREE.Texture(),stations.slice(0,1));
+  const patch = crew.children.find((child): child is GateContact => child instanceof GateContact)!;
+  const outward = patch.instanceMatrix.getComponent(1,14);
+  const inward = patch.instanceMatrix.getComponent(2,14);
+  expect(outward - inward).toBeGreaterThan(0.22);
+  expect(patch.instanceMatrix.getComponent(1,12)).toBeGreaterThan(patch.instanceMatrix.getComponent(2,12));
+  const guide = crew.geometry.getAttribute("guide");
+  const ready = vertices(crew,0);
+  const center = stations[0].elements[14];
+  const hand = ready.flatMap((p,i) => guide.getW(i)===0 && p.y<0.88 && p.z<center ? [i] : []);
+  expect(hand.length).toBeGreaterThan(0);
+  const meanZ = (points: THREE.Vector3[]) => hand.reduce((sum,i) => sum+points[i].z,0)/hand.length;
+  const check = meanZ(ready);
+  const withdrawn = meanZ(vertices(crew,0.92));
+  expect(withdrawn - check).toBeGreaterThan(0.10);
+  expect(check - (3.05+0.85)).toBeGreaterThan(1.0);
   crew.dispose();
 });
 
