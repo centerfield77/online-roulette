@@ -3,6 +3,7 @@ import { DIRT_1200_TURF_END, DIRT_ENTRY_SKEW } from "../../../utils/trackPath";
 import { createSandRelief, createSandWear } from "./courseRelief";
 import { HOOF_MARKS_GLSL } from "./hoofMarks";
 import { getNoise3D, NOISE3D_GLSL } from "./noise3d";
+import { createSandHarrow, HARROW_LENGTH, HARROW_SPAN } from "./sandHarrow";
 import { SURFACE_GLSL, type CourseUniforms } from "./surfaceCommon";
 import { surfaceShadow } from "./surfaceShadow";
 import type { WetMirror } from "./wetMirror";
@@ -11,17 +12,18 @@ const SAND = /* glsl */ `
   vec2 xz = vWorld.xz;
   // Broad sand beds, broken-up clumps and the traces of a harrow
   // use independent phases so two adjacent lanes do not tile together.
-  vec3 earth = noise3(vec3(xz * 0.042, 0.27 + dot(xz, vec2(0.012, -0.018)))).rgb;
-  vec3 grit = noise3(vec3(xz * 0.27 + 0.08 * (earth.gb - 0.5), 0.72 + dot(xz, vec2(0.088, 0.073)))).rgb;
+  mat2 skew = mat2(0.82, -0.57, 0.57, 0.82);
+  vec3 earth = noise3(vec3(skew * xz * 0.042, 0.27 + dot(xz, vec2(0.012, -0.018)))).rgb;
+  vec3 grit = noise3(vec3(xz * skew * 0.27 + 0.08 * (earth.gb - 0.5), 0.72 + dot(xz, vec2(0.088, 0.073)))).rgb;
   vec2 track = vRaceCoord.xy;
   // Compaction follows the tractor for several metres at a time. Sample
   // in course space, warping across a pass much less than along it. A
   // cross-track warp as large as the teeth breaks the furrows into spots.
-  float steering = 0.077 * sin(track.x * 0.137) + 0.14 * (earth.r - 0.5);
+  float steering = 0.23 * (earth.r - 0.5);
   vec2 graded = vec2(track.x, track.y + steering);
-  vec2 rut = noise3(vec3(graded * vec2(0.005, 0.12),
+  vec2 rut = noise3(vec3(skew * (graded * vec2(0.005, 0.12)),
     0.61 + dot(graded, vec2(0.007, 0.027)))).rg;
-  vec2 rake = noise3(vec3(graded * vec2(0.032, 0.33) + (earth.rg - 0.5) * vec2(0.047, 0.006),
+  vec2 rake = noise3(vec3((graded * vec2(0.032, 0.33)) * skew + (earth.rg - 0.5) * vec2(0.047, 0.006),
     0.52 + dot(graded, vec2(0.014, -0.063)))).rg;
   vec2 drift = 0.11 * (earth.rg - 0.5) + 0.014 * (grit.rg - 0.5);
   vec3 fine = texture2D(map, xz / 1.83 + drift).rgb;
@@ -30,46 +32,30 @@ const SAND = /* glsl */ `
   vec3 sand = mix(mix(fine, coarse, 0.27 + 0.12 * grit.r), dragged, 0.24);
   float grain = dot(sand, vec3(0.30, 0.55, 0.15));
 
-  // Alternate shallow teeth between deeper grooves in the harrowed sand.
-  // Fade the narrower teeth first as the camera becomes more oblique.
-  float across = graded.y + 0.093 * (rut.r - 0.5);
-  float phase = across * 34.7 + rake.r * 1.08 + 0.88 * (grit.r - 0.5);
-  float footprint = fwidth(phase);
-  float furrow = sin(phase);
-  float teeth = sin(phase * 2.0 + 0.74 + rake.g);
   float edge = 1.0 - smoothstep(halfWidth - 1.14, halfWidth, abs(track.y));
   float line = (0.09 + 0.91 * smoothstep(-4.5, halfWidth - 4.1, track.y + 2.6 * (rut.r - 0.5))) * edge;
   float churn = smoothstep(0.30, 0.68, 0.37 * rut.r + 0.33 * rake.g + 0.30 * grit.g) * line;
   // A roller pass survives in patches. Loose sand obscures the
   // grooves even in the lanes untouched by hooves.
   float intact = smoothstep(0.31, 0.73, 0.34 * earth.g + 0.45 * rake.g + 0.21 * grit.g);
-  float depth = (1.0 - 0.87 * churn) * (0.42 + 0.78 * intact);
-  float sideLight = dot(vec2(-vRaceCoord.w, vRaceCoord.z), uSunDir.xz);
-  float harrow = depth * ((furrow - sideLight * cos(phase)) * (1.0 - smoothstep(0.64, 2.49, footprint))
-    + 0.53 * teeth * (1.0 - smoothstep(0.28, 1.2, footprint)));
-  // A pair of compacted wheel paths lies underneath each harrow pass.
-  // Follow the actual tangent around the bend, lighting the displaced sand
-  // on the sunward lip. Filter the narrow grooves before they become moiré.
-  float pass = mod(across + 0.73 + 0.11 * (earth.g - 0.5), 3.36) - 1.68;
-  float groove = abs(pass) - 0.94;
-  float px = max(0.003, fwidth(track.y));
-  float visible = 1.0 - smoothstep(0.04, 0.23, px);
-  float core = 1.0 - smoothstep(0.026, 0.112 + px * 0.46, abs(groove));
-  float shoulder = 1.0 - smoothstep(0.0, 0.058 + px * 0.44, abs(abs(groove) - 0.116));
-  float sunward = sideLight * sign(pass) * clamp(groove / (0.10 + px), -1.0, 1.0);
-  float imprint = (0.26 + 0.80 * intact) * (1.0 - 0.75 * churn) * edge;
-  float wheel = (shoulder * (0.10 + 0.14 * sunward) - core * 0.26) * imprint * visible;
-  // Broad compression survives long after the individual teeth disappear
-  // in a wide shot. Two overlapping passes turn up lighter, looser sand.
-  float pressure = 1.0 - smoothstep(0.04, 0.42, abs(groove));
-  float overlap = smoothstep(1.16, 1.66, abs(pass));
-  float combed = (overlap * 0.15 - pressure * 0.21) * imprint * (1.0 - smoothstep(0.23, 0.79, px));
+  float imprint = (0.25 + 0.94 * intact) * (1.0 - 0.85 * churn) * edge;
+  vec2 worked = graded + (rut - 0.5) * vec2(2.6, 0.12) + (grit.rg - 0.5) * vec2(0.025, 0.013);
+  vec2 gradeUv = worked / vec2(${HARROW_LENGTH.toFixed(6)}, ${HARROW_SPAN.toFixed(1)}) + vec2(0.0, 0.5);
+  vec2 harrow = (texture2D(uHarrow, gradeUv).rg - 128.0 / 255.0) * imprint;
   float closeDetail = 1.0 - smoothstep(0.085, 0.30, length(fwidth(track)));
   // The harrow leaves broken runs of older hoofprints. Keep the
   // depressions and displaced sand registered to the same course
   // coordinates as the new prints, including on the bends.
-  vec2 worn = texture2D(uSandWear, (graded + (earth.bg - 0.5) * vec2(0.51, 0.27)) / vec2(48.0,16.0)).rg;
-  float traffic = min(1.0, 0.17 * edge + 0.54 * line + 0.84 * churn) * (1.0 - 0.55 * intact);
+  vec3 toEye = normalize(cameraPosition - vWorld);
+  vec2 wearUv = (graded + (earth.bg - 0.5) * vec2(0.51, 0.27)) / vec2(48.0,16.0);
+  vec2 worn = texture2D(uSandWear, wearUv).rg;
+  float traffic = min(1.0, 0.26 * edge + 0.67 * line + 0.74 * churn) * (1.0 - 0.40 * intact);
+  // A low camera sees the near lip before it sees the pit. Follow
+  // the tangent, preserving the footprint of the undisturbed surface.
+  vec2 side = vec2(-vRaceCoord.w, vRaceCoord.z);
+  vec2 sight = vec2(dot(toEye.xz, vRaceCoord.zw), dot(toEye.xz, side));
+  vec2 offset = sight * ((0.022 * worn.g - 0.034 * worn.r) * traffic / (0.32 + abs(toEye.y)));
+  worn = textureGrad(uSandWear, wearUv + offset / vec2(48.0,16.0), dFdx(wearUv), dFdy(wearUv)).rg;
   float pit = worn.r * traffic;
   float thrown = worn.g * traffic;
   vec3 strike = hoofMarks(track + (rake.rg - 0.5) * 0.18 + (earth.gb - 0.5) * 0.32,
@@ -86,36 +72,33 @@ const SAND = /* glsl */ `
 
   // Saturation changes gradually, with shallow ribbons of free water in the
   // low, compacted lanes. Keep grain visible beneath a thin film of water.
-  // Keep equidistant harrow grooves out of the water mask. A reflective
-  // film magnifies even a faint, regularly spaced disturbance into bands.
-  float low = 0.41 * earth.r + 0.36 * rut.r + 0.23 * grit.r - 0.063 * line
-    + 0.14 * (rut.g - 0.5) + 0.073 * (rake.g - 0.5) + 0.19 * (grit.g - 0.5) + 0.09 * spill
-    + 0.39 * thrown - 0.37 * pit;
+  float low = 0.36 * earth.r + 0.38 * rut.r + 0.26 * grit.r - 0.064 * line
+    + 0.21 * (rut.g - 0.5) + 0.15 * (rake.r - 0.5) + 0.13 * (grit.g - 0.5) + 0.09 * spill
+    + 0.26 * harrow.r + 0.43 * thrown - 0.32 * pit - 0.074 * gouge;
   float damp = (1.0 - smoothstep(0.21, 0.60, low)) * uWetness;
   // 重 (0.70) only weeps under pressure. Standing water in the exposed
   // low spots appears on 不良 (1.0), including the depressions left by shoes.
   float seep = smoothstep(0.35, 0.93, uWetness) * closeDetail * (0.54 * strike.x + 0.35 * strike.y);
-  float film = max(seep, (1.0 - smoothstep(0.264, 0.364, low)) * smoothstep(0.70, 1.0, uWetness));
+  float film = max(seep, (1.0 - smoothstep(0.258, 0.362, low)) * smoothstep(0.70, 1.0, uWetness));
   float rim = 4.0 * film * (1.0 - film);
-  float puddle = film * clamp(0.71 + 0.45 * grit.r - 0.39 * strike.z * closeDetail - 0.62 * clump, 0.0, 1.0);
+  float puddle = film * clamp(0.56 + 0.58 * grit.r - 0.45 * strike.z * closeDetail - 0.31 * clump, 0.0, 1.0);
   // Sand grains and little clumps of damp sand stand proud of the furrows.
   // Disturb the bed with the longer ridges to break up periodic repeats.
   vec2 bedUv = xz * 0.78 + 0.038 * (grit.rg - 0.5);
   vec4 grains = texture2D(uSandRelief, bedUv);
   // Look past the top layer into the spaces between grains. Retain the
   // original mip gradients to avoid sparkling under a long, low lens.
-  vec3 toEye = normalize(cameraPosition - vWorld);
   vec2 shift = toEye.xz * (0.0026 * (grains.b - 0.32) / (0.23 + abs(toEye.y)));
   grains = textureGrad(uSandRelief, bedUv + shift, dFdx(bedUv), dFdy(bedUv));
-  float dryGrain = closeDetail * (1.0 - 0.88 * puddle);
+  float dryGrain = closeDetail * (1.0 - 0.63 * puddle);
   vec2 slope = (grains.rg - vec2(128.0 / 255.0)) * dryGrain;
   float occlusion = max(0.0, 0.15 - grains.b) * (0.84 + 0.43 * churn);
   float mineral = 1.0 + dryGrain * (0.96 * (grains.a - 0.50) + 0.36 * (grains.b - 0.15) - occlusion);
   // Deeper, darker sand comes up along the inside line. Leave ridges pale
   // where the surface has dried after rain.
-  float relief = (combed + wheel + harrow * 0.12 + 0.20 * spill - 0.18 * gouge - 0.28 * clump
-    + 0.38 * thrown - 0.73 * pit) * (1.0 - 0.87 * puddle)
-    + closeDetail * (-strike.x * 0.48 - strike.y * 0.43 + strike.z * 0.28);
+  float relief = (1.46 * harrow.r + 0.14 * spill - 0.15 * gouge - 0.22 * clump
+    + 0.62 * thrown - 0.64 * pit) * (1.0 - 0.57 * puddle)
+    + closeDetail * (-strike.x * 0.42 - strike.y * 0.38 + strike.z * 0.30);
   float tone = 0.945 + dot(earth.rg - 0.5, vec2(0.33, 0.21)) + dot(rut - 0.5, vec2(0.20, 0.38))
     + dot(grit.rg - 0.5, vec2(0.39, 0.41)) + 0.20 * (rake.g - 0.5);
   float exposed = churn * smoothstep(0.28, 0.74, 0.48 * rake.r + 0.32 * grit.g + 0.20 * earth.g);
@@ -147,12 +130,14 @@ export function createDirtMaterial(uniforms: CourseUniforms, options: {
   const material = new THREE.MeshStandardMaterial({ map: options.detail, roughness: 0.95 });
   const grains = createSandRelief();
   const wear = createSandWear();
-  material.addEventListener("dispose", () => { grains.dispose(); wear.dispose(); });
+  const harrow = createSandHarrow();
+  material.addEventListener("dispose", () => { grains.dispose(); wear.dispose(); harrow.dispose(); });
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms, {
       halfWidth: { value: options.trackHalfWidth },
       uSandRelief: { value: grains },
       uSandWear: { value: wear },
+      uHarrow: { value: harrow },
       uMirror: { value: options.wetMirror.texture },
       uMirrorUv: { value: options.wetMirror.transform },
       uMirrorEye: { value: options.wetMirror.eye },
@@ -164,7 +149,7 @@ export function createDirtMaterial(uniforms: CourseUniforms, options: {
         vWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;`);
     shader.fragmentShader = `
       uniform float halfWidth;
-      uniform sampler2D uSandRelief, uSandWear, uMirror;
+      uniform sampler2D uSandRelief, uSandWear, uHarrow, uMirror;
       uniform vec3 uMirrorUv, uMirrorEye;
       varying vec4 vRaceCoord;
       varying vec3 vWorld;
@@ -176,13 +161,14 @@ export function createDirtMaterial(uniforms: CourseUniforms, options: {
         .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
           // Differentiate the physical height, not the fwidth-filtered
           // colour above. Nested screen derivatives are undefined in GLSL.
-          float grooveHeight = (depth * (furrow + 0.47 * teeth) * 0.0036
-            + imprint * (0.009 * overlap - 0.012 * pressure)) * (1.0 - 0.72 * uWetness);
-          float height = grain * 0.022 + grit.g * 0.017 + grooveHeight + compact * 0.012 + 0.038 * thrown - 0.052 * pit
-            - strike.x * 0.019 - strike.y * 0.014 + strike.z * 0.009 + 0.021 * (spill - gouge) + 0.014 * clump;
+          float height = grain * 0.022 + grit.g * 0.013 + compact * 0.012 + 0.037 * thrown - 0.044 * pit
+            - strike.x * 0.019 - strike.y * 0.014 + strike.z * 0.009 + 0.014 * (spill - gouge) + 0.012 * clump;
           vec3 n = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
-          vec3 bed = mix(n, bumpNormal(vWorld, n, height), closeDetail * (1.0 - puddle));
-          vec3 sandNormal = normalize(bed + vec3(slope.x, 0.0, slope.y) * (1.25 - 0.37 * uWetness));
+          // The edges of kicked-up grains cannot stand vertically in
+          // loose sand. Soften steep banks without losing the shadowed lip.
+          vec3 bed = mix(n, bumpNormal(vWorld, n, height), 0.74 * closeDetail * (1.0 - 0.80 * puddle));
+          vec2 tilt = slope * (0.94 - 0.27 * uWetness) + side * harrow.g * 0.50 * (1.0 - puddle);
+          vec3 sandNormal = normalize(bed + vec3(tilt.x, 0.0, tilt.y));
           normal = normalize(mat3(viewMatrix) * sandNormal);`)
         .replace("#include <opaque_fragment>", `// A thin sheet of water reflects less of the sand's microstructure than the diffuse layer.
           vec3 filmNormal = normalize(mix(n, sandNormal, 0.26 + 0.24 * rim));
@@ -193,8 +179,12 @@ export function createDirtMaterial(uniforms: CourseUniforms, options: {
             vec2 uv = (vWorld.xz + (filmNormal.xz - n.xz) * 0.32) * uMirrorUv.z + uMirrorUv.xy;
             visibility -= texture2D(uMirror, uv).r * 0.94;
           }
-          float gloss = puddle * 0.48 + damp * 0.086 + uWetness * 0.025;
+          // The far bank and low rail cut the sky at grazing incidence.
+          // Shorter views into the water retain the colour of the bottom.
+          float openSky = smoothstep(0.015, 0.14, dot(toEye, n));
+          float gloss = (puddle * 0.44 + damp * 0.12 + uWetness * 0.024) * mix(0.62, 1.0, openSky);
           outgoingLight = wetReflection(outgoingLight, vWorld, filmNormal, gloss * visibility);
+          outgoingLight *= 1.0 - 0.38 * puddle * (1.0 - visibility);
           #include <opaque_fragment>`);
   };
   return material;
