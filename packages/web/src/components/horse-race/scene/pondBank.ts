@@ -17,6 +17,7 @@ type Pond = { x: number; z: number; radiusX: number; radiusZ: number };
  * Bake local occlusion into the lower leaves and the damp cut at water level. */
 export function createPondBank(
   pond: Pond, groundAt: (x: number, z: number) => number, uniforms: CourseUniforms,
+  flora: THREE.Texture | null = null,
 ) {
   const positions: number[] = [], colors: number[] = [], indices: number[] = [];
   const sprays: number[] = [];
@@ -64,24 +65,25 @@ export function createPondBank(
     const skirt = sides === 12 ? crown : bough;
     const base = positions.length / 3;
     const maturity = Math.sin(x * 1.61 + z);
-    const green = maturity > 0.45 ? 0x53612b : maturity < -0.53 ? 0x324d33 : 0x40572c;
+    const green = maturity > 0.45 ? 0x505f2c : maturity < -0.53 ? 0x394d2e : 0x40572c;
     // A main stem and two or three spreading limbs. Keep the same lobes
     // through successive rings so the recesses read as gaps between limbs.
-    const lean = -0.27 * maturity;
+    const lean = -0.24 * maturity;
+    const phase = Math.sin(x * 0.71 + z * 2.61) * 0.39;
     for (let j = 0; j < skirt.length; j++) {
       const [up, width, light] = skirt[j];
       for (let i = 0; i < sides; i++) {
-        const a = i * 2 * Math.PI / sides;
+        const a = i * 2 * Math.PI / sides + phase;
         const limb = 0.66 * Math.sin(3 * a + x + up) + 0.34 * Math.cos(2 * a - z);
         const shoot = Math.sin(7 * a + x + j * 1.35);
         // Fan the oldest branches over the ground and keep a younger
         // upright tuft on the opposite shoulder of each crown.
         const fan = Math.cos(a) * maturity;
-        const r = radius * width * (1 + 0.22 * limb + 0.085 * shoot);
+        const r = radius * width * (0.96 + 0.16 * limb + 0.051 * shoot);
         // The lower branch reaches beyond the upright leader. Carry a
         // continuous hollow up to the fork instead of pinching the root.
         const fork = 0.5 + 0.5 * Math.cos(3 * a + z * 1.39);
-        const lift = up * (1 - 0.21 * fan + 0.19 * limb - 0.19 * fork) + 0.049 * shoot;
+        const lift = up * (0.96 - 0.15 * fan + 0.13 * limb - 0.14 * fork) + 0.032 * shoot;
         const dx = r * Math.cos(a) * (1 + 0.12 * fan) + radius * lean * up;
         vertex(x + dx, ground + h * lift, z + 0.92 * r * Math.sin(a),
           green, light * (1 + 0.42 * limb + 0.17 * shoot - 0.25 * fork - 0.10 * fan));
@@ -91,27 +93,40 @@ export function createPondBank(
       }
     }
     vertex(x + radius * lean, ground + h, z, green, 1.13);
-    // Small groups of leaf tips protrude at different angles from the
-    // same nodes as the canopy. Keep the silhouette in world space.
-    for (let j = 1; j < skirt.length; j++) {
+    if (!flora) return;
+    // Spend the sprays on the shoulders and crest, not on the buried
+    // ring. Anchor them between nodes so the tips interrupt the outline
+    // of the crown even during a pan along the row.
+    const size = Math.min(1.42, 0.65 * radius + 0.35 * h);
+    for (let j = 2; j < skirt.length; j++) {
       for (let i = 0; i < sides; i++) {
-        // The secondary branch needs fewer tips below the main canopy.
-        if ((i + 5 * j) % (sides === 12 ? 6 : 2) === 0) continue;
         const k = 3 * (base + j * sides + i);
-        const px = positions[k], py = positions[k + 1], pz = positions[k + 2];
-        const a = 2 * Math.PI * i / sides + 0.43 * Math.sin(k * 2.31);
-        const breadth = Math.min(radius, 1) * (0.16 + 0.091 * Math.sin(k * 2.31));
-        const rise = Math.min(h, 1) * (0.105 + 0.08 * Math.cos(k * 1.87));
-        const out = Math.min(radius, 1) * (j < 3 ? 0.32 : 0.19);
+        const l = 3 * (base + j * sides + (i + 1) % sides);
+        const t = 0.34 + 0.29 * Math.sin(k * 2.31);
+        const px = THREE.MathUtils.lerp(positions[k], positions[l], t);
+        const py = THREE.MathUtils.lerp(positions[k + 1], positions[l + 1], t);
+        const pz = THREE.MathUtils.lerp(positions[k + 2], positions[l + 2], t);
+        const a = 2 * Math.PI * (i + t) / sides + phase;
         const rx = Math.cos(a), rz = Math.sin(a);
+        if (j === 2 && sides < 12 && rz > 0.38) continue;
+        // Vary the plane of each fan independently of its outward growth.
+        // In particular a side shoot must still have breadth in profile.
+        const tilt = a + 0.97 * Math.sin(k * 0.83);
+        const dx = Math.sin(tilt), dz = -Math.cos(tilt);
+        const width = size * (0.56 + 0.16 * Math.cos(k * 1.87));
+        const reach = width * (0.74 - 0.50 * skirt[j][0]);
+        const lift = width * (0.23 + 0.28 * skirt[j][0] + 0.13 * Math.cos(k * 0.74));
+        const roll = 0.15 * width * Math.sin(k * 1.21);
         const first = positions.length / 3;
-        const light = (0.86 + 0.38 * Math.cos(x + k)) * skirt[j][2];
+        const light = (0.92 + 0.26 * Math.cos(x + k)) * skirt[j][2];
         sprays.push(k / 3, first);
-        vertex(px - rx*0.054, py - 0.072, pz - rz*0.054, green, 0.52);
-        vertex(px + rx*0.035 + rz*breadth, py, pz + rz*0.035 - rx*breadth, green, light);
-        vertex(px + rx*out, py + rise, pz + rz*out, maturity > 0 ? 0x738531 : 0x617638, light);
-        vertex(px + rx*0.021 - rz*breadth, py + 0.04, pz + rz*0.021 + rx*breadth, green, 0.88);
-        indices.push(first, first+1, first+2, first, first+2, first+3);
+        for (const side of [-1, 1]) {
+          vertex(px + side * width * 0.28 * dx - 0.067 * rx, py - width * 0.22,
+            pz + side * width * 0.28 * dz - 0.067 * rz, green, 0.51 * light);
+          vertex(px + side * width * 0.54 * dx + reach * rx, py + lift + roll * side,
+            pz + side * width * 0.54 * dz + reach * rz, green, 1.18 * light);
+        }
+        indices.push(first, first+2, first+1, first+1, first+2, first+3);
       }
     }
   }
@@ -162,17 +177,45 @@ export function createPondBank(
   // Thin leaves transmit light from the whole crown. Follow its local
   // normal so a steep leaf does not turn into a black fleck during a pan.
   const normal = geometry.getAttribute("normal") as THREE.BufferAttribute;
+  // Reuse the evergreen in the last tile of the flower beds' atlas.
+  // UV zero identifies solid bank and canopy vertices in this same draw.
+  const uv = new THREE.Uint16BufferAttribute(normal.count * 2, 2, true);
+  const direction = new THREE.Vector3();
   for (let i = 0; i < sprays.length; i += 2) {
-    for (let j = 0; j < 4; j++) normal.copyAt(sprays[i + 1] + j, normal, sprays[i]);
+    const root = sprays[i], start = sprays[i + 1];
+    direction.fromBufferAttribute(normal, root);
+    direction.y = 0.32 + 0.68 * Math.max(0, direction.y);
+    direction.normalize();
+    const sign = Math.sin(root * 14.7) < 0 ? -1 : 1;
+    for (let j = 0; j < 4; j++) {
+      normal.setXYZ(start + j, direction.x, direction.y, direction.z);
+      uv.setXY(start + j, 0.875 + (j < 2 ? -0.121 : 0.121) * sign, j % 2 ? 0.49 : 0.12);
+    }
   }
-  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.91 });
+  geometry.setAttribute("uv", uv);
+  const material = new THREE.MeshStandardMaterial({
+    vertexColors: true, roughness: 0.91, map: flora, alphaTest: 0.23, alphaToCoverage: true, side: THREE.DoubleSide,
+  });
   material.onBeforeCompile = shader => {
     centroidColors(shader);
     Object.assign(shader.uniforms, noise3DUniform(), { uWetness: uniforms.uWetness });
-    shader.vertexShader = "centroid varying vec3 vBank;\n" + shader.vertexShader.replace(
-      "#include <begin_vertex>", "#include <begin_vertex>\nvBank = position;");
-    shader.fragmentShader = NOISE3D_GLSL + "centroid varying vec3 vBank; uniform float uWetness;\n"
-      + shader.fragmentShader.replace("#include <color_fragment>", `
+    const varyings = "centroid varying vec3 vBank; centroid varying vec2 vLeafSpray;\n";
+    shader.vertexShader = varyings + shader.vertexShader.replace(
+      "#include <begin_vertex>", "#include <begin_vertex>\nvBank = position; vLeafSpray = uv;");
+    shader.fragmentShader = NOISE3D_GLSL + varyings + "uniform float uWetness;\n"
+      + shader.fragmentShader.replace("#include <map_fragment>", `
+        #ifdef USE_MAP
+          if (vLeafSpray.x > 0.7) {
+            vec4 tuft = texture2D(map, vLeafSpray);
+            diffuseColor.a *= tuft.a;
+            diffuseColor.rgb *= clamp(0.37 + 5.6 * tuft.g, 0.44, 1.53);
+          }
+        #endif
+      `).replace("#include <normal_fragment_begin>", `
+        #include <normal_fragment_begin>
+        // The shared canopy normal lights both sides of a thin spray.
+        normal *= faceDirection;
+      `).replace("#include <color_fragment>", `
         #include <color_fragment>
         // Keep leaf clumps visible through the lens, but average the
         // smaller shoots within a pixel when the camera pulls back.

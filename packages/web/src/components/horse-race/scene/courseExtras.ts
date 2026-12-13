@@ -474,7 +474,7 @@ export class CourseExtras {
     }
     const fixedGroup = new THREE.Group();
     this.disposables.push(...this.addInstances(this.fixedPlacements(), fixedGroup));
-    const infield = this.track(createInfield(sceneryGroundY, uniforms));
+    const infield = this.track(createInfield(sceneryGroundY, uniforms, this.flowers[0].material.map));
     this.group.add(infield.group, fixedGroup, this.layoutGroup);
   }
 

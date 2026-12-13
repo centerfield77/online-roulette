@@ -14,7 +14,7 @@ import type { CourseUniforms } from "./surfaceCommon";
 // The roof terrace on the infield side, the low service buildings beyond it
 // and the enclosure beside the maintenance loop. Distinct layers in the
 // telephoto shots, but only two batches of opaque architecture.
-export function createInfield(groundAt: (x: number, z: number) => number, uniforms: CourseUniforms) {
+export function createInfield(groundAt: (x: number, z: number) => number, uniforms: CourseUniforms, flora: THREE.Texture | null = null) {
   const group = new THREE.Group();
   const unit = new THREE.BoxGeometry();
   const material = createConcreteMaterial(uniforms, { color: "#ffffff", joints: true, jointSpacing: 2.9 });
@@ -182,7 +182,7 @@ export function createInfield(groundAt: (x: number, z: number) => number, unifor
   flush("Chase course return rail", rail);
 
   const covers = createVergeCovers(groundAt, uniforms);
-  const bank = createPondBank(POND, groundAt, uniforms);
+  const bank = createPondBank(POND, groundAt, uniforms, flora);
   group.add(covers, bank);
 
   // A small number of utility poles and sagging wires separate the

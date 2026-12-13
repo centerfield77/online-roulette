@@ -7,7 +7,9 @@ import { NAKAYAMA_DIRT } from "../../../../utils/trackPath";
 it("keeps the wet bank inside the water disc and beds the outside into the sloping ground", () => {
   const pond = { x: 117, z: 90.5, radiusX: 55, radiusZ: 16 };
   const ground = (x: number, z: number) => 0.001 * x - 0.003 * z;
-  const bank = createPondBank(pond, ground, createCourseUniforms(new THREE.Vector3(1, 1, 0)));
+  const flora = new THREE.Texture();
+  const bank = createPondBank(pond, ground, createCourseUniforms(new THREE.Vector3(1, 1, 0)), flora);
+  expect(bank.material.map).toBe(flora);
   const { position, normal, color } = bank.geometry.attributes;
   const minRadius = Math.cos(Math.PI / 128); // Water disc chord midpoints
   for (let i = 0; i < 320; ++i) {
@@ -33,6 +35,41 @@ it("keeps the wet bank inside the water disc and beds the outside into the slopi
   expect(color.getY(shoulder + 3)).toBeGreaterThan(0.7 * color.getY(clearing + 3));
   bank.geometry.dispose();
   bank.material.dispose();
+  flora.dispose();
+});
+
+it("keeps the evergreen cutouts on the crown and shoulders without cutting holes in the bank", () => {
+  const pond = { x: 117, z: 90.5, radiusX: 55, radiusZ: 16 };
+  const flora = new THREE.Texture();
+  const bank = createPondBank(pond, () => 0, createCourseUniforms(new THREE.Vector3(1, 1, 0)), flora);
+  try {
+    const { uv, position, normal } = bank.geometry.attributes;
+    const index = bank.geometry.index!;
+    let shoulders = 0, crowns = 0, outside = 0, mixed = 0;
+    for (let i = 0; i < uv.count; i++) {
+      const u = uv.getX(i), v = uv.getY(i);
+      if (u === 0 && v === 0) continue;
+      // Only the bottom-right evergreen tile, inset on every edge.
+      if (i < 320 * 8 || u <= 0.75 || u >= 1 || v <= 0 || v >= 0.5 || normal.getY(i) <= 0) outside++;
+      if (v < 0.4) continue;
+      if (position.getY(i) > 1) crowns++;
+      else if (position.getY(i) > 0.2) shoulders++;
+    }
+    // The material shares one draw. A triangle crossing from solid
+    // ground to a leaf UV would interpolate through the flower tiles.
+    for (let i = 0; i < index.count; i += 3) {
+      const u = uv.getX(index.getX(i)) > 0;
+      if (u !== (uv.getX(index.getX(i + 1)) > 0) || u !== (uv.getX(index.getX(i + 2)) > 0)) mixed++;
+    }
+    expect(outside).toBe(0);
+    expect(mixed).toBe(0);
+    expect(crowns).toBeGreaterThan(1000);
+    expect(shoulders).toBeGreaterThan(crowns);
+  } finally {
+    bank.geometry.dispose();
+    bank.material.dispose();
+    flora.dispose();
+  }
 });
 
 it("keeps the vehicle entrances clear and shades the clipped shrubs at their actual roots", () => {
