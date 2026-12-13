@@ -1,6 +1,7 @@
 import type { VisionInfo, VisionState } from "../turfVision";
 import { BOARD_HEIGHT, BOARD_WIDTH, drawVisionBoard, finishFrameScale, photoTags, VIDEO_WIDTH, visionRows } from "../visionBoard";
 import { boardFrame, VISION_HEIGHT, VISION_VIDEO_WIDTH, VISION_WIDTH } from "../visionDimensions";
+import { numeralRun } from "../visionNumerals";
 
 const info: VisionInfo = {
   raceNumber: 11, title: "中山記念", surface: "芝", distanceMeters: 1800, going: "良",
@@ -15,6 +16,21 @@ const result: VisionState = {
   times: ["1:45.8", "1:45.9", "1:46.0", "1:46.2", "1:46.5", "1:49.5"], finalTime: "1:45.9",
   clock: "", liveOrder: [], photo: false, confirmed: true,
 };
+
+it("keeps clock columns aligned and fits double-digit runner numbers in their own cells", () => {
+  const first = numeralRun("1:11.1", 44, 216)!;
+  const last = numeralRun("3:58.8", 44, 216)!;
+  expect(first.cells.map(cell => cell.x)).toEqual(last.cells.map(cell => cell.x));
+  expect(first.width).toBe(last.width);
+  expect(first.cells.map(cell => cell.char).join("")).toBe("1:11.1");
+  expect(first.width).toBeLessThanOrEqual(216);
+  const pair = numeralRun("18", 63, 154)!;
+  expect(pair.width).toBeLessThanOrEqual(154);
+  expect(pair.scale).toBe(numeralRun("7", 63, 154)!.scale);
+  expect(numeralRun("10:00.0", 44, 120)!.width).toBeCloseTo(120);
+  expect(numeralRun("アタマ", 45, 272)).toBeNull();
+  expect(numeralRun("", 45, 272)).toBeNull();
+});
 
 it("pairs each program number with the correct runner, time and gap to the next visible finisher", () => {
   expect(visionRows(info, result).map(({ entry, time, margin }) => [entry.number, time, margin])).toEqual([

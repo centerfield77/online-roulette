@@ -1,6 +1,7 @@
 import { numberInk } from "../broadcastGraphics";
 import { PHOTO_HEIGHT, PHOTO_WIDTH } from "./photoFinish";
 import { VISION_HEIGHT, VISION_WIDTH } from "./visionDimensions";
+import { drawNumerals } from "./visionNumerals";
 import type { PhotoMark, VisionInfo, VisionState } from "./turfVision";
 
 // 左は 16:9 の映像。中山の確定板に合わせ、右端に縦の着順・着差を並べる。
@@ -64,16 +65,22 @@ export function drawVisionBoard(ctx: CanvasRenderingContext2D, info: VisionInfo 
     ctx.textAlign = align;
     ctx.fillText(value, x, y, width);
   };
+  const digits = (value: string, x: number, y: number, height: number, width: number,
+    color = YELLOW, align: "center" | "right" = "center") => {
+    if (!drawNumerals(ctx, value, x, y, height, width, color, align)) {
+      text(value, x, y + 2, height / 0.72, width, color, align, 2);
+    }
+  };
   // 着差は前後の馬の中間に置く。分数だけを上下にずらし、整数部と区別する。
   const gap = (value: string, y: number) => {
     const parts = /^(?:(\d+) )?(\d)\/(\d)$/.exec(value);
-    if (!parts) return text(value, 464, y, 61, 272, YELLOW, "center", 5);
+    if (!parts) return digits(value, 464, y, 45, 272);
     const [, whole, above, below] = parts;
     const middle = whole ? 500 : 464;
-    if (whole) text(whole, 405, y, 71, 87, YELLOW);
-    text(above, middle - 33, y - 11, 52, 49, YELLOW);
+    if (whole) digits(whole, 405, y, 51, 87);
+    digits(above, middle - 33, y - 11, 38, 49);
     text("⁄", middle, y, 73, 61, YELLOW);
-    text(below, middle + 33, y + 11, 52, 49, YELLOW);
+    digits(below, middle + 33, y + 11, 38, 49);
   };
   ctx.save();
   ctx.textBaseline = "middle";
@@ -102,7 +109,7 @@ export function drawVisionBoard(ctx: CanvasRenderingContext2D, info: VisionInfo 
       rect(14, y - 32, 71, 64, entry.color);
       text(String(entry.number), 49, y + 4, 62, 65, numberInk(entry.color));
       text(entry.name, 105, y + 3, 60, 426, WHITE, "left", 5);
-      if (time) text(time, CARD - 21, y + 4, 61, 216, "#dce9f1", "right", 2);
+      if (time) digits(time, CARD - 21, y, 44, 216, "#dce9f1", "right");
     });
   }
   rect(6, 498, CARD - 12, 74, "#0a2d40");
@@ -115,7 +122,7 @@ export function drawVisionBoard(ctx: CanvasRenderingContext2D, info: VisionInfo 
   const width = BOARD_WIDTH - VIDEO_WIDTH - CARD;
   rect(0, 0, 4, BOARD_HEIGHT, "#343c42");
   text("中山", 81, 44, 51, 130, WHITE, "center", 6);
-  text(String(info.raceNumber), 224, 45, 82, 116, YELLOW);
+  digits(String(info.raceNumber), 224, 42, 56, 116);
   text("R", 311, 45, 60, 58);
   if (state.confirmed || judging || live) {
     const caption = state.confirmed ? labels.official : judging ? labels.photoFinish : labels.live;
@@ -129,11 +136,11 @@ export function drawVisionBoard(ctx: CanvasRenderingContext2D, info: VisionInfo 
     ctx.fillStyle = "#0a49c2";
     ctx.fill();
     text(rank, 77, y + 3, 48, 62);
-    if (entry) text(String(entry.number), 226, y + 4, 89, 154, YELLOW, "center", 5);
+    if (entry) digits(String(entry.number), 226, y, 63, 154);
     if (margin) gap(margin, y + 44);
   });
   rect(10, 495, width - 20, 3, "#465262");
   text(labels.time, 133, 539, 50, 228);
-  if (state.finalTime) text(state.finalTime, 431, 539, 85, 352, YELLOW, "center", 5);
+  if (state.finalTime) digits(state.finalTime, 431, 535, 57, 352);
   ctx.restore();
 }
