@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { PATROL_TOWER_X } from "./courseProps";
-import { NAKAYAMA_OUTER, nearestCoursePoint, tracksideOffset, type CoursePath } from "../../../utils/trackPath";
+import { DIRT_HALF_WIDTH, NAKAYAMA_DIRT, NAKAYAMA_OUTER, nearestCoursePoint, tracksideOffset, type CoursePath } from "../../../utils/trackPath";
+import { patrolTowerShade } from "./sceneryShade";
 import { TRACK, COURSE_END, COURSE_START, FINISH_X, POND, STANDS, TRACK_HALF_WIDTH, sceneryGroundY, trackMatrix, VISION_BASE } from "./environment";
 import { createExtrasTextures } from "./extrasTextures";
 import type { ClothFlags } from "./clothFlag";
@@ -216,6 +217,13 @@ const FOLIAGE = {
     // Continue broad shelves of dark foliage and sunlit growth across
     // neighbouring sections. Keep the woody interior cool in the hollows.
     float swell = smoothstep(0.29, 0.69, 0.39 * canopy.r + 0.46 * branch.r + 0.15 * leafBroad.b);
+    #ifdef USE_COLOR
+      // A belt of older dark foliage can span several modules. The lower
+      // branches merge in shade, while the new growth catches open sky.
+      float flushAge = smoothstep(0.22, 0.74, canopy.b * 0.61 + branch.g * 0.39);
+      vec3 tone = mix(vec3(0.53,0.68,0.9), vec3(1.47,1.21,0.82), flushAge);
+      leafColor *= mix(vec3(0.81,0.85,0.86), tone, 0.31 + 0.69 * crown);
+    #endif
     float foot = smoothstep(0.01, 0.66, vExtraHeight + 0.36 * (leafBroad.r - 0.5) + 0.25 * (swell - 0.5));
     leafColor *= mix(vec3(0.42, 0.32, 0.29), vec3(1.0), foot);
     leafColor *= mix(vec3(0.55, 0.68, 0.81), vec3(1.53, 1.30, 1.05), swell);
@@ -349,6 +357,13 @@ function createCourseShadows() {
     }
   }
   return {
+    patrolTowers(sun: THREE.Vector3) {
+      for (const x of PATROL_TOWER_X) {
+        const offset = tracksideOffset(NAKAYAMA_DIRT, x, DIRT_HALF_WIDTH + 9, 4.5);
+        const tower = trackMatrix(x, offset, 0, Math.PI, 1, new THREE.Matrix4(), NAKAYAMA_DIRT);
+        patrolTowerShade(tower, sun, patch);
+      }
+    },
     plantings(transforms: THREE.Matrix4[], node: ExtraNode) {
       const center = new THREE.Vector3();
       for (const matrix of transforms) {
@@ -663,7 +678,7 @@ export class CourseExtras {
     matrix.elements[13] = sceneryGroundY(matrix.elements[12], matrix.elements[14]) + (placement.y ?? 0);
     if (placement.node === "HedgeSegment") {
       seatPlanting(matrix, 3, 0.6, sceneryGroundY);
-      if (!placement.heightScale) varyHedgeCrest(matrix, placement.x);
+      varyHedgeCrest(matrix, placement.x);
       // Alternate the two hand-modelled faces without changing the grade
       // or opening a gap between the matching end profiles.
       if (Math.sin(placement.x * 2.37) > 0) matrix.multiply(HEDGE_HALF_TURN);
@@ -694,6 +709,7 @@ export class CourseExtras {
     }
     const created: Array<{ dispose(): void }> = [];
     const contact = createCourseShadows();
+    if (target !== this.layoutGroup) contact.patrolTowers(this.uniforms.uSunDir.value);
     for (const [name, matrices] of byNode) {
       const node = this.models.nodes.get(name);
       if (!node) continue;

@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { racePlantings } from "./infieldLayout";
+import { canopyExposure } from "./sceneryShade";
 import { COURSE_UNIFORMS_GLSL, WIND_GLSL, type CourseUniforms } from "./surfaceCommon";
 
 // Each branch has a fixed position on the tree. Only the leafy sprays turn
@@ -10,6 +11,7 @@ function foliageMaterial(atlas: THREE.Texture, uniforms: CourseUniforms) {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = COURSE_UNIFORMS_GLSL + WIND_GLSL + `
       attribute vec4 spray;
+      attribute vec2 canopySun;
       varying vec3 vTint;
       varying vec2 vTip;
     ` + shader.vertexShader
@@ -58,13 +60,14 @@ function foliageMaterial(atlas: THREE.Texture, uniforms: CourseUniforms) {
         float sky = 0.34 + 0.55 * smoothstep(0.05, 0.92, uv.y);
         float transmission = max(0.0, -dot(dir, uSunDir.xz)) * (1.0 - mound);
         vec3 tint = mix(vec3(0.43, 0.76, 1.01), vec3(1.16, 1.08, 0.78), spray.z);
-        // Broken light through neighbouring crowns. Anchor the broad
-        // patches to the branch base so they do not turn with the camera.
+        // Interpolate the sun exposure baked at the branch and at its
+        // highest leaves. The shaded interior still receives skylight.
         vec2 base = world[3].xz;
         float gap = 0.5 + 0.29 * sin(dot(base, vec2(0.29, 0.47)))
                         + 0.21 * sin(dot(base, vec2(-0.83, 0.31)) + 1.7 * c.y);
-        float sunlit = (0.50 * light + 0.33 * transmission) * (1.0 - uCloudCover);
-        vec3 indirect = vec3(0.85, 0.95, 1.07) * sky;
+        float open = mix(canopySun.x, canopySun.y, smoothstep(0.12, 0.91, uv.y));
+        float sunlit = (0.67 * light + 0.32 * transmission) * (1.0 - uCloudCover) * open;
+        vec3 indirect = vec3(0.85, 0.95, 1.07) * sky * (0.57 + 0.46 * open);
         vec3 direct = vec3(1.22, 1.08, 0.83) * sunlit * (0.39 + 1.25 * gap);
         vTint = tint * spray.w * (indirect + direct);
         vTint *= mix(vec3(1.0), vec3(0.76, 0.80, 0.86), uWetness);
@@ -92,12 +95,15 @@ export function createCourseWoods(
   const limb = new THREE.CylinderGeometry(0.55, 1, 1, 6, 1, true);
   const crown = new THREE.PlaneGeometry(1, 1, detailed ? 4 : 2, 3).translate(0, 0.5, 0);
   const trees = racePlantings();
+  const exposure = canopyExposure(trees, uniforms.uSunDir.value, groundAt);
   const tall = trees.filter(tree => !tree.shrub).length;
   const forks = detailed ? 3 : 2;
   const stems = new THREE.InstancedMesh(limb, bark, tall * (2 + forks));
   const sprays = new THREE.InstancedMesh(crown, foliage, trees.length + tall * forks);
   const variety = new THREE.InstancedBufferAttribute(new Float32Array(sprays.count * 4), 4);
   crown.setAttribute("spray", variety);
+  const canopySun = new THREE.InstancedBufferAttribute(new Float32Array(sprays.count * 2), 2);
+  crown.setAttribute("canopySun", canopySun);
   const pose = new THREE.Object3D(), matrix = new THREE.Matrix4(), direction = new THREE.Vector3();
   const up = new THREE.Vector3(0, 1, 0);
   const wood = new THREE.Color("#695443");
@@ -113,17 +119,19 @@ export function createCourseWoods(
     stems.setMatrixAt(index, pose.matrix);
     stems.setColorAt(index++, wood.clone().multiplyScalar(shade));
   }
-  function spray(x: number, y: number, z: number, w: number, h: number, tile: number, hue: number, light: number) {
+  function spray(tree: typeof trees[number], x: number, y: number, z: number, w: number, h: number, tile: number, hue: number, light: number) {
     sprays.setMatrixAt(leaf, matrix.makeScale(w, h, w).setPosition(x, y, z));
+    canopySun.setXY(leaf, exposure(tree, x, y + 0.15 * h, z), exposure(tree, x, y + 0.90 * h, z));
     variety.setXYZW(leaf++, tile, random(), hue, light);
   }
   const root = new THREE.Vector3(), fork = new THREE.Vector3(), tip = new THREE.Vector3();
-  for (const {x, z, height: h, shrub, roadside} of trees) {
+  for (const tree of trees) {
+    const {x, z, height: h, shrub, roadside} = tree;
     const y = groundAt(x,z);
     const hue = random(), roll = random();
     if (shrub) {
       // Low, spreading clumps cover the exposed ground between larger trees.
-      spray(x, y - h * 0.24, z, h * (1.24 + random() * 0.63), h * (0.94 + 0.27 * roll),
+      spray(tree, x, y - h * 0.24, z, h * (1.24 + random() * 0.63), h * (0.94 + 0.27 * roll),
         roll < 0.8 ? 1 : 3, hue, 0.44 + 0.36 * random());
       continue;
     }
@@ -136,10 +144,13 @@ export function createCourseWoods(
     root.set(x, y - 0.24, z);
     fork.set(x + slope, y + h * base, z + slope * 0.47);
     tip.lerpVectors(root, fork, 0.24);
-    branch(root, tip, radius * 1.55, 0.49);
+    // The lower bole is in the shadow of its own crown. Neighbouring
+    // trees shade the exposed side of the fork and its branches as well.
+    const barkLight = 0.50 + 0.50 * exposure(tree, fork.x, fork.y, fork.z);
+    branch(root, tip, radius * 1.55, 0.34 * barkLight);
     root.copy(tip);
-    branch(root, fork, radius, 0.72);
-    spray(fork.x, fork.y - radius, fork.z, w * 0.93, h * (1 - base), tile, hue, roadside ? 0.77 : 0.94);
+    branch(root, fork, radius, 0.53 * barkLight);
+    spray(tree, fork.x, fork.y - radius, fork.z, w * 0.93, h * (1 - base), tile, hue, roadside ? 0.77 : 0.94);
     // Stagger the live branch tips around the trunk. Size differences and
     // independent wind phase make the silhouette distinct even for one species.
     const phase = random() * Math.PI * 2;
@@ -149,8 +160,8 @@ export function createCourseWoods(
       const width = w * (0.40 + 0.18 * random());
       const rise = (1 - base) * h * (0.18 + 0.17 * i + 0.09 * Math.sin(a));
       tip.set(fork.x + r * Math.cos(a), fork.y + rise, fork.z + r * Math.sin(a));
-      branch(fork, tip, radius * (0.35 + random() * 0.27), 0.56);
-      spray(tip.x, tip.y - h * 0.11, tip.z, width, h * (0.24 + 0.14 * random()),
+      branch(fork, tip, radius * (0.35 + random() * 0.27), 0.56 * barkLight);
+      spray(tree, tip.x, tip.y - h * 0.11, tip.z, width, h * (0.24 + 0.14 * random()),
         tile + 4, 0.7 * hue + random() * 0.3, 0.64 + 0.14 * i);
     }
   }

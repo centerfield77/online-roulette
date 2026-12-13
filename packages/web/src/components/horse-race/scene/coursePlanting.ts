@@ -22,7 +22,10 @@ export function seatPlanting(
 /** Match the crest at the shared ends of successive six-metre modules.
  * Vary the height smoothly without opening a gap below either end. */
 export function varyHedgeCrest(matrix: THREE.Matrix4, x: number) {
-  const crest = (s: number) => 0.086 * Math.sin(s * 0.14) + 0.046 * Math.cos(s * 0.35);
+  const tall = matrix.elements[5] > 1.5;
+  const crest = (s: number) => tall
+    ? 0.17 * Math.sin(s * 0.21) + 0.11 * Math.cos(s * 0.49) - 0.13
+    : 0.086 * Math.sin(s * 0.14) + 0.046 * Math.cos(s * 0.35);
   const left = crest(x - 3), right = crest(x + 3), embed = Math.abs(right - left) / 2;
   matrix.elements[1] += (right - left) / 6;
   matrix.elements[13] -= embed;

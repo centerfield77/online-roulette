@@ -87,10 +87,20 @@ export const loadCoursePropModels = async (): Promise<CoursePropModels> => {
   const flagAttachment = Array.isArray(attachment)
     ? new THREE.Vector3(Number(attachment[0]), Number(attachment[1]), Number(attachment[2]))
     : new THREE.Vector3(0.67, 4.18, 0.53);
+  const patrolTower = node("PatrolTower");
+  // The four level base plates straddle a graded verge. Extend just
+  // the buried faces so the lower pair cannot hover above the grass.
+  for (const { geometry, materialName } of patrolTower.parts) {
+    if (materialName !== "SteelGrey") continue;
+    const p = geometry.getAttribute("position");
+    for (let i = 0; i < p.count; i++) if (p.getY(i) < 0.001) p.setY(i, -0.22);
+    geometry.computeBoundingBox();
+    geometry.computeBoundingSphere();
+  }
   return {
     furlongPole: node("FurlongPole"),
     finishPost: node("FinishPost"),
-    patrolTower: node("PatrolTower"),
+    patrolTower,
     starterStand: node("StarterStand"),
     starterFlag: node("StarterFlag"),
     cameraPlatform: node("CameraPlatform"),
