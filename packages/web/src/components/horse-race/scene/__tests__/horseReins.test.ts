@@ -35,8 +35,38 @@ function makeRig() {
       return (centre(2, side).y + hand.y) / 2 - centre(2.61, side).y;
     });
   };
-  return { hands, pose, centre, dispose: () => { g.dispose(); material.dispose(); } };
+  return { hands, pose, centre, geometry: g, dispose: () => { g.dispose(); material.dispose(); } };
 }
+
+it("keeps both rubber sockets wider than the grips and the folded ends inside their keepers", () => {
+  const { hands, geometry, pose, centre, dispose } = makeRig();
+  const p = geometry.getAttribute("position"), uv = geometry.getAttribute("uv");
+  const point = new THREE.Vector3();
+  const radius = (u: number, side: number) => {
+    const c = centre(u, side);
+    let r = 0;
+    for (let i = 0; i < uv.count; i++) {
+      if (Math.abs(uv.getX(i) - u) < 0.0001 && side * p.getZ(i) > 0) {
+        r = Math.max(r, point.fromBufferAttribute(p, i).distanceTo(c));
+      }
+    }
+    return r;
+  };
+  for (const lean of [-0.15, 0.15]) {
+    hands[0].x = 0.8 + lean;
+    hands[1].x = 0.8 - lean;
+    pose(lean);
+    for (const side of [-1, 1]) {
+      expect(radius(2.61, side)).toBeCloseTo(0.008, 5);
+      expect(radius(3.22, side)).toBeCloseTo(0.009, 5);
+      expect(radius(2 + 1.22 * (1 - 0.487), side)).toBeGreaterThan(0.0095);
+      const keeper = centre(3.6065, side).lerp(centre(3.6135, side), 0.5);
+      expect(keeper.distanceTo(centre(2, side))).toBeCloseTo(0.055, 3);
+      expect(radius(3.6065, side)).toBeGreaterThan(0.009);
+    }
+  }
+  dispose();
+});
 
 it("keeps the drawn rein taut while the opposite hand gives, even on the run-out", () => {
   const { hands: [left, right], pose, dispose } = makeRig();

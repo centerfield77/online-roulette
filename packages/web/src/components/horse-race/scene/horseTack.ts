@@ -65,7 +65,7 @@ export function bootLeather({ uGroom, uSand, uSpray }: Pick<CoatUniforms, "uGroo
 }
 
 /** Creases in worked leather follow the material through a stride. */
-export function workedLeather(color: string, roughness: number, saddle?: CoatShade) {
+export function workedLeather(color: string, roughness: number, saddle?: CoatShade, rein = new THREE.Color("#28201f")) {
   const leather = new THREE.MeshStandardMaterial({ color, roughness });
   if (saddle) leather.customProgramCacheKey = () => "saddle-leather";
   leather.onBeforeCompile = shader => {
@@ -88,6 +88,7 @@ export function workedLeather(color: string, roughness: number, saddle?: CoatSha
         vec2 pores = noise3(vHide * 5.7).rg - 0.5;
         float wax = noise3(vHide * vec3(1.4, 2.1, 1.6)).r;
         float footprint = length(fwidth(vHide));
+        vec2 strapPixel = fwidth(vStrap);
         float detail = 1.0 - smoothstep(0.001, 0.013, footprint);
         diffuseColor.rgb *= 0.61 + 0.78 * wax + 0.53 * pores.g;
         float relief = 0.0, polish = 0.0, fastener = 0.0;
@@ -131,25 +132,43 @@ export function workedLeather(color: string, roughness: number, saddle?: CoatSha
           float resolved = 1.0 - smoothstep(0.0008, 0.0032, footprint);
           float stitch = (1.0 - smoothstep(0.025, 0.087, groove)) *
             mix(0.38, 1.0 - smoothstep(0.24, 0.46, pitch), resolved);
-          float grip = smoothstep(2.61, 2.63, s) * (1.0 - step(3.5, s));
-          float pebble = 1.0 - smoothstep(0.17, 0.42, length(fract(vHide.xy * 305.0) - 0.5));
+          float rein = 1.0 - step(3.5, s);
+          float grip = smoothstep(2.623, 2.626, s) * rein;
+          // Raised rubber studs in staggered rows. Filter both axes
+          // before the moving twist compresses them into a dotted line.
+          vec2 rubber = vec2((s - 2.635) * 230.0, vStrap.y * 2.32);
+          float rubberDetail = 1.0 - smoothstep(0.29, 0.83, length(strapPixel * vec2(230.0, 2.32)));
+          rubber.x += 0.5 * mod(floor(rubber.y + 0.5), 2.0);
+          vec2 cell = fract(rubber + 0.5) - 0.5;
+          float knurl = (1.0 - smoothstep(0.027, 0.16, dot(cell, cell)))
+            * rubberDetail * (1.0 - edge) * smoothstep(2.635, 2.637, s);
+          float cuff = 1.0 - smoothstep(0.003, 0.006, abs(s - 2.629));
           float eyelet = length(vec2(fract((s - 6.265) / 0.019 + 0.5) - 0.5, v * 0.51));
           float hole = (1.0 - smoothstep(0.087, 0.155, eyelet)) * step(6.201, s) * step(s, 6.272);
           // A rivet and keeper secure each folded bit end. Render them in
           // strap space so both stay with the leather as the rider drives.
           float rivet = length(vec2((s - 2.034) * 290.0, v * 2.25));
-          float keeper = 1.0 - smoothstep(0.0031, 0.0048, abs(s - 2.055));
+          float keeper = 1.0 - step(0.01, abs(s - 3.61));
           fastener = max(keeper, 1.0 - smoothstep(0.79, 1.1, rivet));
           diffuseColor.rgb *= 1.14 + edge * (0.39 + wax) - 0.45 * seam;
+          diffuseColor.rgb *= 0.66 + 0.34 * smoothstep(0.004, 0.01, abs(s - 2.055));
           diffuseColor.rgb += vec3(0.15, 0.092, 0.058) * stitch * detail;
           diffuseColor.rgb *= 1.0 - 0.94 * hole * detail;
           diffuseColor.rgb += vec3(0.125, 0.061, 0.033) * hole * (1.0 - hole) * 3.0 * detail;
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.008, 0.0075, 0.007) *
-            (0.85 + pores.g * 0.4 + 0.6 * pebble * detail), grip);
+          // A dyed woven centre sits inside rolled leather edges. Keep
+          // the binding and the folded end at the ring free of paint.
+          float web = (1.0 - smoothstep(0.42, 0.57, v)) * rein * smoothstep(2.084, 2.102, s);
+          float weave = sin(s * 1530.0 + sin(11.0 * vStrap.y)) * resolved;
+          diffuseColor.rgb = mix(diffuseColor.rgb, uReinDye * (0.8 + 0.24 * wax + 0.11 * weave), web);
+          vec3 rubberBase = mix(vec3(0.012, 0.011, 0.010), uReinDye, 0.084 + 0.4 * cuff);
+          diffuseColor.rgb = mix(diffuseColor.rgb, rubberBase *
+            (0.91 + 0.28 * pores.g + 0.56 * knurl + 0.34 * edge), grip);
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.54, 0.47, 0.35), fastener);
-          polish = mix(0.045 + edge * 0.11 - seam * 0.11, -0.18, grip) + fastener * 0.16 - hole * 0.26;
-          relief = mix(0.00041 * stitch * resolved - 0.00021 * seam - 0.0017 * hole, 0.00038 * pebble * resolved, grip)
-            + 0.00165 * max(keeper, 1.0 - rivet * rivet);
+          polish = mix(0.045 + edge * 0.11 - seam * 0.11, -0.15 + 0.09 * knurl + 0.07 * cuff, grip)
+            + fastener * 0.16 - hole * 0.26;
+          relief = mix(0.00041 * stitch * resolved - 0.00021 * seam - 0.0017 * hole + 0.00023 * web,
+            0.00063 * knurl + 0.00045 * cuff, grip)
+            * (1.0 - keeper) + 0.00165 * max(0.0, 1.0 - rivet * rivet);
         }
       `).replace("#include <metalnessmap_fragment>", `
         #include <metalnessmap_fragment>
@@ -177,6 +196,8 @@ export function workedLeather(color: string, roughness: number, saddle?: CoatSha
         normal = normalize(max(abs(det), 1e-12) * normal - sign(det) * (tx * dFdx(h) + ty * dFdy(h)));
       `);
     if (saddle) shadeSaddle(shader, saddle, false);
+    shader.uniforms.uReinDye = { value: rein };
+    shader.fragmentShader = "uniform vec3 uReinDye;\n" + shader.fragmentShader;
   };
   return leather;
 }
@@ -301,17 +322,24 @@ export function fitBridle(head: THREE.Group, face: Face, mesh: MeshFactory, leat
     fastener.position.set(x, y, (z + 0.011) * side);
     fastener.scale.z = 0.45;
     head.add(fastener);
-    const ring = mesh(new THREE.TorusGeometry(BIT_RING.radius, 0.00365, 8, 36), iron);
+    const ring = mesh(new THREE.TorusGeometry(BIT_RING.radius, 0.00365, 12, 48), iron);
     ring.position.set(BIT_RING.x, BIT_RING.y, BIT_RING.z * side);
-    const collar = mesh(new THREE.TorusGeometry(0.0063, 0.0027, 6, 16), iron);
+    const collar = mesh(new THREE.TorusGeometry(0.0063, 0.0027, 10, 24), iron);
     collar.rotation.x = Math.PI / 2;
     collar.position.set(BIT_RING.x + BIT_RING.radius, BIT_RING.y, BIT_RING.z * side);
     head.add(ring, collar);
     // The bar passes through the corner of the mouth to the forward edge
     // of the ring. Wrap the rein around the lower, rear edge under tension.
     const corner = face.flank(0.544, BIT_RING.y);
-    head.add(mesh(piping([[0.544, BIT_RING.y, (corner - 0.012) * side], [0.555, BIT_RING.y, 0.109 * side],
-      [BIT_RING.x + BIT_RING.radius, BIT_RING.y, BIT_RING.z * side]], 0.0072, 8), iron));
+    // Bury the mouthpiece in the lip and turn down the shank to meet
+    // the near wall of the collar without plugging the hole in the ring.
+    head.add(mesh(sweptForm([
+      [0.537, BIT_RING.y, (corner - 0.024) * side, 0.0067, 0.0067],
+      [0.549, BIT_RING.y, (corner - 0.002) * side, 0.0074, 0.0074],
+      [0.556, BIT_RING.y, 0.107 * side, 0.0069, 0.0069],
+      [0.559, BIT_RING.y, 0.114 * side, 0.0047, 0.0047],
+      [BIT_RING.x + BIT_RING.radius, BIT_RING.y, 0.1177 * side, 0.0024, 0.0024],
+    ], 16), iron));
   }
 }
 

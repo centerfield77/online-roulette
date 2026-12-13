@@ -19,7 +19,16 @@ const section = [
 // even when both its ends rest comfortably on the surface.
 const fraction = Array.from({ length: 21 }, (_, i) => i)
   .flatMap(i => i >= 4 && i < 11 ? [i, i + 1 / 3, i + 2 / 3] : [i])
-  .map(i => 0.5 * (1 - Math.cos(i * Math.PI / 20)));
+  .map(i => 0.5 * (1 - Math.cos(i * Math.PI / 20)))
+  // Support both lips of the moulded rubber socket even when the
+  // hand is far forward and the leather runs almost edge-on.
+  .concat(0.479, 0.481, 0.487, 0.489).sort((a, b) => a - b);
+const gripProfile = fraction.map(t => {
+  // The turned lip stands a little proud of the stippled handle.
+  if (t <= 0.479) return 1;
+  if (t <= 0.487) return 1.68;
+  return t <= 0.489 ? 0.47 : 0;
+});
 const spans = fraction.length - 1;
 // Six centreline points per side cover the neck from the glove to the
 // point where the leather leaves the hide on the way to the bit.
@@ -34,7 +43,15 @@ const fold = Array.from({ length: 8 }, (_, i) => {
 });
 const strapRows = spans + 1 + fold.length;
 const bridgeSpans = 8;
-const rows = strapRows + bridgeSpans + 1;
+// A rolled keeper surrounds both layers of the return. Distances are
+// measured on the last tangent, independent of how far the hand reaches.
+// [axial offset, section scale, tilt of the normal toward the ring]
+const keeper = [
+  [-0.0044, 0.74, -1.45], [-0.0045, 0.93, -1.09], [-0.0035, 1, -0.24],
+  [0.0035, 1, 0.24], [0.0045, 0.93, 1.09], [0.0044, 0.74, 1.45],
+].map(([offset, scale, tilt]) => ({ offset, scale, sin: Math.sin(tilt), cos: Math.cos(tilt) }));
+const keeperStart = strapRows + bridgeSpans + 1;
+const rows = keeperStart + keeper.length;
 const n = section.length;
 const { lerp, smoothstep } = THREE.MathUtils;
 
@@ -61,12 +78,15 @@ export class Reins {
     for (let side = 0; side < 2; side++) {
       for (let row = 0; row < rows; row++) {
         const start = (side * rows + row) * n;
-        const distance = row >= strapRows ? 1.23 + 0.24 * (row - strapRows) / bridgeSpans
+        const distance = row >= keeperStart ? 1.61 + keeper[row - keeperStart].offset
+          : row >= strapRows ? 1.23 + 0.24 * (row - strapRows) / bridgeSpans
           : row <= spans ? 1.22 * (1 - fraction[row])
           : row <= spans + 6 ? (row - spans) * 0.0037 : 0.022 - fold[row - spans - 1].forward;
         for (let j = 0; j < n; j++) {
           const a = start + j, b = start + (j + 1) % n;
-          if (row !== strapRows - 1 && row < rows - 1) indices.push(a, b, a + n, b, b + n, a + n);
+          if (row + 1 !== strapRows && row + 1 !== keeperStart && row + 1 < rows) {
+            indices.push(a, b, a + n, b, b + n, a + n);
+          }
           uv.push(2 + distance, section[j][0]);
         }
       }
@@ -86,6 +106,23 @@ export class Reins {
         centre.y + up.y * y + normal.y * z, centre.z + up.z * y + normal.z * z);
       normals.setXYZ(index, up.x * s[2] + normal.x * s[3],
         up.y * s[2] + normal.y * s[3], up.z * s[2] + normal.z * s[3]);
+    }
+  }
+
+  private wrapKeeper(start: number, side: number) {
+    const { tangent, up, across, normal, centre, positions, normals } = this;
+    for (let i = 0; i < keeper.length; i++) {
+      const { offset, scale, sin, cos } = keeper[i];
+      centre.copy(this.path[spans]).addScaledVector(tangent, offset - 0.055).addScaledVector(across, side * 0.0017);
+      for (let j = 0; j < n; j++) {
+        const [y, z, ny, nz] = section[j];
+        const a = 0.00965 * scale * y, b = 0.00685 * scale * z;
+        const k = (start + i) * n + j;
+        positions.setXYZ(k, centre.x + a * up.x + b * across.x,
+          centre.y + a * up.y + b * across.y, centre.z + a * up.z + b * across.z);
+        normal.copy(up).multiplyScalar(cos * ny).addScaledVector(across, cos * nz).addScaledVector(tangent, sin);
+        normals.setXYZ(k, normal.x, normal.y, normal.z);
+      }
     }
   }
 
@@ -210,8 +247,9 @@ export class Reins {
           centre.copy(bit).addScaledVector(tangent, roll.forward).addScaledVector(across, side * roll.out);
           normal.copy(across).multiplyScalar(roll.cos).addScaledVector(tangent, side * roll.sin);
         }
-        this.writeSection(k * rows + row, 1 - smoothstep(fraction[row] ?? 1, 0.42, 0.5));
+        this.writeSection(k * rows + row, gripProfile[row] ?? 0);
       }
+      this.wrapKeeper(k * rows + keeperStart, side);
     }
     // Both reins pass through both hands. The overlapping bridge sits
     // under the thumbs, resting on the crest until the rider sits up.
