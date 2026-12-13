@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { corneaDepth, EYE, faceFringe, HEAD_SIDES, headShape, headSurface, horseEye, jawRelease, lidProfile, mouthLine,
-  NECK_ANGLE, NECK_ROOT, neckShape, NOSTRIL } from "../horseAnatomy";
+  NECK_ANGLE, NECK_ROOT, neckShape, NOSTRIL, nostrilFlare, nostrilShape } from "../horseAnatomy";
 import { shapeRacehorse } from "../horseMuscles";
 import { BIT_RING, fitBridle, Reins } from "../horseTack";
 
@@ -290,8 +290,37 @@ it.each([0, 3303216448, 0xffffffff])("下顎が開いても鼻とハミは動か
   head.dispose();
 });
 
-it("keeps the same leading nose contour through a gallop at the finish", () => {
-  const head = headShape(), p = head.getAttribute("position");
+it("keeps each airway in its own raised rim as the cartilage varies", () => {
+  const openings = [0, 3303216448, 2799717662, 0xffffffff].map(seed => {
+    const { x, y, rx, ry } = nostrilShape(seed);
+    const head = headShape(seed), face = headSurface(head);
+    const inlet = face.flank(x, y);
+    expect(face.flank(x, y - ry) - inlet).toBeGreaterThan(0.035);
+    expect(face.flank(x, y + 0.78 * ry) - inlet).toBeGreaterThan(0.010);
+    head.dispose();
+    return ry / rx;
+  });
+  expect(Math.max(...openings) - Math.min(...openings)).toBeGreaterThan(0.12);
+});
+
+it("lets each horse flare once per stride, resuming the same breath after a seek", () => {
+  const breath = (seed: number, phase: number) => nostrilFlare(seed, 56, phase, 1, 1);
+  const peaks = [3303216448, 2799717662].map(seed => {
+    const samples = Array.from({ length: 60 }, (_, i) => breath(seed, 2 * Math.PI * i / 60));
+    const peak = Math.max(...samples);
+    expect(peak).toBeLessThanOrEqual(1);
+    expect(Math.min(...samples)).toBeGreaterThan(0);
+    expect(peak - Math.min(...samples)).toBeGreaterThan(0.48);
+    expect(breath(seed, 2 * Math.PI)).toBeCloseTo(samples[0], 8);
+    expect(breath(seed, 0)).toBe(samples[0]);
+    expect(nostrilFlare(seed, 2, 0, 0, 0)).not.toBeCloseTo(nostrilFlare(seed, 3, 0, 0, 0));
+    return samples.indexOf(peak);
+  });
+  expect(Math.abs(peaks[0] - peaks[1])).toBeGreaterThan(1);
+});
+
+it.each([0, 3303216448, 2799717662, 0xffffffff])("keeps the same leading nose contour through a gallop at the finish (%i)", seed => {
+  const head = headShape(seed), p = head.getAttribute("position");
   const flare = head.morphAttributes.position![0];
   // Old leading edge, in the head frame. Sample actual vertices rather
   // than the tip of the centreline: the highest lip is not the foremost.

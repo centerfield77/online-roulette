@@ -145,23 +145,42 @@ export const EYE_FRAME = `mat2(${Math.cos(EYE.angle)}, -${Math.sin(EYE.angle)}, 
 // Local coordinates shared by the sculpt, moving wing and shaded cavity.
 export const NOSTRIL = { x: 0.645, y: 0.013, slope: -0.19, rx: 0.055, ry: 0.036 } as const;
 
+function proportion(seed: number, offset: number) {
+  return ((seed >>> offset) & 255) / 127.5 - 1;
+}
+
+// Fit the alar cartilage independently of the width of the nasal bone.
+// The hollow, its moving rim and the dark opening all use this frame.
+export function nostrilShape(seed: number) {
+  const sweep = proportion(seed, 18), length = proportion(seed, 9), height = proportion(seed, 4);
+  return {
+    x: NOSTRIL.x + 0.004 * length,
+    y: NOSTRIL.y + 0.0015 * sweep,
+    slope: NOSTRIL.slope + 0.14 * sweep,
+    rx: NOSTRIL.rx - 0.004 + 0.005 * length,
+    ry: NOSTRIL.ry - 0.002 - 0.0055 * sweep + 0.001 * height,
+    fold: 0.34 + 0.16 * length,
+  };
+}
+
 // The upper edge curls into the opening. The thicker outside wall
 // sweeps towards the lip, leaving the rear corner at an oblique angle.
 // Keep this rest shape in sync with nostrilAt in the muzzle material.
-function alarProfile(x: number, y: number) {
-  const dx = x - NOSTRIL.x;
-  const u = dx / NOSTRIL.rx, v = (y - NOSTRIL.y - dx * NOSTRIL.slope) / NOSTRIL.ry;
+function alarProfile(x: number, y: number, frame: ReturnType<typeof nostrilShape>) {
+  const dx = x - frame.x;
+  const u = dx / frame.rx, v = (y - frame.y - dx * frame.slope) / frame.ry;
   const roll = Math.exp(-6.4 * (u - 0.14) ** 2) * THREE.MathUtils.smoothstep(v, -0.39, 0.51);
   const across = u + 0.12 * (v - Math.sqrt(v * v + 0.04));
-  const up = v * (1 + 0.09 * THREE.MathUtils.clamp(u, -1, 1)) + 0.37 * roll;
+  const up = v * (1 + 0.09 * THREE.MathUtils.clamp(u, -1, 1)) + frame.fold * roll;
   return Math.hypot(across, up);
 }
 
 // The upper lip is two soft pads, with a groove between them. The front of
 // the lip rolls back towards the mouth. Keep the nose bridge fixed, since
 // its upper profile defines the finish regardless of nostril dilation.
-function shapeMuzzle(head: THREE.BufferGeometry) {
+function shapeMuzzle(head: THREE.BufferGeometry, seed: number) {
   const p = head.getAttribute("position");
+  const breadth = proportion(seed, 18);
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
     if (x < 0.548) continue;
@@ -188,7 +207,12 @@ function shapeMuzzle(head: THREE.BufferGeometry) {
     // The thick outer wing overhangs the narrower upper lip. Recess
     // the sidewall underneath it, leaving room for the bit at the back.
     const waist = muscle(x, y, 0.648, -0.063, 0.073, 0.026, -0.23);
-    p.setZ(i, z + Math.sign(z) * edge * (0.012 * wing - 0.023 * column - 0.008 * hollow
+    // Carry a broad nasal bone into a fuller column between the openings.
+    // Change only the width, and fade out behind the timing landmarks.
+    const flare = muscle(x, y, 0.655, -0.004, 0.056, 0.049, -0.33)
+      * THREE.MathUtils.smoothstep(y, -0.053, -0.015)
+      * THREE.MathUtils.smoothstep(x, 0.565, 0.611) * (1 - THREE.MathUtils.smoothstep(x, 0.68, 0.706));
+    p.setZ(i, z + Math.sign(z) * edge * (0.012 * wing - 0.023 * column - 0.008 * hollow + 0.009 * breadth * flare
       + 0.006 * pad * lip + 0.009 * chin - 0.028 * tuck - 0.022 * waist));
   }
   muzzleNormals(head);
@@ -227,23 +251,23 @@ function muzzleNormals(head: THREE.BufferGeometry) {
 /** Lift the muscular rear wing and roll the thinner front edge inwards.
  * Author both normals and positions in the same frame. This also moves
  * the silhouette in the shadow and photo-finish passes. */
-function fitNostrils(head: THREE.BufferGeometry, seed: number) {
+function fitNostrils(head: THREE.BufferGeometry, seed: number, frame: ReturnType<typeof nostrilShape>) {
   const position = head.getAttribute("position");
   const expanded = position.clone();
-  const { x, y, slope, rx, ry } = NOSTRIL;
+  const { x, y, slope, rx, ry } = frame;
   const bias = ((seed >>> 12) % 157 / 157 - 0.5) * 0.19;
   for (let i = 0; i < position.count; i++) {
     const dx = position.getX(i) - x, h = position.getY(i), z = position.getZ(i);
     if (Math.abs(dx) > 0.108 || h < -0.060) continue;
     const u = dx / rx, v = (h - y - dx * slope) / ry;
-    const r = alarProfile(x + dx, h);
+    const r = alarProfile(x + dx, h, frame);
     // The central ridge of the upper lip is stationary, including all
     // vertices that can define the leading point as the head pitches.
     const side = Math.sign(z);
     const weight = (1 - THREE.MathUtils.smoothstep(r, 1.02, 1.88))
       * THREE.MathUtils.smoothstep(Math.abs(z), 0.039, 0.078)
       * THREE.MathUtils.smoothstep(h, -0.057, -0.021)
-      * (1 - THREE.MathUtils.smoothstep(dx, 0.048, 0.065)) * (1 + side * bias);
+      * (1 - THREE.MathUtils.smoothstep(x + dx, 0.693, 0.710)) * (1 + side * bias);
     // Draw the upper lip back under the rear wing. Keep its crease
     // planted on the bit and the crest of the nose completely still.
     const pull = muscle(position.getX(i), h, 0.595, -0.036, 0.035, 0.018, 0.19)
@@ -258,13 +282,13 @@ function fitNostrils(head: THREE.BufferGeometry, seed: number) {
     // Leave room for the thinner rings at the bridge. A hard inhale
     // must not turn the moving top of the wing inside out.
     const clearance = position.getY(i - i % HEAD_SIDES) - h;
-    const lift = weight * (0.009 * v + 0.004 * wing + (0.014 + side * bias * 0.024) * arch);
+    const lift = weight * (0.009 * v + 0.004 * wing + (0.007 + 0.019 * frame.fold + side * bias * 0.024) * arch);
     // Spread the outer wall while the edge nearest the bridge peels
     // up and inwards. The two sides have slightly different leverage.
     expanded.setXYZ(i,
       x + dx + weight * (0.010 * Math.min(0, u) + 0.002 * Math.max(0, u) + 0.003 * flare * rim) - 0.003 * pull,
       h + Math.min(lift + 0.002 * pull, 0.27 * clearance),
-      z + side * (weight * (rim * (0.007 + 0.012 * wing + 0.014 * flare) - 0.011 - 0.003 * arch) - 0.004 * pull));
+      z + side * (weight * (rim * (0.007 + 0.012 * wing + 0.014 * flare) - 0.011 - 0.005 * arch) - 0.004 * pull));
   }
   addFacePose(head, expanded);
 }
@@ -317,6 +341,18 @@ function fitLowerJaw(head: THREE.BufferGeometry, seed: number) {
         + side * chin * cheek * (0.0029 * tendon - 0.0054 * muscleBelly));
   }
   addFacePose(head, p);
+}
+
+/** One breath per stride at speed. The upper wing lags the impact and
+ * stays lifted through the longer part of a hard breath. At a walk the
+ * slower, independent rhythm continues even with the feet at rest. */
+export function nostrilFlare(seed: number, seconds: number, phase: number, gallop: number, effort: number) {
+  const response = proportion(seed, 9), lag = proportion(seed, 18);
+  const rest = 0.13 + 0.105 * Math.sin(seconds * (1.91 + 0.26 * response) + Math.PI * lag);
+  const cycle = phase - 0.76 - 0.32 * lag;
+  const lift = Math.sin(cycle + (0.17 + 0.13 * response) * Math.cos(cycle));
+  const racing = 0.57 + 0.056 * response + 0.12 * effort + 0.25 * lift;
+  return THREE.MathUtils.lerp(rest, racing, gallop);
 }
 
 /** The nostrils follow the stride. Short releases of the bit have their
@@ -372,11 +408,12 @@ const lipSection: SectionAngle = (x, top, bottom, angle) => {
 export function headShape(seed = 0) {
   // The cheek, forehead and nasal bone vary independently. Preserve the
   // bit position and the upper lip used by the timing camera.
-  const proportion = (offset: number) => (((seed >>> offset) & 255) / 255 - 0.5) * 2;
-  const cheek = proportion(4) * 0.008;
-  const brow = proportion(13) * 0.007;
-  const nose = proportion(21) * 0.005;
-  const orbit = 0.021 + proportion(24) * 0.003;
+  const cheek = proportion(seed, 4) * 0.008;
+  const brow = proportion(seed, 13) * 0.007;
+  const nose = proportion(seed, 21) * 0.005;
+  const orbit = 0.021 + proportion(seed, 24) * 0.003;
+  const airway = nostrilShape(seed);
+  const arch = proportion(seed, 18) * 0.008;
   const head = contour([
     [-0.090, 0.054, -0.09, 0.043], [-0.048, 0.132, -0.173, 0.11], [0.022, 0.171, -0.211, 0.147],
     [0.104, 0.186 + brow, -0.248 - cheek, 0.169 + cheek],
@@ -386,8 +423,8 @@ export function headShape(seed = 0) {
     [EYE.x, 0.177 + brow, -0.258 - cheek, 0.170 + cheek],
     [0.268, 0.171 + brow, -0.245 - cheek * 0.92, 0.161 + cheek],
     [0.309, 0.159, -0.225 - cheek * 0.73, 0.149 + cheek],
-    [0.357, 0.143 + nose, -0.197 - cheek * 0.40, 0.136 + nose],
-    [0.408, 0.121 + nose, -0.161 - cheek * 0.12, 0.119 + nose],
+    [0.357, 0.143 + nose + arch * 0.32, -0.197 - cheek * 0.40, 0.136 + nose],
+    [0.408, 0.121 + nose + arch * 0.57, -0.161 - cheek * 0.12, 0.119 + nose],
     [0.475, 0.106 + nose * 0.4, -0.127, 0.103 + nose],
     [0.526, 0.101, -0.118, 0.099], [0.57, 0.098, -0.139, 0.106],
     [0.588, 0.094, -0.151, 0.113 + nose * 0.23], [0.605, 0.089, -0.158, 0.117 + nose * 0.55],
@@ -398,7 +435,7 @@ export function headShape(seed = 0) {
     [0.707, 0.042, -0.089, 0.066], [0.718, 0.010, -0.075, 0.047], [0.722, -0.038, -0.062, 0.022],
   ], HEAD_SIDES, (x, y) => {
     // The raised alar fold wraps around the hollow, above a soft upper lip.
-    const nostril = alarProfile(x, y);
+    const nostril = alarProfile(x, y, airway);
     const split = y - mouthLine(x);
     const lips = THREE.MathUtils.smoothstep(x, 0.513, 0.55) * (1 - THREE.MathUtils.smoothstep(x, 0.693, 0.713));
     // Broad frontal plane between the eyes, transitioning to the two
@@ -416,14 +453,16 @@ export function headShape(seed = 0) {
     const crest = 0.012 * muscle(x, y, 0.212, -0.002, 0.145, 0.034, -0.21)
       + 0.007 * muscle(x, y, 0.323, -0.019, 0.055, 0.029, -0.08)
       - 0.008 * muscle(x, y, 0.276, -0.067, 0.067, 0.036, -0.22);
-    const jaw = 0.028 * muscle(x, y, 0.159, -0.111, 0.122, 0.083, 0.32)
+    // A fuller masseter carries the angle of the jaw further forward.
+    // Leave the orbit above it and the bit beyond the cheekpiece fixed.
+    const jaw = (0.032 + 0.42 * cheek) * muscle(x, y, 0.159 + 0.78 * cheek, -0.111, 0.122, 0.083, 0.32)
       + 0.0055 * muscle(x, y, 0.187, -0.116, 0.080, 0.040, 0.35)
       + 0.012 * muscle(x, y, 0.128, -0.164, 0.085, 0.054, 0.38)
       - 0.013 * muscle(x, y, 0.193, -0.048, 0.122, 0.064, -0.22)
       - 0.006 * muscle(x, y, 0.294, -0.130, 0.057, 0.061, 0.34)
       + 0.008 * muscle(x, y, 0.222, -0.191, 0.092, 0.044, 0.41);
     return rim + crest + jaw + 0.027 * muscle(x, y, 0.177, 0.147, 0.167, 0.039, -0.091)
-      + 0.026 * muscle(x, y, 0.355, 0.106, 0.126, 0.037, -0.21)
+      + (0.030 + arch * 0.32) * muscle(x, y, 0.355, 0.106 + arch * 0.63, 0.126, 0.037, -0.21)
       + 0.011 * muscle(x, y, 0.346, -0.110, 0.100, 0.052, 0.33)
       - 0.006 * muscle(x, y, 0.459, 0.073, 0.112, 0.020, -0.17)
       + 0.012 * muscle(x, y, 0.385, 0.003, 0.137, 0.025, 0.13)
@@ -468,8 +507,8 @@ export function headShape(seed = 0) {
       p.setY(j, p.getY(j) + spread * (lift + ridge) - roll);
     }
   }
-  shapeMuzzle(head);
-  fitNostrils(head, seed);
+  shapeMuzzle(head, seed);
+  fitNostrils(head, seed, airway);
   fitLowerJaw(head, seed);
   return head;
 }

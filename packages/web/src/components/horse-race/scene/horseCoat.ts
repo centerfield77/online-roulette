@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { EYE, EYE_FRAME, MOUTH_GLSL, NECK_ANGLE, NECK_ROOT, NOSTRIL } from "./horseAnatomy";
+import { EYE, EYE_FRAME, MOUTH_GLSL, NECK_ANGLE, NECK_ROOT, nostrilShape } from "./horseAnatomy";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 import { CoatShade, COAT_INDIRECT, COAT_SHADE_VERTEX } from "./coatShade";
 import { BANDAGE, HOOD, WRAP_GLSL, WRAP_NORMAL, type raceGear } from "./raceGear";
@@ -36,6 +36,7 @@ export interface CoatUniforms {
   uHorseFur: { value: THREE.DataTexture };
   /** Per-horse origin in the shared periodic coat volume. */
   uGroom: { value: THREE.Vector3 };
+  uNostril: { value: ReturnType<typeof nostrilShape> };
   /** Nasal dilation resumes at the current stride after a replay cut. */
   uFlare: { value: number };
   uJaw: { value: number };
@@ -68,6 +69,7 @@ export const createCoatUniforms = (fur: THREE.DataTexture, seed: number): CoatUn
   pack: new PackLight(),
   uHorseFur: { value: fur },
   uGroom: { value: new THREE.Vector3((seed >>> 0) % 173 / 173, (seed >>> 7) % 109 / 109, (seed >>> 12) % 157 / 157) },
+  uNostril: { value: nostrilShape(seed) },
   uFlare: { value: 0 },
   uJaw: { value: 0 },
   uLid: { value: 0 },
@@ -137,10 +139,12 @@ const MUZZLE = /* glsl */ `
   uniform float uFlare;
   uniform float uJaw;
   uniform float uLid;
+  struct Nostril { float x, y, slope, rx, ry, fold; };
+  uniform Nostril uNostril;
   vec2 nostrilAt(vec3 p) {
-    vec2 q = p.xy - vec2(${NOSTRIL.x}, ${NOSTRIL.y});
-    q.y -= q.x * ${NOSTRIL.slope};
-    return q / vec2(${NOSTRIL.rx}, ${NOSTRIL.ry});
+    vec2 q = p.xy - vec2(uNostril.x, uNostril.y);
+    q.y -= q.x * uNostril.slope;
+    return q / vec2(uNostril.rx, uNostril.ry);
   }
 `;
 
@@ -926,7 +930,7 @@ const COAT_COLOR = /* glsl */ `
       float overhang = exp(-6.4 * (ala.x - 0.14) * (ala.x - 0.14)) * smoothstep(-0.39, 0.51, ala.y);
       vec2 opening = vec2(ala.x + 0.12 * (ala.y - sqrt(ala.y * ala.y + 0.04)),
         ala.y * (1.0 + 0.09 * clamp(ala.x, -1.0, 1.0)));
-      opening.y = mix(1.10, 0.94, lift) * opening.y + mix(0.49, 0.27, lift) * overhang;
+      opening.y = mix(1.10, 0.94, lift) * opening.y + uNostril.fold * mix(1.32, 0.73, lift) * overhang;
       float nostril = length(opening) + 0.009 * (coatGrain.r - 0.5);
       // Stippled bare skin and a soft fold at the corner of the upper lip.
       float muzzleDetail = smoothstep(0.49, 0.59, vCoatPart.x)
