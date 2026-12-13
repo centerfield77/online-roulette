@@ -175,6 +175,15 @@ function alarProfile(x: number, y: number, frame: ReturnType<typeof nostrilShape
   return Math.hypot(across, up);
 }
 
+// The tapered end of the alar cartilage, in radii of the same airway
+// used by the lining material. It folds down towards the upper lip.
+function medialFold(u: number, v: number) {
+  if (u <= -0.04 || u >= 0.96) return 0;
+  const fold = v - 0.12 + 0.22 * u + 0.38 * u * u;
+  const tip = THREE.MathUtils.smoothstep(u, -0.04, 0.39) * (1 - THREE.MathUtils.smoothstep(u, 0.68, 0.96));
+  return tip * Math.exp(-((fold / 0.34) ** 2));
+}
+
 // The upper lip is two soft pads, with a groove between them. The front of
 // the lip rolls back towards the mouth. Keep the nose bridge fixed, since
 // its upper profile defines the finish regardless of nostril dilation.
@@ -282,13 +291,17 @@ function fitNostrils(head: THREE.BufferGeometry, seed: number, frame: ReturnType
     // Leave room for the thinner rings at the bridge. A hard inhale
     // must not turn the moving top of the wing inside out.
     const clearance = position.getY(i - i % HEAD_SIDES) - h;
-    const lift = weight * (0.009 * v + 0.004 * wing + (0.007 + 0.019 * frame.fold + side * bias * 0.024) * arch);
+    // As the air passage widens the curled end retracts up and away
+    // from the sill. Keep the fold attached to the moving arch.
+    const retract = medialFold(u, v) * (0.002 + 0.006 * frame.fold);
+    const lift = weight * (0.009 * v + 0.004 * wing + retract
+      + (0.007 + 0.019 * frame.fold + side * bias * 0.024) * arch);
     // Spread the outer wall while the edge nearest the bridge peels
     // up and inwards. The two sides have slightly different leverage.
     expanded.setXYZ(i,
       x + dx + weight * (0.010 * Math.min(0, u) + 0.002 * Math.max(0, u) + 0.003 * flare * rim) - 0.003 * pull,
       h + Math.min(lift + 0.002 * pull, 0.27 * clearance),
-      z + side * (weight * (rim * (0.007 + 0.012 * wing + 0.014 * flare) - 0.011 - 0.005 * arch) - 0.004 * pull));
+      z + side * (weight * (rim * (0.007 + 0.012 * wing + 0.014 * flare) - 0.011 - 0.005 * arch - retract) - 0.004 * pull));
   }
   addFacePose(head, expanded);
 }
@@ -436,6 +449,13 @@ export function headShape(seed = 0) {
   ], HEAD_SIDES, (x, y) => {
     // The raised alar fold wraps around the hollow, above a soft upper lip.
     const nostril = alarProfile(x, y, airway);
+    // The medial wing curls into the opening. Behind it the passage
+    // recedes towards the cheek, leaving a shallower shelf on the
+    // lip side. Carve the flanks only, preserving the finish outline.
+    const u = (x - airway.x) / airway.rx;
+    const v = (y - airway.y - (x - airway.x) * airway.slope) / airway.ry;
+    const wall = THREE.MathUtils.smoothstep(0.75 * u - v, -0.26, 0.57);
+    const curl = (0.009 + 0.016 * airway.fold) * medialFold(u, v);
     const split = y - mouthLine(x);
     const lips = THREE.MathUtils.smoothstep(x, 0.513, 0.55) * (1 - THREE.MathUtils.smoothstep(x, 0.693, 0.713));
     // Broad frontal plane between the eyes, transitioning to the two
@@ -472,7 +492,8 @@ export function headShape(seed = 0) {
       + 0.007 * muscle(x, y, 0.561, 0.025, 0.074, 0.043, -0.32)
       - 0.013 * muscle(x, y, 0.592, 0.057, 0.085, 0.025, 0.14)
       + 0.012 * muscle(x, y, 0.668, -0.050, 0.056, 0.021, -0.03)
-      + 0.014 * Math.exp(-(((nostril - 1.08) / 0.41) ** 2)) - 0.051 * Math.exp(-1.54 * nostril ** 2)
+      + (0.015 - 0.004 * wall) * Math.exp(-(((nostril - 1.08) / 0.41) ** 2))
+      - (0.057 - 0.009 * wall) * Math.exp(-1.54 * nostril ** 2) + curl
       + 0.010 * muscle(x, y, 0.670, -0.006, 0.024, 0.016, -0.34)
       + 0.010 * muscle(x, y, 0.614, 0.053, 0.028, 0.016, -0.19)
       + 0.010 * muscle(x, y, 0.651, 0.024, 0.041, 0.014, -0.36)

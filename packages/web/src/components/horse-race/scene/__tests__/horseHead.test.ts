@@ -303,6 +303,29 @@ it("keeps each airway in its own raised rim as the cartilage varies", () => {
   expect(Math.max(...openings) - Math.min(...openings)).toBeGreaterThan(0.12);
 });
 
+it.each([0, 3303216448, 4077630024, 0xffffffff])("左右の鼻翼の内ひだが吸気で上方と奥へ退く（%i）", seed => {
+  const { x, y, rx, ry, slope } = nostrilShape(seed);
+  const head = headShape(seed), p = head.getAttribute("position");
+  const flare = head.morphAttributes.position![0];
+  // The lip-side wall curls into the opening between the floor and the
+  // dorsal recess. Sample both flanks in this horse's own nasal frame.
+  const wall = headSurface(head);
+  const side = x + 0.49 * rx;
+  const centre = y + 0.49 * rx * slope;
+  const shelf = wall.flank(side, centre - 0.08 * ry);
+  expect(shelf - wall.flank(side, centre + 0.22 * ry)).toBeGreaterThan(0.001);
+  expect(wall.flank(side, centre - 0.70 * ry) - shelf).toBeGreaterThan(0.010);
+  const retreat = [0, 0];
+  for (let i = 0; i < p.count; i++) {
+    const dx = p.getX(i) - x, u = dx / rx, v = (p.getY(i) - y - slope * dx) / ry;
+    if (u < 0.30 || u > 0.57 || Math.abs(v + 0.06) > 0.16) continue;
+    const k = p.getZ(i) > 0 ? 1 : 0;
+    retreat[k] = Math.max(retreat[k], Math.min(flare.getY(i), (1 - 2 * k) * flare.getZ(i)));
+  }
+  expect(Math.min(...retreat)).toBeGreaterThan(0.0015);
+  head.dispose();
+});
+
 it("lets each horse flare once per stride, resuming the same breath after a seek", () => {
   const breath = (seed: number, phase: number) => nostrilFlare(seed, 56, phase, 1, 1);
   const peaks = [3303216448, 2799717662].map(seed => {
