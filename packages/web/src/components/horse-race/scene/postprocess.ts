@@ -491,6 +491,39 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
     return vec3(0.0);
   }
 
+  // The tracked horse may barely move on the sensor while a foreground
+  // upright sweeps across it. Sample that separate exposure on the horse
+  // side of the silhouette; the near side is already gathered below.
+  // Alpha in the first pass tags rails, including partial MSAA coverage.
+  vec3 passingRail(vec3 subject, vec3 world, float depth, float width) {
+    vec4 fixedClip = uPrevViewProjection * vec4(world, 1.0);
+    vec2 pan = (vUv - 0.5 - 0.5 * fixedClip.xy / fixedClip.w) * (1.45 * uShutter);
+    float span = length(pan * vec2(uAspect, 1.0));
+    pan *= min(1.0, 1.45 * uMaxMotion / max(span, 1e-5));
+    // Even a rail *inside* the depth of field moves across the subject.
+    // A zero circle of confusion must not reject the shutter samples.
+    const int taps = ${samples >= 16 ? 8 : 4};
+    vec3 light = vec3(0.0);
+    float cover = 0.0;
+    // Stratify shutter time and aperture independently. A narrow pupil
+    // reaches over the rail crown even when the pan is parallel to it.
+    for (int i = 0; i < taps; i++) {
+      float f = float(i);
+      float t = (f + 0.5) / float(taps) - 0.5;
+      float angle = 2.4 * min(f, float(taps - 1) - f);
+      vec2 disc = vec2(cos(angle), sin(angle)) * (sign(t) * width);
+      vec2 at = vUv + t * pan + disc / vec2(uAspect, 1.0);
+      vec4 tap = texture2D(tColor, at);
+      if (tap.a <= 1.0) continue;
+      float z = texture2D(tDepth, at).r;
+      if (z >= depth) continue;
+      float coverage = clamp(tap.a - 1.0, 0.0, 1.0);
+      light += tap.rgb * coverage;
+      cover += coverage;
+    }
+    return subject + (light - subject * cover) / float(taps);
+  }
+
   void main() {
     float depth = texture2D(tDepth, vUv).x;
     vec3 world = worldAt(vUv, depth);
@@ -529,11 +562,17 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
     motion = min(motion, limit);
 
     float coc = cocAt(depth);
+    // A small aperture footprint softens adjacent in-focus rails on both
+    // sides of the occlusion boundary, including cuts onto a long lens.
+    float pixel = 1.0 / float(textureSize(tColor, 0).y);
+    float railSpread = min(uMaxCoc * 0.115, 1.35 * pixel);
+    coc = max(coc, rail * uTracking * railSpread);
     vec3 center = scene.rgb;
     // ぶれもぼけもほとんどない所は、そのまま出す（大半のピクセルはここで終わるので軽い）
-    float pixel = 1.0 / float(textureSize(tColor, 0).y);
     float footprint = max(motion * 0.5, coc) / pixel;
+    bool passing = uTracking > 0.0 && runner > 0.0;
     if (footprint < 0.46) {
+      if (passing) center = passingRail(center, world, depth, railSpread);
       gl_FragColor = resolveExposure(center, viewZ, prevUv, prevClip.w, motion);
       return;
     }
@@ -579,6 +618,7 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
       weightSum += weight;
     }
     vec3 exposed = mix(center, sum / weightSum, smoothstep(0.46, 0.97, footprint));
+    if (passing) exposed = passingRail(exposed, world, depth, railSpread);
     gl_FragColor = resolveExposure(exposed, viewZ, prevUv, prevClip.w, motion);
   }
 `;
@@ -787,22 +827,38 @@ const CINEMA_FRAGMENT = /* glsl */ `
   uniform float uAspect;
   varying vec2 vUv;
 
+  // Standard zoom lenses resolve broad, low-contrast features on a coat
+  // better than single-pixel glints. Keep the grain and the muscle tones
+  // separate: a one-pixel sharpening kernel alone exaggerates aliasing.
+  const vec3 weights = vec3(0.2126, 0.7152, 0.0722);
+  vec4 neighbours(vec2 span) {
+    return vec4(dot(texture2D(tDiffuse, vUv + vec2(span.x, 0.0)).rgb, weights),
+                dot(texture2D(tDiffuse, vUv - vec2(span.x, 0.0)).rgb, weights),
+                dot(texture2D(tDiffuse, vUv + vec2(0.0, span.y)).rgb, weights),
+                dot(texture2D(tDiffuse, vUv - vec2(0.0, span.y)).rgb, weights));
+  }
+
+  float relief(float y, vec2 stepUv) {
+    vec4 sampleY = neighbours(stepUv);
+    vec4 c = (y - sampleY) / (0.065 + y + sampleY);
+    // A tap across the silhouette must contribute neither a dark line
+    // on the bright side nor a bright line along the shaded shoulder.
+    vec4 same = 1.0 - smoothstep(vec4(0.11), vec4(0.37), abs(c));
+    return 0.25 * dot(c, same);
+  }
+
   void main() {
     vec2 centered = vUv - 0.5;
     // Keep white rails and silks achromatic. Grade in linear light, retaining
     // detail under the horse and rolling off highlights before the ACES pass.
     vec3 color = texture2D(tDiffuse, vUv).rgb;
-    const vec3 weights = vec3(0.2126, 0.7152, 0.0722);
     float luma = dot(color, weights);
     // Recover fine detail lost to the lens and bloom. Work on luminance
     // only, and fade the correction away at high-contrast edges (rails,
     // silhouettes and specular glints) rather than giving them a dark halo.
     vec2 px = 1.0 / vec2(textureSize(tDiffuse, 0));
-    vec3 surround = texture2D(tDiffuse, vUv + vec2(px.x, 0.0)).rgb
-                  + texture2D(tDiffuse, vUv - vec2(px.x, 0.0)).rgb
-                  + texture2D(tDiffuse, vUv + vec2(0.0, px.y)).rgb
-                  + texture2D(tDiffuse, vUv - vec2(0.0, px.y)).rgb;
-    float local = dot(surround, weights) * 0.25;
+    vec4 nearY = neighbours(px);
+    float local = dot(nearY, vec4(0.25));
     float contrast = (luma - local) / (0.025 + luma + local);
     float textureGain = 1.0 - smoothstep(0.10, 0.34, abs(contrast));
     float diffuse = 0.0;
@@ -822,7 +878,30 @@ const CINEMA_FRAGMENT = /* glsl */ `
         color = mix(color, 0.25 * tent, diffuse * (0.87 - 0.73 * edge));
       }
     }
-    color *= 1.0 + uAmount * 2.25 * contrast * textureGain * (1.0 - diffuse);
+    float gain = 2.25 * contrast * textureGain;
+    if ((!uBroadcast || uFocus > 0.0) && diffuse < 1.0) {
+      vec2 slope = nearY.xz - nearY.yw;
+      float strength = length(slope);
+      float edge = smoothstep(0.18, 0.76, strength / (0.038 + local + luma));
+      float fine = smoothstep(0.13, 0.40, abs(contrast));
+      if (edge > 0.0 || fine > 0.0) {
+        // Integrate along the contour, not across the whole picture.
+        // Only a narrow fraction of a pixel crosses the edge. Keep the
+        // original chroma on isolated threads, reins and coloured silks.
+        vec2 tangent = vec2(-slope.y, slope.x) / max(strength, 0.00001);
+        vec2 span = px * tangent * 1.16;
+        vec3 line = 0.5 * (texture2D(tDiffuse, vUv + span).rgb + texture2D(tDiffuse, vUv - span).rgb);
+        float lineY = dot(line, weights);
+        float continuity = 1.0 - smoothstep(0.17, 0.49, abs(lineY - luma) / (lineY + luma + 0.042));
+        color = mix(color, line, edge * (0.16 + 0.46 * continuity));
+        float cover = clamp((local - luma) / (0.028 + luma), -0.65, 1.05);
+        color *= 1.0 + (0.11 * edge + 0.15 * fine) * cover;
+      }
+      float radius = clamp(0.0041 / px.y, 2.4, 8.0);
+      gain = 1.14 * contrast * textureGain * (1.0 - edge)
+        + 1.82 * relief(luma, px * radius) * (1.0 - max(edge, fine));
+    }
+    color *= 1.0 + uAmount * gain * (1.0 - diffuse);
     luma = dot(color, weights);
     float shadow = 1.0 - smoothstep(0.035, 0.20, luma);
     float highlight = smoothstep(0.52, 2.5, luma);
