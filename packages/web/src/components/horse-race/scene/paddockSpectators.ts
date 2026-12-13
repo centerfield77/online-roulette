@@ -460,7 +460,7 @@ export function spectatorGeometry(style: Outfit | "cheer" | "clap", detailed = f
   const head = lean + 0.046;
   // A projecting chin and nose sit in front of the cheek plane. The UVs stop
   // at the temples so the portrait never appears on the back of the head.
-  const chin: Ring[] = detailed ? [[0,1.488,head+0.048,0.028,0.03],
+  const chin: Ring[] = detailed || setting === "race" ? [[0,1.488,head+0.048,0.028,0.03],
     [0,1.499,head+0.032,0.053,0.064], [0,1.516,head+0.019,0.068,0.082]] :
     [[0,1.491,head+0.034,0.043,0.052]];
   // Only the rail close-up resolves the philtrum, cheekbone and brow

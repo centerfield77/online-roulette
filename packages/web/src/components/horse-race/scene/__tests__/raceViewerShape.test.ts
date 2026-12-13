@@ -238,6 +238,28 @@ it.each([true, false])("keeps portrait coordinates aligned with the nose and jaw
   expect(chin).toBeCloseTo(1.49, 2);
 });
 
+it.each([true, false])("curves the underside of the jaw back into the throat (detailed=%s)", detailed => {
+  const geometry = raceViewerShape("clap",detailed);
+  const {position,surface} = geometry.attributes;
+  let floor = -Infinity, width = 0, throat = -Infinity, lobe = 0;
+  for (let i = 0; i < position.count; i++) {
+    const part = surface.getW(i), y = position.getY(i);
+    if (part === 3 && y < 1.494) {
+      floor = Math.max(floor,position.getZ(i));
+      width = Math.max(width,Math.abs(position.getX(i)));
+    }
+    if (part === 12 && y > 1.438 && y < 1.47) throat = Math.max(throat,position.getZ(i));
+    if (part === 0 && y > 1.51 && y < 1.55) lobe = Math.max(lobe,Math.abs(position.getX(i)));
+  }
+  expect(width).toBeGreaterThan(0.012);
+  expect(width).toBeLessThan(0.027);
+  expect(floor - throat).toBeGreaterThan(0.011);
+  expect(floor - throat).toBeLessThan(0.04);
+  expect(lobe).toBeGreaterThan(0.074);
+  expect(lobe).toBeLessThan(0.089);
+  geometry.dispose();
+});
+
 it.each(gestures)("anchors the %s haircut to the skull as the wearer leans forward", gesture => {
   for (const detailed of [true, false]) {
     const geometry = raceViewerShape(gesture,detailed);
