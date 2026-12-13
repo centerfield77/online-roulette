@@ -88,17 +88,22 @@ const GROUND_COLOR = /* glsl */ `
         * (1.0 - smoothstep(0.04, 0.25 + 0.20 * worn + aa, abs(track)));
       float gutter = 1.0 - smoothstep(0.04, 0.14 + aa, abs(d - 1.93));
       float edging = smoothstep(1.97 - aa, 2.08 + aa, d);
-      vec3 road = mix(vec3(0.224,0.21,0.184), vec3(0.54,0.55,0.53), edging);
+      // Water collects in the gutter where the taller margin has not
+      // been rolled down. Follow the same patches out onto the grass.
+      float damp = smoothstep(0.28, 0.71, 0.44 * cover.g + 0.32 * patchiness.g + 0.24 * field.rootDensity);
+      float tufts = 0.49 * field.rootDensity + 0.31 * cover.r + 0.20 * field.crown;
+      vec3 sill = mix(vec3(0.44,0.43,0.38), vec3(0.23,0.24,0.21), damp);
+      vec3 road = mix(vec3(0.224,0.21,0.184), sill, edging);
       road *= (0.74 + 0.4 * cover.r + 0.15 * patchiness.r - 0.14 * wheel - 0.40 * gutter) * (1.0 - 0.3*uWetness);
-      float verge = smoothstep(2.2 - aa, 2.36 + aa, d + 0.21 * (cover.g - 0.5));
+      float verge = smoothstep(2.18 - aa, 2.37 + aa, d + 0.22 * (tufts - 0.5));
       grassMask = verge;
-      diffuseColor.rgb = wetTurf(field.color, uWetness) * (0.73 + 0.27 * smoothstep(2.08, 2.87, d));
+      diffuseColor.rgb = wetTurf(field.color, uWetness);
       float grain = field.height * 66.0 - 0.46;
       // Fines wash out of the wheel paths and collect on the shoulder.
       float silt = smoothstep(1.05, 1.87, d + 0.58 * (cover.r - 0.5) + 0.23 * grain)
         * (1.0 - edging) * smoothstep(0.26, 0.72, patchiness.g + 0.30 * grain);
       road = mix(road, vec3(0.30, 0.243, 0.17) * (1.0 - 0.56 * uWetness), 0.58 * silt);
-      road *= 0.95 + 0.12 * patchiness.g - uWetness * (0.08 * worn + 0.11 * gutter);
+      road *= 0.95 + 0.12 * patchiness.g - uWetness * (0.08 * worn + (0.11 + 0.29 * damp) * gutter);
       road *= max(0.54, 0.91 + 0.41 * grain - 0.1 * wheel + 0.09 * cover.g);
       road *= 0.82 + 0.18 * smoothstep(0.04, 0.33 + aa, abs(d - 2.26));
       // Grass continues under the tubes. Contact near each socket
@@ -115,6 +120,14 @@ const GROUND_COLOR = /* glsl */ `
       float straw = smoothstep(0.0, 0.11, margin) * (wear * (0.06 + 0.47 * dry) + 0.33 * shade);
       vec3 vergeColor = vec3(0.194, 0.155, 0.063) * (1.0 + 0.72 * grain) * (1.0 - 0.40 * uWetness);
       diffuseColor.rgb = mix(diffuseColor.rgb, vergeColor, straw) * (1.0 - 0.33 * shade);
+      // The mower leaves a ragged shoulder beside the kerb. Worn places
+      // expose the loam, denser growth hides the concrete and the wet sky.
+      // Fade before d saturates at the edge of the ground-plan texture.
+      float shoulder = 1.0 - smoothstep(2.20, 3.02 + 0.81 * cover.r, d + 0.22 * (tufts - 0.5));
+      float bare = shoulder * (1.0 - smoothstep(0.22, 0.62, tufts - 0.29 * field.dry));
+      diffuseColor.rgb = mix(diffuseColor.rgb, vergeColor, 0.77 * bare);
+      diffuseColor.rgb *= 1.0 - shoulder * (0.14 + 0.33 * damp + 0.06 * uWetness);
+      lawnSky *= 1.0 - shoulder * (0.35 + 0.38 * damp);
       diffuseColor.rgb = mix(road, diffuseColor.rgb, verge) * (1.0 - 0.78 * plan.g);
     } else {
       // Keep the unmown paddock lawn independent of the race course.
