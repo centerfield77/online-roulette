@@ -153,6 +153,10 @@ export function createCourseFlowers(width: number, depth: number, elevation: num
         slot, phase: Math.PI * random(), shade: 0.83 + 0.17 * random()});
     }
   }
+  return createFlowerBed(plants);
+}
+
+export function createFlowerBed(plants: Plant[]) {
   const lease = acquireFlowerMaterial();
   const geometry = flowerGeometry(plants);
   return { geometry, material: lease.material, dispose() { geometry.dispose(); lease.dispose(); } };

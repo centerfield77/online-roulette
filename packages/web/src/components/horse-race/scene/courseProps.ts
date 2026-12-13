@@ -1,5 +1,6 @@
 import * as THREE from "three";
-import { createCourseFlowers } from "./paddockFlowers";
+import { createFlowerBed } from "./paddockFlowers";
+import { finishPlanters, finishPlanting } from "./finishBeds";
 import { createSignTexture } from "./textures";
 import { createFinishBanner, createFinishPostArt, createFurlongNumberAtlas } from "./courseSignTextures";
 import type { VisionInfo } from "./turfVision";
@@ -128,7 +129,7 @@ export class CourseProps {
   private readonly banner = createFinishBanner();
   private readonly eventPost = createEventPost();
   private regularPost?: THREE.Group;
-  private readonly finishBed = createCourseFlowers(9.8, 1.25, 0.33, [0, 4, 1, 4, 0, 6]);
+  private readonly finishBed = createFlowerBed(finishPlanting());
   /** 物理エンジンで布を動かす旗。物理エンジンを読み込むまでは null で、旗は頂点シェーダーでなびかせる */
   private clothFlags: ClothFlags | null = null;
 
@@ -335,28 +336,17 @@ export class CourseProps {
     this.instanceDisposables.push(silver, glass);
     this.addFinishHardware(group, regular);
 
-    // Step the beds down towards the track. Offset the second row so
-    // the flowers mask the base rather than ending along a ruler edge.
-    const planter = new THREE.BoxGeometry(9.8, 0.32, 1.25);
-    const bed = new THREE.InstancedMesh(planter, this.material("PlantingBorder", new THREE.Color("#2f443e")), 6);
-    const flowers = new THREE.InstancedMesh(this.finishBed.geometry, this.finishBed.material, 6);
+    const planter = new THREE.BoxGeometry();
+    const bed = new THREE.InstancedMesh(planter, this.material("PlantingBorder", new THREE.Color("#2f443e")), finishPlanters.length);
+    finishPlanters.forEach(({ x, height, z, width, depth }, index) => {
+      bed.setMatrixAt(index, new THREE.Matrix4().makeScale(width, height, depth).setPosition(x, height * 0.5, z));
+    });
+    const flowers = new THREE.Mesh(this.finishBed.geometry, this.finishBed.material);
     flowers.name = "Winning post flowers";
-    for (const [i, side] of [0, -1, 1].entries()) {
-      for (let row = 0; row < 2; row++) {
-        const x = side * 8.26, z = row ? 0.59 : -0.22;
-        const height = row ? 0.19 : side ? 0.65 : 0.47;
-        const matrix = new THREE.Matrix4().makeScale(side ? 0.68 : 1, height / 0.32, 0.65);
-        bed.setMatrixAt(i * 2 + row, matrix.setPosition(x, height * 0.5, z));
-        const scale = row ? 1.15 : 1.48;
-        const flip = row ? -1 : 1;
-        matrix.makeScale((side ? 0.68 : 1) * flip, scale, 0.75 * flip);
-        flowers.setMatrixAt(i * 2 + row, matrix.setPosition(x, height - 0.33 * scale, z));
-      }
-    }
     bed.receiveShadow = true;
     flowers.receiveShadow = true;
     group.add(bed, flowers);
-    this.instanceDisposables.push(planter, bed, flowers);
+    this.instanceDisposables.push(planter, bed);
     return group;
   }
 
