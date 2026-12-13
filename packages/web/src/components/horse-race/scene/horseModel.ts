@@ -13,7 +13,7 @@ import { coatDampness, createCoatMaterial, createCoatUniforms, horseBlink, racin
 import { acquireHorseFur } from "./horseFur";
 import { blinkerCups, raceGear } from "./raceGear";
 import { HorseTail } from "./horseTail";
-import type { UpperBodyPose } from "./limbMotion";
+import type { LegPose, UpperBodyPose } from "./limbMotion";
 import { SOLE_CENTER, SOLE_DEPTH, supportHoof } from "./hoofSupport";
 import { articulateHoof, GallopContacts, GallopLeg, gallopRoll, poseThigh } from "./horseGallop";
 import { gallopCadence, gallopEarTurn, gallopElevation, gallopPhase, gallopPitch, HorseWalk, GallopCarriage, poseEar, RACE_NECK, RACE_FACE } from "./horseGait";
@@ -652,6 +652,15 @@ export class HorseModel {
     pose.helmet.set(0.076, 0.314, 0).applyQuaternion(this.rider.head.quaternion).add(this.rider.head.position);
     this.tail.sampleSwitch(pose.switchMiddle, pose.switchEnd);
     for (const point of pose.points) point.applyQuaternion(this.body.quaternion).add(this.body.position);
+  }
+
+  /** 露光中の脚の軌跡。描画前なので matrixWorld に頼らず、解いた関節をそのまま使う。 */
+  getLegPose(index: number, pose: LegPose) {
+    const { foot, lower, upper } = this.legs[index];
+    this.getHoofPosition(index, pose.sole, pose.joint);
+    pose.root.copy(upper.position).applyQuaternion(this.body.quaternion).add(this.body.position);
+    pose.fetlock.copy(foot.position).applyQuaternion(lower.quaternion).add(lower.position)
+      .applyQuaternion(upper.quaternion).applyQuaternion(this.body.quaternion).add(pose.root);
   }
 
   /** 蹄底、前膝または飛節の中心、蹄先の向きを root のローカル座標で返す。 */

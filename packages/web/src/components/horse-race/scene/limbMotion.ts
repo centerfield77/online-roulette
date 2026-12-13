@@ -17,24 +17,31 @@ export class UpperBodyPose {
     this.hips, this.helmet, this.switchMiddle, this.switchEnd];
 }
 
-export type MovingHorse = Pick<HorseModel, "root" | "getHoofPosition" | "getUpperBodyPose">;
-const UPPER_ROWS = MAX_HORSES * 4;
+export class LegPose {
+  readonly sole = new THREE.Vector3();
+  readonly joint = new THREE.Vector3(); // carpus or hock
+  readonly fetlock = new THREE.Vector3();
+  readonly root = new THREE.Vector3(); // elbow or stifle
+  readonly points = [this.sole, this.fetlock, this.joint, this.root];
+}
 
-// Columns hold two points in world axes relative to the runner's root, and
-// their displacements since the previous draw. No extra geometry pass.
+export type MovingHorse = Pick<HorseModel, "root" | "getLegPose" | "getUpperBodyPose">;
+const ROWS = MAX_HORSES * 4;
+
+// Each row contains two root-relative positions in world axes and their
+// displacements since the previous draw. The first two sets of rows are
+// the paired leg endpoints; the last set holds the upper body.
 export class LimbMotion {
-  private readonly points = Array.from({ length: MAX_HORSES * 8 }, () => new THREE.Vector3());
+  private readonly legs = Array.from({ length: ROWS }, () => new LegPose());
   private readonly upper = Array.from({ length: MAX_HORSES }, () => new UpperBodyPose());
-  private readonly data = new Float32Array(MAX_HORSES * 8 * 16);
-  readonly texture = new THREE.DataTexture(this.data, 4, MAX_HORSES * 8, THREE.RGBAFormat, THREE.FloatType);
+  private readonly data = new Float32Array(ROWS * 3 * 16);
+  readonly texture = new THREE.DataTexture(this.data, 4, ROWS * 3, THREE.RGBAFormat, THREE.FloatType);
 
   pose(index: number, horse: MovingHorse) {
     for (let foot = 0; foot < 4; foot++) {
-      const row = 2 * (4 * index + foot);
-      const sole = this.points[row], joint = this.points[row + 1];
-      horse.getHoofPosition(foot, sole, joint);
-      sole.applyQuaternion(horse.root.quaternion);
-      joint.applyQuaternion(horse.root.quaternion);
+      const leg = this.legs[4 * index + foot];
+      horse.getLegPose(foot, leg);
+      for (const point of leg.points) point.applyQuaternion(horse.root.quaternion);
     }
     const pose = this.upper[index];
     horse.getUpperBodyPose(pose);
@@ -51,10 +58,16 @@ export class LimbMotion {
 
   expose(count: number, continuous: boolean) {
     if (!count) return;
-    for (let i = 0; i < count * 8; i++) {
-      const offset = Math.floor(i / 2) * 16 + (i % 2) * 4;
-      this.record(this.points[i], offset, continuous);
-      this.record(this.upper[Math.floor(i / 8)].points[i % 8], UPPER_ROWS * 16 + offset, continuous);
+    for (let i = 0; i < count * 4; i++) {
+      const leg = this.legs[i];
+      const body = this.upper[Math.floor(i / 4)].points;
+      const offset = i * 16;
+      this.record(leg.sole, offset, continuous);
+      this.record(leg.fetlock, offset + 4, continuous);
+      this.record(leg.joint, ROWS * 16 + offset, continuous);
+      this.record(leg.root, ROWS * 16 + offset + 4, continuous);
+      this.record(body[2 * (i % 4)], ROWS * 32 + offset, continuous);
+      this.record(body[2 * (i % 4) + 1], ROWS * 32 + offset + 4, continuous);
     }
     this.texture.needsUpdate = true;
   }
@@ -75,7 +88,7 @@ export const LIMB_TRAVEL = /* glsl */ `
   // The rider counterbalances the pitch of the back. The poll and muzzle
   // also have distinct velocities as the neck stretches at full gallop.
   vec3 upperTravel(int runner, vec3 p, float along) {
-    int row = ${UPPER_ROWS} + 4 * runner;
+    int row = ${ROWS * 2} + 4 * runner;
     vec3 croup = anchor(row, 0), chest = anchor(row, 1);
     vec3 back = mix(anchor(row, 2), anchor(row, 3), segmentT(p, croup, chest));
     if (along < -0.92) {
@@ -101,33 +114,41 @@ export const LIMB_TRAVEL = /* glsl */ `
     return back;
   }
 
-  // Project onto the articulated cannon instead of using distance to the
-  // hoof alone. When the leg folds, the knee can move opposite to the toe.
+  // Choose a bone in 3D. At breakover, the shoe can stay almost still
+  // while the fetlock is already moving forward. In suspension the
+  // forearm and cannon can be nearly parallel and travel opposite ways.
+  void nearestBone(vec3 p, vec3 a, vec3 b, int row, int bone,
+                   inout float nearest, inout ivec2 hit, inout float along) {
+    float t = segmentT(p, a, b);
+    vec3 d = p - mix(a, b, t);
+    float d2 = dot(d, d);
+    if (d2 < nearest) {
+      nearest = d2;
+      along = t;
+      hit = ivec2(row, bone);
+    }
+  }
+  vec3 jointTravel(int row, int point) {
+    return anchor(row + (point / 2) * ${ROWS}, 2 + point % 2);
+  }
+
   vec3 limbTravel(int runner, vec3 p) {
-    int row = -1;
+    ivec2 hit = ivec2(-1);
     float nearest = 0.043;
     float along = 0.0;
-    float upper = 0.0;
     for (int foot = 0; foot < 4; ++foot) {
       int index = 4 * runner + foot;
-      vec3 sole = texelFetch(uLimbs, ivec2(0, index), 0).xyz;
-      vec3 joint = texelFetch(uLimbs, ivec2(1, index), 0).xyz;
-      vec3 bone = joint - sole;
-      float t = clamp(dot(p - sole, bone) / max(0.001, dot(bone, bone)), 0.0, 1.0);
-      vec3 d = p - (sole + t * bone);
-      float distanceSq = dot(d,d);
-      if (distanceSq < nearest) {
-        nearest = distanceSq;
-        along = t;
-        row = index;
-        upper = p.y - joint.y;
-      }
+      vec3 joint = anchor(${ROWS} + index, 0);
+      vec3 delta = p - joint;
+      if (dot(delta, delta) > 1.0) continue;
+      vec3 fetlock = anchor(index, 1);
+      nearestBone(p, anchor(index, 0), fetlock, index, 0, nearest, hit, along);
+      nearestBone(p, fetlock, joint, index, 1, nearest, hit, along);
+      nearestBone(p, joint, anchor(${ROWS} + index, 1), index, 2, nearest, hit, along);
     }
-    if (row < 0) return vec3(0.0);
-    vec3 toeMotion = texelFetch(uLimbs, ivec2(2, row), 0).xyz;
-    vec3 kneeMotion = texelFetch(uLimbs, ivec2(3, row), 0).xyz;
-    float influence = (1.0 - smoothstep(0.011, 0.043, nearest))
-                    * (1.0 - smoothstep(0.08, 0.21, upper));
-    return mix(toeMotion, kneeMotion, along) * influence;
+    if (hit.x < 0) return vec3(0.0);
+    vec3 a = jointTravel(hit.x, hit.y);
+    vec3 b = jointTravel(hit.x, hit.y + 1);
+    return mix(a, b, along) * (1.0 - smoothstep(0.011, 0.043, nearest));
   }
 `;

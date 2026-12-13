@@ -20,7 +20,7 @@ it.each([10, 16])("追走中の露光は描画間隔に追従し、カット時�
   const horse = {
     root: new THREE.Group(),
     getUpperBodyPose() {},
-    getHoofPosition(i: number, p: THREE.Vector3) { return p.set(i, 0, 0); },
+    getLegPose() {},
   };
   const draw = (dt: number, shutter = 0.56, runners = [horse], tracking = true) => {
     camera.updateMatrixWorld();
