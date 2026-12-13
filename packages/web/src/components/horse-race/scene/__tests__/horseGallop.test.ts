@@ -132,6 +132,35 @@ it("raises the forehand on the hind push and lifts the barrel in suspension", ()
   expect(gallopElevation(0.84 * tau, 1) - gallopElevation(0.34 * tau, 1)).toBeGreaterThan(0.1);
 });
 
+it("球節は接地の中ほどで一度だけ沈み、後肢は蹴り出しまで力を残す", () => {
+  const gait = new GallopLeg();
+  const support = (front: boolean, leading: boolean) => {
+    const stance = gallopStance(front, speed);
+    const flexion = Array.from({ length: 101 }, (_, i) => {
+      gait.sample(front, leading, stance * (i / 100), speed, cadence, 0);
+      return gait.flexion;
+    });
+    const max = Math.max(...flexion), peak = flexion.indexOf(max);
+    expect(peak).toBeGreaterThan(42);
+    expect(peak).toBeLessThan(50);
+    expect(flexion[0]).toBe(0);
+    expect(flexion[100]).toBeCloseTo(0, 10);
+    for (let i = 1; i <= 100; ++i) {
+      const direction = i <= peak ? 1 : -1;
+      expect(direction * (flexion[i] - flexion[i - 1])).toBeGreaterThan(0);
+    }
+    return { max, push: flexion[85] };
+  };
+  const first = support(true, false);
+  const last = support(true, true);
+  expect(last.max).toBeGreaterThan(first.max);
+  for (const leading of [false, true]) {
+    const hind = support(false, leading);
+    expect(hind.push).toBeGreaterThan(last.push);
+    expect(hind.push).toBeLessThan(hind.max * 0.3);
+  }
+});
+
 it.each([true, false])("locks the toe on a slope as the fetlock descends and rebounds (front = %s)", front => {
   const gait = new GallopLeg();
   const stance = gallopStance(front, speed);

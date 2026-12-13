@@ -598,7 +598,10 @@ export class HorseModel {
       const aimY = HIP_HEIGHT + fold * (leg.front ? 0.071 : -0.02) - 0.147 * trailing;
       const swing = THREE.MathUtils.smoothstep(gait.swing, leg.front ? 0 : 0.18, leg.front ? 0.25 : 0.58) *
         (1 - THREE.MathUtils.smoothstep(gait.swing, leg.front ? 0.474 : 0.61, leg.front ? 0.782 : 0.967));
-      const extension = leg.front ? gait.carpalBend : 0.36 + 0.25 * gait.load - 0.219 * trailing;
+      // Keep the hock braced until breakover. Opening it as soon as
+      // the toe passed the hip made the fetlock fold a second time.
+      const extension = leg.front ? gait.carpalBend
+        : 0.36 + 0.16 * gait.load - 0.219 * trailing * THREE.MathUtils.smoothstep(gait.swing, 0, 0.18);
       const full = Math.sqrt(upperLength ** 2 + lowerLength ** 2 + 2 * upperLength * lowerLength * Math.cos(extension));
       const distance = Math.hypot(aimX - x, aimY - y);
       // Smooth minimum keeps the hock from snapping at full extension.

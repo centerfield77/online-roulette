@@ -117,7 +117,14 @@ export class GallopLeg {
     let pitch = t < keys[1][0] ? breakover(front, leading, speed, cadence, cycle, stance, keys[1]) : 0;
     if (cycle <= stance) {
       const contact = cycle / stance;
-      this.load = Math.sin(Math.PI * contact) ** 2;
+      // Under load the cannon continues rotating over the planted toe.
+      // Let the pastern begin unloading just before mid-stance so the
+      // combined angle peaks near mid-stance, not at heel lift. Preserve
+      // zero slope at both ends of support and do not change toe travel.
+      // The hind toes continue to push as the pelvis passes the foot.
+      const lead = front ? 0.10 : 0.20 - 0.26 * MathUtils.smoothstep(contact, 0.42, 0.78);
+      const transfer = contact + effort * lead * contact * (1 - contact);
+      this.load = Math.sin(Math.PI * transfer) ** 2;
       x = half * (1 - 2 * contact);
       lift = 0;
     } else {
@@ -165,7 +172,12 @@ export class GallopLeg {
     // swing round the folded forefeet before coming back under the trunk.
     const pass = MathUtils.smoothstep(t, 0.18, 0.43) * (1 - MathUtils.smoothstep(t, 0.72, 0.96));
     this.lateral = (front ? -0.115 + 0.014 * pass : -0.094 + 0.165 * pass) * MathUtils.smoothstep(speed, 2, 7);
-    this.flexion = this.load * (front ? 0.77 : 0.67) * (0.6 + 0.4 * effort);
+    // The last forefoot to land reaches farther. Its shallower incoming
+    // cannon needs more rotation to settle over the toe on this rig.
+    // Leading forelimb angle during support: Butcher & Ashley-Ross, Fig. 2.
+    // https://doi.org/10.1016/S0021-9290(01)00223-8
+    const compression = front && leading ? 0.85 : 0.80;
+    this.flexion = this.load * compression * (0.6 + 0.4 * effort);
     return stance;
   }
 
