@@ -115,7 +115,7 @@ const SWARD_GLSL = /* glsl */ `
 const TURF_COLOR = /* glsl */ `
   vec2 xz = vTurfWorld.xz;
   vec2 track = vRaceCoord.xy;
-  TurfCover cover = cutTurf(map, xz, vRaceCoord.z);
+  TurfCover cover = cutTurf(map, xz, vRaceCoord.z, vRaceCoord.w);
   // A hoof leaves a narrow trail of flattened, reflective stems. Follow
   // the course through turns but let successive runners drift off line.
   vec3 runs = hoofRuns(xz, track.y, cover.patchiness);
@@ -128,7 +128,7 @@ const TURF_COLOR = /* glsl */ `
   float grain = dot(swath, vec3(0.26, 0.59, 0.15)) - 0.20;
   float grit = 1.6 * (thatch.g - 0.5) + 1.9 * grain;
 
-  float traffic = turfMargin(vRaceCoord.z, cover.patchiness.g);
+  float traffic = turfMargin(vRaceCoord.z, cover.patchiness.g) * (1.0 - vRaceCoord.w);
   float line = laneLoad(track.y, cover.patchiness.r, vRaceTangent, runs);
   float press = stallWear(xz, cover.patchiness);
   line += (1.0 - line) * press;
@@ -232,7 +232,7 @@ const TURF_COLOR = /* glsl */ `
   base = mix(base, vec3(0.072, 0.048, 0.021), torn * (0.27 + 0.43 * closeDetail));
   base = mix(base, vec3(0.043, 0.028, 0.013), divot * (0.37 + 0.43 * wear) * shoeDetail);
   base += vec3(0.097, 0.079, 0.036) * mark.z * groove;
-  float moisture = uWetness * (0.65 + 0.35 * (1.0 - runs.r) + 0.18 * trampled);
+  float moisture = uWetness * (1.0 + traffic * (0.18 * trampled - 0.35 * runs.r));
   // Average the unresolved tip/soil mixture at telephoto distance.
   // The mowing bands are shared by both layers and retain their shape.
   float coverage = 0.54 + 0.14 * closeDetail + 0.32 * stems;
@@ -288,11 +288,11 @@ export function createTurfMaterial(map: THREE.Texture, uniforms: CourseUniforms,
     Object.assign(shader.uniforms, uniforms, {
       uNoise3D: { value: getNoise3D() }, uStripePeriod: { value: stripePeriod }, uTurfWear: { value: wear },
     });
-    const turfVaryings = "varying vec3 vRaceCoord;\nvarying vec2 vRaceTangent;\nvarying vec3 vTurfWorld;\n";
-    shader.vertexShader = "attribute vec4 raceCoord;\n" + turfVaryings +
+    const turfVaryings = "varying vec4 vRaceCoord;\nvarying vec2 vRaceTangent;\nvarying vec3 vTurfWorld;\n";
+    shader.vertexShader = "attribute vec4 raceCoord;\nattribute float crossCut;\n" + turfVaryings +
       shader.vertexShader.replace("#include <begin_vertex>", `#include <begin_vertex>
         // UV.y spans the actual ribbon width, including the narrower chute.
-        vRaceCoord = vec3(raceCoord.xy, uv.y * 2.0 - 1.0);
+        vRaceCoord = vec4(raceCoord.xy, uv.y * 2.0 - 1.0, crossCut);
         vRaceTangent = raceCoord.zw;
         vTurfWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;`);
     shader.fragmentShader = turfVaryings +

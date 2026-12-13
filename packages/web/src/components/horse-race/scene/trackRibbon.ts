@@ -51,16 +51,22 @@ function underSand(x: number, y: number, z: number) {
 // The turf loops are up to 45 cm higher than the tangent start. The sand
 // bend also overlaps it by up to 1 cm just before the merge. Lower those
 // layers locally and meet the regular sand oval at the end of the chute.
-function crossingHeight(x: number, y: number, z: number) {
+function crossingProfile(x: number, y: number, z: number) {
   const { merge, mergeS, length } = DIRT_CHUTE;
   const dx = x - merge.x, dz = z - merge.z;
   const along = dx * merge.dirX + dz * merge.dirZ;
   const across = Math.abs(-dx * merge.dirZ + dz * merge.dirX);
-  if (along < -length || along > 0 || across >= DIRT_HALF_WIDTH + 7) return y;
+  // A short start intersects the outer course at an angle. Across
+  // the entire sloping shoulder show the same world-space mowing as
+  // the verge. Ease the other course's lengthwise cut back in beyond
+  // the posts. Include a triangle on either side of the overlap.
+  const distance = Math.max(across - DIRT_HALF_WIDTH, -length - along, along - (DIRT_1200_TURF_END - mergeS));
+  const cut = 1 - THREE.MathUtils.smoothstep(distance, 4, 9);
+  if (along < -length || along > 0 || across >= DIRT_HALF_WIDTH + 7) return { chute: y, cut };
   const separation = 0.055 * THREE.MathUtils.smoothstep(-along, 0, 12);
   const level = DIRT_CHUTE.pointAt(mergeS + along).y - separation;
   const shoulder = THREE.MathUtils.smoothstep(across - DIRT_HALF_WIDTH, 3, 7);
-  return THREE.MathUtils.lerp(Math.min(y, level), y, shoulder);
+  return { chute: THREE.MathUtils.lerp(Math.min(y, level), y, shoulder), cut };
 }
 
 export function createTrackRibbon(
@@ -93,8 +99,11 @@ export function createTrackRibbon(
   const positions = geometry.attributes.position;
   const racing = new THREE.Float32BufferAttribute(positions.count * 4, 4);
   const scratch = { x: 0, y: 0, z: 0, dirX: 1, dirZ: 0 };
-  const crossing: { index: number; original: number; oval: number; chute: number }[] = [];
+  const crossing: { index: number; original: number; oval: number; chute: number; cut: number }[] = [];
   const grass = !isDirtSection(section);
+  const crossCut = !verge && section.surface === "turf"
+    ? new THREE.BufferAttribute(new Uint8Array(positions.count), 1, true) : undefined;
+  if (crossCut) geometry.setAttribute("crossCut", crossCut);
   for (let i = 0; i < positions.count; i++) {
     let s = positions.getX(i);
     const row = Math.floor(i / (segments + 1)) - (verge ? 1 : 0);
@@ -124,8 +133,8 @@ export function createTrackRibbon(
     racing.setXYZW(i, s, lateral, p.dirX, p.dirZ);
     if (canCross) {
       const oval = grass && lateral >= 0 ? underSand(p.x, y, p.z) : y;
-      const chute = crossingHeight(p.x, oval, p.z);
-      if (chute < y) crossing.push({ index: i, original: y, oval, chute });
+      const { chute, cut } = crossingProfile(p.x, oval, p.z);
+      if (chute < y || (crossCut && cut > 0)) crossing.push({ index: i, original: y, oval, chute, cut });
     }
   }
   geometry.setAttribute("raceCoord", racing);
@@ -135,7 +144,11 @@ export function createTrackRibbon(
 
   function setDirtStart(active: boolean, dirtRace = active) {
     if (!crossing.length) return;
-    for (const p of crossing) positions.setY(p.index, active ? p.chute : dirtRace ? p.oval : p.original);
+    for (const p of crossing) {
+      positions.setY(p.index, active ? p.chute : dirtRace ? p.oval : p.original);
+      crossCut?.setX(p.index, active ? p.cut : 0);
+    }
+    if (crossCut) crossCut.needsUpdate = true;
     positions.needsUpdate = true;
     geometry.computeVertexNormals();
     geometry.computeBoundingSphere();

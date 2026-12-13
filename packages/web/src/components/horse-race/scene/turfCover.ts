@@ -150,7 +150,7 @@ export const TURF_COVER_GLSL = MOWING_GLSL + CUT_PIGMENT_GLSL + /* glsl */ `
     vec2 lay;
   };
 
-  TurfCover cutTurf(sampler2D grassMap, vec2 xz, float lateralFraction) {
+  TurfCover cutTurf(sampler2D grassMap, vec2 xz, float lateralFraction, float crossCut) {
     // A swath dries together along the roll. Drift through the third
     // dimension so the same patch does not return on the next pass.
     vec2 lane = lawnAxes(xz);
@@ -205,7 +205,7 @@ export const TURF_COVER_GLSL = MOWING_GLSL + CUT_PIGMENT_GLSL + /* glsl */ `
     base *= mix(vec3(0.92, 0.96, 1.04), vec3(1.08, 1.04, 0.94), fading);
     // On the running lanes the last cut follows the rail. Blend it back
     // into the cross-cut lawn at the verge without stacking both stripes.
-    float running = turfMargin(lateralFraction, patchGrowth.g);
+    float running = turfMargin(lateralFraction, patchGrowth.g) * (1.0 - crossCut);
     float tuft = tuftLight(patchGrowth, running, 1.0);
     base *= (0.90 + 0.16 * stand) * tuft;
     // Short cut fibres catch the sun when viewed against the nap. Scatter
@@ -239,7 +239,7 @@ export const TURF_COVER_GLSL = MOWING_GLSL + CUT_PIGMENT_GLSL + /* glsl */ `
   }
 
   TurfCover cutTurf(sampler2D grassMap, vec2 xz) {
-    return cutTurf(grassMap, xz, 1.0);
+    return cutTurf(grassMap, xz, 1.0, 0.0);
   }
 
   vec3 wetTurf(vec3 color, float moisture) {

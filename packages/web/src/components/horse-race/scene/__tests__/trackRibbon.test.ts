@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { COURSE_SECTIONS, DIRT_CHUTE, FINISH_S, NAKAYAMA_DIRT, dirtEntryAt, raceSurfaceAt } from "../../../../utils/trackPath";
+import { COURSE_SECTIONS, DIRT_CHUTE, FINISH_S, NAKAYAMA_DIRT, NAKAYAMA_INNER, NAKAYAMA_OUTER, dirtEntryAt, raceSurfaceAt } from "../../../../utils/trackPath";
 import { createTrackRibbon, markSandVerge, vergeDrop, vergeSlope } from "../trackRibbon";
 
 it("confines sand deposits to the dirt shoulders, leaving the shared infield and turf start green", () => {
@@ -13,6 +13,28 @@ it("confines sand deposits to the dirt shoulders, leaving the shared infield and
     expect(mask.count).toBe(verge.getAttribute("position").count);
     expect(new Set(mask.array)).toEqual(new Set([section.surface === "dirt" ? 1 : 0]));
     verge.dispose();
+  }
+});
+
+it("blends both crossing turf loops into the dirt chute shoulder only while it is in use", () => {
+  for (const section of COURSE_SECTIONS.filter(s => s.surface === "turf")) {
+    const strip = createTrackRibbon(section, false, () => 0);
+    const cut = strip.geometry.getAttribute("crossCut");
+    const flat = () => cut.array.every(x => x === 0);
+    expect(flat()).toBe(true);
+    strip.setDirtStart(true);
+    // Only the inner and outer loops run under the start. Preserve
+    // the start strip's own wear and both distant turf starts.
+    if (section.path === NAKAYAMA_INNER || section.path === NAKAYAMA_OUTER) {
+      expect(cut.array.some(x => x === 255)).toBe(true);
+      expect(cut.array.some(x => x > 0 && x < 255)).toBe(true);
+      expect(cut.array.some(x => x === 0)).toBe(true);
+    } else {
+      expect(flat()).toBe(true);
+    }
+    strip.setDirtStart(false, true);
+    expect(flat()).toBe(true);
+    strip.geometry.dispose();
   }
 });
 
