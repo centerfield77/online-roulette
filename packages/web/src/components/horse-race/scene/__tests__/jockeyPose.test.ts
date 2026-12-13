@@ -158,6 +158,39 @@ describe("騎手の支持とバランス", () => {
     }
   });
 
+  it("追い出しでは肩が先に入り、手綱を取り直す歩では肩の揺れも小さくなる", () => {
+    for (const seed of [4077630024, 3303216448]) {
+      const rider = new JockeyArticulation(new THREE.Group(), seed);
+      const carriage = new GallopCarriage(seed);
+      const roll: number[] = [], send: number[] = [];
+      const steps = 32;
+      let leading = 0;
+      for (let stride = 0; stride < 12; stride++) {
+        const shoulders: number[] = [], glide: number[] = [], hands: number[] = [];
+        for (let frame = 0; frame < steps; frame++) {
+          const phase = 2 * Math.PI * (stride + frame / steps);
+          carriage.pose(phase, 1, 1, 0);
+          rider.pose({ phase, speed: 17, effort: 1, raceElapsed: 60, neckPitch: carriage.neck,
+            bodyLift: gallopElevation(phase, 1), bodyPitch: gallopPitch(phase, 1) });
+          const [l, r] = rider.sides;
+          shoulders.push(l.shoulder.position.y - r.shoulder.position.y);
+          // Measure both shoulders from the belt so that pitching the
+          // back with the horse cannot count as reaching with the arms.
+          glide.push(v.addVectors(l.shoulder.position, r.shoulder.position).multiplyScalar(0.5)
+            .distanceTo(rider.chest.position));
+          hands.push((l.grip.position.x + r.grip.position.x) * 0.5);
+        }
+        roll.push(span(shoulders));
+        send.push(Math.max(...hands));
+        const delay = (hands.indexOf(Math.max(...hands)) - glide.indexOf(Math.max(...glide)) + steps) % steps;
+        if (span(glide) > 0.012 && delay > 0 && delay <= steps / 4) leading++;
+      }
+      expect(leading).toBeGreaterThanOrEqual(5);
+      expect(span(roll)).toBeGreaterThan(0.018);
+      expect(send[roll.indexOf(Math.max(...roll))] - send[roll.indexOf(Math.min(...roll))]).toBeGreaterThan(0.025);
+    }
+  });
+
   it("同じ強さで追っても、手綱を引き戻すときの左右の肩の高低差と顎の動きが騎手ごとに異なる", () => {
     const riders = [2475652791, 4077630024, 2799717662].map(seed => {
       const rider = new JockeyArticulation(new THREE.Group(), seed);
@@ -317,23 +350,28 @@ describe("騎手の支持とバランス", () => {
     }
   });
 
-  it("腰を上げて拳を低く保つ間も、腕が伸びきるところで肘が跳ねない", () => {
+  it.each([
+    { action: "腰を上げて拳を低く保つ間", effort: 0.4, runOut: 0.6, steps: 24, strides: 2 },
+    { action: "直線で強く追う間", effort: 1, runOut: 0, steps: 32, strides: 8 },
+  ])("$action、腕が伸びきるところで肘や拳が跳ねない", ({ effort, runOut, steps, strides }) => {
     for (const seed of [3303216448, 4077630024]) {
       const rider = new JockeyArticulation(new THREE.Group(), seed);
       const carriage = new GallopCarriage(seed);
-      const elbows = Array.from({ length: 48 }, (_, i) => {
-        const phase = Math.PI * i / 12;
-        carriage.pose(phase, 1, 0.4, 0.6);
-        rider.pose({ phase, speed: 16, effort: 0.4, runOut: 0.6, neckPitch: carriage.neck,
+      const joints = Array.from({ length: steps * strides }, (_, i) => {
+        const phase = 2 * Math.PI * i / steps;
+        carriage.pose(phase, 1, effort, runOut);
+        rider.pose({ phase, speed: 16, effort, runOut, neckPitch: carriage.neck,
           bodyLift: gallopElevation(phase, 1), bodyPitch: gallopPitch(phase, 1) });
-        return rider.sides.map(side => side.elbow.position.clone());
+        return rider.sides.flatMap(side => [side.elbow.position.clone(), side.grip.position.clone()]);
       });
-      for (let i = 1; i < elbows.length - 1; i++) {
-        elbows[i].forEach((point, side) => {
-          const midpoint = v.lerpVectors(elbows[i - 1][side], elbows[i + 1][side], 0.5);
-          expect(point.distanceTo(midpoint)).toBeLessThan(0.01);
+      let largest = 0;
+      for (let i = 1; i < joints.length - 1; i++) {
+        joints[i].forEach((point, j) => {
+          const midpoint = v.lerpVectors(joints[i - 1][j], joints[i + 1][j], 0.5);
+          largest = Math.max(largest, point.distanceTo(midpoint));
         });
       }
+      expect(largest).toBeLessThan(0.01);
     }
   });
 
