@@ -132,7 +132,7 @@ export const LIMB_TRAVEL = /* glsl */ `
     return anchor(row + (point / 2) * ${ROWS}, 2 + point % 2);
   }
 
-  vec3 limbTravel(int runner, vec3 p) {
+  vec3 limbTravel(int runner, vec3 p, inout float distal) {
     ivec2 hit = ivec2(-1);
     float nearest = 0.043;
     float along = 0.0;
@@ -149,6 +149,10 @@ export const LIMB_TRAVEL = /* glsl */ `
     if (hit.x < 0) return vec3(0.0);
     vec3 a = jointTravel(hit.x, hit.y);
     vec3 b = jointTravel(hit.x, hit.y + 1);
-    return mix(a, b, along) * (1.0 - smoothstep(0.011, 0.043, nearest));
+    float contact = 1.0 - smoothstep(0.011, 0.043, nearest);
+    // Keep the shoe and fetlock on the track's exposure even when
+    // tucked up high. Taper continuously through the cannon to the knee.
+    distal = contact * (1.0 - smoothstep(0.82, 2.16, float(hit.y) + along));
+    return mix(a, b, along) * contact;
   }
 `;

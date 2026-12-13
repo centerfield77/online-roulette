@@ -462,6 +462,7 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
   uniform vec4 uDelta[${MAX_HORSES}];
   ${LIMB_TRAVEL}
   uniform float uShutter;
+  uniform float uPanShutter;
   uniform float uTracking;
   uniform float uMaxMotion;
   uniform float uFocusDistance;
@@ -489,7 +490,7 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
 
   // 馬ごとの向きに沿って軌跡を戻す。間を透かして見える芝やラチは
   // カメラのパンだけで流れ、コーナーや追い越しでも各馬の速度は独立する。
-  vec3 runnerTravel(vec3 world, inout float runner) {
+  vec3 runnerTravel(vec3 world, inout float runner, inout float distal) {
     if (uCount == 0 || any(lessThan(world, uFieldMin)) || any(greaterThan(world, uFieldMax))) return vec3(0.0);
     for (int i = 0; i < ${MAX_HORSES}; ++i) {
       if (i >= uCount) break;
@@ -504,7 +505,10 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
         float mask = (1.0 - smoothstep(0.25, 0.44, side)) * smoothstep(0.025, 0.092, p.y);
         vec3 travel = uDelta[i].xyz;
         float weight = smoothstep(0.91, 1.18, p.y);
-        if (weight < 1.0 && side < 0.20) travel += limbTravel(i, p) * (1.0 - weight);
+        if (weight < 1.0 && side < 0.20) {
+          travel += limbTravel(i, p, distal) * (1.0 - weight);
+          distal *= 1.0 - weight;
+        }
         if (weight > 0.0) travel += upperTravel(i, p, along) * weight;
         return travel * mask;
       }
@@ -518,9 +522,10 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
   // Alpha in the first pass tags rails, including partial MSAA coverage.
   vec3 passingRail(vec3 subject, vec3 world, float depth, float width) {
     vec4 fixedClip = uPrevViewProjection * vec4(world, 1.0);
-    vec2 pan = (vUv - 0.5 - 0.5 * fixedClip.xy / fixedClip.w) * (1.45 * uShutter);
+    float sweep = 1.0 + 0.23 * uTracking;
+    vec2 pan = (vUv - 0.5 - 0.5 * fixedClip.xy / fixedClip.w) * (sweep * uPanShutter);
     float span = length(pan * vec2(uAspect, 1.0));
-    pan *= min(1.0, 1.45 * uMaxMotion / max(span, 1e-5));
+    pan *= min(1.0, sweep * uMaxMotion / max(span, 1e-5));
     // Even a rail *inside* the depth of field moves across the subject.
     // A zero circle of confusion must not reject the shutter samples.
     const int taps = ${samples >= 16 ? 8 : 4};
@@ -553,7 +558,7 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
     // Rails carry coverage above 1 in the HDR scene's alpha (rails.ts).
     // A post can be inside the runner capsule but never moves with it.
     float rail = clamp(scene.a - 1.0, 0.0, 1.0);
-    float runner = 0.0;
+    float runner = 0.0, distal = 0.0;
 
     // 動きのベクトル: 今の位置を 1 フレーム前のカメラで写した位置との差。
     // 空は無限遠なので、方向だけを写す（w = 0）
@@ -561,7 +566,7 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
     if (sky) {
       prevClip = uPrevViewProjection * vec4(normalize(world - uCameraPos), 0.0);
     } else {
-      vec3 travel = rail > 0.5 ? vec3(0.0) : runnerTravel(world, runner);
+      vec3 travel = rail > 0.5 ? vec3(0.0) : runnerTravel(world, runner, distal);
       prevClip = uPrevViewProjection * vec4(world - travel, 1.0);
     }
     vec2 prevUv = prevClip.xy / prevClip.w * 0.5 + 0.5;
@@ -575,8 +580,9 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
     // dark fringe remains where the moving tube meets the turf.
     float foreground = smoothstep(0.82, 1.14, relative);
     float distant = 1.0 - smoothstep(0.44, 0.91, relative);
-    float span = 1.0 + uTracking * (1.0 - runner) * (0.45 * foreground - 0.24 * distant);
-    vec2 velocity = (vUv - prevUv) * (uShutter * span);
+    float span = 1.0 + uTracking * (1.0 - runner) * (0.23 * foreground - 0.16 * distant);
+    float duration = mix(uShutter, uPanShutter, max(1.0 - runner, distal));
+    vec2 velocity = (vUv - prevUv) * (duration * span);
     float motion = length(velocity * vec2(uAspect, 1.0));
     float limit = uMaxMotion * span;
     velocity *= min(1.0, limit / max(motion, 1e-5));
@@ -587,14 +593,17 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
     // sides of the occlusion boundary, including cuts onto a long lens.
     float pixel = 1.0 / float(textureSize(tColor, 0).y);
     float railSpread = min(uMaxCoc * 0.115, 1.35 * pixel);
+    // A hoof strikes and rolls rather than translating rigidly. Give
+    // a fast toe a narrow cross-track footprint over the exposure.
+    coc = max(coc, distal * min(0.12 * motion, 1.45 * pixel));
     // The run-out portrait dials back the pan but rails still cross
     // the frame. Expose both sides of each rail as soon as motion resumes.
-    float sweepingRails = float(uCount > 0 && uShutter > 0.0);
+    float sweepingRails = float(uCount > 0 && uPanShutter > 0.0);
     coc = max(coc, rail * sweepingRails * railSpread);
     vec3 center = scene.rgb;
     // ぶれもぼけもほとんどない所は、そのまま出す（大半のピクセルはここで終わるので軽い）
     float footprint = max(motion * 0.5, coc) / pixel;
-    bool passing = uTracking > 0.0 && runner > 0.0;
+    bool passing = sweepingRails > 0.0 && runner > 0.0;
     if (footprint < 0.46) {
       if (passing) center = passingRail(center, world, depth, railSpread);
       gl_FragColor = resolveExposure(center, viewZ, prevUv, prevClip.w, motion);
@@ -635,7 +644,9 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
         // Thin supports crossing the turf expose neighbouring pixels.
         // Preserve the exclusion of sharp silhouettes on all other taps.
         float coverage = clamp(tap.a - 1.0, 0.0, 1.0);
-        weight = mix(weight, 1.0, sweepingRails * (1.0 - runner) * coverage);
+        // Rail light on a runner is gathered on its own trajectory in
+        // passingRail. Do not expose it a second time along the leg.
+        weight = mix(weight, 1.0 - runner, sweepingRails * coverage);
       }
       sum += tap.rgb * weight;
       weightSum += weight;
@@ -649,6 +660,8 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
 export interface BlurSettings {
   /** 露光時間を 1/60 秒単位で指定する */
   shutter: number;
+  /** パンで流れる背景と蹄の露光時間。省略時は被写体と同じ。 */
+  panShutter?: number;
   /** 馬群を追うパンでは、手前を横切るラチと遠景の流れを分ける */
   tracking: boolean;
   /** ピントを合わせる距離（ワールド単位） */
@@ -676,6 +689,7 @@ export class CinematicBlurPass extends Pass {
   private readonly limbs = new LimbMotion();
   private elapsed = 0;
   private shutter = 0;
+  private panShutter = 0;
   private tracking = false;
   private readonly sampling = new LiveSampling();
   temporalSampling = false;
@@ -708,6 +722,7 @@ export class CinematicBlurPass extends Pass {
         uDelta: { value: this.travel },
         uLimbs: { value: this.limbs.texture },
         uShutter: { value: 0.5 },
+        uPanShutter: { value: 0.5 },
         uTracking: { value: 0 },
         uMaxMotion: { value: samples >= 16 ? 0.033 : 0.024 },
         uFocusDistance: { value: 20 },
@@ -723,6 +738,7 @@ export class CinematicBlurPass extends Pass {
   setSettings(settings: BlurSettings) {
     const u = this.material.uniforms;
     this.shutter = settings.shutter;
+    this.panShutter = settings.panShutter ?? settings.shutter;
     this.tracking = settings.tracking;
     u.uFocusDistance.value = settings.focusDistance;
     u.uFocusRange.value = Math.max(0.5, settings.focusRange);
@@ -780,7 +796,9 @@ export class CinematicBlurPass extends Pass {
     this.sampling.begin(writeBuffer.width, writeBuffer.height, this.temporalSampling && !this.renderToScreen);
     u.tHistory.value = this.sampling.previous ?? null;
     u.uHasHistory.value = this.hasPrevious && !!this.sampling.previous && this.elapsed > 0 && this.elapsed < 0.065;
-    u.uShutter.value = this.hasPrevious ? this.shutter / Math.max(0.5, this.elapsed * 60) : 0;
+    const scale = this.hasPrevious ? 1 / Math.max(0.5, this.elapsed * 60) : 0;
+    u.uShutter.value = this.shutter * scale;
+    u.uPanShutter.value = this.panShutter * scale;
     u.uTracking.value = this.tracking && this.hasPrevious && u.uCount.value > 0 ? 1 : 0;
     this.elapsed = 0;
     u.tColor.value = readBuffer.texture;

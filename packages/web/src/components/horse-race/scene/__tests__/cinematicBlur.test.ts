@@ -22,19 +22,21 @@ it.each([10, 16])("追走中の露光は描画間隔に追従し、カット時�
     getUpperBodyPose() {},
     getLegPose() {},
   };
-  const draw = (dt: number, shutter = 0.56, runners = [horse], tracking = true) => {
+  const draw = (dt: number, shutter = 0.56, runners = [horse], tracking = true, panShutter?: number) => {
     camera.updateMatrixWorld();
-    pass.setSettings({ shutter, tracking, focusDistance: 70, focusRange: 5, maxCoc: 0.009 });
+    pass.setSettings({ shutter, panShutter, tracking, focusDistance: 70, focusRange: 5, maxCoc: 0.009 });
     pass.setRunners(runners, dt);
     pass.render(renderer, buffer, buffer);
   };
   draw(1 / 60);
   expect(u.uShutter.value).toBe(0);
+  expect(u.uPanShutter.value).toBe(0);
   expect(u.uTracking.value).toBe(0);
   horse.root.position.x += 0.6;
   draw(1 / 30);
   expect(u.uTracking.value).toBe(1);
   expect(u.uShutter.value).toBeCloseTo(0.28);
+  expect(u.uPanShutter.value).toBeCloseTo(0.28);
   expect(u.uDelta.value[0].x).toBeCloseTo(0.6);
   expect(u.uHasHistory.value).toBe(true);
   draw(1 / 60);
@@ -43,23 +45,29 @@ it.each([10, 16])("追走中の露光は描画間隔に追従し、カット時�
   pass.markCut();
   camera.position.set(70, 2, -5);
   horse.root.position.x += 25;
-  draw(1 / 60);
+  draw(1 / 60, 0.23, [horse], true, 0.54);
   expect(u.uShutter.value).toBe(0);
+  expect(u.uPanShutter.value).toBe(0);
   expect(u.uTracking.value).toBe(0);
   expect(u.uDelta.value[0].x).toBe(0);
   expect(u.uHasHistory.value).toBe(false);
   expect(u.uPrevViewProjection.value).toEqual(
     new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
   );
-  draw(1 / 60, 0.23);
-  expect(u.uTracking.value).toBe(1);
-  expect(u.uShutter.value).toBeCloseTo(0.23);
-  draw(1 / 60, 0.31, [horse], false);
+  for (const fps of [30, 60, 120]) {
+    draw(1 / fps, 0.23, [horse], true, 0.54);
+    expect(u.uTracking.value).toBe(1);
+    expect(u.uShutter.value / fps).toBeCloseTo(0.23 / 60, 7);
+    expect(u.uPanShutter.value / fps).toBeCloseTo(0.54 / 60, 7);
+  }
+  draw(1 / 60, 0.31, [horse], false, 0.41);
   expect(u.uTracking.value).toBe(0);
+  expect(u.uPanShutter.value).toBeCloseTo(0.41);
   draw(1 / 60, 0.56, []);
   expect(u.uShutter.value).toBe(0);
   draw(1 / 60, 0.56, []);
   expect(u.uTracking.value).toBe(0);
+  expect(u.uPanShutter.value).toBeCloseTo(0.56);
   pass.dispose();
   buffer.dispose();
   depth.dispose();

@@ -1800,6 +1800,8 @@ export class RaceScene {
     const exposure = 0.23 + 0.24 * THREE.MathUtils.smoothstep(fieldHeight, 3.8, 13);
     this.blur.setSettings({
       shutter: !moving ? 0.06 : portrait ? 0.31 : exposure,
+      // 馬に寄っても芝と蹄の軌跡を残し、入線後の追走では露光を少し短くする。
+      panShutter: moving && this.shot !== "board" ? (portrait ? 0.41 : 0.54) : undefined,
       tracking: moving && !portrait && this.shot !== "board",
       focusDistance,
       focusRange: Math.max(close ? 3 : 5, focusDistance * (close ? 0.065 : 0.14)),
