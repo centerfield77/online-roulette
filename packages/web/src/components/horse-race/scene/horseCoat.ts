@@ -1123,7 +1123,23 @@ const COAT_LIGHT = /* glsl */ `
           float fieldReturn = smoothstep(-0.17, 0.77, dot(fibreNormal, fieldSky));
           fieldLight += (vec3(0.09,0.105,0.127) + 1.63 * tint)
             * (0.078 * fieldReturn * fieldReturn) * (0.56 + 0.67 * local);
-          ambient += bodyShade * fieldLight * (0.39 + 0.68 * breast);
+          // The bright strip of open sky above the rails reflects in
+          // the short fibres. Use the moving normal as well as the lie
+          // of the hair so the highlight crosses the joint as it rolls.
+          float horizon = mix(skyRay.y, crest, 0.35 + 0.18 * napSpread);
+          float strip = (horizon - 0.23) / (0.25 + 0.12 * napSpread + 0.13 * (1.0 - resolved));
+          float skyLine = exp2(-1.82 * strip * strip) * (0.38 + 0.62 * scatter);
+          float edgeReturn = smoothstep(-0.12, 0.51, horizon) * grazing;
+          vec3 skylight = vec3(0.61, 0.72, 0.87) + 1.35 * tint;
+          fieldLight += skylight * (0.036 * skyLine + 0.052 * edgeReturn)
+            * (0.53 + 0.69 * local) * (1.0 - 0.31 * sweatFilm);
+          // The lower crescent sees the track instead of the sky.
+          // Keep the colour in the coat and lose the return as the
+          // surface turns all the way under the body.
+          vec3 track = mix(vec3(0.93,0.97,0.76), vec3(1.10,0.87,0.69), uSand.x);
+          float groundArc = smoothstep(-0.95, -0.47, horizon) * (1.0 - smoothstep(-0.40, 0.06, horizon));
+          fieldLight += (0.18 + 1.67 * tint) * track * (0.026 * groundArc) * (0.52 + 0.48 * facingTrack);
+          ambient += bodyShade * fieldLight * (0.62 + 0.49 * breast);
         }
         ambient *= localSky;
         float fetlock = 1.0 - smoothstep(0.11, 0.24, vCoatPart.y);
