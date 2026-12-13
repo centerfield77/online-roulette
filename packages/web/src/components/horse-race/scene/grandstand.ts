@@ -9,7 +9,7 @@ import { cullStaticBatch } from "./staticBatch";
 import { createRaceViewers } from "./raceSpectators";
 import { bakeCrowdLight } from "./crowdLight";
 import { receiveStandShadow, ROOF, STANDS, standShadeMargin } from "./standCanopy";
-import { gestures, type RaceViewer } from "./spectatorMotion";
+import { apronSpot, gestures, type RaceViewer } from "./spectatorMotion";
 import { createConcreteMaterial } from "./props";
 import type { CourseUniforms } from "./surfaceCommon";
 import type { TicketThrow } from "./ticketShower";
@@ -315,7 +315,7 @@ export function createGrandstand(finishX: number, uniforms: CourseUniforms,
   };
   const crowdMaterial = own(createCrowdMaterial(crowdUniforms));
   const positions: THREE.Matrix4[] = [], colors: THREE.Color[] = [];
-  const variants = createCrowdVariants();
+  const variants = createCrowdVariants(true);
   const phases: number[] = [], energies: number[] = [], throwers: TicketThrow[] = [];
   const palette = ["#526687","#46474a","#917960","#a74b5c","#cf9c50","#507c9c","#77896a","#e9dbc9",
     "#ba664a","#79b0c0","#ebe9dd","#95a7b3","#b2a99b","#e3b0a6","#c9b689","#dee0d7","#aac4ca"];
@@ -351,7 +351,7 @@ export function createGrandstand(finishX: number, uniforms: CourseUniforms,
     }
     positions.push(pose.matrix.clone());
     colors.push(new THREE.Color(coat));
-    variants.add(x, y, z, seed, exposure * (0.89 + 0.22 * seed), seated >= 0.32);
+    variants.add(x, y, z, seed, exposure * (0.89 + 0.22 * seed), seated);
     phases.push(seed * Math.PI * 2);
     energies.push(0.3 + energy);
   }
@@ -379,10 +379,8 @@ export function createGrandstand(finishX: number, uniforms: CourseUniforms,
       const off = x - finishX;
       const throws = off > -64 && off < 45 && Math.random() < 0.43;
       const release = -1.15 + Math.random() * 3.45 + Math.abs(off) * 0.004;
-      // Stagger the middle row and let groups lean closer to the rail.
-      // Shared offsets maintain shoulder clearance between neighbours.
-      const px = x + (Math.random() - 0.5) * 0.19 + (line === 1 ? 0.32 : 0);
-      const z = front + 2.6 + line * 1.42 + Math.random() * 0.48 + 0.13 * Math.sin(1.8*x + line);
+      const spot = apronSpot(x, line, Math.random(), Math.random());
+      const px = spot.x, z = front + spot.z;
       const previous = foreground.at(-1)?.gesture;
       if (line === 2 && (!throws || previous !== "cheer") && Math.random() < (throws ? 0.52 : 0.83)) {
         let style = Math.floor(Math.random() * gestures.length);

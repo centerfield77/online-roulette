@@ -113,14 +113,23 @@ export function createSpectatorGeometry(terrace = false) {
 
 /** Keep distinctive gestures further apart than quiet poses, even when there
  * are more people than tiles in three adjacent rows. Only used during setup. */
-export function createCrowdVariants() {
+export function createCrowdVariants(separatePoses = false) {
   type Spot = { x: number; y: number; z: number; tile: number; mirror: number };
   const cells = new Map<number, Spot[]>();
   const distance = new Float32Array(spectatorCount), reverse = new Uint8Array(spectatorCount);
+  // Near-identical silhouettes exist on both sheets. At race-camera
+  // distances two men bent over the paper read as the very same person.
+  const twin = new Int8Array(spectatorCount).fill(-1);
+  if (separatePoses) {
+    for (const [a, b] of [[6,17], [16,23], [7,18], [14,27], [8,25], [12,20], [4,15]]) {
+      twin[a] = b;
+      twin[b] = a;
+    }
+  }
   const values: number[] = [];
   return {
-    add(x: number, y: number, z: number, seed: number, exposure: number, seated = false) {
-      const count = seated ? spectatorCount : standingCount;
+    add(x: number, y: number, z: number, seed: number, exposure: number, seated = 0) {
+      const count = seated >= 0.32 ? spectatorCount : standingCount;
       distance.fill(25);
       const key = Math.floor(x / 5) + Math.floor(z / 5) * 2048;
       for (let a = -1; a <= 1; a++) {
@@ -129,6 +138,11 @@ export function createCrowdVariants() {
           if (!neighbors) continue;
           for (const n of neighbors) {
             const d = (n.x - x) ** 2 + (n.y - y) ** 2 + (n.z - z) ** 2 * 0.62;
+            const related = twin[n.tile];
+            if (related >= 0 && 1.85 * d < distance[related]) {
+              distance[related] = 1.85 * d;
+              reverse[related] = 1 - n.mirror;
+            }
             if (d >= distance[n.tile]) continue;
             distance[n.tile] = d;
             reverse[n.tile] = 1 - n.mirror;
@@ -150,9 +164,11 @@ export function createCrowdVariants() {
       const cell = cells.get(key);
       if (cell) cell.push(spot);
       else cells.set(key, [spot]);
-      values.push(tile, exposure, mirror);
+      // The last four portraits end at the lap. Only a full-length
+      // spectator can stand up without exposing a cropped lower edge.
+      values.push(tile, exposure, mirror, tile < standingCount ? seated : 0);
     },
-    attribute: () => new THREE.InstancedBufferAttribute(new Float32Array(values), 3),
+    attribute: () => new THREE.InstancedBufferAttribute(new Float32Array(values), 4),
   };
 }
 
@@ -223,7 +239,7 @@ export const createCrowdMaterial = (uniforms: LitCrowd) => {
       #ifndef TRACK_FIELD
         attribute float aThrowAt;
       #endif
-      attribute vec3 aVariant;
+      attribute vec4 aVariant;
       uniform float uTime;
       uniform float uAmp;
       uniform float uFinishSeconds;
@@ -308,6 +324,16 @@ export const createCrowdMaterial = (uniforms: LitCrowd) => {
             ? length(vec3(target.x, 0.22 * target.y, 3.1 * max(0.0, 50.0 + target.y)))
             : length(target);
           float attention = 1.0 - smoothstep(34.0,133.0,range);
+          // People get up at different distances and sit back down after
+          // their runner passes. Feet start below the tread and stop at it.
+          if (aVariant.w > 0.0) {
+            float cue = 22.0 + 48.0 * fract(4.13 * aPhase) + 23.0 * aEnergy;
+            float rise = (1.0 - smoothstep(cue - 13.0, cue + 5.0, abs(target.x)))
+              * attention * smoothstep(0.64, 0.85, aEnergy);
+            p.y += aVariant.w * rise;
+            p.xz += facing * top * (0.42 * rise * (1.0 - rise));
+            vExposure *= 1.0 + 0.18 * rise;
+          }
           float urge = attention * (0.52 + 0.48 * aEnergy);
           float follow = dot(across,target) / max(13.0,length(target));
           scan = mix(0.41 * scan, follow, urge);

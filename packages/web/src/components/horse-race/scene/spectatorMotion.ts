@@ -13,6 +13,17 @@ export interface RaceViewer {
   throwAt: number;
 }
 
+// Unlike the seats, the apron has no fixed pitch. Let groups gather at
+// the rail, with the next line filling the gaps between their shoulders.
+export function apronSpot(x: number, line: number, across: number, depth: number) {
+  const cluster = 0.69 * x + 2.41 * line;
+  const shift = 0.204 * Math.sin(cluster) + 0.044 * Math.sin(1.42 * x + line);
+  const z = line === 2 ? 5.58 + (depth - 0.5) * 0.32 + 0.16 * Math.cos(cluster)
+    : line === 1 ? 4.02 + depth * 0.48 + 0.13 * Math.sin(1.8 * x + line)
+    : 2.55 + (depth - 0.5) * 0.45 + 0.29 * Math.cos(cluster);
+  return { x: x + shift + (across - 0.5) * 0.08 + (line === 1 ? 0.32 : 0), z };
+}
+
 // Each 4×4 sheet has the same layout of hairstyles and expressions.
 // Select the actual person before batching, not a sheet per row or camera.
 export const portraitsPerSheet = 16;
@@ -158,7 +169,7 @@ export function sampleRaceViewer(
   // Spine pitch in radians. Photographers settle into a braced stance,
   // while the front row leans in between calls and recoils on a shout.
   const brace = lens ? (0.11 + 0.16 * energy) * lift * watching : 0;
-  const lean = cheering ? 0.21 * anticipation - 0.12 * reaction * shout : 0.093 * anticipation;
+  const lean = cheering ? 0.27 * anticipation - 0.17 * reaction * shout : 0.093 * anticipation;
   pose[slot + 3] = 0.046 + 0.051 * delayed + 0.032 * scan + brace + lean
     + (lens ? 0 : 0.101 * action) - (cheering ? 0.128 * toss : 0);
   const blinkPeriod = 2.47 + 2.89 * energy;
@@ -171,7 +182,9 @@ export function sampleRaceViewer(
   const vocal = cheering ? 1.0 : 0.13 + 0.38 * energy;
   expression[slot + 1] = reaction * vocal * (0.07 + 0.93 * shout) * (0.35 + 0.65 * ease(pulse, -0.7, 0.5));
   expression[slot + 2] = reaction * (0.37 + energy * 0.63) * (0.81 + 0.19 * scan);
-  // Only clappers need a separate release. Reuse that lane for the
-  // second fist to stay within the WebGL attribute limit.
-  expression[slot + 3] = gesture === "clap" ? toss : secondArm;
+  // Some photographers drop into a low stance as they raise the lens.
+  // They have neither a second fist nor a ticket to throw, so the same
+  // attribute can drive knee flexion without lowering the hands alone.
+  const crouch = lens && !infield ? 0.81 * ease(delayed, -0.38, 0.78) * lift * watching : 0;
+  expression[slot + 3] = gesture === "clap" ? toss : lens ? crouch : secondArm;
 }

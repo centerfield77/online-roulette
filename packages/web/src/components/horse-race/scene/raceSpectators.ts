@@ -5,7 +5,7 @@ import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 import { coats, jacketPanels } from "./paddockSpectators";
 import { raceViewerShape, stance, viewerFoot } from "./raceViewerShape";
 import { createSceneryShade } from "./sceneryShade";
-import { standShadeMargin } from "./standCanopy";
+import { STANDS, standShadeMargin } from "./standCanopy";
 import { CROWD_LIGHT_VERTEX } from "./crowdLight";
 import { cullStaticBatch } from "./staticBatch";
 import { assignRaceLooks, gestures, portraitsPerSheet, sampleRaceViewer, type Gesture, type RaceViewer } from "./spectatorMotion";
@@ -209,7 +209,7 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, supp
         // A photographer bends both knees to steady the telephoto lens.
         float balance = fract(19.3 * style.x + 11.1 * style.y) - 0.5;
         float load = clamp(1.68 * balance + 0.58 * pose.x + 0.19 * (pose.w - mood.z), -1.0, 1.0);
-        float crouch = max(0.0,pose.w) + (camera ? 0.15 * pose.z : 0.0);
+        float crouch = max(0.0,pose.w) + (camera ? 0.15 * pose.z + mood.w : 0.0);
         if (part == 1.0) {
           float hem = 1.0 - smoothstep(0.84,1.12,position.y);
           float overcoat = smoothstep(0.28,0.86,traits.y);
@@ -489,7 +489,8 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, supp
         float hip = (0.076 + 0.075 * style.x) * load;
         float sway = 0.058 * pose.x - 0.084 * load + (traits.y - 0.5) * 0.112;
         transformed.x += pelvis * hip + upper * sway;
-        float rise = mood.z * (0.031 + 0.041 * mood.y) + 0.053 * (fist ? max(pose.z,mood.w) : mood.w);
+        float hands = fist ? max(pose.z,mood.w) : clapping ? mood.w : 0.0;
+        float rise = mood.z * (0.031 + 0.041 * mood.y) + 0.053 * hands;
         transformed.y += pelvis * (rise - 0.166 * crouch - 0.025 * abs(load));
         n.xz = pan * n.xz;
         mat3 body = mat3(instanceMatrix);
@@ -500,6 +501,9 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, supp
         float height = transformed.y / 1.68;
         float sun = max(dot(n, uSunDir), 0.0) * (0.18 + 1.08 * clear) * openSun(height);
         float ambient = (0.60 - clear*0.10 + 0.37 * n.y) * openSky(n.xz,height);
+        // Under the canopy the open strip of sky above the track lights
+        // the outward cheek and shoulder as the body turns with the field.
+        if (body[2].z > 0.0) ambient *= 0.81 + dot(n.xz, vec2(-0.16,0.38));
         float rim = (0.08 + 0.09 * clear) * smoothstep(1.35,1.68,position.y) * openSun(height);
         vLight = (vec3(0.89,0.94,1.03) * ambient + vec3(1.22,1.08,0.92) * (sun + rim))
           * (0.54 + 0.55 * smoothstep(0.09,1.24,position.y));
@@ -965,8 +969,15 @@ export function createRaceViewers(
     const pose = attribute("pose").setUsage(THREE.DynamicDrawUsage);
     const mood = attribute("mood").setUsage(THREE.DynamicDrawUsage);
     people.forEach((viewer, i) => {
-      const height = (viewer.infield ? 0.95 : 0.91) + 0.16 * random(), width = height * (0.83 + 0.24 * random());
       const floor = viewer.terraceY ?? apronY;
+      const apron = !viewer.infield && floor === apronY;
+      // A lower viewpoint at the rail and taller fans watching through
+      // the gaps behind it break up the horizontal line of heads. Keep
+      // the same floor for every shoe and its contact shadow.
+      const rear = 1 - THREE.MathUtils.smoothstep(viewer.z - STANDS.front, 2.8, 5.6);
+      const height = apron ? 0.865 + 0.077 * rear + 0.195 * random()
+        : (viewer.infield ? 0.95 : 0.91) + 0.16 * random();
+      const width = height * (0.83 + 0.24 * random());
       shape.position.set(viewer.x, floor - 0.01 * height, viewer.z);
       shape.rotation.y = viewer.yaw;
       shape.scale.set(width, height, width);
@@ -983,7 +994,6 @@ export function createRaceViewers(
       variant.setXYZW(i, build, stride, cloth[4], 4 * look.face + accessory + pan);
       // Beneath the canopy only diffuse sky is blocked. Keep that
       // shadow at the ankles instead of projecting a detached ellipse.
-      const apron = !viewer.infield && floor === apronY;
       const shelter = apron ? THREE.MathUtils.smoothstep(standShadeMargin(shape.position), -0.46, 0.46) : 0;
       const reach = viewer.infield || apron ? height : 0.33;
       const offset = reach * (1 - 0.93 * shelter);

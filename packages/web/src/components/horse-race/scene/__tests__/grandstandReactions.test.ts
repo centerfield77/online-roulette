@@ -1,4 +1,24 @@
-import { sampleRaceViewer, type RaceViewer } from "../spectatorMotion";
+import { apronSpot, sampleRaceViewer, type RaceViewer } from "../spectatorMotion";
+
+it("柵際の3列に人だまりを作りながら、両隣の肩や前列の足元と重ならない", () => {
+  let nearest = Infinity, widest = 0, previousRow = 1.25;
+  for (const line of [0, 1, 2]) {
+    let back = Infinity, front = -Infinity;
+    for (let x = 63; x < 308; x += 0.71) {
+      const a = apronSpot(x, line, 1, 0);
+      const b = apronSpot(x + 0.71, line, 0, 1);
+      nearest = Math.min(nearest, b.x - a.x);
+      widest = Math.max(widest, b.x - a.x);
+      back = Math.min(back, a.z);
+      front = Math.max(front, b.z);
+    }
+    expect(back - previousRow).toBeGreaterThan(0.58);
+    previousRow = front;
+  }
+  expect(6.35 - previousRow).toBeGreaterThan(0.44);
+  expect(nearest).toBeGreaterThan(0.48);
+  expect(widest - nearest).toBeGreaterThan(0.23);
+});
 
 function reaction(overrides: Partial<RaceViewer>, leadX: number, upsetTime = -100) {
   const viewer: RaceViewer = {
@@ -8,6 +28,17 @@ function reaction(overrides: Partial<RaceViewer>, leadX: number, upsetTime = -10
   sampleRaceViewer(viewer, 74.2, leadX, 9, 1, upsetTime, pose, mood, 0);
   return { pose, mood };
 }
+
+it("同じ高さにレンズを構えても、膝を曲げて構える人と立ったまま撮る人がいる", () => {
+  const camera = { gesture: "camera", phase: 0.5, energy: 0.1 } as const;
+  const low = reaction(camera, 252), tall = reaction({ ...camera, phase: 1.4 }, 252);
+  expect(low.pose[2]).toBe(1);
+  expect(tall.pose[2]).toBe(1);
+  expect(low.mood[3]).toBeGreaterThan(0.7);
+  expect(tall.mood[3]).toBe(0);
+  expect(reaction(camera, 60).mood[3]).toBe(0);
+  expect(reaction(camera, 302).mood[3]).toBe(0);
+});
 
 it("opens the clapping hands for a ticket throw only at that bettor's release", () => {
   const resting = reaction({}, 260);
