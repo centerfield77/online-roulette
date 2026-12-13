@@ -136,7 +136,7 @@ const COAT_VERTEX = /* glsl */ `
   #ifdef COAT_SKIN
     vCoatUV = vec4(coatProjection.xyz, neckProjection.w);
     vNeckUV = neckProjection.xyz;
-    transformed.xz += normal.xz * (0.006 * smoothstep(-0.014, 0.017, bandageEdge(position)));
+    transformed.xz += wrapOffset;
   #endif
   #ifdef COAT_MUZZLE
     transformed += jawMotion(position, uFlare) + pollShift;

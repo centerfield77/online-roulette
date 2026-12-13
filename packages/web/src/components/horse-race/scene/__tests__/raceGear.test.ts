@@ -1,5 +1,7 @@
+import { DataTexture, ShaderLib, type WebGLRenderer } from "three";
 import { EYE, headShape, headSurface } from "../horseAnatomy";
-import { blinkerCups, raceGear } from "../raceGear";
+import { createCoatMaterial, createCoatUniforms } from "../horseCoat";
+import { bandageCut, blinkerCups, raceGear, WRAP_NORMAL } from "../raceGear";
 
 it("keeps the same gear for signed and unsigned seeds and varies the hood separately from the wraps", () => {
   const combinations = new Set<string>();
@@ -14,6 +16,39 @@ it("keeps the same gear for signed and unsigned seeds and varies the hood separa
     }
   }
   expect(combinations.size).toBe(8);
+});
+
+it("cradles the back of the fetlock and clears the front crease and both upper joints", () => {
+  const knee = 1.265 - 0.64, fetlock = knee - 0.485;
+  expect(bandageCut.heel).toBeLessThan(fetlock);
+  expect(bandageCut.heel).toBeGreaterThan(fetlock - 0.03);
+  expect(bandageCut.front).toBeGreaterThan(fetlock + 0.04);
+  for (const top of [bandageCut.foreTop, bandageCut.hindTop]) {
+    expect(top).toBeLessThan(knee - 0.1);
+    expect(top - bandageCut.front).toBeGreaterThan(0.25);
+  }
+});
+
+it("applies padding to the chosen pair before leg animation, on the same material as the coat", () => {
+  const image = new DataTexture();
+  const uniforms = createCoatUniforms(image, 1);
+  for (const pair of [3, 5]) {
+    const gear = raceGear(pair << 23);
+    const material = createCoatMaterial(uniforms, {
+      color: 0x453628, dapple: false, roughness: 0.65, space: "part", neck: image, gear,
+      skin: { socks: 0, darkPoints: false, webbing: 0, trim: "#ddbd51", coat: image },
+    });
+    const shader = { ...ShaderLib.physical, uniforms: {} } as Parameters<typeof material.onBeforeCompile>[0];
+    material.onBeforeCompile(shader, {} as WebGLRenderer);
+    expect(shader.uniforms.uWrap.value.toArray()).toEqual(pair === 3 ? [0, 1] : [1, 0]);
+    const normal = shader.vertexShader.indexOf(WRAP_NORMAL);
+    const offset = shader.vertexShader.indexOf("transformed.xz += wrapOffset");
+    expect(normal).toBeGreaterThan(-1);
+    expect(offset).toBeGreaterThan(normal);
+    expect(offset).toBeLessThan(shader.vertexShader.indexOf("#include <skinning_vertex>"));
+    material.dispose();
+  }
+  image.dispose();
 });
 
 it.each([0, 1442007589, 0xffffffff])("fits both guards to the brow without covering the eyes or forward view (%i)", seed => {
