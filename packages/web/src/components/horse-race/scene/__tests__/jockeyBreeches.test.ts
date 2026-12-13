@@ -50,7 +50,7 @@ function inspectSurface(geometry: THREE.BufferGeometry) {
   return components(border);
 }
 
-function dressedRider() {
+function dressedRider(cut = 0) {
   const rider = new THREE.Group();
   const rig = new JockeyArticulation(rider, 47);
   rig.pose({ phase: 0, speed: 11, effort: 0.45, bodyLift: 0, bodyPitch: 0, neckPitch: 0.78 });
@@ -77,7 +77,7 @@ function dressedRider() {
     return tube;
   });
   rider.updateMatrixWorld(true);
-  const trousers = new THREE.SkinnedMesh(makeBreeches(rig, torso, thighs));
+  const trousers = new THREE.SkinnedMesh(makeBreeches(rig, torso, thighs, cut));
   rider.add(trousers);
   trousers.bind(new THREE.Skeleton(rig.bones), rider.matrixWorld);
   return { rider, rig, torso, trousers };
@@ -95,6 +95,30 @@ const poses: [string, JockeyPoseInput][] = [
 
 describe("騎手の上着とキュロットの縫い目", () => {
   const { rider, rig, torso, trousers } = dressedRider();
+
+  it("脇縫いは腰の後ろを横断せず、裁断ごとに腰のひだの位置が変わる", () => {
+    const cuts = [4077630024, 3303216448].map(dressedRider);
+    const [first, second] = cuts.map(cut => cut.trousers.geometry.attributes.breechPattern);
+    const { position, uv } = cuts[0].trousers.geometry.attributes;
+    let clearance = Infinity, difference = 0;
+    for (let i = 0; i < first.count; i++) {
+      if (Math.abs(position.getZ(i)) < 0.14) continue;
+      if (uv.getX(i) < 0.02 && uv.getY(i) < 0.015) {
+        clearance = Math.min(clearance, -first.getX(i), -second.getX(i));
+      }
+      if (Math.abs(first.getY(i)) < 0.025 && uv.getY(i) > 0.030) {
+        difference = Math.max(difference, Math.abs(first.getY(i) - second.getY(i)));
+      }
+    }
+    expect(clearance).toBeGreaterThan(0.012);
+    expect(clearance).toBeLessThan(0.120);
+    expect(difference).toBeGreaterThan(0.020);
+    for (const cut of cuts) {
+      cut.torso.geometry.dispose();
+      cut.trousers.geometry.dispose();
+      cut.trousers.skeleton.dispose();
+    }
+  });
 
   it("ブーツの内側から膝頭まで、曲げた膝の両側で布に沿った距離が単調に増える", () => {
     const distance = trousers.geometry.getAttribute("cuffDistance");
@@ -132,9 +156,16 @@ describe("騎手の上着とキュロットの縫い目", () => {
       }
       // Follow the centre back and either side, omitting the hidden
       // return inside the jacket. Measure the turns in the posed mesh.
-      for (const col of [0, 1, 2, BREECHES_SIDES - 2, BREECHES_SIDES - 1]) {
-        const points = [7, 6, 5, 4, 3, 2].map(row => seat(row * BREECHES_SIDES + col));
-        for (let row = 0; row < 10; row++) points.push(shirt(row * BREECHES_SIDES + col));
+      const band = trousers.geometry.getAttribute("hemDistance");
+      for (const col of [0, 1, 2, 4, BREECHES_SIDES - 4, BREECHES_SIDES - 2, BREECHES_SIDES - 1]) {
+        const points = [];
+        for (let i = col + 2 * BREECHES_SIDES; band.getX(i) < 0.26; i += BREECHES_SIDES) {
+          points.unshift(seat(i));
+        }
+        // At the additional outer columns, stop above the waistband
+        // before the side of the jacket gathers beneath the armpit.
+        const shirtRows = col === 4 || col === BREECHES_SIDES - 4 ? 4 : 10;
+        for (let row = 0; row < shirtRows; row++) points.push(shirt(row * BREECHES_SIDES + col));
         for (let i = 1; i < points.length - 1; i++) {
           const before = points[i].clone().sub(points[i - 1]), after = points[i + 1].clone().sub(points[i]);
           bend = Math.max(bend, before.angleTo(after));

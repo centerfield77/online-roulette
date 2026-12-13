@@ -86,7 +86,7 @@ export function makeBreeches(
     // The outseam runs high over the greater trochanter. Turn the panel
     // into the thigh here, well before the lower fold under the seat.
     return new THREE.Vector3(hip.x + 0.003 - 0.115 * rear + 0.037 * lateral * lateral,
-      hip.y - 0.046 - 0.063 * rear + 0.063 * lateral * lateral, hip.z + 0.216 * lateral);
+      hip.y - 0.046 - 0.063 * rear + 0.061 * lateral * lateral, hip.z + 0.210 * lateral);
   };
   // Just below the hem, follow the torso axis before rounding over the hips.
   // Otherwise the outer thigh can double back across the side of the jacket
@@ -103,8 +103,13 @@ export function makeBreeches(
   const seatRows = [hem, welt];
   // Shape the gluteal mass as one continuous ring from the outset. Its back
   // projects behind the waistband while its front tapers toward the groin.
-  for (let row = 1; row <= 8; row++) {
-    const t = row / 8, curve = Math.sin(Math.PI * t);
+  // Put more cross sections where the back turns down over the seat.
+  // Keep both the jacket and the two leg openings at their sewn size.
+  const fullness = Math.sin(seed % 59);
+  const rows = 13;
+  for (let row = 1; row <= rows; row++) {
+    const arc = row / rows;
+    const t = arc + 0.033 * Math.sin(2 * Math.PI * arc), curve = Math.sin(Math.PI * t);
     const next = ring(i => {
       const a = 2 * Math.PI * i / sides, c = Math.cos(a);
       // Roll smoothly from the back into each side. A clamped cosine
@@ -114,16 +119,16 @@ export function makeBreeches(
       // Let the back descend below the band before rounding into the
       // thigh. Keep more material over each hip than over the centre seam.
       const hipPad = Math.sin(2 * a) ** 2 * rear;
-      v.x -= curve * (0.018 + 0.091 * rear + 0.014 * hipPad) * (1.18 - 0.36 * t);
+      v.x -= curve * (0.016 + (0.089 + 0.003 * fullness) * rear + 0.010 * hipPad) * (1.05 - 0.10 * t);
       // Keep the fullest part below the sacrum. The rear panel rises
       // continuously to the tuck instead of forming a shelf behind it.
-      v.y += curve * (0.017 + (0.051 - 0.017 * t) * rear + 0.012 * hipPad);
-      v.z += curve * (0.023 - 0.017 * c) * Math.sin(a);
+      v.y += curve * (0.010 + (0.041 - 0.012 * t) * rear - 0.012 * (1 - c * c));
+      v.z += curve * (0.018 + 0.003 * fullness - 0.015 * c) * Math.sin(a);
       // Extend the back panel over the turning lumbar spine. At the
       // front, let the hip take over early so it clears the folded thigh.
       const pelvicWeight = THREE.MathUtils.lerp(1 - (1 - t) ** 2.4,
         1 - (1 - t * t) ** 3.8, 0.74 * THREE.MathUtils.smoothstep(c, 0.01, 0.79));
-      return vertex(v, chestBone, pelvisBone, pelvicWeight, 0.42);
+      return vertex(v, chestBone, pelvisBone, pelvicWeight, 0.60);
     });
     sew(last, next, true);
     seatRows.push(next);
@@ -216,6 +221,10 @@ export function makeBreeches(
     bias: Math.sin((seed % 113) + which * 0.68),
     ease: Math.sin((seed % 59) - which * 0.57),
   }));
+  // Signed distances to the outseam, hip dart and thigh fold in metres,
+  // plus how much fabric was left to gather. Share the same pattern
+  // with the shader to keep the narrow highlights on the shaped cloth.
+  const pattern = new THREE.Int16BufferAttribute(positions.length / 3 * 4, 4, true);
   for (let i = 0; i < positions.length / 3; i++) {
     const which = positions[3 * i + 2] < 0 ? 0 : 1;
     const origin = rig.sides[which].hip.position;
@@ -231,10 +240,19 @@ export function makeBreeches(
       * (1 - THREE.MathUtils.smoothstep(Math.abs(across), 0.055, 0.123));
     uv[2 * i] = along + biasCut * (1 - 2 * THREE.MathUtils.smoothstep(along, 0.10, 0.29));
     uv[2 * i + 1] = across;
+    const rise = 1 - THREE.MathUtils.smoothstep(along, -0.025, 0.18);
+    const seam = across - 0.013 - bias * 0.009 - (0.063 + 0.014 * ease) * rise
+      + 0.008 * Math.sin(13 * along + bias * 0.8);
+    const dart = along - 0.088 - 0.023 * bias + (0.52 + 0.24 * ease) * across
+      - 0.015 * Math.sin(23 * across + 1.2 * bias);
+    const fan = along - 0.156 + 0.026 * ease + (0.87 - 0.31 * bias) * across
+      + 0.010 * Math.sin(22 * across + ease);
+    pattern.setXYZW(i, seam, dart, fan, ease);
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
   g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+  g.setAttribute("breechPattern", pattern);
   g.setAttribute("skinIndex", new THREE.Uint16BufferAttribute(bones, 4));
   g.setAttribute("skinWeight", new THREE.Float32BufferAttribute(weights, 4));
   g.setIndex(faces);
@@ -247,7 +265,7 @@ export function makeBreeches(
  * hip seam. Keep the overlap and the hem itself locked to the jacket. */
 function tailorBreeches(g: THREE.BufferGeometry, seatRows: number[][], overlap: number[],
   legs: { start: number; end: number }[]) {
-  const { position, normal, uv } = g.attributes;
+  const { position, normal, uv, breechPattern } = g.attributes;
   const band = new Float32Array(position.count).fill(0.36);
   const p = new THREE.Vector3(), prev = new THREE.Vector3();
   for (let col = 0; col < BREECHES_SIDES; col++) {
@@ -293,9 +311,10 @@ function tailorBreeches(g: THREE.BufferGeometry, seatRows: number[][], overlap: 
     // diagonal fold sits below it where the rider leans forward.
     const welt = 0.0027 * bump(band[i] - 0.019, 0.014);
     const yoke = band[i] - 0.104 + 0.21 * Math.abs(p.z);
-    const shape = 0.0042 * bump(yoke, 0.023) - 0.0048 * bump(yoke - 0.032, 0.018);
-    const crease = a - 0.088 + 0.41 * b - 0.023 * Math.sin(24 * b - 1.5);
-    const hip = 0.0042 * bump(crease, 0.030) - 0.003 * bump(crease - 0.032, 0.016);
+    const shape = 0.0016 * bump(yoke, 0.024) - 0.0017 * bump(yoke - 0.032, 0.023);
+    const crease = breechPattern.getY(i), ease = breechPattern.getW(i);
+    const hip = (0.0038 * bump(crease, 0.021) - 0.0029 * bump(crease - 0.023, 0.015))
+      * (0.78 + 0.32 * ease) * bump(b - 0.049, 0.051);
     // Stretch over the outer quadriceps and gather above the boot.
     // Let the folds fall away around the point of the knee.
     const thigh = bump(a - 0.207, 0.081) * (0.006 * bump(b - 0.052, 0.042) - 0.003 * bump(b + 0.031, 0.037));
@@ -307,12 +326,13 @@ function tailorBreeches(g: THREE.BufferGeometry, seatRows: number[][], overlap: 
     const boot = cuff[i] - 0.055 - 0.012 * Math.sin(27 * a + 12 * b);
     const gathered = smooth(cuff[i], 0.019, 0.036) * (0.44 + 0.56 * smooth(a, 0.38, 0.449))
       * (0.008 * bump(boot, 0.015) - 0.003 * bump(boot - 0.021, 0.012));
-    const fan = a - 0.176 + 0.78 * b + 0.014 * Math.sin(26 * b);
-    const pinch = smooth(b, -0.060, -0.005) * (1 - smooth(b, 0.069, 0.115))
-      * (0.0068 * bump(fan, 0.024) - 0.0047 * bump(fan + 0.029, 0.021));
-    const hemFold = 0.0055 * bump(crease + 0.037, 0.026) - 0.004 * bump(crease + 0.012, 0.014);
+    const fan = breechPattern.getZ(i);
+    const pinch = bump(b - 0.060, 0.044) * (0.75 - 0.35 * ease)
+      * (0.0045 * bump(fan, 0.022) - 0.0027 * bump(fan + 0.021, 0.014));
+    const hemFold = bump(b + 0.042, 0.043)
+      * (0.0049 * bump(crease + 0.024, 0.021) - 0.0037 * bump(crease + 0.006, 0.012));
     const height = welt + smooth(band[i], 0.018, 0.052) * shape
-      + taut * (gathered + outer * (1.30 * hip + hemFold + thigh + pinch + knee));
+      + taut * (gathered + outer * (hip + hemFold + thigh + pinch + knee));
     p.addScaledVector(prev.fromBufferAttribute(normal, i), height);
     position.setXYZ(i, p.x, p.y, p.z);
   }
