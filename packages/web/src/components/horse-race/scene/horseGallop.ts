@@ -3,6 +3,10 @@ import { SOLE_CENTER, SOLE_DEPTH, TOE } from "./hoofSupport";
 
 export const WALK_MAX_SPEED = 4;
 
+// Stride fractions from the first hind strike. A change of lead swaps
+// which leg carries each impulse without shifting the trunk's clock.
+export const gallopBeat = (front: boolean, lead: number) => (front ? 0.34 : 0) + 0.15 * lead;
+
 // The rider stops driving at the post. The feet keep their footholds until
 // the horse drops to a walk, when HorseWalk takes over contact tracking.
 export function gallopContactTime(raceTime: number | undefined, courseTime: number | undefined, speed: number) {

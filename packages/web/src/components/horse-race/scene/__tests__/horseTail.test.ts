@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { barrel } from "../horseAnatomy";
+import { gallopCadence, gallopElevation, gallopPitch } from "../horseGait";
 import { HorseTail } from "../horseTail";
 
 it("starts the short hairs under the croup and fans them out on both sides of the dock", () => {
@@ -117,6 +118,28 @@ it("keeps the dock inside the rump and lets the switch hang at a walk and stream
   expect(-tip().y).toBeGreaterThan(3 * Math.abs(tip().x));
   tail.update(0, 17, 0, 0, true);
   expect(tip().x).toBeLessThan(-0.8);
+});
+
+it.each([0.98, 1.02])("直線で歩調が変わっても、リプレイの最初のコマで尻尾に伝わる腰の動きが一致する（%s倍）", rate => {
+  const seed = 3303216448;
+  const speed = 18, fraction = speed / 16;
+  const cadence = rate * gallopCadence(fraction, seed);
+  const map = new THREE.Texture();
+  const tail = new HorseTail(seed, "#342822", map);
+  const phase = (age: number) => 913.1 - age * cadence * 2 * Math.PI;
+  const height = (p: number) => 0.021 + tail.attachmentHeight(
+    gallopElevation(p, fraction, seed, cadence), gallopPitch(p, fraction, seed));
+  const ages = [0.014, 0.062, 0.117, 0.159];
+  for (let i = 45; i >= 0; i--) {
+    const p = phase(i / 120);
+    tail.update(1 / 120, speed, p, 65 - i / 120, false, height(p), cadence);
+  }
+  const live = ages.map(age => tail["delayedHeave"](age));
+  tail.update(0, 0, 0, 0, true);
+  tail.update(0, speed, phase(0), 65, true, height(phase(0)), cadence);
+  ages.forEach((age, i) => expect(tail["delayedHeave"](age)).toBeCloseTo(live[i], 6));
+  tail.dispose();
+  map.dispose();
 });
 
 it("moves the skinned hair with its horse on a replay cut, including the first frame after the cut", () => {

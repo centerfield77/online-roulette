@@ -1,6 +1,6 @@
 import { Group, Vector3 } from "three";
 import { gallopCadence, gallopElevation, gallopPhase, gallopPitch } from "../horseGait";
-import { articulateHoof, GallopContacts, gallopContactTime, GallopLeg, gallopRoll, gallopStance, poseThigh } from "../horseGallop";
+import { articulateHoof, GallopContacts, gallopBeat, gallopContactTime, GallopLeg, gallopRoll, gallopStance, poseThigh } from "../horseGallop";
 import { SOLE_CENTER, SOLE_DEPTH, supportHoof, TOE } from "../hoofSupport";
 
 const speed = 17;
@@ -129,7 +129,50 @@ it("reconstructs the same stride at a replay cut, including a changing pace", ()
 it("raises the forehand on the hind push and lifts the barrel in suspension", () => {
   expect(gallopPitch(0.15 * tau, 1)).toBeGreaterThan(0.06);
   expect(gallopPitch(0.58 * tau, 1)).toBeLessThan(-0.055);
-  expect(gallopElevation(0.84 * tau, 1) - gallopElevation(0.34 * tau, 1)).toBeGreaterThan(0.1);
+  expect(gallopElevation(0.84 * tau, 1)).toBeGreaterThan(gallopElevation(0.34 * tau, 1));
+});
+
+it("速度が上がるほど胴の上下幅は小さく、前後の傾きは大きくなる", () => {
+  const range = (sample: typeof gallopPitch, speed: number) => {
+    const data = Array.from({ length: 200 }, (_, i) => sample(tau * i / 200, speed / 16));
+    return Math.max(...data) - Math.min(...data);
+  };
+  // Pfau et al. (2006), Fig. 8. Estimated vertical CoM excursion at 17 m/s.
+  const fast = range(gallopElevation, 17);
+  expect(fast).toBeGreaterThanOrEqual(0.075);
+  expect(fast).toBeLessThanOrEqual(0.091);
+  expect(range(gallopElevation, 12)).toBeGreaterThan(fast);
+  expect(range(gallopPitch, 12)).toBeLessThan(range(gallopPitch, 17));
+});
+
+it.each([12, 17, 20])("最後の前蹄が離れてから後蹄が着くまで重力だけで落下する（%i m/s）", velocity => {
+  const takeoff = gallopBeat(true, 1) + gallopStance(true, velocity);
+  const fraction = velocity / 16;
+  for (const seed of [1, 504321, 3303216448]) {
+    const interval = 1 / 240;
+    const step = tau * interval * gallopCadence(fraction, seed);
+    const y = (p: number) => gallopElevation(p, fraction, seed);
+    for (let t = 0.1; t < 1; t += 0.2) {
+      const p = tau * (takeoff + t * (1 - takeoff));
+      expect((y(p + step) + y(p - step) - 2 * y(p)) / (interval * interval)).toBeCloseTo(-9.81, 6);
+      expect(y(p + 137 * tau)).toBeCloseTo(y(p), 10);
+      expect(gallopPitch(p + 137 * tau, fraction, seed)).toBeCloseTo(gallopPitch(p, fraction, seed), 10);
+    }
+  }
+});
+
+it("四肢の接地と離地、歩の境目で胴の速度が飛ばない", () => {
+  for (const front of [false, true]) for (const lead of [0, 1]) {
+    const strike = gallopBeat(front, lead);
+    for (const beat of [strike, strike + gallopStance(front, speed)]) {
+      const p = tau * beat;
+      for (const sample of [gallopElevation, gallopPitch]) {
+        const h = 1e-5;
+        const value = (phase: number) => sample(phase, speed / 16, 211);
+        expect((value(p) - value(p - h)) / h).toBeCloseTo((value(p + h) - value(p)) / h, 5);
+      }
+    }
+  }
 });
 
 it("球節は接地の中ほどで一度だけ沈み、後肢は蹴り出しまで力を残す", () => {

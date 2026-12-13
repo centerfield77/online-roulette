@@ -1,5 +1,6 @@
 import { MathUtils, type Object3D } from "three";
 import { SOLE_CENTER, SOLE_DEPTH } from "./hoofSupport";
+import { gallopBeat, gallopStance } from "./horseGallop";
 
 // Express the gallop in horse-local metres and radians. The rider, limbs and
 // live tail follow the same body pose that a cut into a replay reconstructs.
@@ -8,6 +9,7 @@ import { SOLE_CENTER, SOLE_DEPTH } from "./hoofSupport";
 // a replay's starting frame. Preserve the small differences between horses.
 const baseRate = 1.57;
 const cyclesPerMetre = 0.046;
+const nominalSeed = 2046; // middle of the cadence distribution
 const frequencyScale = (seed: number) => 0.977 + (seed >>> 0) % 4093 * (0.046 / 4093);
 
 export const gallopCadence = (speedFraction: number, seed: number) =>
@@ -16,11 +18,49 @@ export const gallopCadence = (speedFraction: number, seed: number) =>
 export const gallopPhase = (seconds: number, distance: number, seed: number) =>
   2 * Math.PI * (0.47 + (seed % 11) * 0.003 + (baseRate * seconds + cyclesPerMetre * distance) * frequencyScale(seed));
 
-export const gallopElevation = (phase: number, speedFraction: number) =>
-  -0.063 + Math.cos(phase - 5.29) * 0.060 * speedFraction;
+// Integrated vertical impulses, evaluated in stride time so a cut does
+// not need any preceding frames. Each hoof contributes a half-sine force
+// over stance, normalised to a unit impulse. Subtracting constant gravity
+// makes the response periodic. The integration constants give zero mean
+// velocity and displacement over one full cycle.
+function supportMotion(stride: number, start: number, stance: number) {
+  const beat = stride - start;
+  const t = beat - Math.floor(beat);
+  const mean = 1 / 12 - stance / 4 + stance * stance * (0.25 - 1 / (Math.PI * Math.PI));
+  const position = t < stance
+    ? t * (stance - t) - stance / Math.PI * Math.sin(Math.PI * t / stance)
+    : (t - stance) * (1 - t);
+  return 0.5 * position - mean;
+}
 
-export const gallopPitch = (phase: number, speedFraction: number) =>
-  Math.cos(phase - 0.93) * 0.069 * speedFraction;
+function pairMotion(phase: number, speedFraction: number, front: boolean) {
+  const stride = phase / TAU;
+  const stance = gallopStance(front, speedFraction * 16);
+  return 0.5 * (supportMotion(stride, gallopBeat(front, 0), stance)
+    + supportMotion(stride, gallopBeat(front, 1), stance));
+}
+
+// A faster cadence reduces the vertical excursion but increases the
+// transfer of pitch from the hind push to the forehand. The measured
+// withers and the rigid trunk pivot here have different ranges of motion.
+// https://pubmed.ncbi.nlm.nih.gov/16985191/
+export function gallopElevation(phase: number, speedFraction: number, seed = nominalSeed,
+  cadence = gallopCadence(speedFraction, seed)) {
+  const hind = pairMotion(phase, speedFraction, false);
+  const fore = pairMotion(phase, speedFraction, true);
+  const weight = 0.49 + ((seed >>> 11) % 71) * 0.04 / 70;
+  const run = MathUtils.smootherstep(speedFraction, 0.16, 0.65);
+  return -0.063 + MathUtils.lerp(hind, fore, weight) * 9.81 * run / (cadence * cadence);
+}
+
+export function gallopPitch(phase: number, speedFraction: number, seed = nominalSeed) {
+  const hind = pairMotion(phase, speedFraction, false);
+  const fore = pairMotion(phase, speedFraction, true);
+  const reach = MathUtils.smoothstep(speedFraction, 0.25, 1.12);
+  const balance = 0.97 + ((seed >>> 19) % 61) * 0.001;
+  return (fore - hind) * balance * (0.57 + 0.79 * reach)
+    * MathUtils.smootherstep(speedFraction, 0.1, 0.49);
+}
 
 // The poll moves down and forward as the horse reaches. The jaw opens
 // the angle to the neck, so the nose follows rather than diving in an arc.
@@ -87,7 +127,7 @@ export class GallopCarriage {
     this.offset = (seed % 937) * 0.069;
   }
 
-  pose(phase: number, fraction: number, effort: number, runOut: number) {
+  pose(phase: number, fraction: number, effort: number, runOut: number, pitch = gallopPitch(phase, fraction)) {
     const p = phase - this.delay;
     const race = MathUtils.smootherstep(fraction, 0.22, 1);
     const extend = effort * race;
@@ -101,10 +141,13 @@ export class GallopCarriage {
     const sweep = p + 0.42 * drive;
     const lift = Math.cos(sweep - 0.91);
     const reach = race * (1 - runOut) * (1 - lift) * 0.5;
-    this.neck = settle + runOut * (0.084 + race * 0.069) - extend * 0.044 - 0.028 * reach + fraction * (
+    this.neck = settle + runOut * (0.084 + race * 0.069) - extend * 0.044 - 0.042 * reach + fraction * (
       (0.073 + 0.025 * extend) * lift - 0.021 * Math.cos(sweep * 2 + 0.09)
     ) - drive * (0.060 + 0.24 * this.height + 0.009 * lift);
-    const face = RACE_FACE + this.poll + extend * 0.052
+    // The neck absorbs part of the rotation of the trunk. The poll
+    // compensates further so the line of sight stays comparatively still.
+    this.neck -= (0.79 - 0.32 * race + 0.08 * drive) * pitch;
+    const face = RACE_FACE + this.poll + extend * 0.052 - 0.40 * pitch
       + drive * (0.012 - 0.068 * lift)
       - fraction * (0.031 * Math.cos(p - 0.41) + 0.045 * Math.sin(p - 0.86));
     this.head = face - this.neck;

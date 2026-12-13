@@ -181,7 +181,7 @@ export class JockeyArticulation {
     const fullGallop = cycle * smootherstep(speed, 11, 15);
     const driving = fullGallop * smootherstep(drive, 0.25, 0.69);
     const release = (1 - gatherReins) * (0.78 + 0.22 * surge);
-    const shoulderBeat = Math.sin(stroke + 0.48 + 0.30 * this.hold + 0.16 * style);
+    const shoulderBeat = Math.sin(stroke + 0.72 + 0.30 * this.hold + 0.16 * style);
     const shoulderLead = lead + weight * driving
       * ((0.58 + 0.62 * release) * shoulderBeat - impulse);
     // Faster on the send, slower to take the contact back. Keep the
@@ -197,9 +197,13 @@ export class JockeyArticulation {
     const hip = this.hips.position;
     // The stirrups rise with the saddle. The knees and ankles shorten on the
     // upstroke, leaving the rider's mass comparatively quiet above the irons.
+    // After the break, counter the rotation about the seat with the
+    // length of the folded thigh. Sliding by the full leg length pushes
+    // the knee behind the ankle as the horse loads the leading forefoot.
+    const shift = bodyPitch * (0.78 - 0.39 * cycle);
     hip.set(-0.018 - 0.048 * racing + stand * (0.105 + 0.038 * this.recovery)
       + this.balance * 0.029 - 0.045 * gather + 0.074 * breakaway
-      + bodyPitch * 0.78 + 0.017 * reach + press * (0.022 + 0.019 * extension - 0.016 * gatherReins),
+      + shift + 0.017 * reach + press * (0.022 + 0.019 * extension - 0.016 * gatherReins),
       SADDLE_SEAT_Y + 0.178 + 0.152 * racing + 0.064 * stand - 0.68 * bodyLift - 0.040 * gather
       - 0.017 * drive + 0.012 * cycle * Math.sin(2 * p + 0.9) - 0.028 * push,
       lean * 0.20 + 0.008 * cycle * Math.sin(p + 0.72));
@@ -209,7 +213,7 @@ export class JockeyArticulation {
     // not the angle of the whole rider about the saddle.
     const tilt = lerp(0.99, 0.162, ride) - 0.30 * stand + this.balance * (0.055 + 0.095 * ride)
       + ready * (0.37 + 0.14 * this.beat) + recover * (0.155 + 0.085 * this.beat)
-      - 0.078 * drive - 0.108 * breakaway + 0.043 * firstLanding - 0.76 * bodyPitch
+      - 0.078 * drive - 0.108 * breakaway + 0.043 * firstLanding - (0.76 - 0.27 * stand) * bodyPitch
       + cycle * (0.032 + 0.078 * drive) * Math.sin(p - 1.12) * (1 - press)
       + 0.058 * style * cycle * ride - 0.062 * push
       + press * (-0.171 + 0.097 * nod + 0.039 * Math.cos(p - 1.0)

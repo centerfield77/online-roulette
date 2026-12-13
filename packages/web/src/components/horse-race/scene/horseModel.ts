@@ -125,6 +125,7 @@ export class HorseModel {
   readonly homeStraight = new HomeStraight();
   private readonly support = { ankleY: 0, pitch: 0 };
   private phase: number;
+  private strideRate?: number;
   private lastRaceTime = -1;
   private readonly gallop = new GallopLeg();
   private readonly carriage: GallopCarriage;
@@ -434,7 +435,9 @@ export class HorseModel {
     // A small separation between the two hindfeet is visible even at the break.
     const startTime = raceElapsed ?? Infinity;
     const launch = 1 - THREE.MathUtils.smootherstep(startTime, 0.60, 0.91);
-    const s = Math.min(1, Math.max(0, speed / 16));
+    const fraction = Math.max(0, speed / 16);
+    const s = Math.min(1, fraction);
+    this.strideRate = undefined;
     this.idleTime += dt;
     this.coatUniforms.uSweat.value = coatDampness(this.spec.seed, distance);
 
@@ -465,7 +468,7 @@ export class HorseModel {
 
     const tau = Math.PI * 2;
     const previous = this.phase / tau;
-    let cadence = gallopCadence(Math.max(0, speed) / 16, this.spec.seed);
+    let cadence = gallopCadence(fraction, this.spec.seed);
     if (distance !== undefined && this.lastRaceTime >= 0) {
       const base = gallopPhase(this.lastRaceTime, distance, this.spec.seed);
       this.phase = this.homeStraight.phase(base);
@@ -481,15 +484,16 @@ export class HorseModel {
     const compression = Math.exp(-(((startTime - 0.145) / 0.105) ** 2));
     const thrust = Math.exp(-(((startTime - 0.37) / 0.135) ** 2));
     const landing = Math.exp(-(((startTime - 0.63) / 0.105) ** 2));
-    this.body.position.y = gallopElevation(p, s);
+    this.strideRate = cadence;
+    const elevation = gallopElevation(p, fraction, this.spec.seed, cadence);
     this.body.rotation.x += gallopRoll(p) * (1 - foreLead - hindLead) * (1 - launch) * THREE.MathUtils.smoothstep(s, 0.25, 1);
-    this.body.rotation.z = gallopPitch(p, s);
-    this.body.position.y = THREE.MathUtils.lerp(this.body.position.y, -0.18 * compression + 0.08 * thrust - 0.12 * landing, launch);
-    this.body.rotation.z = THREE.MathUtils.lerp(this.body.rotation.z, 0.035 * compression + 0.13 * thrust - 0.089 * landing, launch);
+    const pitch = gallopPitch(p, fraction, this.spec.seed);
+    this.body.position.y = THREE.MathUtils.lerp(elevation, -0.18 * compression + 0.08 * thrust - 0.12 * landing, launch);
+    this.body.rotation.z = THREE.MathUtils.lerp(pitch, 0.035 * compression + 0.13 * thrust - 0.089 * landing, launch);
     // Pivot about the barrel. The feet stay in track coordinates during
     // the transfer from the driving hindquarters to the forehand.
     this.body.position.x = HIP_HEIGHT * Math.sin(this.body.rotation.z);
-    this.carriage.pose(p, s, this.riderFrame.effort, this.riderFrame.runOut ?? 0);
+    this.carriage.pose(p, s, this.riderFrame.effort, this.riderFrame.runOut ?? 0, pitch);
     // The first strides after leaving the stalls are still accelerating.
     // Hold the poll out through the transition to a speed-driven stride,
     // opening the angle under the jaw as the horse reaches.
@@ -741,7 +745,7 @@ export class HorseModel {
 
   private updateTail(dt: number, speed: number, cut = false) {
     const croupHeight = this.tail.attachmentHeight(this.body.position.y, this.body.rotation.z);
-    this.tail.update(dt, speed, this.phase, this.idleTime, cut, croupHeight);
+    this.tail.update(dt, speed, this.phase, this.idleTime, cut, croupHeight, this.strideRate);
   }
 
   setTailAtCut(speed: number) {

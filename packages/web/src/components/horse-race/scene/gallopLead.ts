@@ -1,9 +1,10 @@
 import { MathUtils } from "three";
 import { gallopPhase } from "./horseGait";
+import { gallopBeat } from "./horseGallop";
 
 const TAU = Math.PI * 2;
 const driveStrides = 20;
-const foreDelay = 0.34;
+const foreDelay = gallopBeat(true, 0);
 
 /** The rider asks for a change once the horse has straightened. Schedule
  * it on a whole stride before the race so a replay can enter mid-change. */
@@ -52,5 +53,5 @@ export class HomeStraight {
 /** Unwrapped foot clock. Keep the same physical leg and contact history
  * when the right (+Z) and left (-Z) legs exchange their roles. */
 export function footCycle(stride: number, front: boolean, lead: number) {
-  return stride - ((front ? foreDelay : 0) + 0.15 * lead);
+  return stride - gallopBeat(front, lead);
 }

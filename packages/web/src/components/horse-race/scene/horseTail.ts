@@ -300,24 +300,25 @@ export class HorseTail {
     return elevation + dock.x * Math.sin(pitch) + dock.y * (Math.cos(pitch) - 1);
   }
 
-  private strideHeight(phase: number, speedFraction: number) {
-    return this.attachmentHeight(gallopElevation(phase, speedFraction), gallopPitch(phase, speedFraction));
+  private strideHeight(phase: number, speedFraction: number, cadence?: number) {
+    return this.attachmentHeight(
+      gallopElevation(phase, speedFraction, this.seed, cadence), gallopPitch(phase, speedFraction, this.seed));
   }
 
-  update(dt: number, speed: number, phase: number, time: number, cut = false, croupHeight?: number) {
+  update(dt: number, speed: number, phase: number, time: number, cut = false, croupHeight?: number, cadence?: number) {
     const gallop = THREE.MathUtils.smoothstep(speed, 2.2, 16);
     const air = THREE.MathUtils.clamp(gallop + this.draft * 0.011, 0, 1);
-    const speedFraction = THREE.MathUtils.clamp(speed / 16, 0, 1);
-    const heave = croupHeight ?? this.strideHeight(phase, speedFraction);
+    const speedFraction = Math.max(0, speed / 16);
+    const heave = croupHeight ?? this.strideHeight(phase, speedFraction, cadence);
     this.recordHeave(heave, Math.max(0, dt), cut);
     if (cut && gallop > 0) {
       // A replay may seek straight from a halted result pose into a gallop.
       // Restore the preceding fraction of this stride before drawing its tip.
-      const rate = gallopCadence(speedFraction, this.seed) * Math.PI * 2;
-      const rest = heave - this.strideHeight(phase, speedFraction);
+      const rate = (cadence ?? gallopCadence(speedFraction, this.seed)) * Math.PI * 2;
+      const rest = heave - this.strideHeight(phase, speedFraction, cadence);
       for (let age = 1; age < HISTORY_SIZE; age++) {
         this.heaveHistory[(this.newest + HISTORY_SIZE - age) % HISTORY_SIZE] =
-          rest + this.strideHeight(phase - rate * age / SAMPLE_HZ, speedFraction);
+          rest + this.strideHeight(phase - rate * age / SAMPLE_HZ, speedFraction, cadence);
       }
     }
     const travelTime = 0.175 - 0.018 * air + 0.008 * Math.sin(this.offset);
