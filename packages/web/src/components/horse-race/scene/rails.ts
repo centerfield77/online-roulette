@@ -90,24 +90,39 @@ function railHardware(uniforms: CourseUniforms, top: number) {
   return material;
 }
 
+// The uprights and their diagonal braces share the same coat of green
+// paint. Its broad reflection remains visible even on the shaded side.
+const POST_BOUNCE = /* glsl */ `
+  vec3 postBounce(float rayY, float age) {
+    vec3 verge = vec3(0.155, 0.212, 0.097);
+    vec3 sky = mix(verge, uSkyHorizon * vec3(0.82, 0.87, 0.73), smoothstep(-0.52, 0.64, rayY));
+    return sky * (0.062 + 0.082 * age + 0.017 * uWetness);
+  }
+`;
+
 function createStayMaterials(uniforms: CourseUniforms, atlas: THREE.Texture) {
   const paint = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.64, metalness: 0.06, alphaToCoverage: true });
   const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
   // Cut out the same leaves in the shadow map to keep each clump from casting a solid rectangle.
   for (const material of [paint, depth]) material.onBeforeCompile = shader => {
-    if (material === paint) centroidColors(shader);
+    if (material === paint) {
+      centroidColors(shader);
+      shader.uniforms.uSkyHorizon = uniforms.uSkyHorizon;
+      shader.fragmentShader = "uniform vec3 uSkyHorizon; uniform float uWetness;\n" +
+        POST_BOUNCE + shader.fragmentShader;
+    }
     shader.uniforms.uBladeAtlas = { value: atlas };
     shader.uniforms.uWetness = uniforms.uWetness;
-    shader.vertexShader = "attribute float verge; centroid varying vec3 vVerge; uniform float uWetness;\n" +
+    shader.vertexShader = "attribute float verge; centroid varying vec4 vVerge; uniform float uWetness;\n" +
       shader.vertexShader.replace("#include <begin_vertex>", `
         #include <begin_vertex>
-        vVerge = vec3(0.0);
         float age = fract(sin(dot(instanceMatrix[3].xz, vec2(13.13, 53.7))) * 361.77);
+        vVerge = vec4(position.y, uv.x, 0.0, age);
         if (verge > 0.5) {
           // Different tufts on both sides of the brace and on successive posts.
           float tuft = floor(8.0 * fract(age + 0.61803 * verge));
           vec2 cell = vec2(mod(tuft, 2.0), floor(tuft * 0.5));
-          vVerge = vec3((cell + uv) * vec2(0.5, 0.25), 1.0);
+          vVerge.xyz = vec3((cell + uv) * vec2(0.5, 0.25), 1.0);
           float growth = 0.54 + 0.34 * age + 0.38 * fract(age * 5.34 + verge * 0.271);
           transformed.y *= growth / max(0.25, instanceMatrix[1].y);
         }
@@ -115,14 +130,12 @@ function createStayMaterials(uniforms: CourseUniforms, atlas: THREE.Texture) {
         if (verge > 0.5) {
           vColor.rgb *= (0.73 + 0.24 * age) * (1.0 - 0.32 * uWetness);
         } else {
-          float dryPaint = 1.0 - smoothstep(0.04, 0.22, position.y);
-          vColor.rgb = mix(vColor.rgb, vec3(0.071, 0.083, 0.034), dryPaint * (0.26 + 0.28 * age));
           vColor.rgb *= 0.38 + 0.62 * smoothstep(-0.03, 0.10, position.y);
           vColor.rgb *= (0.78 + 0.5 * age) * (1.0 - 0.15 * uWetness);
         }
         #endif
       `);
-    shader.fragmentShader = "centroid varying vec3 vVerge; uniform sampler2D uBladeAtlas;\n" + shader.fragmentShader
+    shader.fragmentShader = "centroid varying vec4 vVerge; uniform sampler2D uBladeAtlas;\n" + shader.fragmentShader
       .replace("#include <map_fragment>", `
         #include <map_fragment>
         if (vVerge.z > 0.5) {
@@ -133,8 +146,17 @@ function createStayMaterials(uniforms: CourseUniforms, atlas: THREE.Texture) {
           diffuseColor.rgb *= (0.51 + 0.85 * fibre.r) * mix(vec3(1.0), vec3(1.43, 1.04, 0.75), fibre.g);
         }`)
       .replace("#include <opaque_fragment>", `
-        // The shaded side of the green brace picks up light off the verge.
-        outgoingLight += vec3(0.010, 0.019, 0.008) * (1.0 - vVerge.z);
+        if (vVerge.z < 0.5) {
+          // Confine the damp discolouration to the foot, not the
+          // full length between the two rings of the diagonal.
+          float clean = smoothstep(0.045, 0.21 + 0.12 * vVerge.w, vVerge.x);
+          float collar = smoothstep(0.81, 0.98, vVerge.y);
+          vec3 ray = reflect(-normalize(vViewPosition), normal);
+          vec3 bounce = postBounce(dot(ray, viewMatrix[1].xyz), vVerge.w);
+          outgoingLight *= mix(vec3(0.94, 0.71, 0.54), vec3(1.0), clean);
+          outgoingLight += bounce * clean;
+          outgoingLight *= 1.0 - 0.52 * collar;
+        }
         #include <opaque_fragment>
         if (vVerge.z < 0.5) gl_FragColor.a = 2.0;`);
   };
@@ -250,7 +272,7 @@ const RAIL_COLOR = /* glsl */ `
   paint += vec3(0.21) * lip * (1.0-smoothstep(0.01,0.05,aa));
   vec3 railColor = paint * (1.0 - (0.09 + underside * 0.14) * railGrime);
   railColor *= 1.0 - (0.26 + 0.23 * underside) * joint - 0.43 * gasket + 0.23 * flange - 0.29 * foot;
-  railColor *= mix(vec3(1.0), vec3(0.34, 0.46, 0.35), underside * underside);
+  railColor *= mix(vec3(1.0), vec3(0.34, 0.46, 0.35) + 0.23 * vBeam, underside * underside);
   railColor *= 1.0 - vBeam * (0.08 + 0.10 * underside);
   railColor = mix(railColor, vec3(0.22, 0.15, 0.09), clamp(railMud, 0.0, 0.9));
   // 擦れて塗装の下の灰色の地が見える
@@ -290,7 +312,11 @@ const RAIL_REFLECTION = /* glsl */ `
   outgoingLight += reflected * (0.066 + 0.21 * grazing * grazing) * clearCoat * (1.0 - postShade);
   outgoingLight += mix(uSkyHorizon, vec3(1.0), 0.52) * skyBand * clearCoat
     * (0.089 + 0.132 * vBeam) * (0.18 / skyWidth) * (1.0 - postShade);
-  outgoingLight += vec3(0.009, 0.017, 0.007) * (1.0 - vBeam) * (0.67 + railLow * 0.28) * wear;
+  // White vinyl picks up diffuse light across the whole lower arc.
+  // Keep the dark return confined to the seam and its mounting saddle.
+  vec3 bounce = postBounce(skyRay.y, vRailAge) * (1.0 - 0.54 * postShade - 0.81 * foot);
+  vec3 vinyl = vec3(0.099, 0.108, 0.096) * underside * (1.0 - 0.32 * stain - 0.24 * patina) * (1.0 - 0.64 * joint);
+  outgoingLight += mix(bounce, vinyl, vBeam) * (1.0 - 0.54 * railMud) * vRailCoverage;
 `;
 
 const RAIL_NORMAL = /* glsl */ `
@@ -352,6 +378,7 @@ const createRailPaintMaterial = (uniforms: CourseUniforms, detail: THREE.Data3DT
         }
       ` +
       COURSE_UNIFORMS_GLSL +
+      POST_BOUNCE +
       BUMP_GLSL +
       shader.fragmentShader
         .replace("#include <color_fragment>", "#include <color_fragment>\n" + RAIL_COLOR)

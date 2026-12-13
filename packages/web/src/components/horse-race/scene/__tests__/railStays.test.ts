@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { NAKAYAMA_INNER } from "../../../../utils/trackPath";
-import { createRailStay, railStayTransforms } from "../railStays";
+import { createRailStay, railStayProfile, railStayTransforms } from "../railStays";
 
 it.each([
   { inner: true, top: 0.64, heel: -0.436, toe: -1.23 },
@@ -49,6 +49,32 @@ it("leaves slivers and intersections free of diagonal braces", () => {
   const crossing = new THREE.Matrix4().makeTranslation(p.x, p.y, p.z);
   const sliver = new THREE.Matrix4().makeScale(0.12, 1, 1).setPosition(810, 2, 810);
   expect(railStayTransforms(true, [crossing, sliver], () => 0)).toHaveLength(0);
+});
+
+it.each([true, false])("keeps the stay normals radial from the socket to the collar (inner=%s)", inner => {
+  const mesh = createRailStay(inner);
+  const position = mesh.getAttribute("position");
+  const normal = mesh.getAttribute("normal");
+  const verge = mesh.getAttribute("verge");
+  const uv = mesh.getAttribute("uv");
+  const { top, heel, toe } = railStayProfile(inner);
+  const start = new THREE.Vector3(0, 0.108, toe + 0.019);
+  const end = new THREE.Vector3(0, top, heel);
+  const vertices = Array.from({ length: position.count }, (_, i) => new THREE.Vector3().fromBufferAttribute(position, i));
+  const joint = vertices.map((_, i) => i).filter(i => !verge.getX(i) && uv.getX(i) === 1);
+  expect(joint).toHaveLength(8);
+  for (const upper of joint) {
+    const radial = vertices[upper].clone().sub(end);
+    const socket = start.clone().add(radial);
+    const lower = vertices.findIndex(p => p.distanceTo(socket) < 1e-6);
+    expect(lower).toBeGreaterThanOrEqual(0);
+    expect(uv.getX(lower)).toBe(0);
+    radial.normalize();
+    for (const i of [lower, upper]) {
+      expect(new THREE.Vector3().fromBufferAttribute(normal, i).distanceTo(radial)).toBeLessThan(1e-5);
+    }
+  }
+  mesh.dispose();
 });
 
 it.each([true, false])("uses full two-sided tuft UVs within the existing brace triangle budget (inner=%s)", inner => {

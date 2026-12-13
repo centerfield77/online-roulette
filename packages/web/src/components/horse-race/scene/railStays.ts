@@ -67,8 +67,9 @@ export function createRailStay(inner: boolean) {
   ring(0, 0.032, toe, 0.039, boot);
   ring(0, 0.054, toe, 0.038, contact);
   const angle = Math.atan2(heel - toe - 0.019, top - 0.108);
+  const shaft = position.length / 3;
   ring(0, 0.108, toe + 0.019, 0.026, paint, angle);
-  ring(0, top, heel, 0.026, contact, angle);
+  ring(0, top, heel, 0.026, paint, angle);
   // A split collar wraps around the upright at the upper joint.
   ring(0, top - 0.059, heel, 0.042, boot, 0, false);
   ring(0, top - 0.048, heel, 0.053, contact);
@@ -94,6 +95,9 @@ export function createRailStay(inner: boolean) {
   // The same twenty triangles now carry the track's individual leaf tips.
   const hardware = position.length / 3;
   const uv = new Array<number>(hardware * 2).fill(0);
+  // Distance along the brace for the contact shadow under the collar.
+  // A dark vertex colour here would shade the entire one-metre tube.
+  for (let i = 0; i < 8; i++) uv[(shaft + 8 + i) * 2] = 1;
   const stem = new THREE.Color("#354122"), tip = new THREE.Color("#899554");
   for (const centre of [toe, heel]) {
     for (let i = 0; i < 5; i++) {
@@ -121,8 +125,16 @@ export function createRailStay(inner: boolean) {
   geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
-  // Keep all four corners on the same atlas tile, including the reverse side.
   const normal = geometry.getAttribute("normal");
+  // The long triangles have opposite area biases at the two ends.
+  // Keep the normals radial so the sky highlight cannot spiral up the stay.
+  for (let i = 0; i < 8; i++) {
+    const a = Math.PI * i / 4;
+    const x = Math.cos(a), y = Math.sin(a) * Math.sin(angle), z = -Math.sin(a) * Math.cos(angle);
+    normal.setXYZ(shaft + i, x, y, z);
+    normal.setXYZ(shaft + i + 8, x, y, z);
+  }
+  // Keep all four corners on the same atlas tile, including the reverse side.
   const grass = new Float32Array(normal.count);
   for (let i = hardware; i < normal.count; i++) {
     normal.setXYZ(i, 0, 1, 0);
