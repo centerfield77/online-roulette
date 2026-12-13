@@ -32,7 +32,7 @@ it.each(["cap", "coat", "camera"] as const)("keeps the fingers against the raise
   geometry.dispose();
 });
 
-it.each(gestures)("uses rounded fingertips only in the near %s section", gesture => {
+it.each(gestures)("reserves detailed fingertips for the near %s section and cameras", gesture => {
   for (const detailed of [true, false]) {
     const geometry = raceViewerShape(gesture,detailed);
     const surface = geometry.getAttribute("surface");
@@ -44,6 +44,7 @@ it.each(gestures)("uses rounded fingertips only in the near %s section", gesture
     const digits = gesture === "coat" ? 5 : 10;
     const sides = tips.length / digits;
     if (detailed) expect(sides).toBeGreaterThanOrEqual(6);
+    else if (gesture === "camera") expect(sides).toBe(5);
     else expect(tips).toHaveLength(0);
     for (let i = 0; i < tips.length; i += sides) {
       const diameter = (a: number) => new Vector3().fromBufferAttribute(position,a)
@@ -53,6 +54,29 @@ it.each(gestures)("uses rounded fingertips only in the near %s section", gesture
     }
     geometry.dispose();
   }
+});
+
+it.each([true,false])("keeps the shutter under the index finger and the lens inside the hood (detailed=%s)", detailed => {
+  const geometry = raceViewerShape("camera", detailed);
+  const position = geometry.getAttribute("position");
+  const lift = geometry.getAttribute("lift");
+  const surface = geometry.getAttribute("surface");
+  for (const phase of [0,0.5,1]) {
+    const parts = Array.from({length: 17}, () => [] as Vector3[]);
+    for (let i = 0; i < position.count; i++) {
+      const part = surface.getW(i);
+      if (part === 9 && surface.getY(i) !== -2) continue;
+      parts[part].push(new Vector3().fromBufferAttribute(position,i)
+        .addScaledVector(new Vector3().fromBufferAttribute(lift,i),phase));
+    }
+    const buttons = parts[15].filter(p => p.x < -0.05 && p.y > 1.217 + phase * 0.371);
+    const gap = Math.min(...buttons.flatMap(p => parts[9].map(tip => tip.distanceTo(p))));
+    expect(gap).toBeLessThan(0.017);
+    const glass = parts[16], edge = Math.max(...parts[11].map(p => p.z));
+    expect(glass.length).toBeGreaterThanOrEqual(40);
+    expect(edge - Math.max(...glass.map(p => p.z))).toBeCloseTo(0.023,4);
+  }
+  geometry.dispose();
 });
 
 it.each([true, false])("keeps portrait coordinates aligned with the nose and jaw (detailed=%s)", detailed => {
