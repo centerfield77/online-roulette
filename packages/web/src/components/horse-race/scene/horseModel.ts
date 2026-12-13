@@ -279,9 +279,8 @@ export class HorseModel {
       face: this.track(createRiderFace(portraits.rider, (seed >>> 10) % 2, this.coatUniforms)),
       lens: this.track(goggleMaterial(["#211a15", "#172629", "#311d0d", "#11141b"][(seed >>> 11) % 4], this.coatUniforms)),
     }, mesh, seed));
-    // The double-sided saddlecloth and the jacket have the same morph layout.
-    // Sharing Three's depth material delays the jacket's back-face shader until
-    // the saddlecloth leaves the tight winner shot's shadow frustum.
+    // Keep the jacket's back-face shader independent of the double-sided
+    // saddlecloth, even when their morph counts match at the edge of a cut.
     this.rider.torso.customDepthMaterial = this.track(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }));
     this.coatUniforms.shade.bind(this.rider.sides);
     this.reins = new Reins(leatherMat, skin, this.coatUniforms.shade.uReins.value);
@@ -705,9 +704,10 @@ export class HorseModel {
     return this.head.localToWorld(out.set(BIT_RING.x, BIT_RING.y - BIT_RING.radius, -BIT_RING.z));
   }
 
-  setTailWind(world: THREE.Vector3) {
+  setWind(world: THREE.Vector3) {
     this.tail.setWind(world, this.root.rotation.y);
     this.mane.setWind(world, this.root.rotation.y);
+    if (this.jockey.visible) this.rider.applyWind(this.riderFrame, world, this.root.rotation.y);
   }
 
   private updateTail(dt: number, speed: number, cut = false) {

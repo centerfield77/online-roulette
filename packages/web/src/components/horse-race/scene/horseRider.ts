@@ -30,6 +30,7 @@ export interface JockeyRig {
   /** Actual left/right rein grips in the horse-body frame. */
   hands: readonly [THREE.Vector3, THREE.Vector3];
   pose(input: JockeyPoseInput): void;
+  applyWind(input: JockeyPoseInput, wind: THREE.Vector3, yaw: number): void;
   dispose(): void;
 }
 
@@ -568,7 +569,6 @@ export function dressJockey(jockey: THREE.Group, mat: Materials, mesh: MeshFacto
       sleeveShape[i] = 1 - THREE.MathUtils.smoothstep(shoulder.position.distanceTo(wrist), 0.25, 0.49);
     }
     torso.morphTargetInfluences![0] = (sleeveShape[0] + sleeveShape[1]) * 0.5;
-    fillJacket(torso.morphTargetInfluences!, input.speed, input.raceElapsed ?? input.expressionTime ?? 0, seed);
     const exertion = THREE.MathUtils.smoothstep(input.speed, 2.5, 15);
     const draw = 0.5 + 0.5 * Math.sin(input.phase * 0.37 + (seed % 41));
     // Shoulder rotation pulls the jacket tight while the elbow gathers the
@@ -579,7 +579,10 @@ export function dressJockey(jockey: THREE.Group, mat: Materials, mesh: MeshFacto
     expression[0] = opening;
     expression[1] = clench;
   }
-  return {torso, hips: rig.hips.position, head: rig.head, hands: rig.hands, sides: rig.sides, pose, dispose: () => skeleton.dispose()};
+  function applyWind(input: JockeyPoseInput, wind: THREE.Vector3, yaw: number) {
+    fillJacket(torso.morphTargetInfluences!, input.speed, input.raceElapsed ?? input.expressionTime ?? 0, seed, wind, yaw);
+  }
+  return {torso, hips: rig.hips.position, head: rig.head, hands: rig.hands, sides: rig.sides, pose, applyWind, dispose: () => skeleton.dispose()};
 }
 
 const fabricDepth = { cap: 0.14, silk: 1, breeches: 1, saddlecloth: 0.32 };

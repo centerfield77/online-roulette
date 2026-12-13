@@ -285,7 +285,7 @@ export class RaceScene {
   private upset = false;
   /** 旗の布を動かす物理エンジン。WebAssembly を読み込むまでは頂点シェーダーで旗を揺らす */
   private softWorld: SoftBodyWorld | null = null;
-  private readonly tailWind = new THREE.Vector3();
+  private readonly horseWind = new THREE.Vector3();
   private readonly hindHoof = new THREE.Vector3();
   private clothFlags: ClothFlags | null = null;
   private courseMarks = new THREE.Group();
@@ -1784,10 +1784,10 @@ export class RaceScene {
     this.cinema.setAmount(this.cinemaAmount, broadcast, focus, backlight);
   }
 
-  /** コースの風を馬の尾と旗に渡す。尾は馬体に追従し、旗は布の物理でなびく。 */
+  /** 同じ地点の風をたてがみ、尾、勝負服に渡す。旗は布の物理でなびく。 */
   private stepPhysics(dt: number) {
     for (const horse of this.horses) {
-      horse.setTailWind(this.wind.sample(horse.root.position, this.time, this.tailWind));
+      horse.setWind(this.wind.sample(horse.root.position, this.time, this.horseWind));
     }
     if (!this.softWorld || dt <= 0) return;
     if (this.courseEquipment.visible) this.clothFlags?.beforeStep(dt, this.time);

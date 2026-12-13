@@ -11,11 +11,18 @@ const column = (side: number) => BREECHES_SIDES * (side > 0 ? 0.25 : 0.75);
 
 // Two quadrature shapes carry a shallow travelling wave from the shoulder
 // blades towards the tucked waist. Use replay time through the run-out.
-export function fillJacket(weights: number[], speed: number, time: number, seed: number) {
-  const pressure = THREE.MathUtils.smoothstep(speed, 3, 17);
+export function fillJacket(weights: number[], speed: number, time: number, seed: number, wind?: THREE.Vector3, yaw = 0) {
+  // Project the wind into the moving saddle frame. Keep the running clock
+  // independent of gusts so a small change of airspeed cannot skip a wave.
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  const along = wind ? wind.x * c - wind.z * s : 0;
+  const cross = wind ? wind.x * s + wind.z * c : 0;
+  const relative = Math.hypot(speed - along, cross);
+  const pressure = THREE.MathUtils.smoothstep(relative, 3, 17);
   const phase = 26 * time + (seed % 73) + 0.52 * Math.sin(6.7 * time + (seed % 41));
   weights[1] = pressure * Math.sin(phase);
   weights[2] = pressure * Math.cos(phase);
+  weights[3] = pressure * cross / Math.max(3, relative);
 }
 
 export function armholeVertex(side: number, i: number) {
@@ -71,7 +78,7 @@ export function cutJacket(seed: number) {
     [0.235, 0.059, -0.068, 0.072],
   ], BREECHES_SIDES).rotateZ(Math.PI / 2);
   const { position, normal, uv } = jacket.attributes;
-  const loose = position.clone();
+  const loose = position.clone(), leeward = position.clone();
   const waves = [position.clone(), position.clone()];
   const { smoothstep } = THREE.MathUtils;
   const phase = (seed % 73) * 0.086;
@@ -126,12 +133,16 @@ export function cutJacket(seed: number) {
       * (1 - smoothstep(y, 0.004, 0.058));
     const wave = 52 * y + 21 * z + 1.1 * Math.sin(27 * z + phase);
     const height = 0.0075 * billow * (0.73 + 0.27 * Math.cos(29 * x - 19 * z));
+    // Pressure flattens the windward panel and lifts the opposite side.
+    // The same envelope pins the hem, shoulder seams and collar in place.
+    const drift = billow * (0.009 + 0.005 * Math.sin(wave * 0.67)) * normal.getZ(i);
+    leeward.setXYZ(i, x + normal.getX(i) * drift, y + normal.getY(i) * drift, z + normal.getZ(i) * drift);
     for (let k = 0; k < waves.length; k++) {
       const lift = height * (k === 0 ? Math.cos(wave) : Math.sin(wave));
       waves[k].setXYZ(i, x + normal.getX(i) * lift, y + normal.getY(i) * lift, z + normal.getZ(i) * lift);
     }
   }
-  jacket.morphAttributes.position = [loose, ...waves];
+  jacket.morphAttributes.position = [loose, ...waves, leeward];
   jacket.morphAttributes.normal = jacket.morphAttributes.position.map(shape => {
     jacket.setAttribute("position", shape);
     jacket.computeVertexNormals();

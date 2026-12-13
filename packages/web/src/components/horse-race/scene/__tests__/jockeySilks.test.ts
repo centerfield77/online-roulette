@@ -10,22 +10,44 @@ it("keeps wind off the waist, armholes and collar in both phases of a moving fol
   for (const side of [-1, 1]) {
     for (let i = 0; i < SLEEVE_SIDES; i++) locked.add(armholeVertex(side, i));
   }
-  const [sine, cosine] = jacket.morphAttributes.position!.slice(1);
+  const [sine, cosine, leeward] = jacket.morphAttributes.position!.slice(1);
   const offset = new THREE.Vector3(), point = new THREE.Vector3();
-  let amplitude = 0;
+  let amplitude = 0, drift = 0;
   for (let i = 0; i < position.count; i++) {
     point.fromBufferAttribute(position, i);
     const travel = Math.hypot(...[sine, cosine].map(target => offset.fromBufferAttribute(target, i).distanceTo(point)));
-    if (locked.has(i) || point.y > 0.16) expect(travel).toBe(0);
+    const across = offset.fromBufferAttribute(leeward, i).sub(point);
+    if (locked.has(i) || point.y > 0.16) expect(travel + across.length()).toBe(0);
+    if (across.z < -1e-6) throw Error("Cloth moved against the wind");
+    drift = Math.max(drift, across.z);
     amplitude = Math.max(amplitude, travel);
   }
   expect(amplitude).toBeGreaterThan(0.005);
   expect(amplitude).toBeLessThan(0.008);
+  expect(drift).toBeGreaterThan(0.004);
+  expect(drift).toBeLessThan(0.0141);
   jacket.dispose();
 });
 
+it("presses the flank downwind when the horse turns and cancels a matching tailwind", () => {
+  const weights = [0.52, 0, 0, 0];
+  const wind = new THREE.Vector3(10, 0, 0);
+  fillJacket(weights, 10, 21, 8, wind, 0);
+  expect(Math.hypot(...weights.slice(1))).toBe(0);
+  fillJacket(weights, 10, 21, 8, wind, Math.PI);
+  expect(Math.hypot(weights[1], weights[2])).toBeCloseTo(1);
+  expect(weights[3]).toBeCloseTo(0);
+  fillJacket(weights, 10, 21, 8, wind, Math.PI / 2);
+  const across = weights.slice();
+  expect(across[3]).toBeGreaterThan(0);
+  fillJacket(weights, 10, 21, 8, wind, -Math.PI / 2);
+  expect(weights[3]).toBeCloseTo(-across[3]);
+  expect(weights.slice(0, 3)).toEqual(across.slice(0, 3));
+  expect(weights[0]).toBe(0.52);
+});
+
 it("drives airflow with speed and replay time without resetting the rider's reach", () => {
-  const weights = [0.73, 0, 0];
+  const weights = [0.73, 0, 0, 0];
   fillJacket(weights, 17, 56.72, 7);
   const before = weights.slice();
   expect(Math.hypot(...before.slice(1))).toBeCloseTo(1);
