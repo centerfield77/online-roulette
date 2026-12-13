@@ -1,6 +1,44 @@
 import * as THREE from "three";
-import { earMaterial, earShell } from "../horseEar";
+import { headShape, headSurface } from "../horseAnatomy";
+import { EAR_SOCKET, earMaterial, earShell } from "../horseEar";
 import { acquireHorseFur } from "../horseFur";
+import { poseEar } from "../horseGait";
+
+it("fits the socket to the sculpted forehead and keeps the cap buried through the swivel", () => {
+  const g = earShell("#51332a");
+  const p = g.getAttribute("position"), uv = g.getAttribute("uv");
+  const cap = Array.from({ length: p.count }, (_, i) => i).filter(i => uv.getY(i) === 0);
+  const ear = new THREE.Object3D(), v = new THREE.Vector3();
+  const local = new THREE.Matrix3().fromArray(EAR_SOCKET.frame).transpose();
+  const [xx, xy, yx, yy] = EAR_SOCKET.curvature;
+  let worst = 0, clearance = Infinity;
+  for (const seed of [0, 0xffffffff, 3303216448, 3101127333]) {
+    const head = headShape(seed), scalp = headSurface(head), skin = head.getAttribute("position");
+    for (const side of [-1, 1]) {
+      for (const turn of [0, 0.5, 1]) for (const gallop of [0, 1]) {
+        poseEar(ear, seed, side, turn, gallop);
+        for (const i of cap) {
+          v.fromBufferAttribute(p, i).applyMatrix4(ear.matrix);
+          clearance = Math.min(clearance, scalp.flank(v.x, v.y) - Math.abs(v.z));
+        }
+      }
+      let samples = 0;
+      for (let i = 0; i < skin.count; i++) {
+        v.fromBufferAttribute(skin, i).sub(ear.position);
+        if (v.length() > 0.06) continue;
+        v.z *= side;
+        const { x, y, z } = v.applyMatrix3(local);
+        worst = Math.max(worst, Math.abs(z + 0.5 * (x * x * xx + x * y * (xy + yx) + y * y * yy)));
+        samples++;
+      }
+      expect(samples).toBeGreaterThan(16);
+    }
+    head.dispose();
+  }
+  expect(clearance).toBeGreaterThan(0.008);
+  expect(worst).toBeLessThan(0.006);
+  g.dispose();
+});
 
 it("opens into a thin cupped pinna above a round root, preserving the animated apex", () => {
   const g = earShell("#744438");
@@ -64,6 +102,8 @@ it("shares the coat's filtered hair tile while the fur direction follows both ea
   mat.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
   expect(shader.uniforms.uEarFur.value).toBe(fur.texture);
   expect(shader.vertexShader).toContain("instanceMatrix[1]");
+  expect(shader.vertexShader).toContain("transformed += rootShift");
+  expect(shader.vertexShader).toContain("mix(transformedNormal, scalp, vEarRoot)");
   expect(shader.fragmentShader).toContain("texture2D(uEarFur");
   expect(shader.fragmentShader).toContain("centroid varying vec2 vPinna");
   mat.dispose();
