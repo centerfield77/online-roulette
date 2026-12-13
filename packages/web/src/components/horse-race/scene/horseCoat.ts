@@ -674,8 +674,18 @@ const COAT_COLOR = /* glsl */ `
       float browLine = (1.0 - smoothstep(0.03, 0.27, abs(lid - 1.63))) * smoothstep(0.009, 0.026, orbit.y);
       float tear = exp(-pow(abs(orbit.y - 0.003 + 0.33 * orbit.x) / 0.006, 2.0))
         * smoothstep(0.023, 0.037, orbit.x) * (1.0 - smoothstep(0.046, 0.091, orbit.x));
+      // Short pale hair returns below the orbital rim before it does
+      // under the brow. Keep the exposed skin next to the lashes dark.
+      float down = 1.0 - smoothstep(-0.019, 0.008, orbit.y);
+      float taper = smoothstep(0.023, 0.054, abs(orbit.x));
+      float fur = max(down, taper) * smoothstep(0.93, 1.71, lid + 0.24 * (hair - 0.5));
+      #ifdef COAT_DAPPLE
+        socket *= 1.0 - 0.56 * fur;
+      #else
+        socket *= 1.0 - 0.21 * fur;
+      #endif
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.012, 0.008, 0.008), 0.82 * socket);
-      diffuseColor.rgb *= 1.0 - 0.60 * crease * socket - 0.24 * browLine - 0.34 * tear;
+      diffuseColor.rgb *= 1.0 - (0.55 - 0.23 * down) * crease * socket - 0.15 * browLine - 0.28 * tear;
       raisedEdge = (0.0014 * crease - 0.0014 * browLine) * socket - 0.0016 * tear;
       neckDetail(join, coatRelief, raisedEdge);
       diffuseColor.rgb *= 1.0 + 0.71 * min(coatRelief, 0.0) + 0.38 * max(coatRelief, 0.0);
