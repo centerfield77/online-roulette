@@ -349,7 +349,14 @@ const RAIL_REFLECTION = /* glsl */ `
   // White vinyl picks up diffuse light across the whole lower arc.
   // Keep the dark return confined to the seam and its mounting saddle.
   vec3 bounce = postBounce(skyRay.y, vRailAge) * (1.0 - 0.54 * postShade - 0.81 * foot);
-  vec3 vinyl = vec3(0.099, 0.108, 0.096) * underside * (1.0 - 0.32 * stain - 0.24 * patina) * (1.0 - 0.64 * joint);
+  // A distant inner rail gathers the bright crown and the underside
+  // into one pixel. Resolve the two lobes separately in the close pass.
+  vec3 skyFill = mix(vec3(0.98, 0.986, 1.0), uSkyHorizon, 0.2);
+  float unresolved = smoothstep(0.0025, 0.0090, aa);
+  float fill = (0.085 + 0.225 * unresolved) * (1.0 - uBrace.y) * (1.0 - 0.68 * joint);
+  fill *= mix(1.0 - 0.84 * underside, 1.0, unresolved);
+  vec3 vinyl = (skyFill * fill + vec3(0.099, 0.108, 0.096) * underside)
+             * (1.0 - 0.32 * stain - 0.24 * patina) * (1.0 - 0.64 * joint);
   outgoingLight += mix(bounce, vinyl, vBeam) * (1.0 - 0.54 * railMud) * vRailCoverage;
 `;
 
