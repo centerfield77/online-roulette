@@ -799,8 +799,8 @@ export function wovenFabric(
         float joinPhase = 102.0 * angle;
         float stitches = 0.5 + 0.5 * cos(joinPhase) * (1.0 - smoothstep(1.0, 3.0, fwidth(joinPhase)));
         float outerPanel = smoothstep(-0.2, 0.85, sign(cp.z) * sin(angle));
-        shade += (0.39 - 0.19 * outerPanel) * seam + (0.26 - 0.08 * stitches) * trim - (0.11 + 0.13 * stitches) * fillet;
-        ridge += (0.29 - 0.13 * outerPanel) * seam + 0.23 * trim - 0.13 * fillet;
+        shade += (0.52 - 0.17 * outerPanel) * seam + (0.26 - 0.08 * stitches) * trim - (0.14 + 0.18 * stitches) * fillet;
+        ridge += (0.43 - 0.16 * outerPanel) * seam + 0.23 * trim - 0.19 * fillet;
         // Bias-cut sleeves taper from the upper arm to a gathered cuff.
         // Stitching runs along the inside edge of the flattened seam.
         float under = cos(angle) + 0.49 - 0.16 * sin(5.7 * along - 1.4);
@@ -820,8 +820,11 @@ export function wovenFabric(
         // the raised edge and let the opposite edge screen the skylight.
         float valley = smoothstep(0.0, 1.13, vSilkWarp.w);
         float lip = smoothstep(0.11, 1.08, -vSilkWarp.w);
-        ridge += 0.54 * valley - 0.26 * lip;
-        diffuseColor.rgb *= 1.0 - 0.33 * valley + 0.06 * lip;
+        // The light falls into a folded sleeve from the high side. Lose
+        // some of that skylight under the cap and at the returning elbow.
+        float overlapLight = shoulder + 0.48 * (1.0 - jacket) * elbow;
+        ridge += (0.54 + 0.27 * overlapLight) * valley - 0.26 * lip;
+        diffuseColor.rgb *= 1.0 - (0.33 + 0.19 * overlapLight) * valley + (0.06 + 0.08 * overlapLight) * lip;
         // Short secondary folds fan out of the cuff and armhole, and
         // disappear into the broad roll of slack at each side of the back.
         float biasCut = 7.0 * angle + along * mix(-7.4, 10.2, jacket);
@@ -1164,6 +1167,12 @@ export function wovenFabric(
         float peakLight = max(outgoingLight.r, max(outgoingLight.g, outgoingLight.b));
         outgoingLight *= mix(vec3(1.0), 0.70 + 0.22 * diffuseColor.rgb / max(0.01, peakDye),
           smoothstep(0.09, 0.41, saturation) * smoothstep(0.31, 0.94, peakLight));
+        // White bands on the arm reflect the same sky as the bright tips
+        // of the folds. Keep detail on their shaded side under direct sun.
+        float lightBand = (1.0 - jacket) * smoothstep(0.39, 0.89, dye);
+        float bandDip = clamp(0.53 * valley + 0.41 * crease + 0.24 * dartShade
+          - 0.23 * lip - 0.27 * highlight, -0.31, 1.0);
+        outgoingLight *= 1.0 - lightBand * (0.19 + 0.43 * bandDip) * max(0.0, 1.0 - 0.29 / max(0.001, peakLight));
       #elif defined(WEAVE_BREECHES)
         // Leave more headroom for sunlit cotton than for light reflected
         // inside a crease. The camera rolls off the whites a second time.

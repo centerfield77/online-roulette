@@ -1,7 +1,31 @@
 import * as THREE from "three";
 import { contour, sweptForm } from "../horseAnatomy";
 import { BREECHES_SIDES } from "../jockeyBreeches";
-import { armholeVertex, cutArmholes, cutJacket, fillJacket, gatherSleeve, sewSleeve, SLEEVE_SIDES } from "../jockeySilks";
+import { armholeVertex, cutArmholes, cutJacket, fillJacket, gatherSleeve, layWarp, sewSleeve, SLEEVE_SIDES } from "../jockeySilks";
+
+it("袖の丸みを陰にせず、脇から縦に伸びるひだは縫い目をまたいで拾う", () => {
+  const sleeve = sweptForm(Array.from({length: 7}, (_,i) =>
+    [0, -0.07*i, 0.2, 0.071, 0.052]), SLEEVE_SIDES);
+  const { position, normal, uv } = sleeve.attributes;
+  const bent = position.clone();
+  const point = new THREE.Vector3(), n = new THREE.Vector3();
+  for (let i=0; i<position.count; i++) {
+    uv.setY(i,0.004 + 0.386*uv.getY(i));
+    if (i % SLEEVE_SIDES !== 0) continue;
+    point.fromBufferAttribute(position,i).addScaledVector(n.fromBufferAttribute(normal,i),-0.004);
+    bent.setXYZ(i,point.x,point.y,point.z);
+  }
+  sleeve.morphAttributes.position = [bent];
+  sleeve.morphAttributes.normal = [normal];
+  layWarp(sleeve,SLEEVE_SIDES);
+  const dip = sleeve.getAttribute("silkPleat");
+  const row = Math.floor(position.count / SLEEVE_SIDES / 2)*SLEEVE_SIDES;
+  for (let i=row; i<row+SLEEVE_SIDES; i++) expect(dip.getX(i)).toBeCloseTo(0,4);
+  expect(dip.getY(row)).toBeGreaterThan(0.3);
+  expect(dip.getY(row+1)).toBeLessThan(-0.15);
+  expect(dip.getY(row+SLEEVE_SIDES-1)).toBeCloseTo(dip.getY(row+1),4);
+  sleeve.dispose();
+});
 
 it("背から肩の縦糸を頂点で共有し、身頃の両端や袖ぐりでも方向を反転させない", () => {
   const jacket = cutJacket(42);

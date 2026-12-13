@@ -21,6 +21,12 @@ export function layWarp(cloth: THREE.BufferGeometry, sides: number, flexed = 0) 
   const a = new THREE.Vector3(), b = new THREE.Vector3();
   const p = new THREE.Vector3(), n = new THREE.Vector3();
   const last = position.count / sides - 1;
+  // A plain elliptical sleeve is convex everywhere. Subtract its broad
+  // curvature before measuring the little valleys running along the arm.
+  // For an ellipse, the two-column chord dips 4 cos²(π/n) times as far
+  // as the one-column chord, including at the wrap of the print.
+  const wide = 0.25 / Math.cos(Math.PI / sides) ** 2;
+  const weft = new THREE.Vector3();
   // Measure the return under a fold in each cut, not a printed shadow.
   // A long straight warp can turn over the elbow without a crease. Use
   // the local chord length to distinguish that turn from a tight pleat.
@@ -30,7 +36,17 @@ export function layWarp(cloth: THREE.BufferGeometry, sides: number, flexed = 0) 
     b.fromBufferAttribute(shape, i + 2 * sides).sub(p);
     const left = a.length(), right = b.length();
     const dip = a.multiplyScalar(right).addScaledVector(b, left).dot(n.fromBufferAttribute(normals, i));
-    return THREE.MathUtils.clamp(4.2 * dip / Math.max(0.00012, 2 * left * right), -1, 1);
+    let relief = 4.2 * dip / Math.max(0.00012, 2 * left * right);
+    if (sides === SLEEVE_SIDES) {
+      const col = i % sides, base = i - col;
+      weft.copy(p).multiplyScalar(2*(wide-1))
+        .add(a.fromBufferAttribute(shape,base + (col+1)%sides))
+        .add(b.fromBufferAttribute(shape,base + (col+sides-1)%sides))
+        .addScaledVector(a.fromBufferAttribute(shape,base + (col+2)%sides),-wide)
+        .addScaledVector(b.fromBufferAttribute(shape,base + (col+sides-2)%sides),-wide);
+      relief += THREE.MathUtils.clamp(176 * weft.dot(n), -0.59, 0.69);
+    }
+    return THREE.MathUtils.clamp(relief, -1, 1);
   };
   for (let i = 0; i < position.count; i++) {
     const row = Math.floor(i / sides);
@@ -275,7 +291,11 @@ export function sewSleeve(torso: THREE.Mesh, sleeve: THREE.BufferGeometry, chest
       const outer = THREE.MathUtils.smoothstep(side * Math.sin(a), -0.49, 0.58);
       const phase = 5 * a + side * (3.3 * t + 0.72 * Math.sin(3 * a) + bias);
       const draw = 0.5 + 0.5 * Math.cos(phase);
-      const depth = (0.011 * draw ** 3 - 0.0054 * Math.sin(phase)) * outer * Math.sin(t * Math.PI);
+      // The upper half of the cap takes a little extra cloth at the seam.
+      // A narrow return tapers diagonally into the front of the shoulder.
+      const pull = t - 0.45 + 0.34*Math.cos(a) + 0.045*bias;
+      const fold = Math.exp(-((pull/0.17)**2)) - 0.75*Math.exp(-(((pull-0.17)/0.12)**2));
+      const depth = (0.011 * draw ** 3 - 0.0054 * Math.sin(phase) + 0.0054*fold) * outer * Math.sin(t * Math.PI);
       const i = row * SLEEVE_SIDES + col;
       p.fromBufferAttribute(arm, i).addScaledVector(tangent.fromBufferAttribute(normal, i), depth);
       arm.setXYZ(i, p.x, p.y, p.z);
@@ -317,14 +337,18 @@ export function gatherSleeve(sleeve: THREE.BufferGeometry, side: number, seed: n
     const grain = Math.cos(a) + 1.95 * (s - 0.32) + 0.12 * Math.sin(phase);
     const bow = Math.exp(-((grain / 0.31) ** 2));
     const trough = Math.exp(-(((grain - 0.33) / 0.24) ** 2));
+    // A second, shorter fold fans away behind the deltoid. The elbow
+    // drawing back takes tension off its tip but lifts its rolled edge.
+    const spur = Math.cos(a) + 0.62 - 1.52*(s-0.26) + 0.076*Math.cos(phase+side);
+    const returnEdge = Math.exp(-((spur/0.24)**2)) - 0.64*Math.exp(-(((spur-0.23)/0.19)**2));
     p.fromBufferAttribute(position, i).addScaledVector(n,
       loose * (0.009 + 0.001 * Math.cos(fold) + 0.009 * edge - 0.004 * dart + 0.006 * roll - 0.005 * tuck
-        + 0.009 * bow - 0.006 * trough));
+        + 0.010 * bow - 0.006 * trough + 0.007 * returnEdge));
     position.setXYZ(i, p.x, p.y, p.z);
     // A bent arm shortens the span. Relax the long ridge on the biceps
     // and return the spare length to the two diagonal folds.
     const slack = 0.30 + 0.50 * edge - 0.50 * dart + 0.60 * roll - 0.50 * tuck
-      - 0.40 * bow + 0.20 * trough;
+      - 0.40 * bow + 0.20 * trough + 0.39 * returnEdge;
     // The two folds share at most a centimetre of ease where they meet.
     p.addScaledVector(n, 0.010 * loose * Math.tanh(slack));
     target.setXYZ(i, p.x, p.y, p.z);
