@@ -30,6 +30,25 @@ it("keeps the broken roots inside broader hoof impressions with no line at the t
   map.dispose();
 });
 
+it("leaves more intact flattened grass and faint tears than deep cuts in the sod", () => {
+  const map = createTurfWear();
+  const { data } = map.image;
+  let clear = 0, faded = 0, deep = 0;
+  // A hoof can pass over a tuft and leave a large pressure mark
+  // without ever cutting into the soil. The reverse cannot happen.
+  for (let k = 0; k < data.length; k += 2) {
+    const pressure = data[k], soil = data[k + 1];
+    if (pressure > 80 && !soil) clear++;
+    if (soil && soil < 32) faded++;
+    if (soil > 80) deep++;
+  }
+  expect(map.anisotropy).toBeGreaterThan(1);
+  expect(deep).toBeGreaterThan(data.length * 0.001);
+  expect(faded).toBeGreaterThan(deep);
+  expect(clear).toBeGreaterThan(2 * deep);
+  map.dispose();
+});
+
 it("banks displaced sand beside the old prints, leaving only the hollow available for pooling", () => {
   const map = createSandWear();
   const { data, width, height } = map.image;

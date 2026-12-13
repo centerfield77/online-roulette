@@ -28,12 +28,19 @@ function previousFields(surface: "turf" | "sand") {
   const press = (x: number, y: number, force: number) => {
     const length = 5.2 + random() * 6.6, radius = 2.9 + random() * 2.1;
     const skew = (random() - 0.5) * 0.36;
-    const torn = Math.max(0, force * 1.24 + random() - 1.01);
+    const torn = Math.max(0, force * 1.08 + random() - 1.04);
     const slip = (random() - 0.5) * 0.47;
     const toe = 0.04 + random() * 0.34;
+    // Sod tears in strips as the shoe rolls off one side of the toe.
+    // Keep the loose sand's independent sequence of prints unchanged.
+    const pull = sand ? 0 : random();
+    const side = sand ? 0 : random() - 0.5;
     for (let i = Math.floor(x - length); i <= x + length; i++) {
       const a = (i - x) / length;
       const centre = y + (i - x) * skew + radius * a * a * slip;
+      const split = side * (0.4 + 0.7 * a) + slip;
+      const drag = (a - toe) * (2.85 - 1.59 * pull);
+      const flap = sand ? 0 : (random() - 0.5) * 0.34;
       for (let j = Math.floor(centre - radius); j <= centre + radius; j++) {
         const b = (j - centre) / radius;
         const edge = (random() - 0.5) * 0.38;
@@ -50,11 +57,13 @@ function previousFields(surface: "turf" | "sand") {
           data[k] = Math.min(255, Math.max(0, relief * 255));
           data[k + 1] = Math.min(255, Math.max(0, -relief * 255));
         } else {
-          // Pressed grass trails the toe. Only a short, off-centre
-          // break through the roots exposes soil between the stems.
-          const root = Math.max(0, 1 - 3.3 * (a - toe) ** 2 - 2.7 * (b - slip) ** 2 + edge * 1.96);
-          data[k] = Math.max(data[k], Math.min(255, 255 * core * force));
-          data[k + 1] = Math.max(data[k + 1], Math.min(2 * data[k], 255, 310 * root * torn));
+          // Leave a strip of pressed but intact grass on the opposite
+          // side. The longer a tear runs, the narrower the strip it lifts.
+          const across = b - split - flap;
+          const root = Math.max(0, 1 - drag * drag - (2.1 + 3.8 * pull) * across * across + edge * 2.4);
+          const bent = core * force * (0.77 + side * b + flap + edge);
+          data[k] = Math.max(data[k], Math.min(255, 255 * bent));
+          data[k + 1] = Math.max(data[k + 1], Math.min(2 * data[k], 255, 365 * root * torn));
         }
       }
     }
@@ -64,10 +73,14 @@ function previousFields(surface: "turf" | "sand") {
   for (let runner = 0; runner < (sand ? 102 : 135); runner++) {
     const step = 186 + 44 * random(), start = random() * height;
     const drift = (random() - 0.5) * 0.057, load = 0.40 + 0.60 * random();
-    for (let x = random() * step; x < width; x += step) {
+    // Older fields leave faded tracks. On grass a horse also changes
+    // stride, so adjacent pairs don't drift into a repeated lattice.
+    const age = sand ? 0 : random() ** 2;
+    const pressure = load * (1 - 0.41 * age);
+    for (let x = random() * step; x < width; x += step * (sand ? 1 : 0.91 + 0.18 * random())) {
       const y = start + x * drift + 2 * Math.sin(x * 0.012 + start);
       for (const [offset, side] of [[0, 1], [0.19, -1], [0.33, 1], [0.57, -1]]) {
-        press(x + step * offset + random() * 8, y + side * (3 + 5 * random()), load * (0.52 + 0.48 * random()));
+        press(x + step * offset + random() * 8, y + side * (3 + 5 * random()), pressure * (0.52 + 0.48 * random()));
       }
     }
   }
@@ -97,33 +110,40 @@ export function createBladeAtlas() {
   for (let tuft = 0; tuft < 8; tuft++) {
     const start = (tuft % 2) * width + (tuft >> 1) * height * SIZE;
     const set = (random() - 0.5) * 0.19;
+    // Neighbouring blades fan from a common root rather than emerging
+    // at evenly distributed points along a straight cut edge.
+    const roots = Array.from({ length: 8 }, (_, i) => (0.085 + i * 0.11 + random() * 0.06) * width);
     for (let blade = 0; blade < 46; blade++) {
-      const x0 = (0.09 + random() * 0.82) * width;
+      const x0 = roots[blade % roots.length] + (random() - 0.5) * 11;
       const length = (0.35 + random() * 0.62) * height;
       const spread = (random() - 0.5) * 0.58;
       const bow = (random() - 0.5) * length * 0.22;
       const curve = (set + random() * 0.54 - 0.27) * length;
       // Fine young tips lean out of the shorter cut blades. Blunt stems
       // have a wider, straw-coloured cut edge above the darker leaf base.
-      const halfWidth = 1.06 + random() * 2.4;
+      const halfWidth = 1.05 + random() * 2.29;
       const cut = random() ** 2 * 0.69;
       const light = 89 + random() * 109;
       const straw = 224 * random() ** 7;
+      const fold = random() - 0.5;
       for (let y = 3; y < length; y++) {
         const t = y / length;
-        const center = x0 + y * spread + curve * t * t + bow * (4 * t * (1 - t));
-        const r = halfWidth * (1 - (0.96 - cut) * t * t);
+        // A leaf bending away from the viewer narrows and turns its
+        // bright rib sideways above the bend. Leave a few blunt tips.
+        const curl = fold * Math.max(0, t - 0.49) ** 2 * 4;
+        const center = x0 + y * spread + curve * t * t + bow * (4 * t * (1 - t)) + curl * 0.34 * length;
+        const r = halfWidth * (1 - (0.96 - cut) * t * t) * (1 - 0.72 * Math.abs(curl));
         for (let x = Math.max(4, Math.floor(center - r)); x <= Math.min(width - 5, center + r); x++) {
           const a = Math.min(1, r - Math.abs(x - center) + 0.5, length - y + (x - center) * cut);
           if (a <= 0) continue;
           const i = 4 * (start + y * SIZE + x);
           const ridge = (x - center) / r;
-          const vein = Math.max(0, 1 - 5 * Math.abs(ridge));
+          const vein = Math.max(0, 1 - 5 * Math.abs(ridge - curl));
           const tip = cut * Math.max(0, 1 - 32 * (1 - t));
           const reflected = light + 44 * vein + 45 * ridge + 39 * (t - 0.5) + 80 * tip;
           data[i] = data[i] * (1 - a) + a * reflected;
           data[i + 1] = data[i + 1] * (1 - a) + a * (straw + 188 * tip);
-          data[i + 2] = data[i + 2] * (1 - a) + a * (128 + 88 * ridge + 63 * spread);
+          data[i + 2] = data[i + 2] * (1 - a) + a * (128 + 88 * ridge + 63 * spread + 74 * curl);
           data[i + 3] = data[i + 3] * (1 - a) + a * 255;
         }
       }

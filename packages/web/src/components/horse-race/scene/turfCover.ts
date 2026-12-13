@@ -24,25 +24,38 @@ export const MOWING_GLSL = /* glsl */ `
   // between taller patches and the shaded stems around them on both layers.
   float tuftLight(vec3 patchGrowth) {
     float rise = 0.78 * patchGrowth.g + 0.22 * patchGrowth.b;
-    return 1.0 + (0.38 - 0.16 * uCloudCover) * (rise - 0.5);
+    return 1.0 + (0.44 - 0.17 * uCloudCover) * (rise - 0.5);
   }
   float mowingLight(vec2 xz) {
     float across = xz.x + 0.106 * xz.y + 0.48 * sin(xz.y * 0.039);
     float band = sin(across * 6.283185 / uStripePeriod);
-    float nap = 1.0 - 2.0 * smoothstep(-0.13, 0.13, band);
-    float overlap = 1.0 - smoothstep(0.0, 0.070, abs(band));
+    float nap = 1.0 - 2.0 * smoothstep(-0.27, 0.27, band);
+    float overlap = 1.0 - smoothstep(0.0, 0.13, abs(band));
     vec2 eye = cameraPosition.xz - xz + vec2(0.0001, 0.0);
     float fade = 1.0 - 0.85 * smoothstep(145.0, 310.0, length(eye));
     // The roller lays the fibres down in alternating directions. At
     // grazing angles one pass catches more sky and the other more sun.
     float direction = dot(normalize(eye), vec2(0.994, 0.106));
     float sunward = 1.0 - uCloudCover;
-    float pass = nap * (0.036 + direction * 0.081 + 0.024 * sunward);
-    return 1.0 + (pass - overlap * 0.051) * fade;
+    float pass = nap * (0.022 + direction * 0.055 + 0.014 * sunward);
+    return 1.0 + (pass - overlap * 0.026) * fade;
   }
 `;
 
 export const CUT_PIGMENT_GLSL = /* glsl */ `
+  // At a shallow angle each line of sight crosses several leaves.
+  // Their waxy surfaces scatter the sky reflection and the green
+  // fibres absorb some of the light transmitted through them. A thin
+  // film of water brings back the reflection on flattened patches.
+  vec3 canopyLight(vec3 light, vec3 specular, vec3 world, float flattened) {
+    vec3 eye = normalize(cameraPosition - world);
+    float low = 1.0 - smoothstep(0.02, 0.20, eye.y);
+    float through = low * (1.0 - uWetness * 0.76) * (1.0 - 0.54 * flattened);
+    float backlight = max(0.0, -dot(eye, uSunDir)) * (1.0 - uCloudCover);
+    vec3 filtered = light - specular * through * 0.72;
+    return filtered * (1.0 - vec3(0.29, 0.22, 0.23) * through * (0.35 + backlight));
+  }
+
   // The pale undersides and cut ends return diffuse sky light. Treat
   // both layers together, including the blades in front of the runners.
   // Avoid adjusting other greens (silks, rails and the starting gate).
@@ -100,18 +113,23 @@ export const TURF_COVER_GLSL = MOWING_GLSL + CUT_PIGMENT_GLSL + /* glsl */ `
     // Once several blades share a pixel the mip chain has already
     // averaged their colour. Keep the larger cool/dry patches distinct.
     float broad = smoothstep(0.008, 0.12, length(fwidth(xz)));
-    vec3 roots = mix(vec3(0.063, 0.124, 0.028), vec3(0.114, 0.141, 0.039), dry);
+    vec3 roots = mix(vec3(0.051, 0.116, 0.035), vec3(0.134, 0.150, 0.045), dry);
     base = mix(base, roots, 0.09 + 0.18 * broad);
     base *= 1.0 + 0.42 * (density - 0.5) + 0.21 * (cover - 0.5)
       + (0.24 + 0.28 * broad) * (crown - 0.5);
     // Dense growth reads cooler than the sparse, faded cut ends. Keep
     // the colour change on the scale of the roots, not individual leaves.
     float straw = smoothstep(0.08, 0.94, dry * 0.68 + 0.32 * (1.0 - growth.g));
-    base *= mix(vec3(0.74, 0.92, 0.99), vec3(1.06, 1.06, 0.84), straw);
+    base *= mix(vec3(0.76, 0.93, 1.08), vec3(1.11, 1.03, 0.86), straw);
     // A long lens averages away the individual tips. Keep larger
     // areas with different root coverage legible across the whole bend.
     float stand = smoothstep(0.29, 0.72, growth.g * 0.78 + cover * 0.22);
-    base *= (0.84 + 0.28 * stand) * mowingLight(xz) * tuftLight(patchGrowth);
+    // Broad changes in root density remain visible when individual
+    // scuffs merge into a single pixel. Let dry patches warm towards
+    // straw without turning every small thin tuft yellow.
+    float fading = smoothstep(0.33, 0.74, 1.0 - growth.r * 0.71 - patchiness.r * 0.29);
+    base *= mix(vec3(0.92, 0.96, 1.04), vec3(1.08, 1.04, 0.94), fading);
+    base *= (0.85 + 0.25 * stand) * mowingLight(xz) * tuftLight(patchGrowth);
     // Short cut fibres catch the sun when viewed against the nap. Scatter
     // light along the local lay of the grass on both sides of the rail.
     vec2 lay = (stubble.rg - 0.5) + 0.46 * (patchGrowth.gr - 0.5);
@@ -119,7 +137,7 @@ export const TURF_COVER_GLSL = MOWING_GLSL + CUT_PIGMENT_GLSL + /* glsl */ `
     float sheen = max(0.0, dot(eye - uSunDir.xz, lay));
     float rim = max(0.0, -dot(eye, uSunDir.xz));
     base *= 1.0 + 0.14 * (stubble.g - 0.5) + 0.09 * dot(lay, uSunDir.xz);
-    base += vec3(0.036, 0.042, 0.018) * (0.37 + dry) * (sheen + 0.59 * rim) * (1.0 - uCloudCover);
+    base += vec3(0.026, 0.036, 0.018) * (0.32 + dry) * (sheen + 0.21 * rim) * (1.0 - uCloudCover);
     return TurfCover(cutPigment(base), growth, patchiness, dry, height, cover, crown, lay);
   }
 

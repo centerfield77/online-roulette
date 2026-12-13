@@ -18,12 +18,18 @@ const SWARD_GLSL = /* glsl */ `
   // loops. Keep the prints still using the dominant world axis along
   // the track, easing between the two projections on the bends.
   vec2 oldStrikes(vec2 xz, float lateral, vec2 forward, vec2 growth) {
-    float lane = lateral + 0.32 * (growth.r - 0.5);
+    // Offset each return of the print map along both axes. Keep this
+    // drift much slower than a stride so a single shoe stays coherent.
+    float lane = lateral + 0.22 * (growth.r - 0.5) + 0.39 * sin(dot(xz, vec2(0.087, -0.069)));
     float axis = smoothstep(0.24, 0.75, forward.y * forward.y);
-    vec2 s = (xz + 0.23 * (growth - 0.5)) / 48.0;
+    vec2 s = (xz + 0.17 * (growth - 0.5) + vec2(-0.31, 0.23) * lateral) / 48.0;
+    // Keep the torn toe ahead of the heel on both straights. Each
+    // component changes sign only while its projection has zero weight.
+    s *= sign(forward);
     vec2 a = texture2D(uTurfWear, vec2(s.x, lane / 16.0)).rg;
     vec2 b = texture2D(uTurfWear, vec2(s.y, lane / 16.0 + 0.37)).rg;
-    return mix(a, b, axis);
+    // Footfalls on soft going part the sod; a drier leaf springs back.
+    return mix(a, b, axis) * mix(vec2(1.0), vec2(1.14, 1.42), uWetness);
   }
 
   // A metre of wear across the rail stretches over many metres along it.
@@ -97,10 +103,10 @@ const TURF_COLOR = /* glsl */ `
   vec2 eye = normalize(cameraPosition.xz - xz + vec2(0.0001, 0.0));
   float passWidth = uStripePeriod * 0.25;
   float lay = sin((lane.y + 0.26 * (runs.r - 0.5)) * 6.283185 / passWidth);
-  float roller = 2.0 * smoothstep(-0.33, 0.33, lay) - 1.0;
+  float roller = 2.0 * smoothstep(-0.53, 0.53, lay) - 1.0;
   float pressure = (1.0 - 0.76 * wear) * (0.53 + 0.62 * cover.rootDensity);
   float seam = 1.0 - smoothstep(0.04, 0.48, abs(lay));
-  base *= 1.0 + pressure * (roller * (0.087 + dot(eye, vRaceTangent) * 0.12) - seam * 0.099);
+  base *= 1.0 + pressure * (roller * (0.049 + dot(eye, vRaceTangent) * 0.08) - seam * 0.046);
   // Flattened leaves point down the course. The highlight changes sign
   // between the approaching field and a camera following it away.
   float nap = dot(eye, vRaceTangent);
@@ -109,7 +115,7 @@ const TURF_COLOR = /* glsl */ `
   // Healthy clumps retain cool green pigment. The repeated footfalls
   // expose straw under the canopy in discontinuous runs along the rail.
   float faded = clamp(0.34 * cover.dry + 0.72 * wear + 0.20 * trampled, 0.0, 1.0);
-  base *= mix(vec3(0.68, 0.95, 0.74), vec3(1.05, 0.86, 0.56), faded);
+  base *= mix(vec3(0.76, 0.93, 0.88), vec3(1.03, 0.87, 0.64), faded);
   base *= 1.0 + trampled * (nap * 0.16 - 0.11) * (1.0 - uWetness * 0.5);
   // Between the visible tips, read the root mat in the direction that
   // the stems lean. Compressed stems cast a shorter shadow and show a
@@ -156,7 +162,7 @@ const TURF_COLOR = /* glsl */ `
   base += vec3(0.092, 0.088, 0.028) * clipped;
   base *= 1.0 - 0.32 * cut;
   base = mix(base, vec3(0.072, 0.048, 0.021), torn * (0.27 + 0.43 * closeDetail));
-  base = mix(base, vec3(0.043, 0.028, 0.013), divot * 0.91 * closeDetail);
+  base = mix(base, vec3(0.043, 0.028, 0.013), divot * (0.37 + 0.43 * wear) * closeDetail);
   base += vec3(0.097, 0.079, 0.036) * mark.z * groove;
   float moisture = uWetness * (0.65 + 0.35 * (1.0 - runs.r) + 0.18 * trampled);
   // Average the unresolved tip/soil mixture at telephoto distance.
@@ -171,8 +177,8 @@ const TURF_COLOR = /* glsl */ `
   // Keep that silver edge off the bare roots at the toe of each print.
   float silver = clamp(0.41 + 0.43 * nap + 0.52 * streak, 0.0, 1.0);
   float rim = max(0.0, pressureMark - hole);
-  pitch *= 1.0 - pressureMark * (0.63 - 0.50 * silver);
-  pitch += vec3(0.136, 0.139, 0.061) * rim * silver;
+  pitch *= 1.0 - pressureMark * (0.51 - 0.48 * silver);
+  pitch += vec3(0.122, 0.134, 0.061) * rim * silver;
   // The broken root mat in the depression is the same soil as the
   // broad scuff above, shaded by its depth and slower to dry.
   vec3 rootShade = exposed * (0.33 + 0.22 * thatch.r) * (1.0 - 0.29 * uWetness);
@@ -222,8 +228,11 @@ export function createTurfMaterial(map: THREE.Texture, uniforms: CourseUniforms,
             + vec3(tilt.x, 0.0, tilt.y));
           normal = normalize(mat3(viewMatrix) * turfNormal);`)
         .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
-          roughnessFactor = mix(roughnessFactor, 0.59, moisture) - 0.13 * trampled * traffic;`)
-        .replace("#include <opaque_fragment>", `if (uWetness > 0.0) {
+          roughnessFactor = mix(roughnessFactor, 0.59, moisture)
+            - traffic * (0.09 * trampled + 0.10 * rim - 0.12 * hole);`)
+        .replace("#include <opaque_fragment>", `
+          outgoingLight = canopyLight(outgoingLight, totalSpecular, vTurfWorld, pressureMark * traffic);
+          if (uWetness > 0.0) {
             // The sky is reflected by many damp leaves within one
             // pixel. Average their normals as the blades merge, keeping
             // a brighter sheen on the flattened edges of the prints.
@@ -505,14 +514,17 @@ export class GrassField {
               // terms), while averaging narrow transmitted glints.
               float unresolved = (1.0 - detail) * uFullTurf;
               float glint = max(0.0, shade - vBladeMean);
-              shade -= unresolved * glint * (1.0 - 1.0 / (1.0 + 3.8 * glint));
+              float narrow = max(unresolved, uFullTurf * (1.0 - coverage) * 0.56);
+              shade -= narrow * glint * (1.0 - 1.0 / (1.0 + 3.8 * glint));
               vec3 average = mix(vec3(0.69, 1.02, 0.84), vec3(1.04, 0.99, 0.66), clamp(vBladeStraw, 0.0, 1.0));
               tips = mix(tips, cutPigment(diffuseColor.rgb * average), 0.69 * unresolved);
               diffuseColor.rgb = tips * max(0.12 * uFullTurf, shade);`
           )
           // 裏面でも法線を反転させない（両面とも地面と同じ明るさにする）
           .replace("#include <normal_fragment_begin>", "#include <normal_fragment_begin>\n  normal = normalize(vNormal);")
-          .replace("#include <opaque_fragment>", `if (uWetness > 0.0) {
+          .replace("#include <opaque_fragment>", `
+            outgoingLight = canopyLight(outgoingLight, totalSpecular, vBladeWorld, 0.0);
+            if (uWetness > 0.0) {
               outgoingLight = wetReflection(outgoingLight, vBladeWorld, vec3(0.0, 1.0, 0.0), uWetness * 0.13);
             }
             #include <opaque_fragment>`);
