@@ -34,6 +34,7 @@ function makeSwitch(seed: number) {
       const feather = 0.054 + 0.030 * Math.sin(5 * phi + seedAngle) + 0.022 * Math.sin(11 * phi - seedAngle);
       const along = t * (outer ? 0.956 : 0.89) - tip * feather;
       const radius = 0.051 + 0.046 * THREE.MathUtils.smoothstep(t, 0, 0.30)
+        + 0.017 * (1 - THREE.MathUtils.smoothstep(t, 0.045, 0.31))
         - 0.035 * THREE.MathUtils.smoothstep(t, 0.36, 0.88)
         - 0.042 * THREE.MathUtils.smoothstep(t, 0.73, 1);
       const width = radius * (outer ? 1 : 0.70) * (1 + (outer ? 0.078 : 0.030) * wave);
@@ -53,6 +54,43 @@ function makeSwitch(seed: number) {
       if (row < RINGS && col < SIDES) {
         const v = offset + row * (SIDES + 1) + col, w = v + SIDES + 1;
         indices.push(v, w, v + 1, v + 1, w, w + 1);
+      }
+    }
+  }
+  // Short hairs fan out from the top and sides of the dock, then turn
+  // into the longer hair. Start below the skin and share the first few
+  // bones so that lifting the switch never exposes a line of cut ends.
+  const guards = 64, bends = 12;
+  for (let k = 0; k < guards; k++) {
+    const first = positions.length / 3;
+    const phase = k * 2.39996 + seedAngle;
+    const angle = 2.36 * (2 * (k + 0.5) / guards - 1) + 0.04 * Math.sin(phase);
+    const end = 0.254 + 0.071 * Math.cos(phase);
+    const width = 0.0055 + 0.003 * Math.cos(3.1 * phase);
+    const tex = 0.46 + 0.44 * Math.sin(7.3 * phase);
+    for (let j = 0; j <= bends; j++) {
+      const t = j / bends, along = 0.008 + t * end;
+      const spread = THREE.MathUtils.smoothstep(t, 0, 0.59);
+      const a = angle * (0.73 + 0.33 * spread) + 0.16 * Math.sin(phase + t * 4);
+      const radius = 0.038 + (0.053 + 0.007 * Math.sin(phase * 5)) * (1 - (1 - t) ** 6)
+        - 0.013 * THREE.MathUtils.smoothstep(t, 0.55, 1);
+      const shade = (1.07 + 0.39 * Math.cos(phase * 4)) * (0.79 + 0.33 * spread);
+      const sway = 0.006 * spread * Math.sin(phase);
+      for (const edge of [-1, 1]) {
+        const w = edge * width * (1 - 0.96 * t * t);
+        const arch = 0.012 * (1 - spread);
+        positions.push(-along * LENGTH, radius * Math.cos(a) * 0.89 - w * Math.sin(a) + arch,
+          radius * Math.sin(a) + w * Math.cos(a));
+        uvs.push(tex + (edge + 1) * 0.008, 0.98 - 0.82 * t);
+        fibres.push(127 * edge, 127);
+        colors.push(shade, shade * 0.986, shade * 0.978);
+        flutterSin.push(0, sway * Math.cos(a), 0);
+        flutterCos.push(0, 0, sway * Math.sin(a));
+        bind(along);
+      }
+      if (j < bends) {
+        const i = first + 2 * j;
+        indices.push(i, i + 2, i + 1, i + 1, i + 2, i + 3);
       }
     }
   }
@@ -126,7 +164,13 @@ function shadeSwitch(shader: THREE.WebGLProgramParametersWithUniforms) {
   centroidColors(shader);
   const varying = "centroid varying vec2 vFibre, vSwitchUv; varying float vAcross;\n";
   shader.vertexShader = varying + "attribute vec2 fibre;\n" + shader.vertexShader
-    .replace("#include <begin_vertex>", "#include <begin_vertex>\nvFibre = fibre; vSwitchUv = vMapUv; vAcross = fibre.x;");
+    .replace("#include <begin_vertex>", `
+      #include <begin_vertex>
+      vFibre = fibre; vSwitchUv = vMapUv; vAcross = fibre.x;
+      // On the two solid shells the lateral ribbon coordinate is unused.
+      // Measure emergence along the sloping surface of the croup instead.
+      if (fibre.y <= 0.0) vFibre.x = -position.x + 0.74 * max(0.0, position.y);
+    `);
   shader.fragmentShader = varying + shader.fragmentShader.replace("#include <map_fragment>", `
     // Sample the covered part of the ribbon. Keep derivatives at the pixel
     // centre so changing MSAA coverage doesn't change the mip or lock width.
@@ -145,6 +189,10 @@ function shadeSwitch(shader: THREE.WebGLProgramParametersWithUniforms) {
     float cover = density * area * mix(1.0, 0.43 + 0.52 * tip, loose);
     diffuseColor.a = vFibre.y < 0.0 ? smoothstep(0.29, 0.47, vSwitchUv.y) : clamp(cover, 0.0, 1.0);
     float fibreLight = sampledDiffuseColor.g;
+    if (loose < 0.5) {
+      float undercoat = smoothstep(0.082, 0.151, vFibre.x + 0.115 * (fibreLight - 0.42));
+      diffuseColor.a *= mix(0.34, 1.0, undercoat);
+    }
     diffuseColor.rgb *= 0.73 + 0.80 * fibreLight;
     // Reconstruct the fibre direction *after* skinning and flutter.
     vec3 axis = dFdx(vViewPosition) * dFdy(vMapUv.x) - dFdy(vViewPosition) * dFdx(vMapUv.x);

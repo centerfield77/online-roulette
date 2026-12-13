@@ -2,6 +2,48 @@ import * as THREE from "three";
 import { barrel } from "../horseAnatomy";
 import { HorseTail } from "../horseTail";
 
+it("starts the short hairs under the croup and fans them out on both sides of the dock", () => {
+  const map = new THREE.Texture();
+  const tail = new HorseTail(93, "#271b14", map);
+  const { mesh } = tail;
+  const { fibre, position } = mesh.geometry.attributes;
+  const rump = new THREE.Mesh(barrel(), new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+  // Each ribbon is a connected strip of triangles. Identify the short
+  // ones by their length, independent of their ordering and UV layout.
+  const index = mesh.geometry.getIndex()!;
+  const strips: [number, number][] = [];
+  for (let i = 0; i < index.count; i += 6) {
+    const start = index.getX(i);
+    if (fibre.getY(start) <= 0) continue;
+    const end = index.getX(i + 5) - 1;
+    const previous = strips.at(-1);
+    if (previous && start === previous[1]) previous[1] = end;
+    else strips.push([start, end]);
+  }
+  const short = strips.filter(([, end]) => position.getX(end) > -0.5);
+  expect(short.length).toBeGreaterThan(0);
+  const ray = new THREE.Raycaster(new THREE.Vector3(), new THREE.Vector3(1, 0, 0));
+  const point = (i: number) => mesh.localToWorld(mesh.getVertexPosition(i, new THREE.Vector3()));
+  for (const speed of [0, 17]) {
+    tail.update(0, speed, 1.4, 3, true);
+    mesh.updateMatrixWorld(true);
+    const spread = new THREE.Box3();
+    for (const [start, end] of short) {
+      const root = point(start);
+      ray.ray.origin.set(-2, root.y, root.z);
+      expect(ray.intersectObject(rump)[0].point.x).toBeLessThan(root.x);
+      spread.expandByPoint(point(start + 2 * Math.floor((end - start) / 4)));
+    }
+    expect(spread.max.z).toBeGreaterThan(0.07);
+    expect(spread.min.z).toBeLessThan(-0.07);
+  }
+  tail.dispose();
+  mesh.geometry.dispose();
+  rump.geometry.dispose();
+  rump.material.dispose();
+  map.dispose();
+});
+
 it("pairs fine and broad locks at one root and lets their ends part under a gallop", () => {
   const map = new THREE.Texture();
   const tail = new HorseTail(93, "#271b14", map);

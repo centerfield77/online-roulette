@@ -616,7 +616,14 @@ const COAT_COLOR = /* glsl */ `
       float lather = 1.0 - smoothstep(0.002, 0.014, abs(band - 0.042 + 0.010 * (coatCloud.g - 0.5)));
       lather *= nearSkin * sweatFilm * smoothstep(0.51, 0.76, coatGrain.g + 0.19 * fibres.r);
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.37, 0.30, 0.22), 0.60 * lather);
-      shine = (1.0 - max(girth, withers)) * (1.0 - 0.36 * inner);
+      // The short hair on the croup darkens where the dock emerges.
+      // Vary the boundary with the coat fibres in bind space.
+      vec2 dock = vCoatPart.zy - vec2(0.0, 1.635 + 0.29 * (vCoatPart.x + 0.925));
+      float rootDistance = length(dock) + 0.029 * fibres.r + 0.015 * (hair - 0.5);
+      float dockShade = (1.0 - smoothstep(0.046, 0.119, rootDistance))
+        * (1.0 - smoothstep(-0.952, -0.89, vCoatPart.x));
+      diffuseColor.rgb *= 1.0 - 0.76 * dockShade;
+      shine = (1.0 - max(girth, withers)) * (1.0 - 0.36 * inner) * (1.0 - 0.61 * dockShade);
       ${BANDAGE}
 
       // Pale dust gathers at the fetlocks. In wet going, heavier drops
