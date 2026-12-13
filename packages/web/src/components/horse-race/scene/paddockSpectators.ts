@@ -126,13 +126,30 @@ export function spectatorGeometry(style: Outfit | "cheer" | "clap", detailed = f
   const feet = long ? 0.079 : 0.118;
   for (const side of [-1, 1]) {
     const x = side * feet, step = side * (camera ? 0.107 : 0.053);
-    form("#26232a", 0, 6, [x,0.01,step+0.049,0.058,0.132], [x,0.067,step+0.049,0.061,0.138],
-      [x,0.13,step,0.051,0.064]);
+    if (atRail) {
+      // A thin outsole, rounded toe and a sloping instep. The rear of
+      // the heel stays in line as the front recedes under the cuff.
+      const toe = x + 0.009 * side;
+      form("#26232a", 0, 10, [toe,0.01,step+0.049,0.057,0.132],
+        [toe,0.031,step+0.05,0.061,0.136], [toe,0.048,step+0.048,0.059,0.132],
+        [toe,0.065,step+0.037,0.056,0.12], [x,0.097,step+0.009,0.051,0.086],
+        [x,0.136,step,0.049,0.064]);
+    } else {
+      form("#26232a", 0, 6, [x,0.01,step+0.049,0.058,0.132], [x,0.067,step+0.049,0.061,0.138],
+        [x,0.13,step,0.051,0.064]);
+    }
     // Forward knees and a staggered stance should not drag the entire
     // thigh through the coat when the viewer leans over the rail.
     const thigh: Ring[] = overcoat || photographer
       ? [[side*0.082,0.636,0.008,0.078,0.08,0.81]] : [];
-    form("#ffffff", 2, 6, [x,0.094,step,0.069,0.088,0.48], [x,0.146,step,0.081,0.095],
+    // The trouser leg breaks on the shoe, tapers at the ankle, then
+    // widens behind the shin. Keep the extra folds for the front rows.
+    const calf: Ring[] = atRail ? [
+      [x,0.127,step+0.004,0.074,0.087], [x,0.155,step,0.066,0.076,0.69],
+      [x,0.191,step+0.005,0.071,0.081], [x,0.334,step*0.77+0.008,0.076,0.091],
+      [x,0.421,step*0.58+0.034,0.071,0.079,0.79],
+    ] : [[x,0.146,step,0.081,0.095]];
+    form("#ffffff", 2, atRail ? 10 : 6, [x,0.094,step,0.069,0.088,0.48], ...calf,
       [x,0.48,step*0.45+0.059,0.077,0.092], ...thigh, [side*0.093,0.83,0,0.1,0.12,0.56]);
   }
 

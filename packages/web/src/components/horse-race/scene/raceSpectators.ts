@@ -707,10 +707,16 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, supp
             diffuseColor.rgb *= 0.64 + 0.34 * smoothstep(-0.75,0.91,vFace.z);
           }
         } else if (part == 2.0) {
-          float wrinkles = noise3(vCloth.xyz * vec3(2.0,8.0,2.0)).g;
+          vec2 grain = noise3(vCloth.xyz * vec3(3.0,9.0,3.0) + vTraits.xyz).rg;
           float hem = 1.0 - smoothstep(0.14,0.32,vCloth.y);
-          float crease = 0.5 + 0.5 * sin(79.0 * vCloth.y + 6.1*wrinkles + 1.7*vFace.x);
-          diffuseColor.rgb *= (0.75 + 0.66 * wrinkles) * (1.0 - hem * 0.35 * crease);
+          float knee = 1.0 - smoothstep(0.014,0.151,abs(vCloth.y - 0.452));
+          float fold = 82.0 * vCloth.y + 7.6*grain.g + 3.6*vFace.x*vFace.y;
+          float crease = 0.5 + 0.5 * sin(fold);
+          float visible = 1.0 - smoothstep(0.012,0.065,fwidth(vCloth.y));
+          float outseam = smoothstep(0.89,0.98,vFace.x * vFace.y);
+          diffuseColor.rgb *= 0.66 + 0.69 * grain.g + 0.14 * (grain.r - 0.5);
+          diffuseColor.rgb *= 1.0 - visible * (0.18 * outseam + (hem + knee) * 0.49 * crease * crease);
+          diffuseColor.rgb *= 0.77 + 0.23 * smoothstep(-0.94,-0.12,vFace.x*vFace.y);
           diffuseColor.rgb *= 1.0 - 0.39 * smoothstep(0.62,0.82,vCloth.y);
         } else if (part == 0.0 && vCloth.y > 1.51 && abs(vCloth.x) > 0.075) {
           vec2 ear = vFace.zy;
@@ -726,7 +732,11 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, supp
           diffuseColor.rgb *= 1.0 - 0.19 * edge - 0.29 * concha;
         } else if (part == 0.0 && vCloth.y < 0.14) {
           float welt = 1.0 - smoothstep(0.023,0.036,vCloth.y);
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.135,0.132,0.123), welt);
+          vec3 sole = mix(vec3(0.027,0.025,0.024), vec3(0.54,0.51,0.45), smoothstep(0.09,0.23,vColor.g));
+          float toe = smoothstep(0.49,0.97,vFace.z);
+          float vamp = smoothstep(0.049,0.066,vCloth.y) * (1.0-smoothstep(0.076,0.095,vCloth.y));
+          diffuseColor.rgb += vec3(0.047,0.052,0.057) * toe * vamp;
+          diffuseColor.rgb = mix(diffuseColor.rgb, sole, welt);
           diffuseColor.rgb *= 1.0 - 0.47 * smoothstep(0.068,0.112,vCloth.y);
         } else if (part == 8.0) {
           vec2 page = vec2(0.5 + vCloth.x/0.392,(vCloth.y-1.157)/0.175);
