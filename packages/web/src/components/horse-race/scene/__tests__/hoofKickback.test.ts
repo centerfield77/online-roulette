@@ -164,6 +164,43 @@ it("湿った砂を深く蹴ったときは、浅く擦ったときより高く�
   }
 });
 
+it("泥は左右に散り、斜面の高低差は進行方向に飛んだ距離だけに応じる", () => {
+  const fx = kickback();
+  const { geometry } = fx.points.getObjectByName("sand-plume") as THREE.Mesh<THREE.InstancedBufferGeometry>;
+  const random = jest.spyOn(Math, "random").mockReturnValue(0.5);
+  const kick = (wetness: number, tear: number) => {
+    fx.setStyle("dirt", wetness);
+    random.mockReturnValueOnce(tear);
+    fx.emit(0, 0, 0, 17, 0.6, 0.8, "dirt", 0.026);
+    const velocity = geometry.getAttribute("velocity");
+    const vx = velocity.getX(0), vz = velocity.getZ(0);
+    const along = 0.6 * vx + 0.8 * vz;
+    expect(along).toBeLessThan(0);
+    expect(geometry.getAttribute("particle").getW(0)).toBeCloseTo(along * 0.026, 6);
+    return -0.8 * vx + 0.6 * vz;
+  };
+  try {
+    expect(kick(0, 0.08)).toBeCloseTo(0, 5);
+    expect(kick(1, 0.08) * kick(1, 0.24)).toBeLessThan(0);
+  } finally {
+    random.mockRestore();
+    fx.dispose();
+  }
+});
+
+it("芝片と砂粒を同じ形状のまま独立した軌道に分け、従来の頂点数を超えない", () => {
+  const fx = kickback();
+  const { geometry } = fx.points.getObjectByName("hoof-fragments") as THREE.Mesh<THREE.InstancedBufferGeometry>;
+  const parts = Array.from(geometry.getAttribute("aRoot").array);
+  const loose = parts.filter(id => id < 0);
+  expect(new Set(loose).size).toBeGreaterThanOrEqual(15);
+  for (const id of new Set(loose)) expect(loose.filter(part => part === id)).toHaveLength(3);
+  expect(parts).toEqual(expect.arrayContaining([0, 1, 2, 3, 4, 5]));
+  expect(geometry.getAttribute("position").count).toBeLessThanOrEqual(194);
+  expect(geometry.getIndex()!.count).toBeLessThanOrEqual(145 * 3);
+  fx.dispose();
+});
+
 it("uses one pool for turf and sand fragments and leaves time for each fragment to settle", () => {
   const fx = kickback();
   const debris = fx.points.getObjectByName("hoof-fragments") as THREE.Mesh<THREE.InstancedBufferGeometry>;

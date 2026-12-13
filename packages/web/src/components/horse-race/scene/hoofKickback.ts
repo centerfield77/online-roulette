@@ -4,8 +4,8 @@ import { SHOE_GLSL } from "./hoofMarks";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 import { NOISE_GLSL } from "./surfaceCommon";
 
-// Each stamp is born at hoof height. Ballistic fragments use world units, so
-// a telephoto lens magnifies the grit by exactly as much as the horse.
+// Each stamp is born at hoof height. Flight and fragment sizes use world
+// units. Unresolved grains are grouped by their projected size below.
 const ATTRIBUTES = /* glsl */ `
   attribute vec4 launch;
   attribute vec4 velocity;
@@ -68,8 +68,10 @@ function fragmentShape() {
   const triangles = Array.from(solid.index!.array);
   // 0 = soil, 1..2 = leaf, 3..4 = root, 5 = attached crumb, negative = loose grain.
   const root = new Array<number>(vertices.length / 3).fill(0);
-  for (let i = 0; i < 16; i++) {
-    const hair = i >= 11;
+  // Share the 194 vertices between the core, 13 torn ribbons, seven
+  // attached crumbs and 15 independent specks.
+  for (let i = 0; i < 13; i++) {
+    const hair = i >= 9;
     const angle = i * 2.40;
     const u = Math.cos(angle), v = Math.sin(angle);
     const reach = 0.23 + 0.20 * Math.sin(3.9 * i);
@@ -87,9 +89,8 @@ function fragmentShape() {
     }
     triangles.push(start, start + 1, start + 2, start + 1, start + 3, start + 2, start + 2, start + 3, start + 4);
   }
-  // Reuse the vertex budget of six ribbons for seven small aggregates.
-  // Their normals are attachment directions on the tumbling core.
-  for (let i = -7; i <= 10; i++) {
+  // The crumbs' normals are attachment directions on the tumbling core.
+  for (let i = -7; i <= 15; i++) {
     if (i === 0) continue;
     const start = vertices.length / 3;
     const crumb = i < 0;
@@ -149,25 +150,34 @@ const CLOD_VERTEX = /* glsl */ `
       vec3 seed = fract((particle.x - aRoot) * vec3(11.716, 19.412, 7.242));
       // Grit separates over the last part of breakover. The larger specks
       // do not necessarily launch the fastest or spread the widest.
-      t -= 0.018 * seed.z;
+      float water = (1.0 - turf) * wet;
+      t -= seed.z * (0.021 + 0.022 * water);
       float grainSize = fract(seed.y * 7.38 + seed.z * 13.79);
-      float rise = velocity.y * (0.54 + seed.x * 0.62);
+      // Late droplets separate from the heel last. They must land
+      // before the parent instance is reclaimed by the pool.
+      float rise = min(velocity.y * (0.58 + seed.x * (0.68 + 0.33 * water)),
+                       4.905 * (velocity.w - 0.045));
       float altitude = t * (rise - 4.905 * t);
       if (altitude < 0.0) {
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
         return;
       }
-      float leaf = turf * step(0.42, seed.z);
-      float release = 0.76 + seed.z * 0.62;
-      vec2 speed = velocity.xz * release + (seed.yz - 0.5) * (2.28 - wet);
+      float leaf = turf * step(0.49, seed.z);
+      float release = 0.56 + seed.z * 0.92;
+      vec2 speed = velocity.xz * release + (seed.yz - 0.5) * (2.76 - 0.81 * wet);
       float drag = 1.0 + t * (0.71 + 1.24 * (1.0 - grainSize) + leaf * 2.3 * t);
       vec2 delta = speed * (t / drag);
       altitude += particle.w * release * (t / drag);
       float tilt = seed.y * 6.28 + 28.0 * seed.z * t;
       vec2 facet = position.xy * vec2(1.0, 0.88 + leaf * 1.75 + 0.34 * wet);
       vec4 mv = viewMatrix * vec4(origin + vec3(delta.x, altitude, delta.y), 1.0);
-      float radius = mix(0.00068 + 0.0027 * grainSize * grainSize, 0.00125 + 0.0028 * grainSize, leaf)
-        * (1.0 + wet * 0.27);
+      // When individual grains drop below the TV camera's resolution,
+      // the largest facets represent clusters still travelling together.
+      // Preserve the true scale on close-ups and let the rest disperse.
+      float distant = smoothstep(1.15, 4.5, -mv.z / projectionMatrix[1][1]);
+      float cluster = smoothstep(0.28, 0.93, grainSize) * (1.0 - smoothstep(0.23, 0.65, t));
+      float radius = mix(0.0009 + 0.0034 * grainSize * grainSize, 0.00165 + 0.0038 * grainSize, leaf)
+        * (1.0 + wet * 0.31) * (1.0 + 1.64 * distant * cluster);
       vec2 flake = mat2(cos(tilt), sin(tilt), -sin(tilt), cos(tilt)) * facet * radius;
       if (turf < 0.5) {
         // Draw out the fine spray along its projected velocity over a
@@ -175,12 +185,12 @@ const CLOD_VERTEX = /* glsl */ `
         vec2 v = speed / (drag * drag);
         vec2 streak = (mat3(viewMatrix) * vec3(v.x, rise - 9.81 * t, v.y)).xy;
         // An exposure streak has a length in metres, independent of grit size.
-        flake += streak * dot(flake, streak) / max(0.1, length(streak)) * 0.00052 / max(0.0015, radius);
+        flake += streak * dot(flake, streak) / max(0.1, length(streak)) * 0.00087 / max(0.0015, radius);
       }
       mv.xy += flake;
-      light = 0.46 + 0.82 * seed.x + 0.18 * leaf * cos(tilt);
+      light = 0.43 + 0.82 * seed.x + 0.33 * leaf * cos(tilt);
       crown = leaf;
-      glint = wet * (1.0 - turf) * 0.32 * seed.x * seed.x;
+      glint = water * (0.12 + 0.45 * seed.x * seed.x) * smoothstep(0.0, 0.12, altitude);
       gl_Position = projectionMatrix * mv;
       return;
     }
@@ -314,7 +324,7 @@ const CLOUD_VERTEX = /* glsl */ `
     float arc = t * (velocity.y - 4.905 * t);
     float sprayHeight = mix(travel.y - 0.95 * age * age, arc, wet);
     travel.y = mix(sprayHeight, travel.y + 0.20 * age - 0.38 * wet * age * age, fine) + particle.w * drift;
-    float spread = particle.y * (0.17 + 1.97 * pow(age, 0.69)) * (1.0 - 0.28 * wet);
+    float spread = particle.y * (0.17 + 1.97 * pow(age, 0.69)) * (1.0 - 0.13 * wet);
     vec2 axis = (mat3(viewMatrix) * travel).xy;
     float lengthInView = length(axis);
     float yaw = particle.x * 6.28 + age * (0.42 + 0.51 * particle.x);
@@ -322,7 +332,7 @@ const CLOUD_VERTEX = /* glsl */ `
     vec2 direction = fine > 0.5 ? vec2(cos(yaw), sin(yaw)) : axis / max(lengthInView, 0.00001);
     vec3 center = launch.xyz + travel * (1.0 - 0.42 * spray);
     vec4 mv = viewMatrix * vec4(center, 1.0);
-    float fan = mix(0.72, 0.86 + 0.42 * particle.x, wet);
+    float fan = mix(0.72, 0.88 + 0.69 * particle.x, wet);
     vec2 shape = position.xy * spread * vec2(1.0, mix(1.0, fan, spray));
     shape.x += position.x * lengthInView * 0.64 * spray;
     mv.xy += mat2(direction.x, direction.y, -direction.y, direction.x) * shape;
@@ -334,7 +344,7 @@ const CLOUD_VERTEX = /* glsl */ `
     // When a grain covers less than a pixel, carry its missing coverage
     // in the jet. Use projected size so a long lens retains the fine spray.
     float unresolved = smoothstep(1.6, 4.8, -mv.z / projectionMatrix[1][1]);
-    opacity *= 0.63 + 0.37 * unresolved;
+    opacity *= 0.63 + 0.37 * unresolved + wet * spray * (0.12 + 0.15 * unresolved);
     float forward = max(dot(normalize(center - cameraPosition), sun), 0.0);
     backlight = (0.77 + 0.19 * fine + 0.78 * forward * forward) * (1.0 - 0.18 * wet);
   }
@@ -373,10 +383,13 @@ const CLOUD_FRAGMENT = /* glsl */ `
       float beads = smoothstep(0.28, 0.76, spray.r + 0.46 * (grit.b - 0.5));
       // Wet sand separates into small groups. Treat these as partial
       // coverage so even the dense centre reveals gaps between grains.
-      float depth = coverage * (0.24 + beads * (0.92 + 1.14 * roll.b));
+      float depth = coverage * (0.14 + beads * (1.22 + 1.36 * roll.b));
       coverage = mix(coverage, 1.0 - exp(-depth), wet * jet);
       color *= 1.0 - 0.43 * wet * jet * beads;
-      color += vec3(0.43, 0.47, 0.52) * wet * jet * beads * smoothstep(0.58, 0.89, spray.g);
+      // Highlight only the broken, upward facing spray, leaving holes
+      // through to the legs behind it even in the densest patch.
+      float glints = smoothstep(0.49, 0.81, spray.g + 0.21 * field.x);
+      color += vec3(0.48, 0.54, 0.63) * wet * jet * beads * glints;
     }
     gl_FragColor = vec4(color, min(1.0, coverage));
     #include <tonemapping_fragment>
@@ -419,8 +432,8 @@ const SPLASH_VERTEX = /* glsl */ `
     vec2 seed = fract(sin(vec2(dot(axis, vec2(31.62, 9.14)), dot(axis, vec2(9.25, 11.36))) + particle.x) * 873.34);
     float r = detached ? 1.0 : position.z;
     float push = particle.y * (0.80 - 0.31 * axis.x + 0.28 * seed.x);
-    float speed = (1.35 + 1.32 * seed.y) * push;
-    float lift = (0.58 + 0.95 * seed.x) * push;
+    float speed = (1.48 + 1.51 * seed.y) * push;
+    float lift = (0.62 + 1.12 * seed.x) * push;
     float flight = min(t, 2.0 * lift / 9.81);
     if (detached) {
       speed *= 1.04 + 0.33 * seed.x;
@@ -439,7 +452,7 @@ const SPLASH_VERTEX = /* glsl */ `
     detail = axis * r;
     if (detached) {
       detail = position.z == -1.0 ? vec2(-1.73, -1.0) : position.z == -2.0 ? vec2(1.73, -1.0) : vec2(0.0, 2.0);
-      float radius = (0.0016 + 0.0038 * seed.x * seed.x) * particle.y;
+      float radius = (0.0023 + 0.0051 * seed.x * seed.x) * particle.y;
       vec2 motion = (mat3(viewMatrix) * vec3(d.x / max(t, 0.001), lift - 9.81 * t, d.y / max(t, 0.001))).xy;
       mv.xy += detail * radius + 0.00065 * motion * detail.y;
       fade *= smoothstep(0.01, 0.045, t) * smoothstep(0.0, 0.02, h);
@@ -632,14 +645,14 @@ export class HoofKickback {
     for (let i = 0; i < pieces; i++) {
       const tuft = sod && i === 0;
       const speedFraction = Math.random();
-      const spread = (Math.random() - 0.5) * (onGrass ? 2.10 : 2.83) * energy;
-      const rise = tuft ? 2.3 + Math.random() * 1.2
-        : 0.68 + speedFraction * 0.86 + Math.random() * (onGrass ? 2.38 : 2.76);
+      const spread = (Math.random() - 0.5) * (onGrass ? 2.72 : 3.32) * energy;
+      const rise = tuft ? 2.62 + Math.random() * 1.34
+        : 0.85 + speedFraction * 0.92 + Math.random() * (onGrass ? 2.45 : 2.56);
       const scale = Math.random() ** 2;
       const throwback = speed * (0.11 + 0.37 * speedFraction) * (tuft ? 0.78 : 1) * (1 - 0.19 * wet - 0.1 * scale);
       const lift = rise * energy * (1 - 0.15 * wet - 0.1 * scale);
-      const radius = (tuft ? 0.024 + scale * 0.013
-        : onGrass ? 0.004 + scale * 0.010 : 0.0021 + scale * (0.008 + 0.0027 * wet * impulse))
+      const radius = (tuft ? 0.026 + scale * 0.016
+        : onGrass ? 0.005 + scale * 0.013 : 0.0024 + scale * (0.008 + 0.0024 * wet * impulse))
         * (0.58 + 0.42 * impulse) * (1 + wet * 0.17);
       this.clods.emit(t, x, groundY, z, -dirX * throwback - dirZ * spread, lift,
         -dirZ * throwback + dirX * spread, 2 * lift / 9.81 + 0.19, radius, onGrass ? 1 : 0, -grade * throwback);
@@ -651,11 +664,14 @@ export class HoofKickback {
       // a denser fan up and back, with less horizontal speed.
       const bite = wet * tear;
       const kick = speed * (0.33 + Math.random() * 0.14) * (1 - 0.05 * wet - 0.24 * bite);
-      const life = (0.57 + Math.random() * 0.21) * (1.0 - 0.46 * wet);
-      const rise = (1.97 + Math.random() * 1.22) * (1 - wet * 0.38 + bite * 0.69) * energy;
+      // Mud escapes to either side as the loaded edge breaks through.
+      // Use the existing strike seed so other particles keep their timing.
+      const cross = wet * energy * Math.sin(tear * 19.7) * 1.82;
+      const life = (0.57 + Math.random() * 0.21) * (1.0 - 0.39 * wet);
+      const rise = (1.97 + Math.random() * 1.22) * (1 - wet * 0.21 + bite * 0.71) * energy;
       const density = (0.84 - 0.12 * wet + 0.55 * bite) * (0.52 + 0.48 * impulse);
-      this.cloud.emit(t, x, groundY + 0.035, z, -dirX * kick, rise,
-        -dirZ * kick, life, 0.42 + Math.random() * 0.22, density, -grade * kick);
+      this.cloud.emit(t, x, groundY + 0.035, z, -dirX * kick - dirZ * cross, rise,
+        -dirZ * kick + dirX * cross, life, 0.42 + Math.random() * 0.22, density, -grade * kick);
       const suspension = (1 - wet) * (1 - wet) * impulse;
       if (suspension > 0.04) {
         const drift = (Math.random() - 0.5) * 1.65;
