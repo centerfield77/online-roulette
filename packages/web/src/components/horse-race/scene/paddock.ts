@@ -369,6 +369,7 @@ export class Paddock {
     horse.root.position.y += RING_HEIGHT;
     horse.root.rotation.y = heading;
     horse.update(dt, walker.speed);
+    horse.reflectionRing.set(PADDOCK_CENTER.x, PADDOCK_CENTER.z, this.shape.straightHalf, this.shape.radius + 3);
     // 引き手は馬の左（進む向きの左 = 周回の内側）、肩の横
     const forwardX = Math.cos(heading);
     const forwardZ = -Math.sin(heading);

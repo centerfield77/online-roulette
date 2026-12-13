@@ -3,7 +3,7 @@ import { centroidColors } from "./centroidColors";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 import { EYE, maneTexture } from "./horseAnatomy";
 import type { CoatUniforms } from "./horseCoat";
-import { ROOF, STANDS } from "./standCanopy";
+import { COURSE_REFLECTION } from "./courseReflection";
 
 /** All runners share the mane and portrait maps. The coat renders while the photographs load. */
 let users = 0;
@@ -392,20 +392,16 @@ export function goggleMaterial(color: string, { uGroom, uSand, uSpray }: RiderSp
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, noise3DUniform(), { uGroom, uSand, uSpray, uTrack: { value: track } });
     const lens = `
-      uniform vec4 uTrack;
-      centroid varying vec3 vLens, vBounce, vSite;
-      centroid varying vec2 vGlass, vCourse;
+      centroid varying vec3 vLens, vBounce;
+      centroid varying vec2 vGlass;
     `;
     shader.vertexShader = lens + shader.vertexShader.replace("#include <begin_vertex>",
       `#include <begin_vertex>
       vLens = position;
       vGlass = 2.0 * uv - 1.0;
       vec3 incident = normalize((modelViewMatrix * vec4(position, 1.0)).xyz);
-      vBounce = inverseTransformDirection(reflect(incident, normalize(normalMatrix * normal)), modelViewMatrix);
-      vec3 lensPoint = (modelMatrix * vec4(position, 1.0)).xyz;
-      vSite = lensPoint - vec3(${((STANDS.start + STANDS.end) / 2).toFixed(3)}, 0.0, ${STANDS.front.toFixed(3)});
-      vCourse = vec2(dot(lensPoint.xz, uTrack.xy) + uTrack.z, lensPoint.y - uTrack.w);`);
-    shader.fragmentShader = NOISE3D_GLSL + RIDER_SPRAY + lens + shader.fragmentShader.replace("#include <opaque_fragment>", `
+      vBounce = inverseTransformDirection(reflect(incident, normalize(normalMatrix * normal)), modelViewMatrix);`);
+    shader.fragmentShader = NOISE3D_GLSL + RIDER_SPRAY + COURSE_REFLECTION + lens + shader.fragmentShader.replace("#include <opaque_fragment>", `
       vec3 ray = inverseTransformDirection(reflect(-normalize(vViewPosition), normal), viewMatrix);
       float footprint = min(1.0, length(fwidth(ray)));
       // Intersect the reflected ray with the underside of the peak in
@@ -421,16 +417,9 @@ export function goggleMaterial(color: string, { uGroom, uSand, uSpray }: RiderSp
       float skyline = ray.y - 0.050 - 0.24 * (trees.r - 0.5) - 0.022 * sin(9.0 * ray.x + ray.z * 4.0)
         - 0.086 * leaves * (1.0 - smoothstep(0.016, 0.12, footprint));
       float haze = 0.016 + 0.36 * footprint;
-      // Project onto the real grandstand frontage. Keep coordinates
-      // scaled by -ray.z so rays parallel to the facade stay finite.
-      float toward = max(0.0, -ray.z);
-      vec2 facade = vSite.xy * toward + vSite.z * ray.xy;
-      float span = ${ROOF.span.toFixed(3)} * toward;
-      float top = ${(ROOF.height + ROOF.lip.y).toFixed(3)} * toward;
-      float blur = 0.25 + 0.48 * footprint * max(1.0, vSite.z);
-      float stand = smoothstep(0.02, 0.09, toward) * step(0.0, vSite.z)
-        * smoothstep(-blur, blur, min(span - abs(facade.x), min(top - facade.y, facade.y)));
-      float sky = smoothstep(-haze, haze, skyline) * (1.0 - blocked) * (1.0 - stand);
+      vec3 site = cameraPosition - vViewPosition * mat3(viewMatrix);
+      StandLight stand = standLight(site, ray, footprint);
+      float sky = smoothstep(-haze, haze, skyline) * (1.0 - blocked) * (1.0 - stand.mask);
       float horizon = 1.0 - smoothstep(0.01, 0.16 + haze, abs(skyline));
       float edge = pow(clamp(1.0 - abs(dot(normal, normalize(vViewPosition))), 0.0, 1.0), 2.4);
       // The square-to-disk map in racingGoggle keeps the same radial
@@ -458,23 +447,11 @@ export function goggleMaterial(color: string, { uGroom, uSand, uSpray }: RiderSp
       #endif
       vec3 daylight = min(1.6 * clouds, vec3(2.4)) + vec3(0.085, 0.116, 0.15);
       outgoingLight += daylight * sky * (0.10 + 0.41 * fresnel);
-      float mullion = 0.5 + 0.5 * sin(facade.x / max(0.04, toward));
-      float glass = smoothstep(0.1, 0.6, mullion) * (1.0 - smoothstep(0.75, 3.5, blur))
-        * (0.85 + 0.92 * leaves);
-      float tier = 1.0 - smoothstep(0.0, 1.2 * toward + blur, abs(facade.y - 0.62 * top));
+      float glass = stand.glass * (0.85 + 0.92 * leaves);
       vec3 apron = vec3(0.019, 0.026, 0.022) * horizon * (0.22 + trees.g);
-      apron += stand * vec3(0.029, 0.038, 0.049) * (0.56 + 0.36 * glass + 2.2 * tier * glass);
+      apron += stand.mask * vec3(0.029, 0.038, 0.049) * (0.56 + 0.36 * glass + 2.2 * stand.tier * glass);
       apron += vec3(0.018, 0.027, 0.009) * turf;
-      // Angle subtended by the near or far 12 cm tube. As the ray
-      // becomes parallel to the straight the rail fades into the distance.
-      float across = dot(ray.xz, uTrack.xy);
-      float distanceToSide = max(0.025, 1.0 - sign(across) * vCourse.x);
-      float invRange = abs(across) / distanceToSide;
-      float below = ray.y + vCourse.y * invRange;
-      float radiusY = 0.06 * invRange;
-      float pixel = 0.003 + 0.54 * footprint;
-      float rail = (1.0 - smoothstep(max(0.0, radiusY - pixel), radiusY + pixel, abs(below)))
-        * min(1.0, radiusY / pixel);
+      float rail = trackRail(site, ray, footprint);
       outgoingLight += (apron + fresnel * vec3(0.50, 0.51, 0.44) * rail) * (1.0 - blocked);
       #if NUM_DIR_LIGHTS > 0
         vec3 sun = inverseTransformDirection(directionalLights[0].direction, viewMatrix);

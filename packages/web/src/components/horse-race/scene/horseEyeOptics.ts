@@ -1,7 +1,67 @@
 import * as THREE from "three";
+import { COURSE_REFLECTION } from "./courseReflection";
 import { EYE, EYE_CURVE, EYE_FRAME, EYE_SLOPE, LID } from "./horseAnatomy";
 import type { CoatUniforms } from "./horseCoat";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
+
+// The walking ring is a stadium with two passages through its outer
+// rail (tools/blender/paddock.py). Intersect the straight first. If its
+// end has been passed, take the far root on that semicircle instead.
+const paddockReflection = /* glsl */ `
+  uniform vec4 uRing;
+  float roundEnd(vec2 offset, vec2 direction, float radius) {
+    float a = max(1e-6, dot(direction, direction));
+    float b = dot(direction, offset);
+    float c = dot(offset, offset) - radius * radius;
+    return (sqrt(max(0.0, b*b - a*c)) - b) / a;
+  }
+
+  // Both straight sections and the west semicircle of the gallery
+  // are 40 m from the ring axis. The east side opens onto the yard.
+  vec3 paddockGallery(vec3 site, vec3 ray, float footprint) {
+    vec2 from = site.xz - uRing.xy;
+    float range = (40.0 - sign(ray.z) * from.y) / max(abs(ray.z), 1e-6);
+    float x = from.x + ray.x * range;
+    if (x < -uRing.z) {
+      range = roundEnd(from + vec2(uRing.z, 0.0), ray.xz, 40.0);
+    }
+    vec3 hit = vec3(from.x, site.y, from.y) + range * ray;
+    float blur = 0.08 + 0.5 * footprint * range;
+    float end = (hit.z > 0.0 ? 65.0 : 13.25) - hit.x;
+    float mask = smoothstep(-blur, blur, min(end, 13.36 - hit.y))
+      * smoothstep(-2.0 - blur, blur, hit.y) * smoothstep(0.0, 1.0, range);
+    float edge = abs(mod(hit.y - 0.96, 4.45) - 2.225);
+    float trim = 1.0 - smoothstep(0.24, 0.54 + blur, 2.225 - edge);
+    // Resolve reflections from separate bays only while the inter-row
+    // openings are still wider than a pixel on the cornea.
+    vec2 crowd = noise3(hit * vec3(0.021, 0.012, 0.022) + 0.47).rg;
+    float detail = 1.0 - smoothstep(0.24, 2.2, blur);
+    float lights = smoothstep(0.49, 0.78, crowd.g + 0.14 * crowd.r) * detail;
+    return vec3(mask, (0.20 + 0.80 * lights) * trim * detail, lights);
+  }
+
+  float paddockRails(vec3 site, vec3 ray, float footprint) {
+    vec2 from = site.xz - uRing.xy;
+    float radius = uRing.w;
+    float inset = radius - length(vec2(max(abs(from.x) - uRing.z, 0.0), from.y));
+    if (inset <= 0.0) return 0.0;
+
+    float range = (radius - sign(ray.z) * from.y) / max(abs(ray.z), 1e-6);
+    float x = from.x + ray.x * range;
+    if (abs(x) > uRing.z) {
+      vec2 offset = from - vec2(sign(x) * uRing.z, 0.0);
+      range = roundEnd(offset, ray.xz, radius);
+    }
+    vec2 hit = from + range * ray.xz;
+    float blur = 0.03 + 0.5 * footprint * range;
+    float gap = min(max(abs(hit.x - 22.0) - 2.5, -hit.y), max(hit.x + uRing.z, abs(hit.y) - 3.0));
+    float visibility = smoothstep(-blur, blur, gap) * smoothstep(0.0, 0.45, inset);
+    float invRange = 1.0 / max(0.02, range);
+    float pixel = 0.003 + 0.54 * footprint;
+    return visibility * (reflectedTube(ray.y, site.y - 1.60, 0.065, invRange, pixel)
+                       + reflectedTube(ray.y, site.y - 0.90, 0.065, invRange, pixel));
+  }
+`;
 
 const orbit = /* glsl */ `
   uniform float uLid;
@@ -148,25 +208,34 @@ const fragment = /* glsl */ `
     float sky = smoothstep(treeLine - 0.12 - footprint * 0.32, treeLine + 0.094 + footprint * 0.32, ray.y);
     // The cornea catches a narrow band of open sky below the upper lashes.
     float brow = 1.0 - smoothstep(0.52, 0.96, ray.y);
-    // Break up the rail behind silhouettes reflected from the apron.
-    // The pale apron and grass also reflect across the dark pupil below it.
-    float bay = sin(12.0 * ray.x - 9.0 * ray.z + 5.7 * cover.r);
-    float rail = 1.0 - smoothstep(0.002, 0.047 + 0.47 * footprint, abs(ray.y + 0.245 + 0.08 * ray.x));
-    float clearing = 0.38 * bay + 1.35 * (cover.r - 0.5) + 0.47 * cover.g;
-    rail *= smoothstep(-0.34, 0.97, clearing) * min(1.0, 0.04 / max(0.001, footprint));
+    // Resolve the white rail below the horizon at its actual distance.
+    // Include both eyes' offsets as the head turns or dips in a stride.
+    vec3 site = cameraPosition - vViewPosition * mat3(viewMatrix);
+    float rail = uRing.w > 0.0 ? paddockRails(site, ray, footprint) : trackRail(site, ray, footprint);
     float turf = smoothstep(0.19, 0.64, -ray.y);
-    vec3 field = mix(vec3(0.19,0.22,0.27), vec3(0.084,0.094,0.061), turf)
-      * (0.17 + 1.71 * cover.r) + vec3(0.57, 0.62, 0.71) * rail;
-    // The clear tear film is much smoother than the environment-lit coat.
-    // Resolve bright clouds and compress only the solar disk. A broken
-    // second reflection just below the canopy comes from the stand windows.
+    vec3 ground = uRing.w > 0.0 ? vec3(0.12,0.10,0.076) : vec3(0.084,0.094,0.061);
+    vec3 field = mix(vec3(0.19,0.22,0.27), ground, turf) * (0.17 + 1.71 * cover.r);
     vec3 clouds = mix(radiance, vec3(dot(radiance, vec3(0.25, 0.55, 0.20))), 0.52);
     vec3 skylight = min(6.0 * clouds, vec3(9.0)) + vec3(0.39, 0.52, 0.64);
-    float windows = 1.0 - smoothstep(0.0, 0.025 + 0.5 * footprint, abs(ray.y - 0.055));
-    field += vec3(1.25, 1.45, 1.51) * windows * smoothstep(0.52, 0.91, -bay)
-      * min(1.0, 0.033 / max(0.001, footprint));
+    // The sky must not reappear under the foot of a building.
+    sky *= smoothstep(-0.085 - footprint * 0.4, 0.05 + footprint * 0.4, ray.y);
     vec3 reflected = mix(field, skylight, sky);
-    vec3 reflection = (reflected * fresnel + specularSun) * brow;
+    // On the stand side the roof cuts into the sky. Only the narrow
+    // glazed tier catches a second, broken strip of bright cloud.
+    StandLight stand = standLight(site, ray, footprint);
+    vec3 grandstand = vec3(0.14, 0.17, 0.21) * (0.36 + 1.42 * cover.g)
+      + skylight * (0.03 + 0.12 * stand.glass) * (0.28 + 1.8 * stand.tier);
+    reflected = mix(reflected, grandstand, stand.mask);
+    float blocked = stand.mask;
+    if (uRing.w > 0.0) {
+      vec3 gallery = paddockGallery(site, ray, footprint);
+      vec3 decks = vec3(0.14, 0.16, 0.17) * (0.19 + cover.r + 0.81 * gallery.z)
+        + skylight * (0.02 + 0.15 * gallery.y + 0.05 * gallery.z);
+      reflected = mix(reflected, decks, gallery.x);
+      blocked = max(blocked, gallery.x);
+    }
+    reflected = mix(reflected, vec3(1.85, 1.94, 1.91) * (0.38 + cover.r), min(1.0, rail) * (0.54 + 0.41 * cover.g));
+    vec3 reflection = (reflected * fresnel + specularSun * (1.0 - blocked)) * brow;
     // Both lids travel over the convex cornea. Clip its moving
     // highlights too, leaving a moist line at the aperture.
     vec2 p = vOrbit / vec2(0.036, 0.020);
@@ -249,7 +318,7 @@ const fragment = /* glsl */ `
 `;
 
 export function eyeMaterial({ uGroom, uLid, uFlare, uJaw }: Pick<CoatUniforms, "uGroom" | "uLid" | "uFlare" | "uJaw">,
-  { body, dapple }: { body: string; dapple: boolean }) {
+  { body, dapple }: { body: string; dapple: boolean }, track: THREE.Vector4, ring: THREE.Vector4) {
   const material = new THREE.MeshStandardMaterial({ color: "#16100e", roughness: 0.16 });
   // Keep the iris brown even on a grey. Copper coats bias it towards
   // chestnut, with a stable value shared by both eyes of each runner.
@@ -261,13 +330,14 @@ export function eyeMaterial({ uGroom, uLid, uFlare, uJaw }: Pick<CoatUniforms, "
   material.customProgramCacheKey = () => "horse-eye";
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, noise3DUniform(), {
+      uTrack: { value: track }, uRing: { value: ring },
       uGroom, uLid, uFlare, uJaw, uSilver: { value: dapple ? 1 : 0 },
       uLidCoat: { value: coat.clone().multiplyScalar(dapple ? 0.42 : 0.72) },
       uIrisPigment: { value: pigment },
     });
     shader.vertexShader = "attribute vec3 lipPull, chinDrop; uniform float uFlare, uJaw;\n" + orbit +
       shader.vertexShader.replace("#include <begin_vertex>", vertex);
-    shader.fragmentShader = NOISE3D_GLSL + orbit + iris +
+    shader.fragmentShader = NOISE3D_GLSL + COURSE_REFLECTION + paddockReflection + orbit + iris +
       shader.fragmentShader.replace("#include <opaque_fragment>", fragment);
   };
   return material;

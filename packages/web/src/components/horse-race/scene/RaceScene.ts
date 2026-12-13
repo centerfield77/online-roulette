@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { goggleTrackPlane } from "./jockeyHeadgear";
+import { reflectionTrackPlane } from "./courseReflection";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import { Pass } from "three/examples/jsm/postprocessing/Pass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
@@ -1522,7 +1522,7 @@ export class RaceScene {
       // コース上の位置を周回コースの形へ写し、走る向きへ向ける
       const p = this.runningPath.pointAt(x, z, this.trackPoint);
       horse.root.position.set(p.x, p.y, p.z);
-      goggleTrackPlane(horse.goggleTrack, p, z, this.halfWidth);
+      reflectionTrackPlane(horse.reflectionTrack, p, z, this.halfWidth);
       // The same tangent is used at 30/60/120 Hz and when seeking into a replay.
       // Differencing this frame against the previous display frame twisted a horse at cuts.
       const lateralSpeed = this.racingLine

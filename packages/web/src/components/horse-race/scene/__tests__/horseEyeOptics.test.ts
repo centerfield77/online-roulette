@@ -7,11 +7,12 @@ function optics(body: string, dapple = false, variation = 0.5) {
   const controls = {
     uGroom: { value: new THREE.Vector3(0.2, variation, 0.8) }, uLid: { value: 0 }, uFlare: { value: 0 }, uJaw: { value: 0 },
   };
-  const material = eyeMaterial(controls, { body, dapple });
+  const track = new THREE.Vector4(0, 0, 0, 0), ring = track.clone();
+  const material = eyeMaterial(controls, { body, dapple }, track, ring);
   const shader = { ...THREE.ShaderLib.standard, uniforms: {} } as Parameters<typeof material.onBeforeCompile>[0];
   material.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
   material.dispose();
-  return { shader, controls, pigment: shader.uniforms.uIrisPigment.value as THREE.Color };
+  return { shader, controls, track, ring, pigment: shader.uniforms.uIrisPigment.value as THREE.Color };
 }
 
 it("keeps the eyes brown on a silver coat and varies pigment across chestnut and black runners", () => {
@@ -37,4 +38,19 @@ it("uses one moving lid profile for corneal reflections, iris shading and the wa
   expect(shader.fragmentShader).toContain("uIrisPigment");
   expect(shader.fragmentShader).toContain("reflect(-view, n)");
   expect(pigment).toEqual(original);
+});
+
+it("moves the two paddock rails and the racing rail with the runner, without changing the iris", () => {
+  const { shader, track, ring } = optics("#482a21");
+  const other = optics("#482a21");
+  ring.set(186, -148, 27, 21);
+  expect(shader.uniforms.uRing.value).toBe(ring);
+  expect(other.shader.uniforms.uRing.value.w).toBe(0);
+  ring.setScalar(0);
+  track.set(0, 1 / 14, -0.75, 1.04);
+  expect(shader.uniforms.uTrack.value).toBe(track);
+  expect(shader.uniforms.uRing.value.w).toBe(0);
+  expect(other.shader.uniforms.uTrack.value.length()).toBe(0);
+  expect(shader.fragmentShader).toContain("standLight(site, ray, footprint)");
+  expect(shader.fragmentShader).toContain("paddockRails(site, ray, footprint)");
 });
