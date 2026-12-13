@@ -97,10 +97,12 @@ function railHardware(uniforms: CourseUniforms, top: number) {
 // The uprights and their diagonal braces share the same coat of green
 // paint. Its broad reflection remains visible even on the shaded side.
 const POST_BOUNCE = /* glsl */ `
-  vec3 postBounce(float rayY, float age) {
-    vec3 verge = vec3(0.155, 0.212, 0.097);
-    vec3 sky = mix(verge, uSkyHorizon * vec3(0.82, 0.87, 0.73), smoothstep(-0.52, 0.64, rayY));
-    return sky * (0.062 + 0.082 * age + 0.017 * uWetness);
+  vec3 postBounce(float rayY, float age, float clearance) {
+    // Close to the socket, the reflected hemisphere fills with leaves
+    // and earth. Only the exposed part of the tube catches the sky.
+    vec3 verge = vec3(0.168, 0.192, 0.074);
+    vec3 sky = mix(verge, uSkyHorizon * vec3(0.85, 0.86, 0.64), smoothstep(-0.29, 0.69, rayY) * clearance);
+    return sky * (0.043 + 0.069 * age + 0.017 * uWetness);
   }
 `;
 
@@ -115,23 +117,41 @@ function createStayMaterials(uniforms: CourseUniforms, atlas: THREE.Texture, det
       shader.uniforms.uRailDetail = { value: detail };
       const surface = "centroid varying vec3 vStayPoint;\n";
       shader.vertexShader = surface + shader.vertexShader.replace("#include <project_vertex>", `
-        vStayPoint = position * vec3(1.82, 0.87, 1.28) + vec3(3.43, 1.28, 2.76) * vVerge.w;
+        vStayPoint = position * vec3(2.83, 2.08, 2.61) + vec3(3.43, 1.28, 2.76) * vVerge.w;
         #include <project_vertex>
       `);
       shader.fragmentShader = "uniform vec3 uSkyHorizon; uniform float uWetness;\n" +
         surface + "uniform sampler3D uRailDetail;\n" + POST_BOUNCE + shader.fragmentShader
           .replace("#include <color_fragment>", `
             #include <color_fragment>
-            if (vVerge.z < 0.5) {
+            if (vVerge.z < -1.5) {
+              // Broken sod picks up the straw colour towards the rim.
+              vec3 flecks = texture(uRailDetail, vStayPoint * 2.21).rgb;
+              float straw = smoothstep(0.17, 0.62, -vVerge.y - flecks.g);
+              float scuff = smoothstep(0.044, 0.156, flecks.r + 0.36 * flecks.b);
+              diffuseColor.rgb *= mix(vec3(0.61,0.52,0.51), vec3(0.92,0.99,1.05), straw);
+              diffuseColor.rgb *= (1.16 - 0.57 * scuff) * (1.0 - 0.41 * uWetness);
+              diffuseColor.a = 1.0 - straw * (0.96 - 0.71 * scuff);
+            } else if (vVerge.z < 0.5) {
               // The same enamel as the upright, with exposed zinc at the
               // edges of chips and a darker return inside the socket.
               vec3 paint = texture(uRailDetail, vStayPoint).rgb;
               float scratch = smoothstep(0.16, 0.54, paint.b);
-              float run = smoothstep(0.061, 0.34, paint.r);
+              float run = smoothstep(0.044, 0.16, paint.r);
               float dirt = smoothstep(0.12, 0.44, paint.g) * (1.0 - smoothstep(0.08, 0.56, vVerge.x));
-              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.31, 0.32, 0.27), 0.70 * scratch);
-              diffuseColor.rgb *= 1.0 - 0.30 * run;
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.21, 0.22, 0.19), 0.52 * scratch);
+              diffuseColor.rgb *= 1.0 - 0.41 * run;
               diffuseColor.rgb *= mix(vec3(1.0), vec3(0.72, 0.46, 0.37), dirt);
+              if (vVerge.z < -0.5) {
+                // A narrow gasket under the rolled flange. Its edge
+                // catches light only when it spans a few pixels.
+                float span = fwidth(vVerge.x);
+                float visible = 1.0 - smoothstep(0.006, 0.019, span);
+                float groove = 1.0 - smoothstep(0.002, 0.006 + span, abs(vVerge.x - 0.061));
+                float edge = smoothstep(0.066, 0.083, vVerge.x);
+                diffuseColor.rgb *= 1.0 - 0.56 * groove * visible;
+                diffuseColor.rgb += vec3(0.043, 0.048, 0.041) * edge * (1.0 - run) * visible;
+              }
             }
           `);
     }
@@ -141,7 +161,8 @@ function createStayMaterials(uniforms: CourseUniforms, atlas: THREE.Texture, det
       shader.vertexShader.replace("#include <begin_vertex>", `
         #include <begin_vertex>
         float age = fract(sin(dot(instanceMatrix[3].xz, vec2(13.13, 53.7))) * 361.77);
-        vVerge = vec4(position.y, uv.x, 0.0, age);
+        vVerge = vec4(position.y, uv.x, -uv.y, age);
+        float scaleY = max(0.25, instanceMatrix[1].y);
         if (verge > 0.5) {
           // Different tufts on both sides of the brace and on successive posts.
           float tuft = floor(8.0 * fract(age + 0.61803 * verge));
@@ -151,48 +172,58 @@ function createStayMaterials(uniforms: CourseUniforms, atlas: THREE.Texture, det
           // ends lean away from the post by different amounts on each
           // side, in both the colour pass and its matching depth pass.
           float seed = fract(age * 5.34 + verge * 0.271);
-          float growth = 0.61 + 0.19 * age + 0.58 * seed;
+          float growth = 0.44 + 0.42 * age + 0.54 * seed;
           transformed.x += 0.052 * (fract(seed * 7.37) - 0.5) * uv.y;
           transformed.z += 0.024 * (fract(seed * 3.14) - 0.5) * uv.y;
-          transformed.y *= mix(0.68, growth, uv.y) / max(0.25, instanceMatrix[1].y);
-        }
-        #ifdef USE_COLOR
-        if (verge > 0.5) {
-          vColor.rgb *= (0.77 + 0.24 * age) * (1.0 - 0.32 * uWetness);
+          transformed.y *= mix(1.0, growth, uv.y) / scaleY;
+          #ifdef USE_COLOR
+            vColor.rgb *= (0.65 + 0.34 * seed) * (1.0 - 0.32 * uWetness);
+          #endif
+        } else if (uv.y > 1.5) {
+          transformed.y = (position.y - 0.009 * age) / scaleY;
         } else {
-          vColor.rgb *= 0.38 + 0.62 * smoothstep(-0.03, 0.10, position.y);
-          vColor.rgb *= (0.78 + 0.5 * age) * (1.0 - 0.15 * uWetness);
+          // The earth covers a different amount of each buried sleeve.
+          if (uv.y > 0.5) transformed.y = (position.y - 0.027 * age) / scaleY;
+          #ifdef USE_COLOR
+            vColor.rgb *= 0.38 + 0.62 * smoothstep(-0.03, 0.10, position.y);
+            vColor.rgb *= (0.78 + 0.5 * age) * (1.0 - 0.15 * uWetness);
+          #endif
         }
-        #endif
       `);
     shader.fragmentShader = "centroid varying vec4 vVerge; uniform sampler2D uBladeAtlas;\n" + shader.fragmentShader
       .replace("#include <map_fragment>", `
         #include <map_fragment>
         if (vVerge.z > 0.5) {
           vec4 leaf = texture2D(uBladeAtlas, vVerge.xy);
-          if (leaf.a < 0.24) discard;
-          diffuseColor.a = smoothstep(0.20, 0.78, leaf.a);
+          // The atlas stores mean coverage in its mip chain. Retain the
+          // blades where still resolvable but fade the last two pixels
+          // before one rectangular clump could span an entire sample.
+          float footprint = length(fwidth(vVerge.xy));
+          float filtered = smoothstep(0.014, 0.085, footprint);
+          float coverage = leaf.a * (1.0 - smoothstep(0.11, 0.30, footprint));
+          if (coverage < 0.22 - 0.11 * filtered) discard;
+          diffuseColor.a = smoothstep(0.19 - 0.13 * filtered, 0.77 - 0.24 * filtered, coverage);
           vec2 fibre = leaf.rg / leaf.a;
           diffuseColor.rgb *= (0.51 + 0.85 * fibre.r) * mix(vec3(1.0), vec3(1.43, 1.04, 0.75), fibre.g);
         }`)
       .replace("#include <opaque_fragment>", `
-        if (vVerge.z > 0.5) {
+        if (vVerge.z > 0.5 || vVerge.z < -1.5) {
           // Leaves share a draw with painted steel, but not its bright
           // grazing reflection under a low sun.
           outgoingLight -= totalSpecular * 0.83;
         } else {
           // Confine the damp discolouration to the foot, not the
           // full length between the two rings of the diagonal.
-          float clean = smoothstep(0.045, 0.21 + 0.12 * vVerge.w, vVerge.x);
+          float clean = smoothstep(0.045, 0.37 + 0.21 * vVerge.w, vVerge.x);
           float collar = smoothstep(0.81, 0.98, vVerge.y);
           vec3 ray = reflect(-normalize(vViewPosition), normal);
-          vec3 bounce = postBounce(dot(ray, viewMatrix[1].xyz), vVerge.w);
-          outgoingLight *= mix(vec3(0.94, 0.71, 0.54), vec3(1.0), clean);
+          vec3 bounce = postBounce(dot(ray, viewMatrix[1].xyz), vVerge.w, clean);
+          outgoingLight *= mix(vec3(0.63, 0.52, 0.29), vec3(0.81, 0.83, 0.72), clean);
           outgoingLight += bounce * clean;
           outgoingLight *= 1.0 - 0.52 * collar;
         }
         #include <opaque_fragment>
-        if (vVerge.z < 0.5) gl_FragColor.a = 2.0;`);
+        if (vVerge.z < 0.5 && vVerge.z > -1.5) gl_FragColor.a = 2.0;`);
   };
   return { paint, depth };
 }
@@ -260,7 +291,7 @@ const RAIL_COLOR = /* glsl */ `
   float jointDetail = vBeam * (1.0 - smoothstep(0.045, 0.114, seamWidth));
   float gasket = railBand(toClamp - 0.055, 0.007, seamWidth) * jointDetail;
   float flange = railBand(toClamp - 0.073, 0.006, seamWidth) * jointDetail;
-  float foot = (1.0 - smoothstep(0.0, 0.25, vRailHeight)) * (1.0 - vBeam);
+  float foot = (1.0 - smoothstep(0.055, 0.35 + 0.19 * vRailAge, vRailHeight)) * (1.0 - vBeam);
   float wear = 0.68 + railDetail.b * 0.22 + 0.56 * vRailAge - 0.42 * chalk;
   // Faded green above the buried sleeve, where damp moss collects.
   float tarnish = smoothstep(0.11, 0.22, vRailHeight) * (1.0 - smoothstep(0.24, 0.44, vRailHeight));
@@ -296,21 +327,20 @@ const RAIL_COLOR = /* glsl */ `
   paint *= 1.0 - (1.0 - vBeam) * 0.34 * patina;
   float undersideRail = 1.0 - smoothstep(0.60, 0.74, vRailHeight);
   paint *= mix(vec3(1.0), vec3(0.63, 0.68, 0.61), undersideRail * vBeam);
-  // The short return sleeve darkens at the seam. A rolled lip catches
-  // daylight on its top edge, fading out before it is subpixel.
+  // The sleeve itself is fitted to the ground with the stay. Mud wicked
+  // up the paint leaves an irregular edge above it, not a second lip at
+  // a fixed height relative to the rail.
   float aa = 0.003 + 0.55 * fwidth(vRailHeight);
-  float cuff = 0.108 + 0.037 * vRailAge;
-  float sleeve = (1.0 - smoothstep(cuff-aa, cuff+aa, vRailHeight)) * (1.0-vBeam);
-  float lip = 1.0 - smoothstep(0.003, 0.006+aa, abs(vRailHeight - cuff));
-  paint = mix(paint, vec3(0.076,0.098,0.049), sleeve * 0.81);
-  paint += vec3(0.21) * lip * (1.0-smoothstep(0.01,0.05,aa));
+  float tide = 0.048 + 0.085 * deposit + 0.095 * patina + 0.056 * uWetness;
+  float residue = (1.0 - smoothstep(tide-0.043-aa, tide+0.061+aa, vRailHeight)) * (1.0-vBeam);
+  paint = mix(paint, vec3(0.080,0.088,0.036), residue * 0.76);
   vec3 railColor = paint * (1.0 - (0.09 + underside * 0.14) * railGrime);
   railColor *= 1.0 - (0.26 + 0.23 * underside) * joint - 0.43 * gasket + 0.23 * flange - 0.29 * foot;
   railColor *= mix(vec3(1.0), vec3(0.34, 0.46, 0.35) + 0.23 * vBeam, underside * underside);
   railColor *= 1.0 - vBeam * (0.08 + 0.10 * underside);
   railColor = mix(railColor, vec3(0.22, 0.15, 0.09), clamp(railMud, 0.0, 0.9));
   // 擦れて塗装の下の灰色の地が見える
-  railColor = mix(railColor, vec3(0.28, 0.29, 0.27), railScuff * (0.39 + 0.28 * vBeam));
+  railColor = mix(railColor, vec3(0.28, 0.29, 0.27), railScuff * (0.19 + 0.48 * vBeam));
   diffuseColor.rgb = railColor * (0.72 + 0.28 * vRailCoverage);
 `;
 
@@ -348,7 +378,7 @@ const RAIL_REFLECTION = /* glsl */ `
     * (0.089 + 0.132 * vBeam) * (0.18 / skyWidth) * (1.0 - postShade);
   // White vinyl picks up diffuse light across the whole lower arc.
   // Keep the dark return confined to the seam and its mounting saddle.
-  vec3 bounce = postBounce(skyRay.y, vRailAge) * (1.0 - 0.54 * postShade - 0.81 * foot);
+  vec3 bounce = postBounce(skyRay.y, vRailAge, 1.0 - foot) * (1.0 - 0.54 * postShade - 0.81 * foot);
   // A distant inner rail gathers the bright crown and the underside
   // into one pixel. Resolve the two lobes separately in the close pass.
   vec3 skyFill = mix(vec3(0.98, 0.986, 1.0), uSkyHorizon, 0.2);

@@ -57,6 +57,43 @@ it("leaves slivers and intersections free of diagonal braces", () => {
   expect(railStayTransforms(true, [crossing, sliver], () => 0)).toHaveLength(0);
 });
 
+it.each([true, false])("seats the socket under the actual upright on a banked bend (inner=%s)", inner => {
+  const post = new THREE.Matrix4().makeRotationY(1.1)
+    .scale(new THREE.Vector3(0.68, 1.02, 1)).setPosition(802, 2.3, 807);
+  const ground = (x: number, z: number) => 2.09 - 0.19 * (x - 802) - 0.036 * (z - 807);
+  const [stay] = railStayTransforms(inner, [post], ground);
+  const target = new THREE.Vector3(0, 0, inner ? -0.45 : 0).applyMatrix4(post);
+  target.y = ground(target.x, target.z);
+  const mesh = createRailStay(inner);
+  const position = mesh.getAttribute("position");
+  const uv = mesh.getAttribute("uv");
+  const verge = mesh.getAttribute("verge");
+  const sleeve: THREE.Vector3[] = [];
+  for (let i = 0; i < position.count; i++) {
+    if (verge.getX(i) || uv.getY(i) !== 1) continue;
+    const point = new THREE.Vector3().fromBufferAttribute(position, i);
+    // The sleeve keeps its physical height while the stay stretches.
+    point.y /= stay.elements[5];
+    sleeve.push(point.applyMatrix4(stay));
+  }
+  const base = sleeve.slice(0, 8), lip = sleeve.slice(-8);
+  expect(lip).toHaveLength(8);
+  for (const ring of [base, lip]) {
+    const centre = ring.reduce((p, v) => p.add(v), new THREE.Vector3()).divideScalar(ring.length);
+    expect(centre.x).toBeCloseTo(target.x, 6);
+    expect(centre.z).toBeCloseTo(target.z, 6);
+  }
+  for (const p of base) expect(p.y - ground(p.x, p.z)).toBeLessThan(-0.05);
+  const inverse = post.clone().invert();
+  for (const p of lip) {
+    expect(Math.abs(p.y - ground(p.x, p.z) - 0.092)).toBeLessThan(inner ? 1e-5 : 0.008);
+    // The top must close inside the tube even on a shortened pitch.
+    const local = p.clone().applyMatrix4(inverse);
+    expect(Math.hypot(local.x, local.z + (inner ? 0.45 : 0))).toBeLessThan(0.041);
+  }
+  mesh.dispose();
+});
+
 it.each([true, false])("keeps the stay normals radial from the socket to the collar (inner=%s)", inner => {
   const mesh = createRailStay(inner);
   const position = mesh.getAttribute("position");
@@ -80,6 +117,30 @@ it.each([true, false])("keeps the stay normals radial from the socket to the col
       expect(new THREE.Vector3().fromBufferAttribute(normal, i).distanceTo(radial)).toBeLessThan(1e-5);
     }
   }
+  mesh.dispose();
+});
+
+it.each([true, false])("keeps the soil under both feet and out of the running lane (inner=%s)", inner => {
+  const mesh = createRailStay(inner);
+  const uv = mesh.getAttribute("uv");
+  const positions = mesh.getAttribute("position");
+  const [stay] = railStayTransforms(inner, [new THREE.Matrix4().makeTranslation(802, 0, 807)], () => 0);
+  const centres: THREE.Vector3[] = [];
+  for (let i = 0; i < positions.count; i++) {
+    if (uv.getY(i) !== 2) continue;
+    const p = new THREE.Vector3().fromBufferAttribute(positions, i).applyMatrix4(stay);
+    expect(p.z).toBeLessThan(807.15);
+    if (uv.getX(i) === 0) {
+      centres.push(p);
+      expect(p.y).toBeGreaterThan(0);
+    } else {
+      expect(p.y).toBeLessThan(0);
+    }
+  }
+  expect(centres).toHaveLength(2);
+  expect(centres[0].z).toBeCloseTo(inner ? 806.55 : 807, 5);
+  const toe = new THREE.Vector3(0, 0, railStayProfile(inner).toe).applyMatrix4(stay);
+  expect(centres[1].setY(0).distanceTo(toe)).toBeLessThan(1e-6);
   mesh.dispose();
 });
 

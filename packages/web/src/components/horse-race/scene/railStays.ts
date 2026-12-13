@@ -12,11 +12,19 @@ export const railStayProfile = (inner: boolean) => inner
   ? { top: 0.78248, heel: -0.36667, toe: -1.167 }
   : { top: 0.83, heel: 0, toe: -0.84 };
 
+// The bent upright enters the ground behind its upper fixing. Express
+// the centre of its buried plate in the swept brace's local axes.
+function postFoot(inner: boolean, heel: number) {
+  const offset = inner ? -0.45 - heel : 0;
+  return { x: -offset * Math.sin(sweep(inner)), z: heel + offset * Math.cos(sweep(inner)) };
+}
+
 /** Both glTF rail types face the runners along +Z. Keep the attachment
  * on the post as the ground drops away on its field side. */
 export function railStayTransforms(inner: boolean, matrices: THREE.Matrix4[], groundLevel: GroundLevel, skip?: TrackSurface) {
   const { top, heel, toe } = railStayProfile(inner);
   const cos = Math.cos(sweep(inner)), sin = Math.sin(sweep(inner));
+  const base = postFoot(inner, heel);
   const foot = new THREE.Vector3();
   const stays: THREE.Matrix4[] = [];
   for (const transform of matrices) {
@@ -37,7 +45,6 @@ export function railStayTransforms(inner: boolean, matrices: THREE.Matrix4[], gr
     const stay = transform.clone();
     const s = stay.elements;
     s[0] = zz;
-    s[1] = 0;
     s[2] = -zx;
     s[8] = zx;
     s[10] = zz;
@@ -48,6 +55,14 @@ export function railStayTransforms(inner: boolean, matrices: THREE.Matrix4[], gr
     s[5] = (jointY - heelY) / top;
     s[9] = (heelY - toeY) / (heel - toe);
     s[13] = toeY - s[9] * toe;
+    // On an inner bend the post itself is off the axis joining the two
+    // samples. Fit the grade across that axis too, without moving the
+    // collar or toe. Limit shear where adjacent tracks change level.
+    s[1] = 0;
+    if (inner) {
+      foot.set(base.x, 0, base.z).applyMatrix4(stay);
+      s[1] = THREE.MathUtils.clamp((groundLevel(foot.x, foot.z) - foot.y) / base.x, -0.45, 0.45);
+    }
     stays.push(stay);
   }
   return stays;
@@ -59,7 +74,8 @@ export function createRailStay(inner: boolean) {
   const { top, heel, toe } = railStayProfile(inner);
   const position: number[] = [], color: number[] = [], indices: number[] = [];
   const paint = new THREE.Color("#3f6b4c"), zinc = new THREE.Color("#747a69"), boot = new THREE.Color("#454c37");
-  const contact = paint.clone().multiplyScalar(0.46);
+  const collarPaint = new THREE.Color("#345740");
+  const contact = paint.clone().multiplyScalar(0.36);
   const ring = (x: number, y: number, z: number, radius: number, tint: THREE.Color, angle = 0, join = true) => {
     const start = position.length / 3;
     for (let i = 0; i < 8; i++) {
@@ -77,8 +93,7 @@ export function createRailStay(inner: boolean) {
   // a horizontal plane. A lip and a short neck lead into the tube.
   ring(0, -0.19, toe, 0.058, boot, 0, false);
   ring(0, 0.017, toe, 0.058, boot);
-  ring(0, 0.025, toe, 0.052, zinc);
-  ring(0, 0.032, toe, 0.039, boot);
+  ring(0, 0.028, toe, 0.042, zinc);
   ring(0, 0.054, toe, 0.038, contact);
   const angle = Math.atan2(heel - toe - 0.019, top - 0.108);
   const shaft = position.length / 3;
@@ -86,10 +101,10 @@ export function createRailStay(inner: boolean) {
   ring(0, top, heel, 0.026, paint, angle);
   // A split collar wraps around the upright at the upper joint.
   const collar = position.length;
-  ring(0, top - 0.059, heel, 0.042, boot, 0, false);
+  ring(0, top - 0.059, heel, 0.034, contact, 0, false);
   ring(0, top - 0.048, heel, 0.053, contact);
-  ring(0, top + 0.043, heel, 0.053, paint);
-  ring(0, top + 0.056, heel, 0.041, zinc);
+  ring(0, top + 0.043, heel, 0.053, collarPaint);
+  ring(0, top + 0.052, heel, 0.034, boot);
   // The bolt is visible end-on with the long lens. A bevel and flat
   // head on each side share the same buffer and draw as the collar.
   for (const side of [-1, 1]) {
@@ -116,26 +131,53 @@ export function createRailStay(inner: boolean) {
       p.fromArray(position, i).sub(pivot).applyQuaternion(turn).add(pivot).toArray(position, i);
     }
   }
-  // Five crossed clumps replace ten solid triangular fans per socket.
-  // The same twenty triangles now carry the track's individual leaf tips.
+  // Keep the anchor on the actual ground, even when the survey height
+  // is above the verge. Its rolled edge returns inside the upright.
+  const base = postFoot(inner, heel);
+  const ferrule = position.length / 3;
+  ring(base.x, -0.093, base.z, 0.076, boot, 0, false);
+  ring(base.x, 0.024, base.z, 0.073, boot);
+  ring(base.x, 0.082, base.z, 0.060, collarPaint);
+  ring(base.x, 0.092, base.z, 0.017, zinc);
   const hardware = position.length / 3;
   const uv = new Array<number>(hardware * 2).fill(0);
+  // Mark the sleeve separately from the diagonal so it need not
+  // stretch with the brace when the shoulder drops away.
+  for (let i = ferrule; i < hardware; i++) uv[i * 2 + 1] = 1;
   // Distance along the brace for the contact shadow under the collar.
   // A dark vertex colour here would shade the entire one-metre tube.
   for (let i = 0; i < 8; i++) uv[(shaft + 8 + i) * 2] = 1;
-  const stem = new THREE.Color("#304021"), tip = new THREE.Color("#788944");
+  // A raised plug of earth where each socket was driven in. The outer
+  // contour runs below grade; the verge cuts its own irregular edge.
+  // UV.y distinguishes the fixed-height sleeve (1) and sod (2) from
+  // the stretching brace (0). Only the leaves use the actual atlas.
+  const loam = new THREE.Color("#2e2719"), stubble = new THREE.Color("#647144");
+  for (const centre of [base, { x: 0, z: toe }]) {
+    const p = position.length / 3;
+    position.push(centre.x, 0.026, centre.z);
+    color.push(loam.r, loam.g, loam.b);
+    uv.push(0, 2);
+    for (let i = 0; i < 8; i++) {
+      const a = Math.PI * i / 4;
+      const r = (0.213 + 0.035 * Math.sin(3 * a + centre.z)) * (inner ? 1 : 0.6);
+      position.push(centre.x + r * Math.cos(a), -0.013, centre.z - r * Math.sin(a));
+      color.push(stubble.r, stubble.g, stubble.b);
+      uv.push(-1, 2);
+      indices.push(p, p + 1 + i, p + 1 + ((i + 1) % 8));
+    }
+  }
+  const foliage = position.length / 3;
+  const stem = new THREE.Color("#303818"), tip = new THREE.Color("#83944a");
   for (const centre of [toe, heel]) {
-    // The base of the curved post sits further back than the clamp.
-    const offset = inner && centre === heel ? -0.45 - heel : 0;
-    const x = -offset * Math.sin(sweep(inner)), z = centre + offset * Math.cos(sweep(inner));
+    const { x, z } = centre === heel ? base : { x: 0, z: toe };
     for (let i = 0; i < 5; i++) {
       // Shoots emerge from pockets beside the socket. A narrow root
       // widens into a lopsided fan, with open ground between the pockets.
       const a = i * Math.PI * 0.4 + centre * 2.4 + 0.25 * Math.sin(4.1 * i - centre);
       const dx = Math.cos(a), dz = Math.sin(a);
-      const radius = 0.069 + 0.016 * Math.cos(4 * a);
-      const width = 0.066 + 0.012 * Math.sin(3 * a);
-      const rise = 0.081 + 0.018 * Math.sin(2 * a);
+      const radius = (centre === heel ? 0.087 : 0.071) + 0.017 * Math.cos(4 * a);
+      const width = (0.098 + 0.027 * Math.sin(3 * a)) * (inner ? 1 : 0.85);
+      const rise = 0.118 + 0.026 * Math.sin(2 * a);
       const lean = Math.cos(2.8 * a);
       const p = position.length / 3;
       for (const t of [0, 1]) {
@@ -144,7 +186,7 @@ export function createRailStay(inner: boolean) {
         for (const side of [-1, 1]) {
           const span = side * width * (t ? 1 : 0.57) + t * 0.016 * Math.cos(4 * a);
           const top = rise + side * (0.015 * lean + Math.sign(lean) * 0.003);
-          position.push(x + r * dx - span * dz, t ? top : -0.041, z + r * dz + span * dx);
+          position.push(x + r * dx - span * dz, t ? top : -0.055, z + r * dz + span * dx);
           color.push(tint.r, tint.g, tint.b);
           uv.push((side + 1) / 2, t);
         }
@@ -169,9 +211,9 @@ export function createRailStay(inner: boolean) {
   }
   // Keep all four corners on the same atlas tile, including the reverse side.
   const grass = new Float32Array(normal.count);
-  for (let i = hardware; i < normal.count; i++) {
+  for (let i = foliage; i < normal.count; i++) {
     normal.setXYZ(i, 0, 1, 0);
-    grass[i] = 1 + Math.floor((i - hardware) / 4);
+    grass[i] = 1 + Math.floor((i - foliage) / 4);
   }
   geometry.setAttribute("verge", new THREE.BufferAttribute(grass, 1));
   return geometry;
