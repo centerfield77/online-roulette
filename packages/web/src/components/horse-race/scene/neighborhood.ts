@@ -1,11 +1,48 @@
 import * as THREE from "three";
+import { boundaryHouses } from "./courseBoundary";
 import { createCourseHousing } from "./courseHousing";
+import { racePlantings } from "./infieldLayout";
 import { residentialFacade } from "./residentialFacade";
 
 interface Block {
   x: number; z: number; radius: number; yaw: number;
   width: number; depth: number; height: number; floors: number;
   style: number; side: number; finish: number; roof: number; pitch: number;
+  street?: boolean;
+}
+
+// The bank beyond the third turn is visible between the street trees from
+// the top of the stand. Lay out short groups of houses along straight lanes
+// rather than continuing the curve of the course through the neighbourhood.
+function thirdTurnStreets(plots: Block[]) {
+  let seed = 4289;
+  const random = () => ((seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 4294967296);
+  const trees = racePlantings().filter(p => 0.8 * p.z - 0.6 * p.x > 332 && p.x < 50);
+  const houses = boundaryHouses();
+  const yaw = -Math.atan2(0.6, 0.8);
+  for (const row of [362, 380, 398, 421, 442, 462]) {
+    for (let u = -76 + 12 * random(); u < 282;) {
+      const flat = row >= 398 && random() < (row === 398 ? 0.18 : 0.3);
+      const width = flat ? 15 + random() * 10 : 7 + random() * 2.6;
+      const depth = flat ? 9 + random() * 3 : 7 + random() * 2.4;
+      const radius = Math.hypot(width + 1.4, depth + 2.8) / 2;
+      const centre = u + radius;
+      u += 2 * radius + 1.5 + random() * 1.6;
+      const v = row + 3 * (random() - 0.5);
+      const x = 0.8 * centre - 0.6 * v, z = 0.6 * centre + 0.8 * v;
+      const close = (p: { x: number; z: number; radius: number }) =>
+        (p.x - x) ** 2 + (p.z - z) ** 2 < (p.radius + radius + 1.4) ** 2;
+      if (plots.some(close) || houses.some(close)) continue;
+      if (trees.some(p => (p.x - x) ** 2 + (p.z - z) ** 2 < (radius + 0.8) ** 2)) continue;
+      const floors = flat ? 3 + Math.floor(random() * 2) : 2;
+      const finish = random();
+      const pitch = flat ? 0 : 1.32 + 1.05 * random();
+      const angle = yaw + (random() - 0.5) * 0.19 + (!flat && random() < 0.36 ? Math.PI / 2 : 0);
+      plots.push({ x, z, radius, width, depth, yaw: angle, floors, height: floors * (2.83 + 0.36 * finish),
+        style: Math.floor(random() * 3), side: random() < 0.5 ? -1 : 1, pitch, finish,
+        roof: Math.floor(random() * 5), street: true });
+    }
+  }
 }
 
 // Keep the four streets beyond the tree line, but stagger the two rows.
@@ -42,6 +79,7 @@ export function distantBlocks() {
       break;
     }
   }
+  thirdTurnStreets(plots);
   return plots;
 }
 
@@ -76,7 +114,8 @@ export function residentialBlocks(facade: THREE.Material) {
   }
   concrete.setAttribute("color", new THREE.Float32BufferAttribute(tones, 3));
   const trimMaterial = new THREE.MeshStandardMaterial({ roughness: 0.91, vertexColors: true });
-  const penthouses = new THREE.InstancedMesh(concrete, trimMaterial, 32 * flats);
+  const homes = plots.filter(p => p.street && p.floors === 2).length;
+  const penthouses = new THREE.InstancedMesh(concrete, trimMaterial, 32 * flats + 7 * homes);
   const transform = new THREE.Object3D();
   const roofColors = ["#585e60", "#666f72", "#7c716b", "#626865", "#6c7782"];
   const cladding = ["#e7daca", "#deded9", "#c6beb1", "#bd8e79"];
@@ -86,7 +125,7 @@ export function residentialBlocks(facade: THREE.Material) {
   let roofCount = 0;
   let wallCount = 0;
   let penthouseCount = 0;
-  for (const { x, z, yaw, height, floors, width, depth, style, side, finish, pitch, roof } of plots) {
+  for (const { x, z, yaw, height, floors, width, depth, style, side, finish, pitch, roof, street } of plots) {
     const cos = Math.cos(yaw), sin = Math.sin(yaw);
     transform.rotation.y = yaw;
     const part = (u: number, y: number, w: number, h: number, d: number, v = 0) => {
@@ -104,10 +143,29 @@ export function residentialBlocks(facade: THREE.Material) {
       frontage.setXYZW(wallCount, bays(w), levels, row, Math.floor(8 * finish) + floor);
       walls.setColorAt(wallCount++, row === 7 ? tin : paint);
     };
+    const detail = (u: number, y: number, w: number, h: number, d: number, color: THREE.Color, v = 0) => {
+      penthouses.setMatrixAt(penthouseCount, part(u, y, w, h, d, v));
+      penthouses.setColorAt(penthouseCount++, color);
+    };
     if (floors === 2) {
       body(0, 0, width, floors, depth, 5);
       roofs.setMatrixAt(roofCount, part(0, height, width + 0.8, pitch, depth + 1.0));
       roofs.setColorAt(roofCount++, new THREE.Color(roofColors[roof]));
+      if (street) {
+        // In the gaps under the eaves the stand camera sees low boundary
+        // walls, dark foundations and the return of an upper balcony.
+        detail(0, height - 0.11, width + 0.81, 0.23, depth + 1.01, shadow);
+        detail(0, 0.08, width + 1.1, 0.36, depth + 2.23, steel);
+        const wallHeight = 0.96 + finish * 0.36;
+        const gate = -depth / 2 - 1.04;
+        detail(width * 0.08, wallHeight / 2, width * 0.88, wallHeight, 0.16, tin, gate);
+        detail(width * 0.08, wallHeight, width * 0.9, 0.12, 0.25, shadow, gate);
+        detail(-width * 0.36, wallHeight / 2, 0.27, wallHeight + 0.24, 0.32, paint, gate);
+        const span = width * (0.48 + finish * 0.27);
+        const u = side * (width - span) * 0.39;
+        detail(u, storey, span, 0.23, 1.03, shadow, -depth / 2 - 0.45);
+        detail(u, storey + 0.47, span, 0.86, 0.15, finish < 0.44 ? steel : paint, -depth / 2 - 0.89);
+      }
       continue;
     }
 
@@ -122,10 +180,6 @@ export function residentialBlocks(facade: THREE.Material) {
     if (step) body(shift, base, upperWidth, step, upperDepth);
     const trim = new THREE.Color(parapets[style]).multiplyScalar(0.74 + 0.36 * finish);
     const slab = trim.clone().lerp(paint, 0.32);
-    const detail = (u: number, y: number, w: number, h: number, d: number, color: THREE.Color, v = 0) => {
-      penthouses.setMatrixAt(penthouseCount, part(u, y, w, h, d, v));
-      penthouses.setColorAt(penthouseCount++, color);
-    };
     // Project the balconies over the recessed sliding doors and run
     // party walls between neighbouring flats, every two window bays.
     const apron = style === 3 ? 0.97 : 0.49 + 0.32 * finish;

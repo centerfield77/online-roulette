@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { boundaryHouses } from "./courseBoundary";
+import { racePlantings } from "./infieldLayout";
 
 // One sheet for the street seen through the trees behind the start. Each
 // cell covers a storey or one roof slope. The mip chain filters the seams
@@ -127,6 +128,63 @@ function streetAtlas() {
 }
 
 type Point = [x: number, y: number, z: number];
+
+// The public lanes behind the trees lie on the flat part of the terrain.
+// Keep the paving, kerbs and garden walls in the same draw as the houses.
+// Leave the copse between the two cul-de-sacs untouched.
+function streetPaving(positions: number[], colors: number[], uv: number[], indices: number[]) {
+  const trees = racePlantings().filter(p => p.x < 30 && 0.8 * p.z - 0.6 * p.x > 352);
+  function face(u: number, end: number, v: number, y: number, back: number, top: number, color: string, shade = 1) {
+    const start = positions.length / 3;
+    const paint = new THREE.Color(color);
+    const corner = (a: number, b: number, h: number, light: number) => {
+      const x = 0.8 * a - 0.6 * b, z = 0.6 * a + 0.8 * b;
+      positions.push(x, h, z);
+      // Bake the ambient shade of the tree line into the lower garden.
+      if (b <= 386) {
+        let open = 1;
+        for (const tree of trees) {
+          const canopy = tree.height * 0.46 + 1;
+          const r2 = (x - tree.x) ** 2 + (z - tree.z) ** 2;
+          open = Math.min(open, r2 / (canopy * canopy));
+        }
+        light *= 0.32 + 0.68 * open;
+      }
+      colors.push(paint.r * light, paint.g * light, paint.b * light);
+      uv.push(0.875, 0.0625); // White atlas swatch.
+    };
+    corner(u, v, y, shade);
+    corner(u, back, top, 1);
+    corner(end, back, top, 1);
+    corner(end, v, y, shade);
+    indices.push(start, start + 1, start + 2, start, start + 2, start + 3);
+  }
+  for (const [start, end] of [[-65, 90], [116, 270]]) {
+    face(start, end, 386.5, 0.06, 391.5, 0.06, "#404342", 0.52);
+    face(start, end, 391.5, 0.06, 392, 0.13, "#78776e");
+    face(start, end, 386, 0.13, 386.5, 0.06, "#78776e");
+    for (let u = start; u < end; u += 15) {
+      const last = Math.min(u + 15, end);
+      const concrete = Math.sin(u) < 0 ? "#565550" : "#4c504e";
+      // The edge of the driveway is in shade under the eaves. Break
+      // the long strip of verge into gardens with deeper shade at the walls.
+      face(u, last, 392, 0.13, 406, 0.04, concrete, 1.32);
+      for (let a = u; a < last; a += 2.5) {
+        const edge = Math.min(a + 2.5, last);
+        face(a, edge, 365, 0.04, 371, 0.06, "#545e41", 0.55);
+        face(a, edge, 371, 0.06, 378, 0.07, "#485634", 1.25);
+        face(a, edge, 378, 0.07, 386, 0.13, "#363b32", 1.95);
+      }
+      const length = Math.min(u + 9 + Math.sin(0.21 * u), last);
+      const height = 1.1 + Math.sin(u) * 0.21;
+      face(u, length, 385.7, height, 385.7, 0.12, concrete, 1.5);
+      face(u, length, 385.46, height, 385.7, height, "#95958a");
+      face(u, length, 385.46, 0.12, 385.46, height, concrete, 0.45);
+      for (let post = u; post < length; post += 2.55)
+        face(post, post + 0.19, 385.33, 0.12, 385.33, height + 0.06, "#93958b", 0.34);
+    }
+  }
+}
 
 // Use one static mesh for the whole street. The gables, eaves and balcony
 // returns share the wall atlas and need no per-frame updates.
@@ -280,6 +338,7 @@ export function courseHousingGeometry() {
       box(w*0.45,height-0.75,front+0.12,width*0.33,0.11,0.4,soffit);
     }
   }
+  streetPaving(positions, colors, uv, triangles);
   const geometry = new THREE.BufferGeometry();
   geometry.setIndex(triangles);
   geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));

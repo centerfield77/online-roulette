@@ -18,6 +18,19 @@ it("keeps the actual roof edges, railings and aerials inside their reserved plot
     expect(next).toBeGreaterThan(start);
     expect(minNormal).toBeCloseTo(1, 5);
   }
-  expect(next).toBe(vertices.count);
+  // The lane and the garden walls follow the houses in the same mesh.
+  // They must remain on the raised street behind the course, outside
+  // the intervening copse, with upward-facing paving.
+  expect(next).toBeLessThan(vertices.count);
+  let pavementVertices = 0;
+  for (; next < vertices.count; next++) {
+    const x = vertices.getX(next), z = vertices.getZ(next);
+    const along = 0.8 * x + 0.6 * z, setback = 0.8 * z - 0.6 * x;
+    expect(setback).toBeGreaterThan(364);
+    expect(along < 91 || along > 115).toBe(true);
+    expect(vertices.getY(next)).toBeGreaterThan(0);
+    if (normals.getY(next) > 0.9) pavementVertices++;
+  }
+  expect(pavementVertices).toBeGreaterThan(0);
   geometry.dispose();
 });

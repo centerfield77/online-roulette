@@ -1,5 +1,25 @@
 import * as THREE from "three";
+import { boundaryHouses } from "../courseBoundary";
+import { racePlantings } from "../infieldLayout";
 import { distantBlocks, residentialBlocks } from "../neighborhood";
+
+it("stacks low residential streets beyond the third turn without covering trees, homes or the road", () => {
+  const street = distantBlocks().filter(p => p.street);
+  const houses = boundaryHouses(), trees = racePlantings();
+  expect(street.filter(p => p.floors === 2).length).toBeGreaterThan(40);
+  expect(street.filter(p => p.floors > 2).length).toBeGreaterThan(6);
+  let streetGap = Infinity;
+  for (const p of street) {
+    expect(trees.some(t => Math.hypot(t.x - p.x, t.z - p.z) < p.radius + 0.8)).toBe(false);
+    expect(houses.some(h => Math.hypot(h.x - p.x, h.z - p.z) < h.radius + p.radius)).toBe(false);
+    // Include the rotated gable ends when measuring the road clearance.
+    const angle = p.yaw + Math.atan2(0.6, 0.8);
+    const reach = Math.abs(Math.sin(angle)) * (p.width + 0.8) / 2 +
+      Math.abs(Math.cos(angle)) * (p.depth + 1) / 2;
+    streetGap = Math.min(streetGap, Math.abs(0.8 * p.z - 0.6 * p.x - 389) - reach);
+  }
+  expect(streetGap).toBeGreaterThan(2.5);
+});
 
 it("leaves clearance between distant rooflines, including the corners of adjoining streets", () => {
   const plots = distantBlocks();
