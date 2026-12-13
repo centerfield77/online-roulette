@@ -183,6 +183,23 @@ it.each([0, 3101127333, 0xffffffff])("keeps both lip pads ahead of the midline a
   head.dispose();
 });
 
+it("rounds the underside of the chin across the unevenly spaced lip sections", () => {
+  const head = headShape(), p = head.getAttribute("position");
+  const slopes: number[] = [];
+  for (let i = HEAD_SIDES / 2; i < p.count; i += HEAD_SIDES) {
+    if (p.getX(i) < 0.565 || p.getX(i) > 0.695) continue;
+    const prev = i - HEAD_SIDES;
+    slopes.push(Math.atan2(p.getY(i) - p.getY(prev), p.getX(i) - p.getX(prev)));
+  }
+  expect(slopes[0]).toBeLessThan(-0.4);
+  expect(slopes[slopes.length - 1]).toBeGreaterThan(1);
+  for (let i = 1; i < slopes.length; i++) {
+    // Around the chin pad, no adjoining facets should turn a sharp corner.
+    expect(Math.abs(slopes[i] - slopes[i - 1])).toBeLessThan(0.23);
+  }
+  head.dispose();
+});
+
 it.each([0, 3303216448, 0xffffffff])("keeps a rounded chin under the lower lip and an open nostril inside its rim (%i)", seed => {
   const head = headShape(seed), face = headSurface(head);
   // In a section below the lip, the chin swells in front of the bit

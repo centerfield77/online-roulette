@@ -25,7 +25,8 @@ function tangent(before: number, after: number) {
   return before * after > 0 ? (2 * before * after) / (before + after) : 0;
 }
 
-export function contour(sections: Section[], sides = 20, flank?: Flank, sectionAngle?: SectionAngle) {
+export function contour(sections: Section[], sides = 20, flank?: Flank, sectionAngle?: SectionAngle,
+  metricLowerProfile = false) {
   const positions: number[] = [];
   const uvs: number[] = [];
   const indices: number[] = [];
@@ -37,8 +38,15 @@ export function contour(sections: Section[], sides = 20, flank?: Flank, sectionA
     const prev = sections[Math.max(i - 1, 0)], next = sections[Math.min(i + 2, sections.length - 1)];
     const interpolate = (column: number) => {
       const d = b[column] - a[column];
-      const m0 = tangent(a[column] - prev[column], d);
-      const m1 = tangent(d, next[column] - b[column]);
+      // Closely spaced sections around the chin need the same physical
+      // slope on both sides of each knot. Leave the authored upper outline
+      // alone: its samples define the photo finish plane as the head nods.
+      const metric = metricLowerProfile && column !== 1;
+      const span = b[0] - a[0];
+      const left = metric && prev !== a ? span / (a[0] - prev[0]) : 1;
+      const right = metric && b !== next ? span / (next[0] - b[0]) : 1;
+      const m0 = tangent(left * (a[column] - prev[column]), d);
+      const m1 = tangent(d, right * (next[column] - b[column]));
       return a[column] + t * (m0 + t * (3 * d - 2 * m0 - m1 + t * (m0 + m1 - 2 * d)));
     };
     const x = THREE.MathUtils.lerp(a[0], b[0], t);
@@ -126,7 +134,7 @@ function shapeMuzzle(head: THREE.BufferGeometry) {
     const tuck = muscle(x, y, 0.654, -0.111, 0.016, 0.019, 0.48);
     p.setX(i, x - lip * (0.006 * groove + 0.0025 * (1 - pad)));
     p.setZ(i, z + Math.sign(z) * edge * (0.009 * wing - 0.012 * column - 0.007 * hollow
-      + 0.009 * pad * lip + 0.008 * chin - 0.008 * tuck));
+      + 0.009 * pad * lip + 0.009 * chin - 0.012 * tuck));
   }
   head.computeVertexNormals();
 }
@@ -226,9 +234,9 @@ export function headShape(seed = 0) {
     [0.357, 0.145 + nose, -0.171, 0.132 + nose],
     [0.408, 0.128 + nose, -0.145, 0.117 + nose],
     [0.475, 0.111 + nose * 0.4, -0.121, 0.103 + nose],
-    [0.526, 0.103, -0.117, 0.099], [0.57, 0.098, -0.135, 0.107],
-    [0.588, 0.094, -0.149, 0.113 + nose * 0.23], [0.605, 0.089, -0.156, 0.117 + nose * 0.55],
-    [0.622, 0.084, -0.153, 0.119 + nose * 0.82], [0.64, 0.079, -0.142, 0.116 + nose],
+    [0.526, 0.103, -0.119, 0.099], [0.57, 0.098, -0.139, 0.106],
+    [0.588, 0.094, -0.151, 0.113 + nose * 0.23], [0.605, 0.089, -0.158, 0.117 + nose * 0.55],
+    [0.622, 0.084, -0.159, 0.119 + nose * 0.82], [0.64, 0.079, -0.153, 0.116 + nose],
     [0.68, 0.064, -0.118, 0.101 + nose],
     [0.707, 0.042, -0.074, 0.075], [0.718, 0.010, -0.067, 0.058], [0.722, -0.027, -0.054, 0.035],
   ], HEAD_SIDES, (x, y) => {
@@ -273,7 +281,7 @@ export function headShape(seed = 0) {
       - 0.012 * muscle(x, y, EYE.x, EYE.y, 0.044, 0.018, Math.tan(EYE.angle))
       + 0.015 * muscle(x, y, 0.287, -0.013, 0.105, 0.027, -0.24)
       - 0.012 * muscle(x, y, 0.321, 0.033, 0.078, 0.04, -0.3);
-  }, lipSection);
+  }, lipSection, true);
   // Flatten the bridge in cross-section. A shallow channel separates
   // the two nasal bones; the centreline and the entire muzzle stay put.
   const p = head.getAttribute("position");
