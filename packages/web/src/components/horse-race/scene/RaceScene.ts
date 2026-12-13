@@ -38,7 +38,7 @@ import { CinemaGradePass, CinematicBlurPass, DepthFogPass, LayerOverlayPass, Len
 import { createRustyMetalMaterial } from "./rust";
 import { CLEAR_SKY, OVERCAST_SKY, overcastAmount } from "./surfaceCommon";
 import { loadGateModel, releaseGateDetail, StartingGate, type GateModel } from "./startingGate";
-import { createSignTexture } from "./textures";
+import { furlongLayout, FurlongPoles } from "./furlongPole";
 import { BOARD_CAMERA, VISION_CENTER_Y, boardFrame } from "./visionDimensions";
 import type { Saddlecloth } from "./saddlecloth";
 import type { VisionInfo } from "./turfVision";
@@ -293,6 +293,7 @@ export class RaceScene {
   private readonly contactHoof = new THREE.Vector3();
   private clothFlags: ClothFlags | null = null;
   private courseMarks = new THREE.Group();
+  private readonly furlongs = new FurlongPoles();
   private courseDisposables: Array<{ dispose: () => void }> = [];
   private distanceMeters = 1600;
   private path = racePathFor("turf", 1600);
@@ -1175,6 +1176,7 @@ export class RaceScene {
     this.cinema.dispose();
     this.output.dispose();
     this.courseProps?.dispose();
+    this.furlongs.dispose();
     this.courseExtras?.dispose();
     this.pigeons?.dispose();
     // 物理のボディを消してから物理エンジンを片付ける
@@ -1272,6 +1274,12 @@ export class RaceScene {
     // ゲート車・係員・救急車は発走地点に合わせて置き直す
     this.courseExtras?.layout(this.startX, this.path);
     if (this.courseExtras) receiveStandShadow(this.courseExtras.group);
+    // 発走位置も含めて200mごとに置く。備品の読み込み前後で標識を同じ位置に保つ。
+    for (const { remaining, face } of furlongLayout(this.path, this.surface, distanceMeters)) {
+      const pole = this.furlongs.pole(remaining, face);
+      placeTrackside(pole, this.path, FINISH_X - remaining * WORLD_PER_METER, this.halfWidth + 1.1, Math.PI, 1.1);
+      this.courseMarks.add(pole);
+    }
     if (this.courseProps) {
       this.placeCourseProps(this.courseProps, distanceMeters);
       receiveStandShadow(this.courseMarks);
@@ -1290,25 +1298,6 @@ export class RaceScene {
     const disc = add(new THREE.CylinderGeometry(0.9, 0.9, 0.08, 32), red);
     disc.rotation.x = Math.PI / 2;
     disc.position.set(finish.x, finish.y + 4.6, finish.z + this.halfWidth + 1.2);
-    // ハロン棒（残り距離）。共有ジオメトリ・マテリアルで本数が増えても軽く
-    const poleGeo = track(new THREE.CylinderGeometry(0.08, 0.08, 3, 8));
-    const signGeo = track(new THREE.PlaneGeometry(2.2, 0.6));
-    const step = 200;
-    // ハロン棒は 1 周分だけ（周回コースなので、それより長い残り距離の棒は同じ場所になる）
-    for (let remain = step; remain < Math.min(distanceMeters, this.path.circumference); remain += step) {
-      const x = FINISH_X - remain * WORLD_PER_METER;
-      const pole = add(poleGeo, remain % 400 === 0 ? red : paintedWhite);
-      pole.position.y = 1.5;
-      placeTrackside(pole, this.path, x, this.halfWidth + 1.1, 0, 1.1);
-      const signTex = track(createSignTexture(String(remain), "#ffffff", "#c62828"));
-      const sign = add(
-        signGeo,
-        track(new THREE.MeshStandardMaterial({ map: signTex, side: THREE.DoubleSide })),
-        false
-      );
-      sign.position.y = 3.2;
-      placeTrackside(sign, this.path, x, this.halfWidth + 1.1, 0, 1.1);
-    }
     receiveStandShadow(this.courseMarks);
   }
 
@@ -1325,10 +1314,6 @@ export class RaceScene {
     // ゴール板は内ラチのすぐ内側、ゴール線の真横（スタンド側のカメラから馬越しに見える）
     props.setFinishBanner(this.visionInfo, distanceMeters);
     place(props.finishPost(), FINISH_X, this.halfWidth + 1.5, true);
-    // ハロン棒はゴールから 200m ごと。数字は残り距離を 100m 単位で表す
-    for (let remain = 200; remain < Math.min(distanceMeters, this.path.circumference); remain += 200) {
-      place(props.furlongPole(remain), FINISH_X - remain * WORLD_PER_METER, this.halfWidth + 1.1, true);
-    }
     // 発走委員の台はゲートの少し後ろ、外ラチの外（スタンド側）
     place(props.starterStand(), this.startX - 4, -(this.halfWidth + 2.8), false, 3.2);
     // パトロールタワーと中継カメラ台は内馬場側

@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { createFlowerBed } from "./paddockFlowers";
 import { finishPlanters, finishPlanting } from "./finishBeds";
 import { createSignTexture } from "./textures";
-import { createFinishBanner, createFinishPostArt, createFurlongNumberAtlas } from "./courseSignTextures";
+import { createFinishBanner, createFinishPostArt } from "./courseSignTextures";
 import type { VisionInfo } from "./turfVision";
 import { createEventPost } from "./eventPost";
 import { createFinishTiming } from "./finishTiming";
@@ -14,7 +14,7 @@ import { loadModel, takeNode, type ModelNode } from "./models";
 import { createRustyMetalMaterial } from "./rust";
 import { createTrackCamera } from "./trackCamera";
 
-// コース上の標識・備品（ハロン棒・ゴール板・パトロールタワー・発走委員の台と旗・中継カメラ台）。
+// コース上の標識・備品（ゴール板・パトロールタワー・発走委員の台と旗・中継カメラ台）。
 // Blender で作った public/models/course-props.glb のノードを、シーン側のマテリアルに差し替えて並べる。
 // glb のノードは「+Z が走路側」で作ってあるので、内馬場側（走路の +Z 側）に置くものは半回転させる。
 
@@ -115,7 +115,7 @@ export const loadCoursePropModels = async (): Promise<CoursePropModels> => {
 
 /**
  * 標識・備品を組み立てる。ジオメトリとマテリアルは使い回し、置くたびに作るのはメッシュだけにする。
- * ハロン棒の数字の面だけは本ごとに UV が違うので複製し、releaseInstances で捨てる
+ * ゴール板の印刷面は UV を反転するため複製し、releaseInstances で捨てる
  */
 export class CourseProps {
   private readonly materials = new Map<string, THREE.Material>();
@@ -125,7 +125,6 @@ export class CourseProps {
   /** 旗の布のなびき（flag.ts のシェーダー）と、布の色・凹凸のテクスチャ（flagTextures.ts） */
   private readonly flagUniforms: ReturnType<typeof createFlagUniforms>;
   private readonly flagCloth = createFlagCloth();
-  private readonly furlongAtlas = createFurlongNumberAtlas();
   private readonly finishArt = createFinishPostArt();
   private readonly banner = createFinishBanner();
   private readonly eventPost = createEventPost();
@@ -142,7 +141,7 @@ export class CourseProps {
     this.flagUniforms = createFlagUniforms(sunDirection);
     this.timing.group.position.z = -this.eventPost.mesh.position.z;
     this.eventPost.mesh.add(this.timing.group);
-    this.disposables.push(this.furlongAtlas, this.finishArt, this.flagCloth, this.finishBed, this.banner, this.eventPost, this.timing);
+    this.disposables.push(this.finishArt, this.flagCloth, this.finishBed, this.banner, this.eventPost, this.timing);
   }
 
   setFinishBanner(info: VisionInfo | null, distance: number) {
@@ -242,9 +241,9 @@ export class CourseProps {
 
   /**
    * ノードをメッシュにする
-   * @param sign 数字や絵を描く面（SignFace）のマテリアルと、面ごとに UV を変えるときの変換
+   * @param sign 数字や絵を描く面（SignFace）のマテリアル
    */
-  private build(node: ModelNode, sign?: { material: THREE.Material; uv?: (uv: THREE.BufferAttribute) => void }) {
+  private build(node: ModelNode, sign?: { material: THREE.Material }) {
     const group = new THREE.Group();
     for (const part of node.parts) {
       let geometry = part.geometry;
@@ -255,7 +254,6 @@ export class CourseProps {
         geometry = geometry.clone();
         const uv = geometry.getAttribute("uv") as THREE.BufferAttribute;
         for (let i = 0; i < uv.count; i += 1) uv.setY(i, 1 - uv.getY(i));
-        sign.uv?.(uv);
         this.instanceDisposables.push(geometry);
       } else {
         material = this.material(part.materialName, part.color);
@@ -266,19 +264,6 @@ export class CourseProps {
       group.add(mesh);
     }
     return group;
-  }
-
-  /** ハロン棒。標示板に残り距離（100m 単位）の数字を出す */
-  furlongPole(remainingMeters: number) {
-    const { offset, repeat } = this.furlongAtlas.cellUv(remainingMeters);
-    return this.build(this.models.furlongPole, {
-      material: this.signMaterial("furlong", this.furlongAtlas.texture),
-      uv: (uv) => {
-        for (let i = 0; i < uv.count; i += 1) {
-          uv.setXY(i, uv.getX(i) * repeat.x + offset.x, uv.getY(i) * repeat.y + offset.y);
-        }
-      },
-    });
   }
 
   finishPost() {
