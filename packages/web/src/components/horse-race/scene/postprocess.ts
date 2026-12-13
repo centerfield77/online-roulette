@@ -852,9 +852,13 @@ export class CinematicBlurPass extends Pass {
     max.addScalar(3);
   }
 
-  /** カメラが切り替わった直後は前のフレームとの差が意味をなさないので、ぶれをつけない */
-  markCut() {
+  /** 前の映像は捨てる。連続した走行中だけ、新しい撮影台から見た直前の構図で露光を始める。 */
+  markCut(incoming?: THREE.PerspectiveCamera) {
     this.sampling.reset();
+    if (incoming && this.hasPrevious && this.elapsed === 0) {
+      this.prevViewProjection.multiplyMatrices(incoming.projectionMatrix, incoming.matrixWorldInverse);
+      return;
+    }
     this.hasPrevious = false;
     this.elapsed = 0;
   }

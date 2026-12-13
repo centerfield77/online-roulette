@@ -44,7 +44,7 @@ import type { Saddlecloth } from "./saddlecloth";
 import type { VisionInfo } from "./turfVision";
 import type { NewsSegment } from "../../../utils/raceNews";
 import { CameraOperator, type OperatorFrame } from "../../../utils/cameraOperator";
-import { panBroadcast, zoomBroadcast } from "./broadcastTracking";
+import { panBroadcast, primeBroadcast, zoomBroadcast } from "./broadcastTracking";
 import { cutAt, frameBroadcast, planBroadcast, type BroadcastCut, type RaceShot } from "../../../utils/raceCamera";
 import {
   liveRaceStep,
@@ -252,6 +252,10 @@ export class RaceScene {
   /** 前のフレームの狙い（狙いが動く速さを求め、バネが動く被写体に遅れずに付いていけるようにする） */
   private readonly prevDesiredPos = new THREE.Vector3();
   private readonly prevDesiredLook = new THREE.Vector3();
+  // 同じ馬群を別の撮影台から見たときの直前の構図を、カットのときだけ求める。
+  private previousField: { root: { position: THREE.Vector3 } }[] = [];
+  private previousDistances: number[] = [];
+  private fieldInterval = 0;
   private readonly desiredPosVelocity = new THREE.Vector3();
   private readonly desiredLookVelocity = new THREE.Vector3();
   private readonly cinema: CinemaGradePass;
@@ -613,6 +617,9 @@ export class RaceScene {
     // 最初に開いたときや、全員が入れ替わったときは、入場させずに最初から周回させる（全員がそろって入ってこない）
     const isAddingToField = next.some((horse) => this.horses.includes(horse)) || replaced.size > 0;
     this.horses = next;
+    this.fieldInterval = 0;
+    this.previousField = next.map(() => ({ root: { position: new THREE.Vector3() } }));
+    this.previousDistances = next.map(() => 0);
     this.updateHorseLabels();
     this.setLanes(specs.length);
     this.placeAtGate();
@@ -1396,7 +1403,6 @@ export class RaceScene {
     }
     this.updateHorseLabels();
     if (cut) {
-      this.blur.markCut();
       this.paddockOperatorSnap = true;
       this.computeShot(0);
       this.cameraBase.copy(this.desiredPos);
@@ -1409,7 +1415,13 @@ export class RaceScene {
       this.prevDesiredLook.copy(this.desiredLook);
       this.cameraRoll = SHOT_STYLES[shot].roll;
       this.camera.fov = this.shotFov(shot);
+      const tracking = !force && (this.running || !!this.replay) && this.primeTripod();
       this.camera.updateProjectionMatrix();
+      if (tracking) {
+        this.camera.lookAt(this.lookAt);
+        this.camera.updateMatrixWorld();
+      }
+      this.blur.markCut(tracking ? this.camera : undefined);
     }
   }
 
@@ -1485,7 +1497,10 @@ export class RaceScene {
     const courseLength = FINISH_X - this.startX;
     const elapsed = this.raceT * this.secondsPerUnit;
     const drive = THREE.MathUtils.smootherstep(leaderFraction, 0.7, 0.82);
+    this.fieldInterval = seek ? 0 : dt;
     this.horses.forEach((horse, i) => {
+      this.previousField[i].root.position.copy(horse.root.position);
+      this.previousDistances[i] = this.trackX[i];
       const fraction = progresses[i] / target;
       const raw = this.startX + fraction * courseLength;
       const x = this.rootXAt(raw, i);
@@ -2073,6 +2088,23 @@ export class RaceScene {
   private broadcastFrame(cut: BroadcastCut, aspect: number, aim: THREE.Vector3) {
     const sample = this.path.pointAt(this.leaderX(), 0, this.trackPoint);
     return frameBroadcast(cut, this.horses, this.trackX, sample, aspect, this.race?.winner ?? -1, aim);
+  }
+
+  private primeTripod() {
+    if (!this.fieldInterval || this.shot === "start") return false;
+    const plan = this.getBroadcastPlan();
+    const cut = this.shot === "winner" ? plan.winner : cutAt(plan.cuts, this.leaderX());
+    if (cut.shot !== this.shot) return false;
+    const point = this.path.pointAt(Math.max(...this.previousDistances), 0, this.trackPoint);
+    const aim = new THREE.Vector3();
+    const fov = frameBroadcast(cut, this.previousField, this.previousDistances, point,
+      this.camera.aspect, this.race?.winner ?? -1, aim);
+    const initial = primeBroadcast(this.lookAt, aim, this.desiredLook, fov, this.broadcastFov, this.fieldInterval);
+    if (initial === undefined) return false;
+    this.prevDesiredLook.copy(aim);
+    this.broadcastFov = fov;
+    this.camera.fov = initial;
+    return true;
   }
 
   private framePullUp(cut: BroadcastCut) {

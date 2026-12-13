@@ -78,6 +78,23 @@ it.each([10, 16])("追走中の露光は描画間隔に追従し、カット時�
   draw(1 / 60);
   expect(u.uTracking.value).toBe(1);
   expect(u.uShutter.value).toBeCloseTo(0.56);
+  // 別の撮影台へ切り替えても馬は走り続ける。新しい撮影台から見た移動量だけを使う。
+  camera.position.set(260, 8.8, -35.5);
+  camera.lookAt(192, 1.5, 9.7);
+  camera.updateMatrixWorld();
+  const incoming = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+  pass.markCut(camera);
+  horse.root.position.x += 0.28;
+  camera.lookAt(192.28, 1.5, 9.7);
+  draw(1 / 60, 0.23, [horse], true, 0.54);
+  expect(u.uShutter.value).toBeCloseTo(0.23);
+  expect(u.uPanShutter.value).toBeCloseTo(0.54);
+  expect(u.uTracking.value).toBe(1);
+  expect(u.uDelta.value[0].x).toBeCloseTo(0.28);
+  expect(u.uPrevViewProjection.value).toEqual(incoming);
+  expect(u.uHasHistory.value).toBe(false);
+  draw(1 / 60);
+  expect(u.uHasHistory.value).toBe(true);
   pass.markCut();
   camera.position.set(70, 2, -5);
   horse.root.position.x += 25;

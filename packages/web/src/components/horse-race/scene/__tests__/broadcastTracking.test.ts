@@ -1,5 +1,34 @@
 import { Vector3 } from "three";
-import { panBroadcast, zoomBroadcast } from "../broadcastTracking";
+import { panBroadcast, primeBroadcast, zoomBroadcast } from "../broadcastTracking";
+
+it.each([30, 60, 120])("別の撮影台も最初のコマから馬群と同じ速さで追う（%i fps）", fps => {
+  const dt = 1 / fps;
+  const velocity = new Vector3(17, 0.2, -2);
+  const look = new Vector3();
+  const aim = new Vector3(190, 1.5, 9.7);
+  const initial = primeBroadcast(look, aim, aim.clone().addScaledVector(velocity, dt), 6, 6 - dt, dt);
+  expect(initial).toBeCloseTo(6.117, 8);
+  let fov = initial!;
+  for (let i = 0; i < 12; i++) {
+    const prior = look.clone();
+    aim.addScaledVector(velocity, dt);
+    panBroadcast(look, aim, velocity, dt);
+    expect(look.distanceTo(prior.addScaledVector(velocity, dt))).toBeLessThan(1e-10);
+    expect(look.distanceTo(aim.clone().addScaledVector(velocity, -0.04))).toBeLessThan(1e-10);
+    fov = zoomBroadcast(fov, 6 - i * dt, 6 - (i + 1) * dt, dt);
+    expect(fov).toBeCloseTo(6.117 - (i + 1) * dt, 8);
+  }
+});
+
+it("シークや長い中断を追走とみなさず、急なズームは抑える", () => {
+  const aim = new Vector3(20, 2, 4), look = aim.clone();
+  for (const dt of [0, 1 / 60, 0.25]) {
+    const previous = dt === 1 / 60 ? new Vector3() : aim;
+    expect(primeBroadcast(look, previous, aim, 2, 2, dt)).toBeUndefined();
+    expect(look).toEqual(aim);
+  }
+  expect(primeBroadcast(look, aim, aim, 2, 3, 1 / 60)).toBeCloseTo(1.92);
+});
 
 // 同じ1秒間の馬群を、異なる描画間隔で追う。画角は毎秒0.25度だけ絞る。
 function track(intervals: number[]) {
