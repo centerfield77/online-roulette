@@ -32,13 +32,25 @@ const SWARD_GLSL = /* glsl */ `
     return mix(a, b, axis) * mix(vec2(1.0), vec2(1.14, 1.42), uWetness);
   }
 
-  // A metre of wear across the rail stretches over many metres along it.
-  // The ribbon and the moving strip may use different lap numbers. Anchor
-  // the long axis in world space so the cut doesn't jump at either seam.
+  // On the right-handed course the field bunches towards the inside from
+  // turns three and four (-Z) onto the home straight (+X). Keep intact
+  // grass between groups of tracks, especially on the wide outside.
+  float laneLoad(float lateral, float growth, vec2 forward, vec3 runs) {
+    float home = smoothstep(-0.46, 0.94, forward.x - forward.y);
+    float inside = smoothstep(3.0, 9.5, lateral + 2.3 * (runs.r - 0.5));
+    float pressure = racingTraffic(lateral, growth) * (0.66 + 0.34 * inside)
+      + 0.21 * home * inside;
+    return min(1.0, pressure * (0.64 + 0.77 * runs.g));
+  }
+
+  // A run of overlapping prints is a few strides long, not an unbroken
+  // stripe. Anchor it in world space so the cut doesn't jump between laps.
+  // The fourth channel breaks the wear into groups of neighbouring roots.
   vec3 hoofRuns(vec2 xz, float lateral, vec2 patchGrowth) {
-    float drift = 0.23 * (patchGrowth.r - 0.5);
-    return noise3(vec3(xz * 0.012 + vec2(0.017, -0.053) * lateral,
-      0.19 * (lateral + drift))).rgb;
+    float drift = dot(vec2(0.54, 0.17), patchGrowth - 0.5);
+    vec4 run = noise3(vec3(xz * 0.042 + vec2(0.017, -0.053) * lateral,
+      0.15 * (lateral + drift)));
+    return vec3(run.r, mix(run.g, run.a, 0.38), run.b);
   }
 
   float pressedLane(vec3 runs, float roots) {
@@ -53,13 +65,13 @@ const SWARD_GLSL = /* glsl */ `
     float across = lateral + 0.39 * (runs.r - 0.5) + 0.13 * (runs.b - 0.5);
     float lay = 1.0 - 4.0 * abs(fract(across * (4.0 / uStripePeriod) + 0.25) - 0.5);
     float roller = 2.0 * smoothstep(-0.24, 0.24, lay) - 1.0;
-    float pressure = (1.0 - 0.77 * wear) * (0.39 + 0.73 * roots);
+    float pressure = (1.0 - 0.77 * wear) * (0.14 + 0.63 * roots) * (0.42 + 0.74 * runs.r);
     // A narrow strip cut twice exposes a darker root with pale ends on
     // one shoulder. Break it where the runner has already lifted the sod.
     float overlap = 1.0 - smoothstep(0.02, 0.14, abs(lay));
     float lip = 1.0 - smoothstep(0.01, 0.12, abs(lay - 0.13));
     float bounce = roller * (0.058 + 0.067 * nap) * (1.0 - 0.43 * uCloudCover);
-    float light = bounce + (0.081 * lip - 0.102 * overlap) * (0.33 + runs.g);
+    float light = bounce + (0.048 * lip - 0.06 * overlap) * (0.33 + runs.g);
     return pressure * vec2(roller, light);
   }
 
@@ -81,14 +93,14 @@ const TURF_COLOR = /* glsl */ `
   // the course through turns but let successive runners drift off line.
   vec2 lane = track + (cover.growth - 0.5) * vec2(1.8, 0.64);
   vec3 runs = hoofRuns(xz, track.y, cover.patchiness);
-  vec3 thatch = noise3(vec3(track * vec2(0.067, 0.47) + 0.08 * (cover.patchiness - 0.5),
-    0.36 + dot(track, vec2(0.029, 0.18)))).rgb;
+  vec4 thatch = noise3(vec3(xz * 0.18 + 0.08 * (cover.patchiness - 0.5),
+    0.36 + 0.38 * lane.y));
   vec3 swath = texture2D(map, lane * vec2(0.074, 0.21) + vec2(0.22, 0.37)).rgb;
   float grain = dot(swath, vec3(0.26, 0.59, 0.15)) - 0.20;
   float grit = 1.6 * (thatch.g - 0.5) + 1.9 * grain;
 
   float traffic = turfMargin(vRaceCoord.z, cover.patchiness.g);
-  float line = racingTraffic(track.y, cover.patchiness.r);
+  float line = laneLoad(track.y, cover.patchiness.r, vRaceTangent, runs);
   vec2 strikes = oldStrikes(xz, track.y, vRaceTangent, cover.patchiness) * line;
   float wear = line * (0.08 + 0.92 * pressedLane(runs, cover.rootDensity));
   float trampled = wear * smoothstep(0.23, 0.69, 0.47 * thatch.r + 0.30 * runs.g + 0.23 * (1.0 - thatch.b));
@@ -126,12 +138,12 @@ const TURF_COLOR = /* glsl */ `
   // between the approaching field and a camera following it away.
   float nap = dot(eye, vRaceTangent);
   vec2 pass = finishingPass(track.y, cover.rootDensity, wear, runs, nap);
-  base *= 1.0 + (runs.g - 0.5) * (0.26 + 0.24 * line) + 0.22 * (thatch.g - 0.5) * stems;
-  base *= 1.0 + 0.45 * (runs.r - 0.5) * (1.0 - wear);
+  base *= 1.0 + (runs.g - 0.5) * (0.13 + 0.17 * line) + 0.22 * (thatch.g - 0.5) * stems;
+  base *= 1.0 + 0.27 * (runs.r - 0.5) * (1.0 - wear);
   // Healthy clumps retain cool green pigment. The repeated footfalls
   // expose straw under the canopy in discontinuous runs along the rail.
   float faded = clamp(0.34 * cover.dry + 0.72 * wear + 0.20 * trampled, 0.0, 1.0);
-  base *= mix(vec3(0.76, 0.93, 0.88), vec3(1.03, 0.87, 0.64), faded);
+  base *= mix(vec3(0.89, 1.0, 0.84), vec3(1.12, 0.93, 0.67), faded);
   base *= 1.0 + trampled * (nap * 0.16 - 0.11) * (1.0 - uWetness * 0.5);
   // Between the visible tips, read the root mat in the direction that
   // the stems lean. Compressed stems cast a shorter shadow and show a
@@ -154,11 +166,11 @@ const TURF_COLOR = /* glsl */ `
   // Flattened leaves form ribbons along the running line. The two
   // frequencies share a sample: resolve the blades up close and carry
   // the broader, uneven streaks through a telephoto pan.
-  vec2 fibres = track * vec2(0.153, 0.76) + (cover.patchiness - 0.5) * 0.053;
-  vec2 trail = noise3(vec3(fibres, 0.76 + dot(track, vec2(0.051, 0.128)))).rg;
+  vec2 fibres = xz * 0.33 + (cover.patchiness - 0.5) * 0.073;
+  vec2 trail = noise3(vec3(fibres, 0.76 + 0.68 * lane.y)).rg;
   float shaft = smoothstep(0.30, 0.72, trail.g) - 0.5;
   float streak = smoothstep(0.25, 0.74, 0.67 * trail.r + 0.33 * thatch.r) - 0.5;
-  base *= 1.0 + (shaft * 0.31 * stems + streak * 0.39 * fibreDetail) * (0.68 + trampled);
+  base *= 1.0 + (shaft * 0.31 * stems + streak * 0.35 * fibreDetail) * (0.47 + trampled);
   base += vec3(0.025,0.032,0.014) * max(0.0,dot(eye-uSunDir.xz,stemLay))
     * (0.33 + 0.65*tuft.x + 0.54*shaft) * skylight * closeDetail;
   // Pale cut stems surround the exposed root mat. Avoid an abrupt jump
@@ -167,15 +179,21 @@ const TURF_COLOR = /* glsl */ `
   vec3 exposed = mix(vec3(0.102, 0.067, 0.029), vec3(0.204, 0.141, 0.059), cover.dry);
   // A handful of darker, broken runs on the well-used inside line.
   // Raised roots along the edge of a scuff are lighter than its centre.
-  float scuff = 0.52 * runs.g + 0.35 * (1.0 - runs.b) + 0.13 * thatch.r;
-  float cut = wear * smoothstep(0.54, 0.76, scuff);
-  float clipped = cut * (1.0 - smoothstep(0.55, 0.69, scuff));
+  // Strikes break up a scuff into dents and tufts. The sampled fraction
+  // of pressed grass survives when the heel shape is smaller than a pixel.
+  float scuff = 0.31 * runs.g + 0.24 * (1.0 - runs.b) + 0.30 * thatch.r
+    + 0.15 * (1.0 - cover.rootDensity) + 0.33 * strikes.r;
+  float cut = wear * smoothstep(0.50, 0.72, scuff);
+  // A torn edge lifts a tuft with its pale underside facing out. Only
+  // parts of a rim survive the next pass, so no complete ring forms.
+  float frayed = smoothstep(0.32, 0.78, 0.67 * thatch.a + 0.33 * thatch.g);
+  float clipped = wear * frayed * smoothstep(0.41, 0.57, scuff) * (1.0 - smoothstep(0.57, 0.71, scuff));
   // Seen across the course, the next row of leaves hides most of a
   // scuff. Retain the separate, deeper holes punched out by the hooves.
   float viewHeight = normalize(cameraPosition - vTurfWorld).y;
-  float exposedArea = max(rubbed, cut) * mix(0.39, 0.86, smoothstep(0.0, 0.51, viewHeight));
+  float exposedArea = max(rubbed, cut) * mix(0.52, 0.86, smoothstep(0.0, 0.51, viewHeight));
   base = mix(base, exposed, exposedArea);
-  base += vec3(0.092, 0.088, 0.028) * clipped;
+  base = mix(base, vec3(0.265, 0.231, 0.081), clipped * (0.56 - 0.29 * uWetness));
   base *= 1.0 - 0.32 * cut;
   base = mix(base, vec3(0.072, 0.048, 0.021), torn * (0.27 + 0.43 * closeDetail));
   base = mix(base, vec3(0.043, 0.028, 0.013), divot * (0.37 + 0.43 * wear) * shoeDetail);
@@ -243,7 +261,7 @@ export function createTurfMaterial(map: THREE.Texture, uniforms: CourseUniforms,
           float bladeHeight = cover.height + traffic * (0.013 * cover.crown + 0.011 * cover.rootDensity
             + 0.014 * raised * healthy + 0.007 * shaft * trampled + 0.009 * streak
             - 0.013 * rubbed - 0.013 * torn - mark.x * 0.016 - mark.y * 0.006 + mark.z * 0.005
-            - 0.023 * strikes.x - 0.029 * strikes.y);
+            + 0.012 * clipped - 0.018 * cut - 0.023 * strikes.x - 0.029 * strikes.y);
           vec3 n = normalize(cross(dFdx(vTurfWorld), dFdy(vTurfWorld)));
           // Bent stems tilt the average reflecting surface even after fine
           // relief has filtered away. Do not mute that sheen on long lenses.
@@ -320,16 +338,19 @@ const BLADE_VERTEX = /* glsl */ `
   // Leave the closely shaved dirt chute at its original cut and density.
   vec3 groupGrowth = uFullTurf > 0.0 ? stemGroup(anchor.xz,patchGrowth.rg) : vec3(0.5);
   float rise = (groupGrowth.x-0.5)*0.64 + (groupGrowth.y-0.5)*0.36;
-  float traffic = racingTraffic(root.y, patchGrowth.r) * turfMargin(aBlade.y, patchGrowth.g);
-  float worn = traffic * (0.22 + 0.78 * (1.0 - clump));
+  float edgeCover = turfMargin(aBlade.y, patchGrowth.g);
+  float worn;
   vec2 strikes = vec2(0.0);
   float passLight = 0.0;
   vec3 eye = normalize(cameraPosition - anchor);
   if (uFullTurf > 0.0) {
-    strikes = oldStrikes(anchor.xz, root.y, forward, patchGrowth.rg) * traffic;
     vec3 runs = hoofRuns(anchor.xz, root.y, patchGrowth.rg);
+    float traffic = laneLoad(root.y, patchGrowth.r, forward, runs) * edgeCover;
+    strikes = oldStrikes(anchor.xz, root.y, forward, patchGrowth.rg) * traffic;
     worn = traffic * (0.08 + 0.92 * pressedLane(runs, clump));
     passLight = finishingPass(root.y, clump, worn, runs, dot(eye.xz, forward)).y * margin;
+  } else {
+    worn = racingTraffic(root.y, patchGrowth.r) * edgeCover * (0.22 + 0.78 * (1.0 - clump));
   }
   float angle = aBlade.w * 6.28318;
   vec2 axis = vec2(cos(angle), sin(angle));
