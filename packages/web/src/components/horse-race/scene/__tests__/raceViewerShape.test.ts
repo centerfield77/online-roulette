@@ -241,6 +241,35 @@ it.each(gestures)("anchors the %s haircut to the skull as the wearer leans forwa
   }
 });
 
+it.each(gestures)("turns the %s viewer about one neck joint inside the collar and skull", gesture => {
+  for (const detailed of [true, false]) {
+    const geometry = raceViewerShape(gesture, detailed);
+    const { position, surface, lift } = geometry.attributes;
+    const pivots = new Set<number>();
+    let centre = 0, width = 0, front = -Infinity, back = Infinity, nape = 0;
+    for (let i = 0; i < position.count; i++) {
+      const part = surface.getW(i), y = position.getY(i);
+      if ((part === 0 && y > 1.51) || [3, 4, 6, 12, 13].includes(part)) pivots.add(lift.getX(i));
+      if (part === 4) centre = surface.getY(i);
+      if (part !== 12) continue;
+      if (surface.getZ(i) < -0.9) nape = Math.max(nape, y);
+      if (y < 1.43 || y > 1.47) continue;
+      width = Math.max(width, Math.abs(position.getX(i)));
+      front = Math.max(front, position.getZ(i));
+      back = Math.min(back, position.getZ(i));
+    }
+    expect(pivots.size).toBe(1);
+    const pivot = [...pivots][0];
+    expect(centre - pivot).toBeCloseTo(0.023, 4);
+    expect(Math.abs(pivot - (front + back) / 2)).toBeLessThan(0.005);
+    expect(front - back).toBeGreaterThan(0.11);
+    expect(width).toBeGreaterThan(0.055);
+    expect(width).toBeLessThan(0.066);
+    expect(nape).toBeGreaterThan(1.522);
+    geometry.dispose();
+  }
+});
+
 it.each(gestures)("lights the %s sleeves using the normals of the raised pose", gesture => {
   const geometry = raceViewerShape(gesture, true);
   const position = geometry.getAttribute("position");

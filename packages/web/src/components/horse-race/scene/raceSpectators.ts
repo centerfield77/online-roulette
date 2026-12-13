@@ -179,7 +179,9 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, supp
         #include <begin_vertex>
         // Keep hands, paper, lens and cuff on the same motion path. Do not
         // turn them about the neck even when a fist is above the forehead.
-        transformed += lift * pose.z;
+        bool head = face || hair || part == 6.0 || (part == 0.0 && position.y > 1.51);
+        bool neck = part == 12.0;
+        if (!head && !neck) transformed += lift * pose.z;
         vec3 n = part == 7.0 ? mix(normal, surface.xyz, pose.z) : normal;
         if (part == 7.0) {
           float seam = smoothstep(1.334,1.389,position.y) * (1.0-smoothstep(0.12,0.21,position.z));
@@ -273,14 +275,19 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, supp
             float temple = smoothstep(0.05,0.49,surface.z) * (1.0 - smoothstep(0.49,0.96,surface.z));
             float edge = mix(-0.58,0.33,smoothstep(-0.93,0.85,surface.z)) + 0.09 * crop + 0.046 * wave;
             edge += temple * (0.115 * crop + 0.063 * style.y);
+            // Short cuts wrap under the occiput and taper behind the ear.
+            float nape = 1.0 - smoothstep(-0.82,0.24,surface.z);
+            edge -= nape * (0.27 - 0.095 * crop);
             float t = clamp((position.y - 1.484) / 0.234,0.0,1.0);
+            float taper = nape * (1.0 - smoothstep(0.0,0.31,t));
             float latitude = mix(edge,1.51,t);
             float radius = cos(latitude) * (0.96 + 0.04 * smoothstep(0.0,0.19,t));
             vec2 radial = surface.xz * radius;
             float tuft = (0.006 - 0.004 * crop) * wave;
-            transformed.x = (0.105 + tuft) * radial.x + (style.y - 0.5) * 0.019 * t;
+            transformed.x = (0.105 + tuft - 0.029 * taper) * radial.x + (style.y - 0.5) * 0.019 * t;
             transformed.y = 1.587 + (0.122 - 0.013*crop + tuft) * sin(latitude);
             transformed.z = headZ - 0.008 + (0.127 + tuft) * radial.y - min(0.0,radial.y) * 0.017*(1.0-t);
+            transformed.z += 0.009 * taper;
             // Sink the front edge just behind the forehead, so the first
             // visible arc meets the roots rather than cutting across skin.
             transformed.z -= 0.018 * smoothstep(0.34,0.87,surface.z) * (1.0-smoothstep(0.0,0.22,t));
@@ -328,13 +335,8 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, supp
         if (part == 0.0 && position.y > 1.51 && abs(position.x) > 0.075) {
           // Match the ears to the skin of the same portrait. Keep the
           // helix beneath longer hair instead of poking through a lock.
-          transformed.x *= longHair ? 0.87 : 1.0;
+          transformed.x *= longHair ? 0.87 : 1.0 - 0.098 * smoothstep(1.572,1.601,position.y);
           vColor.rgb *= 0.54 + 0.34 * abs(surface.x) + 0.12 * smoothstep(1.55,1.59, position.y);
-        }
-        if (part == 12.0) {
-          float neck = smoothstep(1.39,1.45,position.y);
-          transformed.x *= 1.0 + neck * (longHair ? 0.093 : 0.24);
-          transformed.z += neck * (0.008 * surface.z + 0.005);
         }
         if (face) {
           // The jaw opens about the ears. Keep the cheekbone at eye level.
@@ -368,26 +370,32 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, supp
         }
         float pelvis = smoothstep(0.15,0.81,position.y);
         float upper = held ? 1.0 : smoothstep(0.79, 1.28, position.y);
-        bool head = face || hair || part == 6.0 || (part == 0.0 && position.y > 1.51);
-        if (head) {
+        if (head || neck) {
           // Coat width varies more than skull width. Limit the inherited
           // stretch, keeping the ears, hairline and cap on the same head.
           float build = length(instanceMatrix[0].xyz) / length(instanceMatrix[1].xyz);
           transformed.x *= 0.968 / mix(1.0, build, 0.76);
+        }
+        if (neck) {
+          float girth = (longHair ? 0.95 : 1.09) + 0.09 * (traits.x - 0.5);
+          transformed.x *= girth;
+          transformed.z += 0.031 * (girth - 1.0) * surface.z;
+        }
+        if (head) {
           // Keep the eye on the camera finder. Leave room for the chin
           // to tilt over the scarf on readers and phone users.
-          float rest = camera ? 1.457 : 1.469;
+          float rest = camera ? 1.457 : 1.462;
           transformed.y = rest + (transformed.y - 1.49) * (1.006 + 0.086 * traits.y);
         }
         float follow = head ? 1.0 : 0.0;
-        if (part == 12.0) follow = smoothstep(1.409, 1.528, position.y);
+        if (neck) follow = smoothstep(1.405, 1.493, position.y);
         if (hair) follow *= smoothstep(1.31, 1.53, transformed.y);
         float turn = pose.x * mix(0.13 * pelvis + (panRatio - 0.13) * upper, 1.0, follow);
         float tilt = pose.y * follow;
         mat2 nod = mat2(cos(tilt), sin(tilt), -sin(tilt), cos(tilt));
         mat2 pan = mat2(cos(turn), -sin(turn), sin(turn), cos(turn));
-        vec2 neck = vec2(1.49, 0.099);
-        transformed.yz = nod * (transformed.yz - neck) + neck;
+        vec2 pivot = vec2(1.495, lift.x + 0.021);
+        transformed.yz = nod * (transformed.yz - pivot) + pivot;
         n.yz = nod * n.yz;
         // Hinge at the waist. Carry the head, arms and equipment together
         // with the shoulder centre so a raised lens stays level at the eye.
@@ -412,6 +420,14 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, supp
           }
         }
         transformed.xz = pan * (transformed.xz - vec2(0.0, 0.055)) + vec2(0.0, 0.055);
+        if (follow > 0.0) {
+          // A leaning viewer carries the neck forward with the shoulders.
+          // Turn the skull about that displaced joint. Turning the whole
+          // displacement with the head pulled the jaw away from the collar.
+          float shoulders = pose.x * panRatio;
+          vec2 spine = vec2(sin(shoulders),cos(shoulders));
+          transformed.xz += (spine - pan[1]) * (carry.y + lift.x - shoulder.y);
+        }
         float hip = 0.103 * load;
         float sway = 0.058 * pose.x - 0.084 * load + (traits.y - 0.5) * 0.112;
         transformed.x += pelvis * hip + upper * sway;
@@ -550,6 +566,9 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, supp
           float mask = smoothstep(-0.19,0.31,vFace.z) * (1.0 - smoothstep(0.81,1.17,p.y));
           vec3 temple = mix(diffuseColor.rgb,vec3(0.056,0.039,0.03),smoothstep(1.562,1.614,vCloth.y));
           diffuseColor.rgb = mix(temple, photo.rgb * 1.04, photo.a * mask);
+          // Carry the shadow of the ear and sideburn down to the jaw.
+          float angle = smoothstep(0.01,0.42,-vFace.z);
+          diffuseColor.rgb *= 1.0 - 0.25 * angle * (1.0 - smoothstep(1.52,1.582,vCloth.y));
         } else if (part == 4.0 || part == 13.0) {
           // Sweep out from an uneven parting at the crown. Use the
           // same coordinates on the fringe, side locks and nape.
@@ -674,11 +693,19 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, supp
           float underArm = smoothstep(0.11,0.21,abs(vCloth.x)) * (1.0 - smoothstep(0.44,0.75,abs(vCloth.y-1.09)));
           diffuseColor.rgb *= 1.0 - (part == 1.0 ? 0.42 : 0.12) * underArm;
         } else if (part == 12.0) {
-          float throat = 1.0 - smoothstep(0.008, 0.054, abs(vCloth.x));
-          float underJaw = smoothstep(1.417,1.467,vCloth.y);
-          vec3 complexion = samplePortrait(vec2(0.67+0.13*vFace.x,0.33-0.14*vFace.z)).rgb;
-          diffuseColor.rgb = mix(diffuseColor.rgb,complexion * 0.71,0.58)
-            * (0.77 + 0.21 * throat - 0.16 * underJaw);
+          // Continue the cheek colour onto the neck. A soft diagonal
+          // ridge runs from behind each ear to the top of the sternum.
+          float height = smoothstep(1.394,1.506,vCloth.y);
+          float side = vFace.z - 0.67 + 0.79 * height;
+          float muscle = 1.0 - smoothstep(0.05,0.30,abs(side));
+          float shadow = 1.0 - smoothstep(0.03,0.36,abs(side-0.25));
+          float throat = smoothstep(0.59,1.0,vFace.z);
+          float jaw = smoothstep(1.431,1.503,vCloth.y + 0.027 * vFace.z);
+          float collar = 1.0 - smoothstep(1.392,1.444,vCloth.y);
+          vec3 complexion = samplePortrait(vec2(0.61+0.094*vFace.z,0.48-0.18*height)).rgb;
+          vec3 tone = mix(vec3(0.84,0.72,0.68),vec3(1.12,1.15,1.19),vTraits.y);
+          diffuseColor.rgb = mix(diffuseColor.rgb,complexion * tone,0.67)
+            * (0.85 + 0.15*muscle - 0.114*shadow + 0.13*throat - 0.23*jaw - 0.17*collar);
         } else if (part == 9.0) {
           float skin = 0.92 + 0.16 * noise3(vCloth.xyz * 29.0).r;
           diffuseColor.rgb *= vec3(1.025,0.991,1.038) * skin;
