@@ -7,6 +7,32 @@ import { createVisionStructure } from "../visionStructure";
 
 jest.mock("../models", () => ({ takeNode: jest.fn() }));
 
+it("preserves the height of the inspection rail and drops its deck and brackets with the opening", () => {
+  // Samples from the original glTF – the outer trim sits just behind the handrail returns.
+  const geometry = new THREE.BufferGeometry();
+  const points = new THREE.Float32BufferAttribute([
+    0, 3.85, 1.1, 0, 4.815, 1.1, 0, 4.815, 0.25,
+    0, 3.64, -0.33, 0, 3.64, 1.19, 0, 3.86, 0.23,
+  ], 3);
+  geometry.setAttribute("position", points);
+  jest.mocked(takeNode).mockReturnValue({
+    origin: new THREE.Vector3(),
+    parts: [{ geometry, materialName: "SteelGrey", color: new THREE.Color() }],
+  });
+  const structure = createVisionStructure({} as GLTF, createCourseUniforms(new THREE.Vector3(0, 1, 0)));
+  try {
+    const sill = VISION_CENTER_Y - VISION_HEIGHT / 2;
+    expect(points.getY(1) - points.getY(0)).toBeCloseTo(0.965, 5);
+    expect(points.getY(1)).toBeCloseTo(points.getY(2), 5);
+    expect(points.getY(1)).toBeLessThan(sill - 0.15);
+    expect(points.getY(3)).toBeCloseTo(points.getY(4), 5);
+    expect(points.getY(3)).toBeCloseTo(points.getY(0) - 0.21, 5);
+    expect(points.getY(5)).toBeGreaterThan(sill - 0.55);
+  } finally {
+    structure.dispose();
+  }
+});
+
 it("keeps the entire display clear and batches the maintenance structure in one draw", () => {
   const uniforms = createCourseUniforms(new THREE.Vector3(0, 1, 0));
   // turf_vision.py の灯体と同じ高さ。枠の縮尺変更で雨樋に埋まらないことも確認する。

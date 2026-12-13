@@ -14,16 +14,23 @@ const half = VISION_WIDTH / 2;
 const sill = VISION_CENTER_Y - VISION_HEIGHT / 2;
 const lintel = sill + VISION_HEIGHT;
 const rim = 0.55;
+// In the GLB the floor grating is at 3.85 m and the aperture starts at 5 m.
+const walkway = sill - 1.15;
 
-function fitHousing(geometry: THREE.BufferGeometry) {
+function fitHousing(geometry: THREE.BufferGeometry, steel: boolean) {
   // GLB の開口は x = ±18、y = 5..19、左右と上下の枠幅は 1.2 m。
   const position = geometry.getAttribute("position");
   for (let i = 0; i < position.count; i++) {
-    const x = position.getX(i), y = position.getY(i);
+    const x = position.getX(i), y = position.getY(i), z = position.getZ(i);
     const u = Math.abs(x);
     const edge = u <= 18 ? u * half / 18 : half + (u - 18) * rim / 1.2;
+    // 正面の点検通路は外装の見切り (z=0.23) より前にある。手すりと
+    // 床板を枠と同率で縮めると、高さ約1mの手すりが44cmになってしまう。
+    // 床を吊る受け梁と吊り棒の下端も同じ量だけ下ろす。
+    const deck = steel && y > 3.5 && y < 5 && (z > 0.24 || (y < 3.72 && z > -0.36));
     // 屋上の避雷針・航空障害灯まで枠と同じ比率で縮めると雨樋の陰に隠れる。
-    const height = y < 3.8 ? y * (sill - rim) / 3.8
+    const height = deck ? walkway + (y - 3.85)
+      : y < 3.8 ? y * (sill - rim) / 3.8
       : y < 5 ? sill + (y - 5) * rim / 1.2
       : y <= 19 ? sill + (y - 5) * VISION_HEIGHT / 14
       : y > 20.3 ? lintel + 1.3 * rim / 1.2 + (y - 20.3) * 1.25
@@ -100,6 +107,18 @@ function serviceHardware(uniforms: CourseUniforms) {
   }
   // 庇の下端、吸気口の奥と羽根を別の面にして、遠景でも影の帯を残す。
   box(-1.13, roof + 0.21, -1.32, 35.6, 0.16, 0.26, "#424d4f");
+  // 配線ラックは空調機の裏に回す。配線の立ち上がりと端子箱は
+  // 各機器の脇に寄せ、手前の点検通路を空けておく。
+  box(-3.0, roof + 0.33, -2.03, 31.8, 0.107, 0.185, cap);
+  box(-3.0, roof + 0.39, -2.03, 31.85, 0.041, 0.216, zinc);
+  for (const x of [-18.61, -14.78, -5.31, 7.58, 11.46]) {
+    box(x, roof + 0.32, -1.68, 0.29, 0.61, 0.56, shadow);
+    box(x, roof + 0.51, -1.6, 0.34, 0.42, 0.47, rail);
+    box(x, roof + 0.72, -1.6, 0.38, 0.04, 0.54, zinc);
+  }
+  for (const x of [-12.2, -9.4, -6.6, -2.0, 0.8, 3.6, 6.4, 12.76]) {
+    box(x, roof + 0.16, -2.03, 0.091, 0.32, 0.144, cap);
+  }
   for (const x of [-17.62, -15.79, -4.3, 8.6, 10.43]) {
     box(x, roof + 0.12, -1.6, 1.72, 0.24, 1.03, shadow);
     box(x, roof + 0.53, -1.6, 1.56, 0.72, 0.95, "#929d9d");
@@ -132,7 +151,13 @@ function serviceHardware(uniforms: CourseUniforms) {
   box(0, 0.12, -1.11, span + 0.21, 0.54, 2.51, plinth);
   box(0, underside / 2, -2.01, span - 0.16, underside + 0.36, 0.26, recess);
   box(0, underside - 0.12, -0.19, span - 0.06, 0.19, 0.47, seal);
-  box(0, underside - 0.075, 0.69, span, 0.092, 0.93, "#323c3f");
+  box(0, walkway - 0.12, 0.69, span, 0.092, 0.93, "#323c3f");
+  // The ledge under the panels catches the sky. Its dark return and the
+  // cable tray are recessed behind the handrail, clear of the walkway.
+  box(0, underside + 0.024, 0.178, span, 0.068, 0.203, shadow);
+  box(0, underside + 0.063, 0.229, span, 0.025, 0.111, zinc);
+  box(0, underside - 0.141, 0.079, span, 0.094, 0.10, cap);
+  box(0, underside - 0.074, 0.083, span, 0.041, 0.086, shadow);
   for (let i = 0; i < 21; i++) {
     const x = -span / 2 + pitch * (i + 0.5);
     // 内側の影を残し、外側に下がる羽根の先端だけが光を拾う。
@@ -140,7 +165,8 @@ function serviceHardware(uniforms: CourseUniforms) {
       box(x, underside - 0.26 - 0.23 * j, -1.82, pitch - 0.063, 0.07, 0.23, "#475858", 0.43);
     }
     box(x - pitch / 2 + 0.022, underside / 2, -1.78, 0.06, underside, 0.21, "#394a4c");
-    box(x, underside - 0.18, 0.45, 0.062, 0.071, 1.32, "#596466", -0.2);
+    box(x, walkway - 0.32, 0.45, 0.062, 0.071, 1.32, "#596466", -0.25);
+    box(x, underside - 0.104, 0.134, 0.068, 0.25, 0.034, steel);
   }
   for (const side of [-1, 1]) {
     const x = side * (span / 2 - 0.16);
@@ -157,15 +183,15 @@ function serviceHardware(uniforms: CourseUniforms) {
     box(x, 0.62, -1.15, 2.48, 0.07, 2.46, "#b1aea0");
     for (const sign of [-1, 1]) box(x + 0.52 * sign, 1.21, -0.69, 0.089, 1.18, 0.22, "#80888a");
     // 梁を受ける柱頭と方杖。張り出した床の裏側に深い影を付ける。
-    box(x, underside / 2, -0.1, 1.04, underside, 1.13, "#556166");
-    box(x, underside - 0.24, 0.07, 1.48, 0.28, 1.36, "#656e72");
-    box(x, underside - 0.39, 0.33, 1.55, 0.077, 0.81, rail);
-    box(x, underside - 0.15, 0.65, 1.87, 0.11, 0.82, shadow);
-    box(x, underside - 0.094, 0.68, 1.93, 0.05, 0.85, rail);
+    box(x, underside / 2, -0.46, 1.04, underside, 1.13, "#556166");
+    box(x, underside - 0.24, -0.50, 1.48, 0.28, 1.36, "#656e72");
+    box(x, underside - 0.39, -0.23, 1.55, 0.077, 0.81, rail);
+    box(x, walkway - 0.225, 0.65, 1.87, 0.11, 0.82, shadow);
+    box(x, walkway - 0.17, 0.68, 1.93, 0.05, 0.85, rail);
     for (const sign of [-1, 1]) {
-      box(x + sign * 0.51, underside - 0.275, 0.8, 0.086, 0.24, 0.18, "#8c9599");
-      brace(x + sign * 0.48, 0.88, 0.36, sign * 1.66, 0.94, 0.159, rail);
-      box(x + sign * 0.44, 0.83, 0.49, 0.105, 1.66, 0.12, "#758084");
+      box(x + sign * 0.51, walkway - 0.35, 0.8, 0.086, 0.24, 0.18, "#8c9599");
+      brace(x + sign * 0.48, 0.42, 0.36, sign * 1.66, 0.81, 0.159, rail);
+      box(x + sign * 0.44, 0.54, 0.49, 0.105, 1.08, 0.12, "#758084");
     }
   }
   // 左袖に張り出す保守用の踊り場。手すりは庇の陰と日なたで塗色を分ける。
@@ -174,11 +200,12 @@ function serviceHardware(uniforms: CourseUniforms) {
     for (const z of [-2.18, -0.11]) box(left + dx, 4.74, z, 0.129, 9.48, 0.129, enamel);
     box(left + dx, 7.55, 0.12, 0.052, 1, 0.052, steel);
   }
-  for (const y of [2.07, 4.51, 7.04]) {
+  const landings = [walkway - 0.08, 4.51, 7.04];
+  for (const [i, y] of landings.entries()) {
     box(left, y, -1, 2.54, 0.16, 2.57, enamel);
     for (const dy of [0.62, 1.02]) box(left, y + dy, 0.134, 2.37, 0.049, 0.049, steel);
     for (let i = -3; i <= 3; i++) box(left + i * 0.34, y + 0.54, 0.13, 0.031, 1, 0.032, cap);
-    brace(left - 1.03, y + 0.04, -1.63, 2.06, 2.34, 0.095, "#5c7575");
+    brace(left - 1.03, y + 0.04, -1.63, 2.06, (landings[i + 1] ?? 9.44) - y - 0.10, 0.095, "#5c7575");
     box(left, y - 0.12, 0.23, 2.49, 0.104, 0.182, shadow);
   }
   box(left, 9.44, -1, 2.93, 0.17, 3.04, enamel);
@@ -262,7 +289,7 @@ export const createVisionStructure = (gltf: GLTF, uniforms: CourseUniforms) => {
 
   const group = new THREE.Group();
   for (const part of node.parts) {
-    fitHousing(part.geometry);
+    fitHousing(part.geometry, part.materialName === "SteelGrey");
     const mesh = new THREE.Mesh(part.geometry, material(part.materialName));
     mesh.castShadow = true;
     mesh.receiveShadow = true;
