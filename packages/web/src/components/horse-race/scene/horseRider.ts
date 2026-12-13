@@ -1165,13 +1165,14 @@ export function wovenFabric(
         outgoingLight *= mix(vec3(1.0), 0.70 + 0.22 * diffuseColor.rgb / max(0.01, peakDye),
           smoothstep(0.09, 0.41, saturation) * smoothstep(0.31, 0.94, peakLight));
       #elif defined(WEAVE_BREECHES)
-        // Compress only the light above the level of shaded cotton.
+        // Leave more headroom for sunlit cotton than for light reflected
+        // inside a crease. The camera rolls off the whites a second time.
         // Keep a positive slope even in the deepest crease so a bright
         // rim never turns into a dark line as the rider turns in the sun.
         float clothLight = dot(outgoingLight, vec3(0.213, 0.715, 0.072));
         float litCloth = max(0.0, 1.0 - 0.265 / max(0.001, clothLight));
         float cavities = clamp(ridge + 0.32 * tucked + 0.30 * binding, -0.32, 1.0);
-        outgoingLight *= 1.0 - litCloth * (0.68 + 0.25 * cavities);
+        outgoingLight *= 1.0 - litCloth * (0.36 + 0.48 * cavities);
       #elif defined(WEAVE_CAP)
         // Direct sun can wash the stretched cover almost white. Keep
         // its brightest fibres tinted by the original dye, leaving

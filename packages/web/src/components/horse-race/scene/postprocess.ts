@@ -1186,18 +1186,24 @@ const CINEMA_FRAGMENT = /* glsl */ `
       if (uFocus > 0.0) {
         float neutral = min(color.r, min(color.g, color.b)) / max(0.001, peak);
         float light = dot(color, weights);
-        float shoulder = smoothstep(0.19, 1.14, light);
-        float whites = 1.0 + shoulder * (0.09 + 0.55 * neutral);
+        float shoulder = smoothstep(0.21, 0.715, light);
+        float whiteGain = smoothstep(0.30, 0.93, neutral);
+        float whites = 1.0 + shoulder * (0.19 + 0.81 * whiteGain);
         // Keep separation in the dark mane and roll off before the
         // sunlit grey coat loses its markings to the output curve.
         float meter = mix(0.28, 1.0, smoothstep(0.010, 0.137, light))
                     * (1.0 - 0.78 * smoothstep(0.31, 1.43, light));
         float response = whites * (1.0 + uIrisLift * meter);
-        color *= response;
-        peak *= response;
+        // Match white fabric and pale coats as the pack enters open shade.
+        vec3 balance = vec3(1.0) + uStandShade * whiteGain * vec3(0.051, 0.004, -0.072);
+        color *= response * balance;
+        peak = max(color.r, max(color.g, color.b));
       }
+      // The final ACES pass already rolls off the whites. Preserve the
+      // slope through highlights on fabric, keeping the tote on its own curve.
+      float compression = live ? 0.061 : 0.18;
       float knee = max(0.0, peak - 0.76);
-      color *= (min(peak, 0.76) + knee / (1.0 + 0.18 * knee)) / max(peak, 0.0001);
+      color *= (min(peak, 0.76) + knee / (1.0 + compression * knee)) / max(peak, 0.0001);
       // Compress only highly saturated highlights. A green key here also
       // changed the colour of racing caps and the tote display.
       float chroma = peak - min(color.r, min(color.g, color.b));
@@ -1222,7 +1228,7 @@ const CINEMA_FRAGMENT = /* glsl */ `
         float floorRGB = min(color.r, min(color.g, color.b));
         float headroom = clamp(floorRGB / max(0.002, y), 0.0, 1.0);
         // Reintroduce colour only where no channel is near black.
-        color += (color - vec3(y)) * (0.025 + 0.13 * body) * headroom;
+        color += (color - vec3(y)) * (0.025 + 0.17 * body) * headroom;
         color *= 1.0 + 0.09 * body - 0.055 * toe;
       }
     }
