@@ -8,6 +8,7 @@ import { pavilion } from "./infieldLayout";
 import { cullStaticBatch } from "./staticBatch";
 import { createRaceViewers } from "./raceSpectators";
 import { bakeCrowdLight } from "./crowdLight";
+import { ROOF, STANDS } from "./standCanopy";
 import { gestures, type RaceViewer } from "./spectatorMotion";
 import { createConcreteMaterial } from "./props";
 import type { CourseUniforms } from "./surfaceCommon";
@@ -15,8 +16,9 @@ import type { TicketThrow } from "./ticketShower";
 
 // The public side of the course: open terraces below the glazed galleries and a
 // projecting canopy. The occupied apron is also the source of the ticket throws.
-export function createGrandstand(start: number, end: number, front: number, finishX: number, uniforms: CourseUniforms,
+export function createGrandstand(finishX: number, uniforms: CourseUniforms,
   groundAt: (x: number, z: number) => number) {
+  const { start, end, front } = STANDS;
   const group = new THREE.Group();
   const resources: { dispose(): void }[] = [];
   const own = <T extends { dispose(): void }>(item: T) => { resources.push(item); return item; };
@@ -27,7 +29,7 @@ export function createGrandstand(start: number, end: number, front: number, fini
   const glass = own(createFacadeMaterial(uniforms));
   const width = end - start;
   const center = (end + start) / 2;
-  const back = front - 25;
+  const back = ROOF.back;
   const roof = own(createRoofMaterial(back, front));
 
   // Batch fixed pieces by finish so mullions, columns and handrails cost one draw per material.
@@ -39,11 +41,11 @@ export function createGrandstand(start: number, end: number, front: number, fini
     if (canopy) {
       const positions = geometry.getAttribute("position");
       for (let i = 0; i < positions.count; i++) {
-        const u = (positions.getX(i) - center) / (width / 2 + 1.5);
-        const v = Math.max(0, (positions.getZ(i) - back) / 23);
+        const u = (positions.getX(i) - center) / ROOF.span;
+        const v = Math.max(0, (positions.getZ(i) - back) / ROOF.depth);
         const arc = (1 - u * u) * v;
-        positions.setY(i, positions.getY(i) + 4.1 + 1.7 * arc);
-        positions.setZ(i, positions.getZ(i) + 4.6 * arc);
+        positions.setY(i, positions.getY(i) + ROOF.height + ROOF.rise * arc);
+        positions.setZ(i, positions.getZ(i) + ROOF.sweep * arc);
       }
       geometry.computeVertexNormals();
     }
@@ -150,7 +152,8 @@ export function createGrandstand(start: number, end: number, front: number, fini
   box(roof, center, 23.6, back + 10, width + 3, 0.54, 26, -0.085, true);
   box(fascia, center, 24.63, back + 22.95, width + 3, 0.78, 0.35, 0, true);
   box(shade, center, 24.07, back + 22.87, width + 3, 0.32, 0.49, 0, true);
-  box(metal, center, 25.06, back + 22.78, width + 3.1, 0.16, 0.95, 0, true);
+  const lip = ROOF.lip;
+  box(metal, center, lip.y, back + lip.z, width + 3.1, lip.height, lip.depth, 0, true);
   box(shade, center, 23.95, back + 21.63, width + 2.5, 0.63, 1.42, 0, true);
   // A recessed press gallery overlooks the line. A shallow overhang
   // shades the glass while a narrow strip of trim catches the sun.

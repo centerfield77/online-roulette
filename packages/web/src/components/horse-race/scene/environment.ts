@@ -19,6 +19,7 @@ import { createModelRails, RAIL_POST_COLOR } from "./rails";
 import { createCourseRails } from "../../../utils/courseRails";
 import { createRustyMetalMaterial } from "./rust";
 import { createGrandstand } from "./grandstand";
+import { receiveStandShadow } from "./standCanopy";
 import type { TicketThrow } from "./ticketShower";
 import { createBoundaryTrees } from "./trees";
 import { TurfVision } from "./turfVision";
@@ -154,7 +155,7 @@ export function placeTrackside(object: THREE.Object3D, path: CoursePath, s: numb
 }
 
 /** スタンドが建つ x の範囲（スタンド側 = -Z） */
-export const STANDS = { start: FINISH_X - 198, end: FINISH_X + 50 };
+export { STANDS } from "./standCanopy";
 /** 内馬場の池（楕円。中心と x・z の半径） */
 export const POND = { x: FINISH_X * 0.45, z: TRACK_HALF_WIDTH + 77, radiusX: 55, radiusZ: 16 };
 /** ターフビジョンの構造物の原点（画面の中心の真下の地面） */
@@ -396,7 +397,8 @@ export const createEnvironment = (sunDirection: THREE.Vector3, options: Environm
   disposables.push({ dispose: () => posts.dispose() }, { dispose: () => railBars.dispose() });
 
   // ----- スタンド -----
-  const grandstand = track(createGrandstand(STANDS.start, STANDS.end, -(TRACK_HALF_WIDTH + 9), FINISH_X, courseUniforms, sceneryGroundY));
+  receiveStandShadow(group);
+  const grandstand = track(createGrandstand(FINISH_X, courseUniforms, sceneryGroundY));
   courseOnly.add(grandstand.group);
   const { crowdUniforms } = grandstand;
   const concrete = track(createConcreteMaterial(courseUniforms, { color: "#c9c4bb" }));
@@ -409,6 +411,7 @@ export const createEnvironment = (sunDirection: THREE.Vector3, options: Environm
     .then((gltf) => {
       if (disposed) return;
       const modelRails = createModelRails(gltf, courseUniforms, railLayout, sceneryGroundY, grass.atlas);
+      receiveStandShadow(modelRails.group);
       courseOnly.remove(proceduralRails);
       courseOnly.add(modelRails.group);
       disposables.push(modelRails);

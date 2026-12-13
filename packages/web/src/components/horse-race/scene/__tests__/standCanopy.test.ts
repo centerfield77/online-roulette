@@ -1,0 +1,55 @@
+import * as THREE from "three";
+import { FINISH_S, TURF_HALF_WIDTH } from "../../../../utils/trackPath";
+import { receiveStandShadow, ROOF, STANDS, standShadeMargin, SUN_DIRECTION } from "../standCanopy";
+import { surfaceShadow } from "../surfaceShadow";
+
+it("follows the curved roof edge at hoof and helmet height, including on the uphill section", () => {
+  const center = (STANDS.start + STANDS.end) / 2;
+  const depth = ROOF.lip.z + ROOF.lip.depth / 2;
+  for (const u of [-0.99, -0.75, -0.3, 0, 0.45, 0.81, 0.99]) {
+    const arc = (1 - u*u) * depth / ROOF.depth;
+    const edge = new THREE.Vector3(
+      center + u * ROOF.span,
+      ROOF.lip.y + ROOF.lip.height / 2 + ROOF.height + ROOF.rise * arc,
+      ROOF.back + depth + ROOF.sweep * arc,
+    );
+    for (const y of [-2.2, 0, 1.4, 2.6]) {
+      const point = edge.clone().addScaledVector(SUN_DIRECTION, (y - edge.y) / SUN_DIRECTION.y);
+      expect(Math.abs(standShadeMargin(point))).toBeLessThan(0.01);
+      point.z -= 0.5;
+      expect(standShadeMargin(point)).toBeGreaterThan(0.48);
+      point.z += 1;
+      expect(standShadeMargin(point)).toBeLessThan(-0.48);
+    }
+  }
+});
+
+it("keeps the inner rail, dirt course, paddock and approach to the straight out of the shade", () => {
+  expect(standShadeMargin(new THREE.Vector3(FINISH_S, 1.4, 7))).toBeGreaterThan(2);
+  for (const z of [TURF_HALF_WIDTH, 42, -148]) {
+    expect(standShadeMargin(new THREE.Vector3(FINISH_S, 1.4, z))).toBeLessThan(-1);
+  }
+  expect(standShadeMargin(new THREE.Vector3(45, -1, 8))).toBeLessThan(-10);
+});
+
+it("shades sunlight once per shared material and preserves the close shadow filter and emissive displays", () => {
+  const material = new THREE.MeshStandardMaterial();
+  const display = new THREE.MeshBasicMaterial();
+  const prepare = display.onBeforeCompile;
+  material.onBeforeCompile = shader => { shader.fragmentShader = surfaceShadow(shader.fragmentShader); };
+  material.customProgramCacheKey = () => "turf";
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(), [material, display, material]);
+  receiveStandShadow(mesh);
+  receiveStandShadow(mesh);
+  expect(material.customProgramCacheKey()).toBe("turf-stand");
+  expect(display.onBeforeCompile).toBe(prepare);
+  const shader = { ...THREE.ShaderLib.standard, uniforms: {} } as Parameters<typeof material.onBeforeCompile>[0];
+  material.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
+  const source = shader.fragmentShader;
+  expect(source.match(/directLight\.color \*= standSun/g)).toHaveLength(1);
+  expect(source.indexOf("#define getShadow courseShadow")).toBeGreaterThan(0);
+  expect(source.indexOf("#undef getShadow")).toBeGreaterThan(source.indexOf("directLight.color *= standSun"));
+  mesh.geometry.dispose();
+  material.dispose();
+  display.dispose();
+});

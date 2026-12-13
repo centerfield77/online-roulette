@@ -907,6 +907,7 @@ const CINEMA_FRAGMENT = /* glsl */ `
   uniform mat4 uProjectionInverse;
   uniform float uFocus;
   uniform float uBacklight;
+  uniform float uStandShade;
   uniform float uAmount;
   uniform bool uBroadcast;
   uniform float uAspect;
@@ -1019,8 +1020,11 @@ const CINEMA_FRAGMENT = /* glsl */ `
       // highlights on the sky, saddle numbers and white breeches. Ease
       // the correction away from the plane on which the operator focused.
       float shade = smoothstep(0.003, 0.046, luma) * (1.0 - smoothstep(0.29, 0.91, luma));
-      float fill = uBacklight * shade * (1.0 - diffuse * 0.64);
-      color *= vec3(1.0) + fill * vec3(0.56, 0.49, 0.39);
+      // Open the iris as the pack passes under the cantilever. The
+      // skylight is cooler than the fill used for a backlit run-out.
+      float fill = shade * (1.0 - diffuse * 0.64);
+      vec3 bounce = uBacklight * vec3(0.56, 0.49, 0.39);
+      color *= vec3(1.0) + fill * max(bounce, uStandShade * vec3(0.37, 0.43, 0.54));
       // Keep the shoulder of the response smooth on pale silks and rails.
       // The red channel in particular used to clip on sunlit chestnuts.
       float peak = max(color.r, max(color.g, color.b));
@@ -1097,6 +1101,7 @@ export class CinemaGradePass extends Pass {
         uProjectionInverse: { value: camera.projectionMatrixInverse },
         uFocus: { value: 0 },
         uBacklight: { value: 0 },
+        uStandShade: { value: 0 },
         uAmount: { value: 0 },
         uBroadcast: { value: false },
         uAspect: { value: 16 / 9 },
@@ -1105,9 +1110,10 @@ export class CinemaGradePass extends Pass {
     this.quad = new FullScreenQuad(this.material);
   }
 
-  setAmount(amount: number, broadcast: boolean, focusDistance: number, backlight: number) {
+  setAmount(amount: number, broadcast: boolean, focusDistance: number, backlight: number, standShade: number) {
     this.material.uniforms.uFocus.value = focusDistance;
     this.material.uniforms.uBacklight.value = backlight;
+    this.material.uniforms.uStandShade.value = standShade;
     this.material.uniforms.uBroadcast.value = broadcast;
     this.material.uniforms.uAmount.value = amount;
   }

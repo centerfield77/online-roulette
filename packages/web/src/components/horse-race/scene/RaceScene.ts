@@ -7,6 +7,7 @@ import { runningStyleFor, winnerTime, type RaceSimulation } from "@tainakanchu/r
 import { liveResolution } from "../../../utils/raceResolution";
 import { RaceField } from "../../../utils/raceField";
 import { DirtSpray } from "./dirtSpray";
+import { receiveStandShadow, standShadeMargin, SUN_DIRECTION } from "./standCanopy";
 import { racePathFor, runningPathFor, raceSurfaceAt, dirtMetresRun, NAKAYAMA_DIRT, type CoursePath, TURF_HALF_WIDTH, DIRT_HALF_WIDTH } from "../../../utils/trackPath";
 import type { TrackGoing, TrackSurface } from "../../../utils/raceCourse";
 import {
@@ -195,8 +196,7 @@ const PHOTO_WINNER_PIXEL = 300;
 const BOARD_CENTER = new THREE.Vector3(VISION_BASE.x, VISION_CENTER_Y, VISION_BASE.z);
 /** 先頭が発馬機からこれだけ離れたら、発馬機を片付ける（m） */
 const GATE_CLEAR_DISTANCE = 250;
-/** 午後の斜光。馬体の筋肉と芝の起伏に影が出るようスタンド側から照らす。 */
-const SUN_DIRECTION = new THREE.Vector3(-0.53, 0.704, -0.47).normalize();
+/** 太陽の向きから、馬群を追うシャドウマップの基底を作る。 */
 const SHADOW_RIGHT = new THREE.Vector3(0, 1, 0).cross(SUN_DIRECTION).normalize();
 const SHADOW_UP = SUN_DIRECTION.clone().cross(SHADOW_RIGHT);
 
@@ -521,6 +521,7 @@ export class RaceScene {
         this.courseExtras.layout(this.startX, this.path);
         if (this.gate) this.courseExtras.placeGateCrew(this.gate.group, this.lanes, this.laneWidth, this.halfWidth);
         this.courseEquipment.add(this.courseExtras.group);
+        receiveStandShadow(this.courseExtras.group);
         return this.courseExtras;
       })
       .catch((error) => {
@@ -601,6 +602,7 @@ export class RaceScene {
       const isSame = old && old.spec.number === spec.number && old.spec.color === spec.color && old.spec.seed === spec.seed && old.spec.login === spec.login;
       if (old && isSame) return old;
       const horse = new HorseModel(spec);
+      receiveStandShadow(horse.root);
       this.scene.add(horse.root);
       if (old) replaced.set(horse, old);
       return horse;
@@ -1242,8 +1244,10 @@ export class RaceScene {
 
     // ゲート車・係員・救急車は発走地点に合わせて置き直す
     this.courseExtras?.layout(this.startX, this.path);
+    if (this.courseExtras) receiveStandShadow(this.courseExtras.group);
     if (this.courseProps) {
       this.placeCourseProps(this.courseProps, distanceMeters);
+      receiveStandShadow(this.courseMarks);
       return;
     }
 
@@ -1278,6 +1282,7 @@ export class RaceScene {
       sign.position.y = 3.2;
       placeTrackside(sign, this.path, x, this.halfWidth + 1.1, 0, 1.1);
     }
+    receiveStandShadow(this.courseMarks);
   }
 
   /**
@@ -1319,6 +1324,7 @@ export class RaceScene {
     placeOnTrack(this.gate.group, this.startX, 0, 0, this.path);
     this.courseExtras?.placeGateCrew(this.gate.group, this.lanes, this.laneWidth, this.halfWidth);
     this.courseEquipment.add(this.gate.group);
+    receiveStandShadow(this.gate.group);
     if (previous) {
       if (keepState) {
         this.gate.copyStateFrom(previous);
@@ -1779,9 +1785,10 @@ export class RaceScene {
     // 太陽に向いているほど手前の馬体に露出を合わせる。画面の平均輝度を
     // 追う方式と違い、白いラチや紙吹雪が横切っても明るさが揺れない。
     const sunAngle = focus > 0 ? (this.lookAt.dot(SUN_DIRECTION) - this.camera.position.dot(SUN_DIRECTION)) / focus : 0;
-    const backlight = THREE.MathUtils.smoothstep(sunAngle, 0.09, 0.63)
-      * THREE.MathUtils.smoothstep(this.sun.intensity, 0.95, 4);
-    this.cinema.setAmount(this.cinemaAmount, broadcast, focus, backlight);
+    const sunshine = THREE.MathUtils.smoothstep(this.sun.intensity, 0.95, 4);
+    const backlight = THREE.MathUtils.smoothstep(sunAngle, 0.09, 0.63) * sunshine;
+    const shade = focus > 0 ? THREE.MathUtils.smoothstep(standShadeMargin(this.lookAt), -3.5, 3.5) * sunshine : 0;
+    this.cinema.setAmount(this.cinemaAmount, broadcast, focus, backlight, shade);
   }
 
   /** 同じ地点の風をたてがみ、尾、勝負服に渡す。旗は布の物理でなびく。 */
