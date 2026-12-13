@@ -6,6 +6,8 @@ export const HEEL = -0.012;
 export const TOE = 0.126;
 export const SOLE_CENTER = (HEEL + TOE) / 2;
 export const SOLE_DEPTH = 0.173;
+const TOE_RADIUS = Math.hypot(TOE, SOLE_DEPTH);
+const TOE_UNDER_JOINT = -Math.atan2(TOE, SOLE_DEPTH);
 
 // Taper the front of the skin into the rigid hoof. The last few millimetres
 // of the baked pastern otherwise rotate out through the toe under load.
@@ -38,7 +40,15 @@ export function supportHoof(
   const sin = Math.sin(tilt), cos = Math.cos(tilt);
   const slope = grade * cos - sin;
   const pivot = slope >= 0 ? TOE : HEEL;
-  const level = grade * x + SOLE_DEPTH * (cos + grade * sin) + pivot * slope;
+  let height = SOLE_DEPTH * (cos + grade * sin) + pivot * slope;
+  // Once airborne, rolling the toe behind the fetlock should lift the
+  // toe, not drag the joint back down through the arc of the planted shoe.
+  // At the top of that arc the vertical velocity from rotation is zero.
+  if (contact > 0 && pitch < TOE_UNDER_JOINT && clearance > 0) {
+    const top = TOE_RADIUS * Math.sqrt(1 + grade * grade);
+    height = THREE.MathUtils.lerp(height, top, THREE.MathUtils.smoothstep(clearance, 0, 0.0002));
+  }
+  const level = grade * x + height;
   out.ankleY = clearance + THREE.MathUtils.lerp(SOLE_DEPTH, level, contact);
   out.pitch = tilt;
   return out;

@@ -203,6 +203,26 @@ it.each([true, false])("rolls from heel lift through vertical faster at race spe
   expect(duration(true, 17)).toBeLessThan(fast);
 });
 
+it.each([true, false])("離地後に蹄が返っても球節が再び沈み込まない (front = %s)", front => {
+  const gait = new GallopLeg(), out = { ankleY: 0, pitch: 0 };
+  for (const velocity of [8, 17, 21]) {
+    const rate = gallopCadence(velocity / 16, 211);
+    for (const grade of [-0.02, 0, 0.02]) {
+      let peak = 0, dip = 0;
+      for (let ms = 0; ms <= 55; ms++) {
+        const cycle = gallopStance(front, velocity) + rate * ms / 1000;
+        gait.sample(front, true, cycle, velocity, rate, grade);
+        const { x, y, z } = gait.target;
+        const at = x + (front ? 0.62 : -0.64);
+        const height = supportHoof(at, y, z, grade, out).ankleY - grade * at;
+        peak = Math.max(height, peak);
+        dip = Math.max(dip, peak - height);
+      }
+      expect(dip).toBeLessThan(0.002);
+    }
+  }
+});
+
 it.each([30, 60, 120])("holds each planted toe on the actual curved path at %d fps", fps => {
   const prints = new GallopContacts(), gait = new GallopLeg();
   const track = new Vector3(), toe = new Vector3(), pivot = new Vector3(), up = new Vector3(0, 1, 0);
