@@ -27,6 +27,25 @@ it("tapers the toe toward the coronet and supports both branches of the plate un
   geometry.dispose();
 });
 
+it("rounds both quarters below the coronet and flares out towards the bearing edge", () => {
+  const geometry = hoof();
+  const p = geometry.getAttribute("position");
+  for (const side of [-1, 1]) {
+    const breadth = (depth: number) => {
+      let width = 0;
+      for (let i = 0; i < p.count; i++) {
+        if (Math.abs(p.getY(i) + depth) < 1e-6) width = Math.max(width, side * p.getZ(i));
+      }
+      return width;
+    };
+    const roll = breadth(0.106);
+    expect(roll).toBeGreaterThan(0.5 * (breadth(0.092) + breadth(0.119)) + 0.001);
+    expect(breadth(0.119)).toBeGreaterThan(roll);
+    expect(breadth(0.155)).toBeGreaterThan(breadth(0.119) + 0.009);
+  }
+  geometry.dispose();
+});
+
 it("closes both heel ends around the groove with outward faces and keeps the bearing strips level", () => {
   const geometry = hoof();
   const index = geometry.getIndex()!, position = geometry.getAttribute("position");

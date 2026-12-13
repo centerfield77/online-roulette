@@ -20,9 +20,9 @@ export function hoof() {
   // depth, toe, heel, half-width, ambient occlusion
   const rings = [
     [0.065, 0.067,  0.004, 0.031, 0.26], [0.074, 0.079, -0.012, 0.039, 0.44],
-    [0.086, 0.088, -0.025, 0.044, 0.67], [0.092, 0.091, -0.031, 0.046, 0.76],
-    [0.098, 0.094, -0.036, 0.049, 0.88], [0.106, 0.098, -0.039, 0.052, 1.00],
-    [0.119, 0.107, -0.037, 0.055, 1.00], [0.136, 0.119, -0.027, 0.059, 0.98],
+    [0.086, 0.088, -0.024, 0.044, 0.72], [0.092, 0.091, -0.030, 0.046, 0.84],
+    [0.098, 0.094, -0.034, 0.048, 0.92], [0.106, 0.098, -0.037, 0.050, 1.00],
+    [0.119, 0.106, -0.036, 0.052, 1.00], [0.136, 0.119, -0.028, 0.056, 0.98],
     [0.155, 0.129, -0.018, 0.063, 0.95], [0.161, 0.130, -0.017, 0.063, 0.82],
     [0.164, 0.128, -0.017, 0.062, 0.58], [0.165, 0.123, -0.014, 0.057, 0.41],
     [0.163, 0.105, -0.011, 0.044, 0.68], [0.156, 0.091, -0.006, 0.031, 0.97],
@@ -38,9 +38,14 @@ export function hoof() {
       // Round the quarter back over the end of each shoe branch, while
       // keeping the cleft between the bulbs and the bearing points open.
       const seat = THREE.MathUtils.smoothstep(depth, 0.119, 0.161);
-      const x = THREE.MathUtils.lerp(heel, toe, (1 + c) / 2)
+      // Give the coronary band a soft roll above the harder wall. It
+      // rises towards the toe and divides into two cushions at the heel.
+      // Keep the lower wall, the sole and both bearing rails unchanged.
+      const crown = depth - 0.101 + 0.014 * c;
+      const roll = i < 8 ? 0.0021 * Math.exp(-((crown / 0.010) ** 2)) * (1 - Math.max(0, c) ** 6) : 0;
+      const x = THREE.MathUtils.lerp(heel, toe, (1 + c) / 2) + c * roll
         + (0.007 + 0.013 * bulb) * cleft - 0.030 * seat * quarter ** 4 * s * s;
-      const z = s * width * (1 + (0.15 + 0.41 * bulb) * quarter ** 5);
+      const z = s * (width + roll) * (1 + (0.15 + 0.41 * bulb) * quarter ** 5);
       const grain = 1 + 0.046 * Math.sin(7 * t) + 0.039 * Math.cos(5 * t);
       vertex(x, depth - (0.003 + 0.008 * bulb) * cleft, z, i < 11 ? horn : sole, ao * grain * (1 - 0.6 * cleft));
       const a = i * sides + j, b = i * sides + (j + 1) % sides;
@@ -126,53 +131,68 @@ export function hoofMaterial(socks: number, sand: { value: THREE.Vector2 }, swea
       .replace("#include <color_fragment>", `#include <color_fragment>
         vec3 p = vHoof.xyz;
         float depth = -p.y;
-        float detail = 1.0 - smoothstep(0.0008, 0.004, length(fwidth(p)));
+        float pixel = max(0.0001, 0.5 * length(fwidth(p)));
+        float detail = 1.0 - smoothstep(0.0007, 0.0034, pixel);
+        float mid = 1.0 - smoothstep(0.004, 0.016, pixel);
+        // Follow the flaring wall. The darker tubules run from crown
+        // to toe and deviate together around the softer heel bulbs.
         vec2 axis = (p.xz - vec2(0.030 + 0.44 * (depth - 0.103), 0.0)) / (0.72 + 2.9 * depth);
-        vec4 fibers = noise3(vec3(axis * 17.6, depth * 0.89) + vPigment);
-        vec4 vein = noise3(vec3(axis * 4.9, depth * 0.62) + vPigment);
+        vec4 vein = noise3(vec3(axis * 5.7, depth * 0.46) + vPigment);
+        vec4 fibers = noise3(vec3(axis * 21.0 + 0.045 * vein.rg, depth * 0.76) + vPigment);
         vec4 grit = noise3(p * 13.1 + vPigment);
         float stain = noise3(p * 3.8 + vPigment).r;
         float wall = (1.0 - vHoof.w) * smoothstep(0.037, 0.050, length(axis));
         // The hairline descends behind the quarters. Vary its fringe along
         // the same fibres that run down the wall, fading subpixel detail.
         float heel = 1.0 - smoothstep(-0.034, 0.014, p.x);
-        float crown = 0.102 - 0.260 * p.x + 0.012 * heel + 0.009 * (vein.r - 0.5);
-        float line = depth - crown + 0.011 * (vein.g - 0.5)
-          + detail * (0.017 * (fibers.g - 0.5) + 0.003 * (grit.g - 0.5));
-        float fringe = 1.0 - smoothstep(-0.006, 0.003, line);
-        float rim = 1.0 - smoothstep(0.001, 0.009, abs(line));
+        float crown = 0.103 - 0.208 * p.x + 0.009 * heel + 0.011 * (vein.r - 0.5);
+        float tufts = mid * (fibers.r - 0.5) + detail * (fibers.g - 0.5);
+        float line = depth - crown + 0.007 * (vein.g - 0.5) + 0.009 * tufts;
+        float fringe = 1.0 - smoothstep(-0.008 - pixel, 0.005 + pixel, line);
+        float rim = 1.0 - smoothstep(0.001, 0.012 + pixel, abs(line - 0.003));
         float mud = smoothstep(0.139, 0.177, depth + uSand.x * 0.041 + 0.058 * (stain - 0.5) + 0.014 * (grit.g - 0.5));
-        float metal = vHoof.w * (1.0 - 0.58 * mud);
+        // The exposed outer bevel catches a silver glint. The recessed
+        // channel can still carry wet dirt when the bottom is worn clean.
+        float polish = smoothstep(0.165, 0.172, depth);
+        float metal = vHoof.w * (1.0 - 0.46 * mud * (1.0 - polish));
         // Growth bands follow the slope of the coronet and flatten as
         // they approach the shoe. Vary spacing rather than drawing rings.
         float growth = (depth - crown) / max(0.025, 0.164 - crown);
-        vec2 bands = noise3(vec3(axis * 1.8, growth * 0.77 + vPigment)).rg - 0.5;
-        float stria = 0.52 * (vein.g - 0.5) + detail * 0.81 * (fibers.g - 0.5);
-        diffuseColor.rgb *= 1.0 + wall * (vStocking * vec3(1.14, 0.76, 0.48)
-          + 0.56 * (vPigment - 0.5) + 0.98 * (vein.r - 0.5) + 0.45 * bands.r + 0.49 * detail * bands.g);
-        diffuseColor.rgb *= max(0.24, 0.60 + 0.8 * stain + wall * stria + detail * 0.58 * (grit.g - 0.5));
+        vec2 bands = noise3(vec3(axis * 2.4, growth * 0.43 + 0.053 * vein.r + vPigment)).rg - 0.5;
+        float stria = mid * (0.39 * (vein.g - 0.5) + 0.48 * (fibers.r - 0.5)) + detail * 0.76 * (fibers.g - 0.5);
+        float clearHorn = smoothstep(0.015, 0.056, line) * (1.0 - smoothstep(0.136, 0.162, depth));
+        float pigment = smoothstep(0.29, 0.75, vein.r + 0.28 * stria);
+        // The outer horn near the hairline is moist. Lower down, one
+        // weathered arc follows the older growth towards the heel.
+        float arc = growth - 0.42 - 0.17 * vPigment - 0.072 * vein.r + 0.031 * stain;
+        float wear = mid * smoothstep(0.31, 0.66, vein.g + 0.12 * stain)
+          * (1.0 - smoothstep(0.008, 0.068, abs(arc)));
+        diffuseColor.rgb *= 1.0 + wall * (vStocking * vec3(1.48, 1.03, 0.65)
+          + 0.46 * (vPigment - 0.5) + 0.52 * (pigment - 0.5) + 0.39 * bands.r + 0.17 * detail * bands.g - 0.14 * wear);
+        diffuseColor.rgb *= max(0.24, 0.58 + 0.77 * stain + wall * (stria + 0.28 * clearHorn)
+          + detail * 0.42 * (grit.g - 0.5));
         // The fringe is the last few millimetres of the same white marking,
         // darkening towards the heel on the same stride as the pastern.
         vec3 white = mix(vec3(0.69, 0.66, 0.60), vec3(0.52, 0.435, 0.339), uSweat);
         vec3 hair = mix(uHair, white, vStocking);
-        float highlight = 0.96 - 0.51 * rim + 0.62 * stria + 0.43 * (grit.r - 0.5);
-        highlight *= 1.0 - vStocking * (0.14 + 0.41 * heel);
-        diffuseColor.rgb = mix(diffuseColor.rgb * (1.0 - 0.29 * rim), hair * max(0.12, highlight), fringe);
+        float highlight = 0.70 - 0.24 * rim + 0.91 * stria + 0.39 * (grit.r - 0.5);
+        highlight *= 1.0 - 0.22 * heel;
+        diffuseColor.rgb = mix(diffuseColor.rgb * (1.0 - 0.31 * rim), hair * max(0.12, highlight), fringe);
         // Flattened nail ends on both quarters, with the darker seat below.
-        float seat = wall * step(0.019, p.x) * step(p.x, 0.103) * detail;
+        float seat = wall * step(0.019, p.x) * step(p.x, 0.103) * mid;
         float run = p.x - 0.019 + 0.22 * (depth - 0.141) + 0.004 * (vein.r - 0.5);
         float tilt = sin(floor(run / 0.021) * 7.38 + vPigment * 6.28);
-        float nailX = mod(run, 0.021) - 0.0105;
+        float nailX = mod(run, 0.021) - 0.0105 + 0.0016 * tilt;
         float nailY = depth - 0.143 + 0.108 * (p.x - 0.066) + 0.0015 * tilt + 0.21 * tilt * nailX;
         float nail = max(abs(nailX) * 0.70, abs(nailY));
-        float clinch = seat * (1.0 - smoothstep(0.0007, 0.0017, nail));
-        diffuseColor.rgb *= 1.0 - 0.62 * seat * (1.0 - smoothstep(0.001, 0.003, nail));
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.26, 0.25, 0.23) * clamp(1.0 - 400.0 * nailY, 0.25, 1.7), clinch);
+        float clinch = seat * (1.0 - smoothstep(0.0004, 0.0016 + pixel, nail)) * min(1.0, 0.0015 / pixel);
+        diffuseColor.rgb *= 1.0 - 0.53 * seat * (1.0 - smoothstep(0.001, 0.0033 + pixel, nail));
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.22, 0.21, 0.19) * clamp(1.0 - 610.0 * nailY, 0.25, 1.8), clinch);
         metal += 0.72 * clinch;
         // Mud also coats the hair over the wall. The same kickback and
         // droplet scale as the pastern keep a wet white leg from ending
         // in a clean, bright cuff. The plate still wears through at ground level.
-        float deposit = mud * 0.54;
+        float deposit = mud * 0.57 * (1.0 - vHoof.w * (0.26 + 0.66 * polish));
         if (uSand.x > 0.0) {
           vec4 spatter = noise3(p * vec3(4.6,3.2,4.6) + vPigment);
           float spots = 1.0 - smoothstep(0.08,0.25,spatter.b + 0.18 * stria - 0.092 * spatter.a);
@@ -183,22 +203,38 @@ export function hoofMaterial(socks: number, sand: { value: THREE.Vector2 }, swea
         vec3 dust = mix(vec3(0.34, 0.232, 0.136), vec3(0.095, 0.058, 0.036), uSand.y);
         vec3 soil = mix(vec3(0.091, 0.066, 0.036), dust, uSand.x);
         diffuseColor.rgb = mix(diffuseColor.rgb, soil * (grit.g + 0.48), deposit);
-        float shoeEdge = 1.0 - smoothstep(0.0003,0.0022,abs(depth - 0.164));
-        diffuseColor.rgb *= 1.0 - 0.42 * shoeEdge;
+        float shoeEdge = 1.0 - smoothstep(0.0004, 0.0031 + 0.54 * pixel, abs(depth - 0.163));
+        diffuseColor.rgb *= 1.0 - 0.56 * shoeEdge;
+        diffuseColor.rgb += vec3(0.11, 0.105, 0.096) * polish * vHoof.w;
       `)
       .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
         // Ridges grow across the horn fibres. Follow the curved surface
         // in view space and fade them out with the same footprint as the
         // clinches, before a galloping foot covers only a few pixels.
-        float relief = 0.0011 * bands.r + 0.00038 * bands.g + 0.00021 * vein.g + 0.00016 * fibers.g;
+        float relief = 0.00069 * bands.r + 0.00012 * bands.g + 0.00021 * vein.g + 0.00021 * fibers.r - 0.00016 * wear;
         vec3 ex = dFdx(-vViewPosition), ey = dFdy(-vViewPosition);
         vec3 bx = cross(ey, normal), by = cross(normal, ex);
         float det = dot(ex, bx);
         vec3 slope = bx * dFdx(relief) + by * dFdy(relief);
-        normal = normalize(max(abs(det), 1e-12) * normal - sign(det) * slope * detail * wall * (1.0 - fringe));
+        normal = normalize(max(abs(det), 1e-12) * normal - sign(det) * slope * mid * wall * (1.0 - fringe));
+      `)
+      .replace("#include <opaque_fragment>", `
+        // The smooth keratin catches a soft sky reflection above the
+        // abraded wall. Flecks of mud break it up just above the plate.
+        float sky = dot(reflect(-normalize(vViewPosition), normal), viewMatrix[1].xyz);
+        float gleam = smoothstep(-0.23, 0.29, sky) * (1.0 - smoothstep(0.25, 0.94, sky));
+        float sheen = wall * (1.0 - fringe) * (1.0 - deposit) * (0.48 + clearHorn + stria);
+        outgoingLight += vec3(0.023, 0.025, 0.027) * gleam * max(0.0, sheen);
+        // At broadcast distance the bevel is narrower than a pixel.
+        // Retain its diffuse sky reflection as the shoe tips away.
+        outgoingLight += vec3(0.052, 0.059, 0.068) * metal * (0.24 + 0.76 * polish) * (1.0 - deposit);
+        #include <opaque_fragment>
       `)
       .replace("#include <metalnessmap_fragment>", "#include <metalnessmap_fragment>\nmetalnessFactor = 0.68 * metal;")
-      .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor += 0.18 * mud - 0.24 * metal + 0.15 * (stain - 0.5) + 0.13 * fringe + 0.11 * wall * stria;");
+      .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
+        roughnessFactor += 0.21 * deposit - 0.18 * metal + 0.14 * (stain - 0.5) + 0.28 * fringe
+          + wall * (0.16 * stria - 0.11 * clearHorn + 0.04 * wear);
+      `);
   };
   return material;
 }
