@@ -148,6 +148,45 @@ it("水膜がある時だけ泥の噴流と水滴の霧を同じ描画で重ね�
   fx.dispose();
 });
 
+it("着地の水膜と分離する泥粒・微滴を一度に描き、全体の頂点数を増やさない", () => {
+  const fx = kickback();
+  fx.setStyle("dirt", 1);
+  fx.land(1, 0, 2, 17, 1, 0, 0, "dirt");
+  const { geometry } = fx.points.getObjectByName("hoof-splash") as THREE.Mesh<THREE.InstancedBufferGeometry>;
+  const p = geometry.getAttribute("position");
+  const uv = geometry.getAttribute("uv");
+  expect(geometry.instanceCount).toBe(1);
+  expect(p.count).toBeLessThanOrEqual(36 * 7);
+  expect(uv.count).toBe(p.count);
+  const triangles = geometry.getIndex()!;
+  const drops: number[] = [];
+  let sheet = 0;
+  for (let i = 0; i < triangles.count; i += 3) {
+    const indices = [0, 1, 2].map(j => triangles.getX(i + j));
+    const tag = indices.map(j => p.getZ(j));
+    if (tag.every(r => r > 0)) {
+      sheet++;
+    } else {
+      // Each droplet has one trajectory. Only the UV footprint should
+      // vary across it, or a corner will stretch back to the ground.
+      expect(tag[0]).toBeLessThan(0);
+      for (const j of indices.slice(1)) {
+        expect(p.getX(j)).toBe(p.getX(indices[0]));
+        expect(p.getY(j)).toBe(p.getY(indices[0]));
+        expect(p.getZ(j)).toBe(tag[0]);
+      }
+      const [a, b, c] = indices.map(j => new THREE.Vector2(uv.getX(j), uv.getY(j)));
+      expect(Math.abs(b.sub(a).cross(c.sub(a)))).toBeGreaterThan(0);
+      drops.push(-tag[0]);
+    }
+  }
+  expect(sheet).toBeGreaterThanOrEqual(36 * 4);
+  expect(drops.filter(r => r < 0.003)).toHaveLength(12);
+  expect(drops.filter(r => r >= 0.003)).toHaveLength(36);
+  expect(Math.max(...drops)).toBeLessThan(0.008);
+  fx.dispose();
+});
+
 it("presses wet dirt at touchdown, independent of the later kick and of adjacent turf", () => {
   const fx = kickback();
   const wave = fx.points.getObjectByName("hoof-splash") as THREE.Mesh<THREE.InstancedBufferGeometry>;

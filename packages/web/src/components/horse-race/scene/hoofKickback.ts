@@ -239,7 +239,10 @@ const CLOD_VERTEX = /* glsl */ `
         vec2 v = speed / (drag * drag);
         vec2 streak = (mat3(viewMatrix) * vec3(v.x, rise - 9.81 * t, v.y)).xy;
         // An exposure streak has a length in metres, independent of grit size.
-        flake += streak * dot(flake, streak) / max(0.1, length(streak)) * (0.00087 + 0.00102 * film) / max(0.0015, radius);
+        float smear = (0.00087 + 0.00102 * film) / max(0.0015, radius);
+        float span = length(streak);
+        flake += streak * dot(flake, streak) / max(0.1, span) * smear;
+        coverage = 1.0 / (1.0 + 0.18 * film * smear * span);
       }
       mv.xy += flake;
       light = 0.43 + 0.82 * seed.x + 0.33 * leaf * cos(tilt);
@@ -307,14 +310,16 @@ const CLOD_VERTEX = /* glsl */ `
     vec3 halfVector = normalize(sun + normalize(cameraPosition - world));
     glint = wet * mud * (0.09 + 0.17 * particle.x) * pow(max(0.0, dot(n, halfVector)), 22.0);
     vec4 view = viewMatrix * vec4(world, 1.0);
-    if (turf > 0.5) {
+    if (turf > 0.5 || waterFilm > 0.0) {
       // On the larger chunks, drag the outline a little without losing
-      // the rotation of the roots and the exposed underside.
+      // the rotation of the roots and the exposed underside. Dense wet
+      // clods keep a sharper edge than a spray of individual grains.
       vec3 speed = velocity.xyz / ((1.0 + drag * flight) * (1.0 + drag * flight));
       speed.y = velocity.y - 9.81 * flight;
       vec2 streak = (mat3(viewMatrix) * speed).xy;
       float span = length(streak);
-      float stretch = min(1.15, span * 0.0035 / particle.y) * (1.0 - smoothstep(0.84 * hit, hit, t));
+      float exposure = mix(waterFilm * 0.00165, 0.0035, turf);
+      float stretch = min(1.15, span * exposure / particle.y) * (1.0 - smoothstep(0.84 * hit, hit, t));
       vec2 facet = (mat3(viewMatrix) * local).xy * radius;
       view.xy += streak * dot(facet, streak) * stretch / max(0.01, span * span);
       coverage = (ribbon ? 0.75 : 1.0) / (1.0 + stretch);
@@ -357,7 +362,7 @@ const CLOD_FRAGMENT = /* glsl */ `
       float edge = crumb ? 0.78 + 0.96 * (grain.g - 0.5) + 0.44 * (grain.b - 0.5)
                          : 0.62 + 0.43 * grain.r + 0.32 * (grain.g - 0.5);
       if (r2 > edge) discard;
-      opacity *= 1.0 - turf * smoothstep(edge * 0.28, edge, r2);
+      opacity *= 1.0 - mix(0.72 * waterFilm, 1.0, turf) * smoothstep(edge * 0.28, edge, r2);
       reflection *= smoothstep(0.10, 0.86, p.y - 0.21 * p.x) * grain.b;
       if (!crumb) {
         float bead = waterFilm * (1.0 - turf) * smoothstep(0.06, 0.68, glint);
@@ -399,7 +404,9 @@ const CLOUD_VERTEX = /* glsl */ `
   varying float backlight;
   varying float seed;
   varying float jet;
+  varying float sag;
   void main() {
+    sag = 0.0;
     float t = max(0.0, clock - launch.w);
     if (t >= velocity.w) {
       gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
@@ -442,7 +449,7 @@ const CLOUD_VERTEX = /* glsl */ `
       mv.y += field.x * trail.x * (0.17 - 0.26 * age);
       gl_Position = projectionMatrix * mv;
       float distant = smoothstep(1.5, 4.6, -mv.z / projectionMatrix[1][1]);
-      opacity = waterFilm * lift * (0.166 + 0.060 * distant) * sqrt(particle.z)
+      opacity = waterFilm * lift * (0.166 + 0.095 * distant) * sqrt(particle.z)
         * smoothstep(0.02, 0.20, age) * (1.0 - smoothstep(0.49, 1.0, age));
       backlight = 0.88 + 0.32 * max(dot(normalize(launch.xyz - cameraPosition), sun), 0.0);
       jet = -1.0;
@@ -471,6 +478,10 @@ const CLOUD_VERTEX = /* glsl */ `
     vec3 center = launch.xyz + travel * (1.0 - 0.42 * spray);
     vec4 mv = viewMatrix * vec4(center, 1.0);
     float fan = mix(0.72, 0.88 + 0.69 * particle.x, wet);
+    // The dense part of the kick follows a short parabola between
+    // heel and leading edge. Project gravity across the fan, so the
+    // bend changes sign when the camera sees the other side.
+    sag = waterFilm * spray * direction.x * min(0.72, 4.905 * t * t / (spread * fan));
     vec2 shape = position.xy * spread * vec2(1.0, mix(1.0, fan, spray));
     shape.x += position.x * lengthInView * 0.64 * spray;
     mv.xy += mat2(direction.x, direction.y, -direction.y, direction.x) * shape;
@@ -482,7 +493,7 @@ const CLOUD_VERTEX = /* glsl */ `
     float apex = min(0.71, velocity.y / (9.81 * velocity.w));
     jet = mix(spray, 1.0 - smoothstep(apex, 1.0, age), load);
     opacity = smoothstep(0.0, 0.05, age) * pow(1.0 - age, 1.48 - wet * (1.0 - fine) * 0.61) * particle.z;
-    opacity *= 1.0 + 1.48 * load * age * jet;
+    opacity *= 1.0 + 1.72 * load * age * jet;
     // When a grain covers less than a pixel, carry its missing coverage
     // in the jet. Use projected size so a long lens retains the fine spray.
     float unresolved = smoothstep(1.6, 4.8, -mv.z / projectionMatrix[1][1]);
@@ -501,6 +512,7 @@ const CLOUD_FRAGMENT = /* glsl */ `
   varying float backlight;
   varying float seed;
   varying float jet;
+  varying float sag;
   void main() {
     vec2 p = field;
     if (jet < 0.0) {
@@ -524,10 +536,12 @@ const CLOUD_FRAGMENT = /* glsl */ `
       #include <colorspace_fragment>
       return;
     }
+    p.y -= sag * (0.31 - field.x * field.x);
+    vec2 flow = p;
     p.y *= 1.0 + jet * (0.35 - 0.74 * field.x + waterFilm * (0.38 - 0.32 * field.x));
     float r = length(p);
     if (r >= 1.0 || opacity <= 0.0) discard;
-    vec3 drift = vec3(field * vec2(0.53 + 0.67 * jet, 0.56), seed);
+    vec3 drift = vec3(flow * vec2(0.53 + 0.67 * jet, 0.56), seed);
     vec4 roll = noise3(drift);
     vec4 grit = noise3(drift * 3.2 + roll.rgb * 0.23);
     float wisps = 0.58 * roll.r + 0.16 * roll.g + 0.26 * grit.r;
@@ -545,8 +559,8 @@ const CLOUD_FRAGMENT = /* glsl */ `
     if (wet > 0.0 && jet > 0.0) {
       // Stretch the beads along their flight and open the fan towards
       // its tip. Fine grit should break up the sheet, not warp it.
-      vec2 mist = field * vec2(4.1, 6.3) + roll.rg * 0.58;
-      vec2 fan = field * vec2(5.1, 10.6 - 3.8 * field.x) + roll.rb * 0.13;
+      vec2 mist = flow * vec2(4.1, 6.3) + roll.rg * 0.58;
+      vec2 fan = flow * vec2(5.1, 10.6 - 3.8 * flow.x) + roll.rb * 0.13;
       vec4 spray = noise3(vec3(mix(mist, fan, waterFilm), seed));
       float drops = 0.64 * (0.49 - spray.b) + 0.25 * (spray.a - 0.5);
       float beads = smoothstep(0.28, 0.76, spray.r + 0.46 * (grit.b - 0.5) + waterFilm * drops);
@@ -571,17 +585,34 @@ const CLOUD_FRAGMENT = /* glsl */ `
 // Extra triangles on the rim detach and fall back under gravity.
 function splashShape() {
   const spokes = 36;
-  const positions: number[] = [], triangles: number[] = [];
+  const positions: number[] = [], corners: number[] = [], triangles: number[] = [];
+  // The dark impression already covers the centre. Use its former ring
+  // of vertices for a second, finer spray without enlarging the mesh.
   for (let i = 0; i < spokes; i++) {
     const angle = i * 2 * Math.PI / spokes;
-    const j = positions.length / 3, next = ((i + 1) % spokes) * 7;
-    for (const r of [0.03, 0.36, 0.76, 1]) positions.push(Math.cos(angle), Math.sin(angle), r);
-    for (let k = 0; k < 3; k++) triangles.push(j+k, next+k, j+k+1, next+k, next+k+1, j+k+1);
-    for (const tag of [-1, -2, -3]) positions.push(Math.cos(angle), Math.sin(angle), tag);
-    triangles.push(j+4, j+5, j+6);
+    const j = i * 3, next = ((i + 1) % spokes) * 3;
+    for (const r of [0.21, 0.64, 1]) {
+      positions.push(Math.cos(angle), Math.sin(angle), r);
+      corners.push(0, 0);
+    }
+    for (let k = 0; k < 2; k++) triangles.push(j+k, next+k, j+k+1, next+k, next+k+1, j+k+1);
+  }
+  // Use the same launch direction as the fold they separate from.
+  // Negative radii bound the cross-section in metres before exposure.
+  const drop = (angle: number, radius: number) => {
+    const j = positions.length / 3;
+    for (let i = 0; i < 3; i++) positions.push(Math.cos(angle), Math.sin(angle), -radius);
+    corners.push(-1.73, -1, 1.73, -1, 0, 2);
+    triangles.push(j, j+1, j+2);
+  };
+  for (let i = 0; i < spokes; i++) {
+    const angle = i * 2 * Math.PI / spokes;
+    drop(angle, 0.0075);
+    if (i % 3 === 1) drop(angle, 0.0026);
   }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute("uv", new THREE.Float32BufferAttribute(corners, 2));
   geometry.setIndex(triangles);
   return geometry;
 }
@@ -589,8 +620,8 @@ function splashShape() {
 const SPLASH_VERTEX = /* glsl */ `
   ${ATTRIBUTES}
   uniform float waterFilm;
-  varying vec4 wave;
-  varying vec2 detail;
+  centroid varying vec4 wave;
+  centroid varying vec2 detail;
   void main() {
     float t = max(0.0, clock - launch.w);
     if (t >= velocity.w) {
@@ -601,45 +632,63 @@ const SPLASH_VERTEX = /* glsl */ `
     vec2 axis = position.xy;
     vec2 seed = fract(sin(vec2(dot(axis, vec2(31.62, 9.14)), dot(axis, vec2(9.25, 11.36))) + particle.x) * 873.34);
     float r = detached ? 1.0 : position.z;
-    float push = particle.y * (0.80 - 0.31 * axis.x + 0.28 * seed.x);
+    // Neighbouring parts of the crest rise together. Rotate the pressure
+    // variation at each strike, leaving fine grit on its edge.
+    vec2 twice = vec2(2.0 * axis.x * axis.x - 1.0, 2.0 * axis.x * axis.y);
+    vec2 fold = vec2(2.0 * twice.x * twice.x - 1.0, 2.0 * twice.x * twice.y);
+    float phase = particle.x * 6.283;
+    float peak = 0.5 + 0.5 * dot(fold, vec2(cos(phase), sin(phase)));
+    float push = particle.y * (0.77 - 0.31 * axis.x + 0.23 * peak + 0.11 * seed.x);
     // The loaded sole drives the surface film out past the two heels.
     float flank = waterFilm * smoothstep(0.18, 0.94, abs(axis.y)) * (1.0 - 0.33 * axis.x);
-    float speed = (1.48 + 1.51 * seed.y) * push * (1.0 + 0.61 * flank);
-    float lift = (0.62 + 1.12 * seed.x) * push * (1.0 + 0.45 * flank);
-    float flight = min(t, 2.0 * lift / 9.81);
+    float speed = (1.48 + 0.72 * peak + 0.69 * seed.y) * push * (1.0 + 0.61 * flank);
+    float lift = (0.65 + 0.58 * peak + 0.62 * seed.x) * push * (1.0 + 0.45 * flank);
+    float flight = detached ? t : min(t, 2.0 * lift / 9.81);
     float grit = 0.0;
-    if (detached) {
-      // A few of the larger lobes carry sand instead of atomising.
-      grit = min(1.0, flank) * smoothstep(0.49, 0.84, seed.y);
-      speed *= (1.04 + 0.33 * seed.x) * (1.0 - 0.26 * grit);
-      lift *= (1.06 + 0.51 * seed.y) * (1.0 - 0.32 * grit);
-      flight = t;
-    }
-    float h = max(0.0, flight * (lift - 4.905 * flight));
-    if (!detached) h *= 1.0 - 0.58 * smoothstep(0.068, 0.19, t);
+    float h = flight * (lift - 4.905 * flight);
     vec2 q = axis * vec2(0.085, 0.069) * min(1.0, 2.78 * r);
-    q += (axis - vec2(0.29, 0.0)) * speed * r * flight / (1.0 + 2.6 * flight);
+    vec2 drive = (axis - vec2(0.29, 0.0)) * speed;
+    float drag = 1.0 + 2.6 * flight;
+    q += drive * (r * flight / drag);
     mat2 basis = mat2(velocity.xz, vec2(-velocity.z, velocity.x));
-    vec2 d = basis * q;
-    float height = 0.005 + q.x * velocity.y + h * r * r;
-    vec4 mv = viewMatrix * vec4(launch.xyz + vec3(d.x, height, d.y), 1.0);
-    float breakUp = smoothstep(0.032, 0.19, t);
-    float fade = 1.0 - smoothstep(0.16, velocity.w, t);
+    float breakUp = smoothstep(0.026, 0.159, t);
+    float fade = 1.0 - smoothstep(0.14, velocity.w, t);
+    vec2 offset = vec2(0.0);
     detail = axis * r;
     if (detached) {
-      detail = position.z == -1.0 ? vec2(-1.73, -1.0) : position.z == -2.0 ? vec2(1.73, -1.0) : vec2(0.0, 2.0);
-      float radius = (0.0023 + 0.0051 * seed.x * seed.x) * particle.y * (1.0 + 0.66 * flank + 1.68 * grit);
-      vec2 motion = (mat3(viewMatrix) * vec3(d.x / max(t, 0.001), lift - 9.81 * t, d.y / max(t, 0.001))).xy;
-      // Differentiate the decelerating water front. Do not include the
-      // width of the shoe in its velocity at the moment of contact.
-      float drag = 1.0 + 2.6 * t;
-      vec2 v = basis * (axis - vec2(0.29, 0.0)) * (speed / (drag * drag));
-      vec2 streak = (mat3(viewMatrix) * vec3(v.x, lift - 9.81 * t, v.y)).xy;
-      vec2 smear = streak * (dot(streak, detail) / max(length(streak), 0.01)) * 0.00135;
-      mv.xy += detail * radius + mix(0.00065 * motion * detail.y, smear, waterFilm);
-      fade *= smoothstep(0.01, 0.045, t) * smoothstep(0.0, 0.02, h);
+      // Split at the moving rim, not at the centre of the sole. Dense
+      // sediment stays low. Fine droplets overtake it and slow down.
+      float fine = step(-0.003, position.z);
+      float age = max(0.0, t - 0.010 - 0.014 * seed.y);
+      grit = (1.0 - fine) * smoothstep(0.35, 0.87, seed.y + 0.14 * flank);
+      float jet = (0.22 + 0.43 * seed.x + 0.31 * fine - 0.18 * grit) * waterFilm;
+      float resistance = 1.0 + age * (1.7 + 2.9 * fine);
+      vec2 extra = drive * jet + vec2(-axis.y, axis.x) * speed * (seed.x - 0.5) * (0.19 + 0.33 * fine);
+      q += extra * (age / resistance);
+      h += lift * jet * age;
+      // Only the projected velocity makes an exposure streak. A bead
+      // heading directly towards the lens has no long sideways tail.
+      vec2 speedXZ = drive / (drag * drag) + extra / (resistance * resistance);
+      vec2 v = basis * speedXZ;
+      float rise = lift * (1.0 + jet) - 9.81 * t + speedXZ.x * velocity.y;
+      vec2 streak = (mat3(viewMatrix) * vec3(v.x, rise, v.y)).xy;
+      float span = length(streak);
+      vec2 dir = span > 0.001 ? streak / span : vec2(0.0, 1.0);
+      float radius = -position.z * particle.y * (0.62 + 0.25 * seed.x + 0.13 * grit);
+      float smear = min(2.7 * radius, 0.00165 * span);
+      detail = uv;
+      offset = vec2(-dir.y, dir.x) * uv.x * radius + dir * uv.y * (radius + smear);
+      fade *= smoothstep(0.0, 0.012, age) * smoothstep(0.0, 0.018, h)
+        * radius / max(0.0001, radius + 0.17 * smear);
+    } else {
+      h *= 1.0 - 0.67 * smoothstep(0.055, 0.18, t);
+      fade *= (1.0 - smoothstep(0.145, 0.253, t)) * smoothstep(0.0, 0.014, h);
     }
-    wave = vec4(detached ? -1.0 - grit : r, seed.y, breakUp, fade * particle.z);
+    vec2 d = basis * q;
+    float height = 0.005 + q.x * velocity.y + max(0.0, h) * r * r;
+    vec4 mv = viewMatrix * vec4(launch.xyz + vec3(d.x, height, d.y), 1.0);
+    mv.xy += offset;
+    wave = vec4(detached ? -1.0 - grit : r, detached ? seed.x : particle.x, breakUp, fade * particle.z);
     gl_Position = projectionMatrix * mv;
   }
 `;
@@ -647,25 +696,40 @@ const SPLASH_VERTEX = /* glsl */ `
 const SPLASH_FRAGMENT = /* glsl */ `
   ${NOISE3D_GLSL}
   uniform float waterFilm;
-  varying vec4 wave;
-  varying vec2 detail;
+  centroid varying vec4 wave;
+  centroid varying vec2 detail;
   void main() {
     bool bead = wave.x < 0.0;
     float grit = max(0.0, -wave.x - 1.0);
-    vec4 grain = noise3(vec3(detail * 1.65, wave.y * 0.33));
-    float r = bead ? length(detail) * (1.0 + 0.48 * grit * (grain.g - 0.5)) : wave.x;
-    float lip = smoothstep(0.32, 0.89, r);
-    float gaps = smoothstep(0.27 + wave.z * 0.35, 0.61 + wave.z * 0.24,
-      grain.r + grain.g * 0.18 + 0.52 * (grain.a - 0.5));
-    float coverage = bead ? 1.0 : mix(1.0 - wave.z * 0.63, gaps, lip);
-    coverage *= wave.w * (1.0 - smoothstep(0.71, 1.02, r));
+    // The texture must follow the moving sheet. Sampling dozens of
+    // cells per droplet averages them all into the same smooth sphere.
+    vec4 grain = noise3(vec3(detail * (bead ? 0.135 : 1.07), wave.y + 0.046 * wave.z));
+    vec2 facet = detail;
+    facet.x *= 1.0 - 0.31 * facet.y + 0.48 * grit * (grain.b - 0.5);
+    float r = bead ? length(facet) : wave.x;
+    float lip = smoothstep(0.29, 0.85, r);
+    float pores = 0.71 * grain.r + 0.29 * grain.g + 0.33 * (grain.a - 0.5);
+    float coverage = 1.0;
+    float froth = 0.0;
+    if (!bead) {
+      // Pinholes gather into narrow rivulets, breaking up the broad
+      // reflection before the film falls back into the wet sand.
+      vec4 spray = noise3(vec3(detail * 3.14 + (grain.rg - 0.5) * 0.15, wave.y + 0.072 * wave.z));
+      pores += 0.31 * (spray.g - 0.5) + 0.50 * (0.50 - spray.b);
+      float gaps = smoothstep(0.29 + wave.z * 0.23, 0.51 + wave.z * 0.20, pores);
+      coverage = mix(0.88 - 0.46 * wave.z, gaps, 0.26 + 0.74 * lip);
+      froth = smoothstep(0.48, 0.71, spray.g + 0.58 * (0.5 - spray.b));
+    }
+    float edge = clamp(0.95 + (pores - 0.5) * (bead ? 0.43 : 0.38), 0.65, 1.02);
+    coverage *= wave.w * (1.0 - smoothstep((bead ? 0.61 : 0.76) * edge, edge, r));
     if (coverage < 0.015) discard;
     vec3 mud = vec3(0.053, 0.037, 0.026) * (0.46 + 1.15 * grain.g);
     // Slivers of sky caught along the broken edge of the sheet.
-    float glint = bead ? smoothstep(0.33, 0.83, detail.y) : lip * smoothstep(0.46, 0.82, grain.b + 0.6 * (grain.g - 0.5));
-    vec3 color = mix(mud, vec3(0.29, 0.35, 0.42), glint * (0.45 + 0.39 * grain.r));
-    color += waterFilm * vec3(0.49, 0.54, 0.57) * (bead ? 0.22 + 0.77 * glint : glint * lip);
-    color = mix(color, mud * (1.0 + 1.2 * glint), grit * 0.91);
+    float glint = bead ? smoothstep(0.08, 0.7, facet.y - 0.3 * facet.x + (grain.r - 0.5))
+      : lip * (0.34 * smoothstep(0.37, 0.72, grain.b + 0.75 * (grain.g - 0.5)) + 0.76 * froth);
+    vec3 color = mix(mud, vec3(0.26, 0.32, 0.39), glint * (0.41 + 0.47 * grain.r));
+    color += waterFilm * vec3(0.51, 0.55, 0.57) * (bead ? 0.15 + 0.78 * glint : glint * lip);
+    color = mix(color, mud * (1.0 + 1.6 * glint), grit * 0.85);
     gl_FragColor = vec4(color, coverage);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
