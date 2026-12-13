@@ -270,7 +270,8 @@ export class HorseModel {
     this.poseHooves();
     const { skin } = this.skinDetail;
     this.coatUniforms.uPoll.value = pollProfile(skin.geometry);
-    fitSaddle(this.body, mesh, leatherMat, ironMat);
+    const stirrupMat = this.track(new THREE.MeshStandardMaterial({ color: "#94999b", metalness: 0.74, roughness: 0.34 }));
+    fitSaddle(this.body, mesh, leatherMat, stirrupMat);
     const panel = mesh(numberCloth(), clothMat);
     this.hem = panel.morphTargetInfluences!;
     this.body.add(panel);

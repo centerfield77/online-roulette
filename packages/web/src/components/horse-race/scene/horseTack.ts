@@ -6,7 +6,7 @@ import type { CoatShade } from "./coatShade";
 import { boundPanel, saddleContact, shadeSaddle } from "./saddleFabric";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 import { BIT_RING } from "./horseReins";
-import { STIRRUP_TREAD } from "./jockeyPose";
+import { racingStirrup } from "./racingStirrup";
 
 type MeshFactory = (geometry: THREE.BufferGeometry, material: THREE.Material) => THREE.Mesh;
 type Point = [x: number, y: number, z: number];
@@ -295,12 +295,15 @@ function cutSaddle() {
     const u = p.getX(i) + 0.5, t = p.getY(i) + 0.5;
     const base = 1.604 + 0.039 * (2 * u - 1) ** 2 + 0.011 * u;
     const x = THREE.MathUtils.lerp(0.040 + 0.303 * u, -0.052 + 0.320 * u, t);
-    const y = THREE.MathUtils.lerp(base, 1.851 + 0.014 * u, t);
+    // Tuck the upper edge inside the seat, below its lowest point
+    // along the spine. A sheet projecting above it reads as a black slit.
+    const y = THREE.MathUtils.lerp(base, 1.809 + 0.024 * u, t);
     // Ease over the exposed edge of the cloth rather than reproducing its
     // abrupt step in a piece of leather which spans both surfaces.
     const mantle = Math.max(width(x, y), width(x - 0.022, y) - 0.004,
       width(x, y - 0.016) - 0.012);
-    const z = Math.max(mantle + 0.009, (0.150 + 0.019 * Math.sin(Math.PI * u)) * t ** 2);
+    const edge = Math.max(mantle + 0.009, (0.150 + 0.019 * Math.sin(Math.PI * u)) * t ** 2);
+    const z = THREE.MathUtils.lerp(edge, 0.108, THREE.MathUtils.smoothstep(t, 0.86, 1));
     flap.attributes.uv.setXY(i, 8 + 0.31 * u, t * 0.23);
     p.setXYZ(i, x, y, z);
   }
@@ -314,39 +317,12 @@ function cutSaddle() {
   for (let i = 9; i > 0; i--) sample(15 * i + 14);
   const binding = piping(rim, 0.0046, 5);
 
-  const { x, y, z } = STIRRUP_TREAD;
-  const pitch = 0.28, yaw = 0.035;
-  const orientation = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, yaw, pitch, "YXZ"));
-  const center = new THREE.Vector3(x, y, z);
-  const fitting = (dx: number, dy: number, dz: number): Point =>
-    new THREE.Vector3(dx, dy, dz).applyQuaternion(orientation).add(center).toArray() as Point;
-  const hanger = fitting(0, 0.099, -0.011);
-  const strap = new THREE.PlaneGeometry(1, 1, 2, 10);
-  const ends = strap.getAttribute("position");
-  for (let i = 0; i < ends.count; i++) {
-    const u = ends.getX(i), t = 0.5 - ends.getY(i);
-    const xx = THREE.MathUtils.lerp(0.164, hanger[0], t) + u * 0.029;
-    const yy = THREE.MathUtils.lerp(1.887, hanger[1], t) + 0.012 * u;
-    const zz = THREE.MathUtils.lerp(0.158, Math.abs(hanger[2]), t);
-    ends.setXYZ(i, xx, yy, Math.max(zz, width(xx, yy) + 0.010));
-  }
-  strap.computeVertexNormals();
-
-  const branches = piping([fitting(0, -0.004, -0.059), fitting(0, 0.011, -0.060),
-    fitting(0, 0.056, -0.050), fitting(0, 0.094, -0.025), hanger,
-    fitting(0, 0.089, 0.018), fitting(0, 0.056, 0.050), fitting(0, 0.011, 0.060),
-    fitting(0, -0.004, 0.059)], 0.0058, 8);
-  const tread = contour([
-    [-0.026, -0.002, -0.008, 0.039], [-0.021, 0, -0.010, 0.058],
-    [-0.015, 0, -0.010, 0.062], [0.016, 0, -0.010, 0.062],
-    [0.022, 0, -0.008, 0.058], [0.026, -0.002, -0.006, 0.040],
-  ], 16).applyQuaternion(orientation).translate(x, y, z);
   const cloth = looseHem(mergeGeometries([left, right]));
   saddleContact(cloth, seat, flap);
   left.dispose();
   surface.forEach(piece => piece.geometry.dispose());
   material.dispose();
-  return { seat, welt, flap, binding, strap, branches, tread, cloth };
+  return { seat, welt, flap, binding, cloth, ...racingStirrup() };
 }
 let saddlePattern: ReturnType<typeof cutSaddle> | undefined;
 
@@ -371,7 +347,8 @@ export function fitSaddle(body: THREE.Group, mesh: MeshFactory, leather: THREE.M
   for (const side of [-1, 1]) {
     body.add(mesh(cutForSide(pattern.welt, side), leather), mesh(cutForSide(pattern.flap, side), leather),
       mesh(cutForSide(pattern.binding, side), leather), mesh(cutForSide(pattern.strap, side), leather),
-      mesh(cutForSide(pattern.branches, side), iron), mesh(cutForSide(pattern.tread, side), iron));
+      mesh(cutForSide(pattern.branches, side), iron), mesh(cutForSide(pattern.tread, side), iron),
+      mesh(cutForSide(pattern.eye, side), iron));
   }
 }
 
