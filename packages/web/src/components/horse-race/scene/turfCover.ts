@@ -34,7 +34,7 @@ export const MOWING_GLSL = TURF_PATCH_COORD_GLSL + /* glsl */ `
     // when a single stem is invisible. Both layers share this light.
     float groupRise = 0.68 * patchGrowth.r + 0.32 * (1.0 - patchGrowth.b);
     // The mower leaves a taller, uninterrupted mat under and behind
-    // the rail. Leave the short blades in the dirt chute ungrouped.
+    // the rail. The short dirt start shows less of that relief.
     return 1.0 + (0.27 - 0.11 * uCloudCover) * (rise - 0.5)
       + fullTurf * (mix(0.52, 0.42, running) * (groupRise - 0.5) + 0.19 * running * (rise - 0.5));
   }
@@ -230,6 +230,16 @@ export const TURF_COVER_GLSL = MOWING_GLSL + CUT_PIGMENT_GLSL + /* glsl */ `
     canopy = mix(canopy, standColor * (0.83 + 0.34 * stand), running);
     float canopyWeight = 0.16 + 0.32 * broad + 0.25 * overlap;
     base = mix(base, canopy * tuft, canopyWeight);
+    // A low lens sees many blades in depth while resolving a strip only
+    // a few millimetres wide across the screen. Restore contrast between
+    // the neighbouring fans, using the two anisotropically filtered cuts
+    // above. Their difference cancels the average grass colour, even in
+    // the last mip. Fade once the pixel spans a whole group of tips.
+    float width = area / max(0.0001, max(length(dx), length(dy)));
+    float fans = overlap * (1.0 - smoothstep(0.018, 0.068, width));
+    float ridges = dot(coarse - fine, vec3(0.26, 0.59, 0.15));
+    float relief = clamp(2.8 * ridges + 0.26 * (cover - 0.5), -0.36, 0.41);
+    base *= 1.0 + fans * relief * (0.92 + 0.22 * running);
     // Adjacent ranks of stems bend the same way, even if the tips
     // themselves disappear in the mip levels. Keep this directional
     // change on the scale of a roll rather than each patch of roots.

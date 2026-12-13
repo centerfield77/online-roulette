@@ -391,8 +391,7 @@ const BLADE_VERTEX = /* glsl */ `
   // Carry changes in grass growth from the surface up through the leaves.
   vec3 patchGrowth = turfPatch(anchor.xz);
   float clump = rootCover(patchGrowth);
-  // Leave the closely shaved dirt chute at its original cut and density.
-  vec3 groupGrowth = uFullTurf > 0.0 ? stemGroup(anchor.xz,patchGrowth.rg) : vec3(0.5);
+  vec3 groupGrowth = stemGroup(anchor.xz, patchGrowth.rg);
   float rise = (groupGrowth.x-0.5)*0.64 + (groupGrowth.y-0.5)*0.36;
   float edgeCover = turfMargin(aBlade.y, patchGrowth.g);
   float worn;
@@ -413,7 +412,7 @@ const BLADE_VERTEX = /* glsl */ `
   float angle = aBlade.w * 6.28318;
   vec2 axis = vec2(cos(angle), sin(angle));
   vec2 across = axis * position.x * uBladeWidth * (13.3 + 6.3 * aBlade.z) * smoothstep(0.0, 0.50, coverage);
-  across *= 1.0 - 0.14*uFullTurf + 0.24*rise;
+  across *= 1.0 - (0.14 - 0.24 * rise) * uFullTurf;
   // A tuft can span a whole hoof. Sample the load at each end of the
   // tuft so grass touching the shoe bends before the rest of the clump.
   vec2 contactUv = (anchor.xz + across) * uContactTransform.z + uContactTransform.xy;
@@ -423,7 +422,7 @@ const BLADE_VERTEX = /* glsl */ `
   // Vary which end is taller and let the central shoots rise above the
   // cropped edges. Keep the dirt chute, height cap and contact plane.
   float taper = position.x * (fract(aBlade.z * 23.79) - 0.5);
-  lengthAtRest *= 1.0 + 0.73*rise + (0.09 + 0.92 * taper) * uFullTurf;
+  lengthAtRest *= 1.0 + (0.73 * rise + 0.09 + 0.92 * taper) * uFullTurf;
   lengthAtRest *= 1.0 - min(0.94, 0.77 * strikes.r + 1.43 * strikes.g);
   lengthAtRest = min(lengthAtRest, 1.52*uBladeHeight*coverage);
   float height = lengthAtRest * (1.0 - 0.83 * pressed);
@@ -459,6 +458,12 @@ const BLADE_VERTEX = /* glsl */ `
   vec2 direction = mix(nap, forward, pressed);
   float caught = clamp(dot(eye.xz-uSunDir.xz,direction), -1.2, 1.2) * (1.0-0.62*uCloudCover);
   float spring = 4.0*pressed*(1.0-pressed);
+  // A short wet tuft is only a few pixels high in the head-on start
+  // shot. Keep its dark base and pale cut edge without extending any
+  // tip into the hoof wall. Use the same growth centres as the ground.
+  float cutLight = 1.0 + (1.0 - uFullTurf) * max(-0.85, 0.82 * rise + 0.66 * (t - 0.46)
+    + 0.34 * (patchGrowth.g - 0.5) - 0.12 * worn);
+  vBladeShade *= cutLight;
   vBladeShade *= 1.0 + uFullTurf * (0.31*rise + (0.23 + 0.29*spring)*caught*t
     + 0.43*(t-0.50) - 0.09*worn);
   // The raised side of a tuft facing the sun is brighter than the
@@ -470,7 +475,7 @@ const BLADE_VERTEX = /* glsl */ `
   // Low-frequency colour of the tuft when the camera can no longer
   // resolve its individual faces. Keep the hoof shadow in both bands.
   vBladeMean = (0.91 + 0.21 * clump - 0.22 * worn + 0.21 * rise
-    - uFullTurf * (0.085 + 0.12 * clump)) * fieldLight;
+    - uFullTurf * (0.085 + 0.12 * clump)) * fieldLight * cutLight;
   // At long focal lengths the leaf edges merge well before the tuft
   // itself. Retain its shaded base and the shoulder facing the sky,
   // without carrying single-blade glints through the mip chain.
@@ -654,7 +659,7 @@ export class GrassField {
               // entire tuft. A fixed alpha test would cut away all tips
               // well before the long lens loses sight of the roots.
               float coverage = leaf.a * visible;
-              float filtered = smoothstep(0.008,0.057,footprint)*uFullTurf;
+              float filtered = smoothstep(0.008,0.057,footprint) * (0.78 + 0.22*uFullTurf);
               if (coverage < 0.22 - 0.116*filtered) discard;
               // A tuft is still several pixels tall after its blades have
               // merged. A second layer of leaves shows through gaps in
@@ -667,7 +672,7 @@ export class GrassField {
               // The two faces of a folded leaf catch the light differently.
               // Turn that contrast down as it shrinks below a pixel.
               float curl = (0.67+0.48*uFullTurf) * vBladeFold * (fiber.b - 0.5);
-              float detail = 1.0 - uFullTurf * smoothstep(0.012, 0.062, footprint);
+              float detail = 1.0 - smoothstep(0.012, 0.062, footprint);
               // A single fan may still fill ten pixels after each leaf
               // has become subpixel. Carry its mean in that band. Do not
               // light the whole fan like a single face pointing at the sun.
@@ -677,7 +682,7 @@ export class GrassField {
               vec3 tips = cutPigment(diffuseColor.rgb * pigment);
               // Preserve the dark contact at the foot (in both shading
               // terms), while averaging narrow transmitted glints.
-              float unresolved = (1.0 - detail) * uFullTurf;
+              float unresolved = 1.0 - detail;
               float glint = max(0.0, shade - vBladeMean);
               float narrow = max(unresolved, uFullTurf * (1.0 - coverage) * 0.56);
               shade -= narrow * glint * (1.0 - 1.0 / (1.0 + 3.8 * glint));
