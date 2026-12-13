@@ -3,6 +3,7 @@ import { createSandRelief } from "./courseRelief";
 import { HOOF_MARKS_GLSL } from "./hoofMarks";
 import { getNoise3D, NOISE3D_GLSL } from "./noise3d";
 import { SURFACE_GLSL, type CourseUniforms } from "./surfaceCommon";
+import { surfaceShadow } from "./surfaceShadow";
 import type { WetMirror } from "./wetMirror";
 
 const SAND = /* glsl */ `
@@ -150,7 +151,7 @@ export function createDirtMaterial(uniforms: CourseUniforms, options: {
       varying vec4 vRaceCoord;
       varying vec3 vWorld;
     ` +
-      NOISE3D_GLSL + SURFACE_GLSL + HOOF_MARKS_GLSL + shader.fragmentShader
+      NOISE3D_GLSL + SURFACE_GLSL + HOOF_MARKS_GLSL + surfaceShadow(shader.fragmentShader)
         .replace("#include <map_fragment>", SAND)
         .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
           roughnessFactor = mix(mix(0.97, 0.68, uWetness) - 0.12 * damp - 0.085 * fines, 0.315, puddle);`)

@@ -2,6 +2,7 @@ import * as THREE from "three";
 import type { CoursePath } from "../../../utils/trackPath";
 import type { GroundContact } from "./groundContact";
 import { TurfContact } from "./turfContact";
+import { surfaceShadow } from "./surfaceShadow";
 import { createBladeAtlas } from "./courseRelief";
 import { HOOF_MARKS_GLSL } from "./hoofMarks";
 import { getNoise3D, NOISE3D_GLSL } from "./noise3d";
@@ -158,7 +159,7 @@ export function createTurfMaterial(map: THREE.Texture, uniforms: CourseUniforms,
         vRaceTangent = raceCoord.zw;
         vTurfWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;`);
     shader.fragmentShader = turfVaryings +
-      NOISE3D_GLSL + SURFACE_GLSL + HOOF_MARKS_GLSL + TURF_COVER_GLSL + SWARD_GLSL + shader.fragmentShader
+      NOISE3D_GLSL + SURFACE_GLSL + HOOF_MARKS_GLSL + TURF_COVER_GLSL + SWARD_GLSL + surfaceShadow(shader.fragmentShader)
         .replace("#include <map_fragment>", TURF_COLOR)
         .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
           // Differentiate the physical heights before fading the smallest
@@ -412,7 +413,7 @@ export class GrassField {
       shader.fragmentShader =
         "uniform sampler2D uBladeAtlas;\n" + leafVaryings + COURSE_UNIFORMS_GLSL + CUT_PIGMENT_GLSL +
         SKY_GLSL + WET_REFLECTION_GLSL +
-        shader.fragmentShader
+        surfaceShadow(shader.fragmentShader)
           .replace(
             "#include <color_fragment>",
             `#include <color_fragment>

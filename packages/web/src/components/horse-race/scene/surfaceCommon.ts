@@ -15,6 +15,8 @@ export interface CourseUniforms {
   uSunDir: { value: THREE.Vector3 };
   /** 雲の量 0（快晴）..1（一面の曇り） */
   uCloudCover: { value: number };
+  /** 平行光源のシャドウマップが覆う幅と奥行き（m） */
+  uShadowSpan: { value: THREE.Vector2 };
 }
 
 /** 天気ごとの空の色。馬場状態（水分）に合わせて快晴〜曇天の間で補間する */
@@ -34,6 +36,7 @@ export const createCourseUniforms = (sunDirection: THREE.Vector3): CourseUniform
   uSkySun: { value: new THREE.Color("#fff3d6") },
   uSunDir: { value: sunDirection.clone().normalize() },
   uCloudCover: { value: CLEAR_SKY.cloudCover },
+  uShadowSpan: { value: new THREE.Vector2() },
 });
 
 export const COURSE_UNIFORMS_GLSL = /* glsl */ `

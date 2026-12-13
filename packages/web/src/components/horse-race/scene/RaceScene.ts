@@ -2205,6 +2205,7 @@ export class RaceScene {
       shadow.camera.updateProjectionMatrix();
     }
     const texel = extent * 2 / shadow.mapSize.x;
+    this.environment.uniforms.uShadowSpan.value.set(extent * 2, shadow.camera.far - shadow.camera.near);
     shadow.bias = -0.35 * texel / (shadow.camera.far - shadow.camera.near);
     shadow.normalBias = 0.45 * texel;
     const target = this.sun.target.position.copy(this.lookAt);
