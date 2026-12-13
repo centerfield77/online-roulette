@@ -4,9 +4,10 @@ import { boundaryPoles } from "./courseBoundary";
 import { POND } from "./environment";
 import { createPondBank } from "./pondBank";
 import { infieldGlass } from "./infieldGlass";
+import { createChaseRail } from "./infieldRail";
 import { DIRT_HALF_WIDTH, NAKAYAMA_DIRT } from "../../../utils/trackPath";
 import {
-  chaseBeamHeight, chaseRailPosts, pavilion, serviceBuildings, vergeCoverOffset, vergeCoverRuns,
+  pavilion, serviceBuildings, vergeCoverOffset, vergeCoverRuns,
 } from "./infieldLayout";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 import { createConcreteMaterial } from "./props";
@@ -224,25 +225,10 @@ export function createInfield(groundAt: (x: number, z: number) => number, unifor
   }
   flush("Infield glazing", glass);
 
-  // The steeplechase enclosures have their own low white rail. Leave long
-  // gaps at the patrol tower, pedestrian crossings and vehicle turnouts.
-  for (const {post: a, next: b} of chaseRailPosts()) {
-    const y = groundAt(a.x, a.z);
-    const yaw = Math.atan2(-a.dirZ, a.dirX);
-    box(a.x, y+0.44, a.z, 0.111, 1.03, 0.111, green, yaw);
-    box(a.x, y+0.048, a.z, 0.18, 0.17, 0.18, "#464e47", yaw);
-    box(a.x, y+chaseBeamHeight, a.z, 0.18, 0.15, 0.15, "#a8b8a6", yaw);
-    if (!b) continue;
-    const h = groundAt(b.x, b.z);
-    const dx = b.x - a.x, dz = b.z - a.z, span = Math.hypot(dx,dz);
-    box((a.x+b.x)/2, (y+h)/2+chaseBeamHeight, (a.z+b.z)/2, Math.hypot(span, h-y)+0.045, 0.112, 0.1, light,
-      Math.atan2(-dz,dx), 0, Math.atan2(h-y,span));
-  }
-  flush("Chase course return rail", rail);
-
+  const chase = createChaseRail(groundAt, uniforms);
   const covers = createVergeCovers(groundAt, uniforms);
   const bank = createPondBank(POND, groundAt, uniforms, flora);
-  group.add(covers, bank);
+  group.add(chase, covers, bank);
 
   // A small number of utility poles and sagging wires separate the
   // greenery from the houses. The lines terminate at each open gateway.
@@ -274,6 +260,9 @@ export function createInfield(groundAt: (x: number, z: number) => number, unifor
   }
   flush("Boundary utility lines", rail);
   return { group, dispose() {
+    chase.dispose();
+    chase.geometry.dispose();
+    chase.material.dispose();
     for (const resource of [...meshes, unit, material, glass, rail, covers.geometry, covers.material, bank.geometry, bank.material]) resource.dispose();
   } };
 }

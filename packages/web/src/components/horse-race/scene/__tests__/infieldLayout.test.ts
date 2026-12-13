@@ -25,27 +25,42 @@ it("grounds the white return rail on both straights and bends, leaving all turno
   try {
     const rail = infield.group.getObjectByName("Chase course return rail") as THREE.InstancedMesh;
     const m = new THREE.Matrix4();
+    const ends: THREE.Vector3[] = [], sleeves: THREE.Vector3[] = [];
     let feet = 0, posts = 0, beams = 0;
     for (let i = 0; i < rail.count; i++) {
       rail.getMatrixAt(i, m);
       const {x, y, z} = new THREE.Vector3().setFromMatrixPosition(m);
       const size = new THREE.Vector3().setFromMatrixScale(m);
-      if (size.x > 1) {
+      // Cylinders use local Y for the axis, including along each chord.
+      if (size.y > 1) {
         beams++;
         expect(shade(x - sun.x * chaseBeamHeight, z - sun.z * chaseBeamHeight)).toBeGreaterThan(0);
-        for (const spur of serviceSpurs) expect(Math.abs(x - spur) - 0.5 * Math.abs(m.elements[0])).toBeGreaterThan(3.4);
-      } else if (size.y > 1) {
+        for (const spur of serviceSpurs) expect(Math.abs(x - spur) - 0.5 * Math.abs(m.elements[4])).toBeGreaterThan(3.4);
+        for (const end of [-0.5, 0.5]) {
+          const tip = new THREE.Vector3(0, end, 0).applyMatrix4(m);
+          expect(tip.y - ground(tip.x, tip.z)).toBeCloseTo(chaseBeamHeight, 4);
+          ends.push(tip);
+        }
+      } else if (size.y > 0.8) {
         posts++;
         expect(shade(x, z)).toBeGreaterThan(145);
       } else if (y - ground(x,z) < 0.2) {
         feet++;
         expect(y - size.y / 2).toBeLessThan(ground(x,z));
         expect(y + size.y / 2).toBeGreaterThan(ground(x,z));
+      } else {
+        sleeves.push(new THREE.Vector3(x, y, z));
       }
     }
     expect(posts).toBeGreaterThan(300);
+    expect(beams).toBeGreaterThan(280);
     expect(beams).toBeLessThan(posts);
     expect(feet).toBe(posts);
+    // One closed sleeve per upright, even at an open end. No separate
+    // batches for the fittings, no exposed ends on the horizontal pipe.
+    expect(sleeves).toHaveLength(posts);
+    expect(ends.every(tip => sleeves.some(centre => centre.distanceToSquared(tip) < 1e-8))).toBe(true);
+    expect(rail.geometry.index!.count / 3).toBeLessThanOrEqual(32);
     // Sample the four road crossings, both ends of the pond and the
     // recurring openings all the way around the course.
     for (const s of [50, 288, 758, 996, 167, 45, ...Array.from({length: 13}, (_, i) => 6 + i * 120)]) {
