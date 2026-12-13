@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
-import { coats, jacketPanels, spectatorGeometry } from "./paddockSpectators";
+import { coats, jacketPanels } from "./paddockSpectators";
+import { raceViewerShape } from "./raceViewerShape";
 import { createSceneryShade } from "./sceneryShade";
 import { CROWD_LIGHT_VERTEX } from "./crowdLight";
 import { cullStaticBatch } from "./staticBatch";
@@ -79,7 +80,7 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, unif
         if (jacket) tint = instanceColor;
         if (hair) {
           vec3 base = mix(vec3(0.012,0.009,0.011), vec3(0.148,0.063,0.029), pow(traits.y, 2.6));
-          float silver = grey ? 0.12 + 0.82 * traits.z : 0.0;
+          float silver = grey ? 0.09 + 0.58 * traits.z : 0.0;
           tint = mix(base, vec3(0.42,0.41,0.39), silver);
         }
         if (face || part == 9.0 || part == 12.0 || (part == 0.0 && position.y > 1.51)) {
@@ -113,6 +114,7 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, unif
         // Keep hands, paper, lens and cuff on the same motion path. Do not
         // turn them about the neck even when a fist is above the forehead.
         transformed += lift * pose.z;
+        vec3 n = part == 7.0 ? mix(normal, surface.xyz, pose.z) : normal;
         if (part == 5.0 || part == 14.0) {
           float neckline = smoothstep(1.33,1.45,position.y);
           transformed.y += neckline * (0.033 * traits.y - 0.017 - 0.013 * surface.z + 0.008 * surface.x);
@@ -164,14 +166,16 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, unif
           float pitch = (0.17 + 0.89 * style.y) * (1.0 - pose.z);
           mat2 swing = mat2(cos(pitch),sin(pitch),-sin(pitch),cos(pitch));
           transformed.yz = shoulder + swing * (transformed.yz - shoulder);
+          n.yz = swing * n.yz;
         }
         if (hair) {
           float ends = 1.0 - smoothstep(1.47, 1.63, position.y);
           float lengthBias = sin(style.y * 14.0 + position.z * 51.0 + 19.0 * position.x);
-          float drop = longHair ? 0.036 + 0.129 * traits.x + 0.024 * lengthBias : -0.031;
+          float crop = grey ? 0.64 + 0.36*traits.x : smoothstep(0.12,0.84,traits.x);
+          float drop = longHair ? 0.036 + 0.129 * traits.x + 0.024 * lengthBias : -0.013 - 0.061 * crop;
           if (id == 8.0 || id == 1.0 || id == 11.0) drop *= 0.38;
           if (id == 14.0 || id == 4.0) drop *= 1.18;
-          transformed.y -= (lock && !longHair ? -0.067 : drop) * ends;
+          transformed.y -= (lock && !longHair ? -0.046 - 0.05 * crop : drop) * ends;
           transformed.y += (1.0 - ends) * (style.x - 0.5) * 0.027 + position.x * (0.20 * style.y - 0.1);
           float lockWave = sin(surface.x * 24.0 + surface.z * 11.0 + style.y * 19.0);
           float parting = smoothstep(0.54,0.98,surface.z) * (1.0-smoothstep(1.62,1.7,position.y));
@@ -199,6 +203,15 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, unif
           float brow = smoothstep(0.126,0.163,position.z)
             * (1.0 - smoothstep(0.057,0.083,abs(transformed.x)));
           transformed.y += brow * max(0.0,1.618 + 0.012 * traits.z - transformed.y);
+          // A tapered cut exposes the ears and follows the skull at the
+          // nape. Vary the temples independently of the parting above.
+          if (!longHair) {
+            float taper = smoothstep(0.039,0.093,abs(position.x)) * (1.0-smoothstep(1.57,1.66,position.y));
+            transformed.x *= 1.0 - taper * (0.098 + 0.082 * crop);
+            transformed.z += ends * (0.029 + 0.039 * crop) - taper * (0.009 + 0.012 * crop);
+            transformed.y += crop * (0.021 * taper + 0.014 * brow);
+            transformed.y -= crop * 0.018 * smoothstep(1.639,1.71,position.y);
+          }
           // Keep the hair inside the crown of a baseball cap.
           if (cap) {
             float crown = smoothstep(1.603,1.662,position.y);
@@ -206,6 +219,12 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, unif
             transformed.z = mix(transformed.z, 0.114, 0.17 * crown);
             transformed.y -= 0.023 * crown;
           }
+        }
+        if (part == 0.0 && position.y > 1.51) {
+          // Match the ears to the skin of the same portrait. Keep the
+          // helix beneath longer hair instead of poking through a lock.
+          transformed.x *= longHair ? 0.85 : 0.982;
+          vColor.rgb *= 0.54 + 0.34 * abs(surface.x) + 0.12 * smoothstep(1.55,1.59, position.y);
         }
         if (face) {
           // The jaw opens about the ears. Keep the cheekbone at eye level.
@@ -244,7 +263,6 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, unif
         transformed.x += weight * (style.x - 0.5) * (0.13 + 0.40*pose.w);
         float rise = mood.z * (0.028 + 0.39 * pose.w) + 0.037 * mood.w;
         transformed.y += upper * (rise - 0.48 * pose.w * pose.w);
-        vec3 n = normal;
         n.yz = nod * n.yz;
         n.xz = pan * n.xz;
         mat3 body = mat3(instanceMatrix);
@@ -258,6 +276,14 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, unif
         float rim = (0.08 + 0.09 * clear) * smoothstep(1.35,1.68,position.y) * openSun(height);
         vLight = (vec3(0.89,0.94,1.03) * ambient + vec3(1.22,1.08,0.92) * (sun + rim))
           * (0.54 + 0.55 * smoothstep(0.09,1.24,position.y));
+        // The light reaching an upturned collar is blocked by the jaw,
+        // even when the face has turned away from the shoulders.
+        if (jacket || part == 5.0 || part == 14.0 || part == 12.0) {
+          vec2 gap = transformed.xz - vec2(0.061 * sin(pose.x), 0.074 + pose.w);
+          float below = smoothstep(1.16, 1.46, position.y);
+          float shadow = 1.0 - smoothstep(0.037,0.231,length(gap));
+          vLight *= 1.0 - (part == 12.0 ? 0.20 : 0.56) * shadow * below;
+        }
       `);
     shader.fragmentShader = NOISE3D_GLSL + varying + /* glsl */ `
       uniform sampler2D uPeople;
@@ -302,7 +328,9 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, unif
           // around the jaw. This avoids a hard skin-colour seam as a fan
           // turns from the home straight to the post.
           float cheek = 1.0 - smoothstep(0.21, 0.69, vFace.z);
-          vec2 uv = vec2(p.x * (1.0 - 0.29 * cheek), clamp(p.y,-0.72,0.87));
+          // In a shouting portrait the lower lip can extend past 0.90.
+          // Let the UV reach the chin rather than smearing lip colour down it.
+          vec2 uv = vec2(p.x * (1.0 - 0.29 * cheek), clamp(p.y,-0.72,1.017));
           uv.y = mix(uv.y, 0.27, 0.88 * cheek);
           vec4 photo = samplePortrait(uv);
           // Replace only the iris with matching skin while the eyelid
@@ -311,7 +339,9 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, unif
           vec3 skin = samplePortrait(vec2(uv.x * 0.92, 0.215 + uv.y * 0.19)).rgb;
           float lash = 1.0 - smoothstep(0.003, 0.016, crease);
           photo.rgb = mix(photo.rgb, skin * (0.92 - 0.48 * lash), blink);
-          photo.rgb *= 1.0 - 0.25 * cheek - 0.23 * smoothstep(0.78,1.04,p.y);
+          float chin = smoothstep(0.88,1.04,p.y);
+          photo.rgb = mix(photo.rgb, skin, 0.79 * chin);
+          photo.rgb *= 1.0 - 0.31 * cheek - 0.37 * chin;
           float gap = opening * 0.057;
           float inside = (1.0 - smoothstep(gap, gap+0.019, abs(line))) * smoothstep(0.08, 0.51, opening);
           vec3 lips = mix(vec3(0.057,0.015,0.013), vec3(0.63,0.52,0.41), smoothstep(0.005,0.029,-line));
@@ -319,9 +349,9 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, unif
           // Shadows from the fringe and visor follow the brow. Keep the
           // portrait's catchlights behind a thin rim and reflections.
           float visor = (1.0 - smoothstep(-0.24,0.12,p.y)) * vTraits.w;
-          float roots = 1.0 - smoothstep(-0.58,-0.21,p.y - 0.16 * abs(p.x));
+          float roots = 1.0 - smoothstep(-0.55,-0.13,p.y - 0.19 * abs(p.x));
           photo.rgb *= mix(vec3(0.86,0.75,0.7),vec3(1.10,1.13,1.17),vTraits.y)
-            * (1.0 - 0.35 * visor - 0.38 * roots);
+            * (1.0 - 0.32 * visor - 0.54 * roots);
           vec2 lens = vec2(abs(p.x)-0.419, p.y-0.019);
           float rounded = vTraits.x < 0.5 ? 0.076 : 0.163;
           vec2 cornerUV = abs(lens) - vec2(0.321, 0.179) + rounded;
@@ -344,14 +374,17 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, unif
           strand.x += curl.x * 1.05;
           float shine = 0.59 + 0.82 * noise3(strand).r;
           shine *= 0.89 + 0.23 * smoothstep(1.58,1.69,vCloth.y);
-          diffuseColor.rgb *= shine * (0.35 + curl.y * 1.68);
+          diffuseColor.rgb *= shine * (0.48 + curl.y * 1.13);
           diffuseColor.rgb *= 0.6 + 0.6 * smoothstep(1.5, 1.7, vCloth.y);
           vec2 hair = vec2(vFace.x * 0.89, -0.60 - clamp((vCloth.y-1.618) * 2.1,0.0,0.114));
           vec4 strands = samplePortrait(hair);
           float dark = 1.0 - smoothstep(0.065,0.21,strands.r - strands.b);
           diffuseColor.rgb = mix(diffuseColor.rgb, strands.rgb * shine, dark * strands.a * 0.23);
           float comb = vCloth.x * 830.0 + vCloth.z * 392.0 + vTraits.x * (vCloth.y-1.65) * 365.0 + curl.y * 18.0;
-          diffuseColor.rgb *= 1.0 + 0.21 * sin(comb) * (1.0-smoothstep(1.0,4.0,fwidth(comb)));
+          float glint = smoothstep(0.67,0.96,cos(comb*0.47 + 3.0 * curl.y));
+          float strandsAA = 1.0-smoothstep(1.0,4.0,fwidth(comb));
+          diffuseColor.rgb *= 1.0 + 0.21 * sin(comb) * strandsAA;
+          diffuseColor.rgb += vec3(0.015,0.013,0.012) * glint * strandsAA * smoothstep(1.53,1.66,vCloth.y);
         } else if (part == 5.0 || part == 6.0 || part == 14.0) {
           vec2 knit = noise3(vCloth.xyz * vec3(3.1,16.2,3.9)).rg;
           if (part == 5.0) {
@@ -371,8 +404,11 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, unif
           if (part == 7.0) cloth.x = abs(fract(vCloth.x * 5.7 + vCloth.z * 3.0) * 2.0 - 1.0) - 0.5;
           cloth += (folds - 0.5) * 0.065;
           vec2 pixel = vOutfit.xy + cloth * vOutfit.zw;
-          vec3 patchColor = texture2D(uPeople, vec2(pixel.x/1024.0,1.0-pixel.y/2048.0)).rgb;
-          float weave = dot(patchColor,vec3(0.27,0.64,0.09)) * vCloth.w;
+          vec2 clothUV = vec2(pixel.x/1024.0,1.0-pixel.y/2048.0);
+          vec3 luma = vec3(0.27,0.64,0.09);
+          float weave = dot(texture2D(uPeople, clothUV).rgb,luma);
+          float broad = dot(textureLod(uPeople, clothUV, 3.75).rgb,luma);
+          float detail = clamp((weave-broad)/(broad+0.021),-0.49,0.6);
           float zip = (1.0 - smoothstep(0.005,0.013,abs(vCloth.x))) * smoothstep(0.056,0.13,vCloth.z);
           float seam = abs(fract(vCloth.y * (7.4 + vTraits.z*4.8) + 0.38 * folds.x + abs(vCloth.x)*0.52) - 0.5);
           float quilting = mix(0.49, 1.04, smoothstep(0.015,0.17,seam));
@@ -381,9 +417,11 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, unif
           // when a sleeve moves from chest height to a raised hand.
           float raised = smoothstep(0.29, 0.77, folds.x);
           float teeth = 0.5 + 0.5 * sin(282.0 * vCloth.y);
-          diffuseColor.rgb *= mix(0.53,1.16,clamp(weave * 0.77,0.0,1.0)) * (1.0 - 0.34 * zip);
+          // Keep individual fabric fibres, not the repeated dark grid
+          // from a single jacket stretched across the entire front row.
+          diffuseColor.rgb *= (0.73 + 0.43 * detail + 0.21 * min(1.0, weave * vCloth.w)) * (1.0 - 0.34 * zip);
           diffuseColor.rgb += vec3(0.038,0.044,0.051) * zip * (0.68 + 0.43 * teeth) * raised;
-          diffuseColor.rgb *= (0.62 + 0.78 * folds.y) * mix(1.0, quilting, smoothstep(6.0,20.0,vCloth.w));
+          diffuseColor.rgb *= (0.62 + 0.78 * folds.y) * mix(1.0, quilting, smoothstep(0.54,0.91,vTraits.x));
           diffuseColor.rgb *= 1.0 - 0.74 * lining;
           if (part == 1.0) {
             vec2 pocket = vec2(abs(vCloth.x)-0.121,vCloth.y-1.012);
@@ -412,6 +450,14 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, unif
           float crease = 0.5 + 0.5 * sin(79.0 * vCloth.y + 6.1*wrinkles + 1.7*vFace.x);
           diffuseColor.rgb *= (0.75 + 0.66 * wrinkles) * (1.0 - hem * 0.35 * crease);
           diffuseColor.rgb *= 1.0 - 0.39 * smoothstep(0.62,0.82,vCloth.y);
+        } else if (part == 0.0 && vCloth.y > 1.51) {
+          vec2 ear = vFace.zy;
+          ear.x += 0.27 * ear.y;
+          float shell = length(ear);
+          float hollow = length((ear - vec2(0.09,-0.1)) * vec2(0.96,1.25));
+          float edge = 1.0 - smoothstep(0.025,0.22,abs(shell-0.69));
+          diffuseColor.rgb *= 1.0 - 0.46 * edge - 0.74 * (1.0-smoothstep(0.13,0.44,hollow));
+          diffuseColor.rgb *= vec3(1.06,0.89,0.83);
         } else if (part == 0.0 && vCloth.y < 0.14) {
           float welt = 1.0 - smoothstep(0.023,0.036,vCloth.y);
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.135,0.132,0.123), welt);
@@ -476,12 +522,25 @@ export function createRaceViewers(
   // Pick neighbours before grouping by gesture, so batching cannot put
   // identical faces or the same bright coat side by side at the rail.
   const looks = assignRaceLooks(viewers, outerwear.length, random);
+  // Bake the sleeve normals just once per gesture and detail level.
+  // Sections share the immutable vertex buffers, keeping their own
+  // per-person attributes and bounds. All are retired with this group.
+  const shapes = new Map<string, THREE.BufferGeometry>();
   // Tight spatial batches let Three skip most of the front row when the
   // camera pans to one section. Simpler meshes behind the rail keep the
   // same animated head and gestures at a lower cost.
   function sector(people: RaceViewer[], style: Gesture) {
     if (!people.length) return;
-    const geometry = spectatorGeometry(style, people[0].terraceY === undefined, "race");
+    const detailed = people[0].terraceY === undefined;
+    const key = style + (detailed ? "-rail" : "-terrace");
+    let source = shapes.get(key);
+    if (!source) {
+      source = raceViewerShape(style, detailed);
+      shapes.set(key, source);
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setIndex(source.getIndex());
+    for (const [name, attribute] of Object.entries(source.attributes)) geometry.setAttribute(name, attribute);
     const mesh = new THREE.InstancedMesh(geometry, material, people.length);
     mesh.name = "Trackside spectators: " + style;
     const attribute = (name: string) => {
