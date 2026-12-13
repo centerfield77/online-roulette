@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import {
   addCrowdShadows, createCrowdVariants, createSpectatorGeometry, createCrowdMaterial,
-  createFacadeMaterial, createRoofMaterial, createSeatMaterial,
+  createFacadeMaterial, createRoofMaterial, createSeatMaterial, STEPS_PER_ROW,
 } from "./stands";
 import { pavilionSpectators } from "./pavilionSpectators";
 import { cullStaticBatch } from "./staticBatch";
@@ -119,17 +119,29 @@ export function createGrandstand(finishX: number, uniforms: CourseUniforms,
   }
   box(concrete, center, apronY - 1.28, front + 4, width + 8, 2.56, 9);
   const rowDepth = 1.02, rowRise = 0.52, spacing = 0.72;
+  const blockLength = 18, aisleWidth = 1.25;
+  const tread = rowDepth / STEPS_PER_ROW, riser = rowRise / STEPS_PER_ROW;
   const terraces = [
     { front, bottom: 0, rows: 13 },
     { front: front - 14, bottom: 8.4, rows: 9 },
   ];
   for (const deck of terraces) {
     const seats = own(createSeatMaterial({
-      start, front: deck.front, bottom: deck.bottom, rowDepth, rowRise, seatSpacing: spacing, blockLength: 18, aisleWidth: 1.25,
+      start, front: deck.front, bottom: deck.bottom, rowDepth, rowRise, seatSpacing: spacing, blockLength, aisleWidth,
     }));
     for (let r = 0; r < deck.rows; r++) {
       const h = (r + 1) * rowRise;
       box(seats, center, deck.bottom + h / 2, deck.front - r * rowDepth, width, h, rowDepth + 0.01);
+      // The first tread is the terrace itself. The intermediates stop
+      // flush against the front of the next row of seats.
+      if (r === deck.rows - 1) continue;
+      const lip = deck.front - (r - 0.5) * rowDepth;
+      for (let x = start + aisleWidth / 2; x < end; x += blockLength) {
+        for (let step = 1; step < STEPS_PER_ROW; step++) {
+          const height = step * riser;
+          box(seats, x, deck.bottom + h + height / 2, lip - (step + 0.5) * tread, aisleWidth, height, tread);
+        }
+      }
     }
     box(fascia, center, deck.bottom + 0.16, deck.front + 0.6, width + 0.4, 0.45, 0.24);
     box(shade, center, deck.bottom + 0.42, deck.front + 0.58, width + 0.4, 0.07, 0.29);
@@ -255,14 +267,17 @@ export function createGrandstand(finishX: number, uniforms: CourseUniforms,
   for (const deck of terraces) {
     const depth = (deck.rows - 1) * rowDepth;
     const rise = (deck.rows - 1) * rowRise;
-    for (let x = start + 0.625; x < end; x += 18) {
-      box(metal, x, deck.bottom + 1.36 + rise / 2, deck.front - depth / 2,
+    const railHeight = rowRise + riser + 0.84;
+    for (let x = start + aisleWidth / 2; x < end; x += blockLength) {
+      box(metal, x, deck.bottom + railHeight + rise / 2, deck.front - depth / 2,
         0.065, 0.07, Math.hypot(depth, rise), Math.atan2(rise, depth));
-      for (let row = 0; row < deck.rows; row++) {
+      for (let row = 0; row < deck.rows; row += 4) {
         const y = deck.bottom + row * rowRise, z = deck.front - row * rowDepth;
-        if (row % 4 === 0) box(metal, x, y + 0.94, z, 0.05, 0.85, 0.05);
-        // Half steps in the aisles, with a contrasting anti-slip nosing.
-        if (row > 0) box(concrete, x, y + rowRise * 0.25, z + rowDepth * 0.75, 1.25, rowRise * 0.50, rowDepth * 0.50);
+        // The final landing has no intermediate steps.
+        const base = y + rowRise + (row === deck.rows - 1 ? 0 : riser);
+        const post = y + railHeight - base;
+        box(metal, x, base + post / 2, z, 0.05, post, 0.05);
+        box(shade, x, base + 0.016, z, 0.13, 0.032, 0.14);
       }
     }
   }
@@ -358,7 +373,7 @@ export function createGrandstand(finishX: number, uniforms: CourseUniforms,
   for (const deck of terraces) {
     for (let row = 0; row < deck.rows; row++) {
       for (let along = spacing / 2; along < width; along += spacing) {
-        if (along % 18 < 1.25 || Math.random() > 0.9) continue;
+        if (along % blockLength < aisleWidth || Math.random() > 0.9) continue;
         // Leave a camera bay beside the aisle. The finish lens pans left to
         // pick up the leaders 68 m out before following them across the line.
         const off = start + along - finishX;

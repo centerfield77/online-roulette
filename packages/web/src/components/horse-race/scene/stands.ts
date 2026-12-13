@@ -21,6 +21,9 @@ const worldVaryingVertex = (name: string) => /* glsl */ `
 
 // ----- 座席の段 -----
 
+// A 52 cm seating tier spans three ordinary steps along the aisle.
+export const STEPS_PER_ROW = 3;
+
 export interface SeatOptions {
   /** スタンドの x の始まり（座席・ブロックの基準） */
   start: number;
@@ -56,8 +59,25 @@ const SEAT_FRAGMENT = /* glsl */ `
     float stain = noise3(p * 0.12).r * 0.6 + noise3(p * 0.9).g * 0.4;
     float drip = noise3(vec3(p.x * 0.7, p.y * 0.05, p.z * 0.7)).g;
     vec3 color = diffuseColor.rgb * (0.78 + 0.35 * stain) * (1.0 - 0.15 * smoothstep(0.55, 0.8, drip));
-    color *= mix(0.31, 0.88, isAisle);
-    if (n.y > 0.5) {
+    color *= mix(0.31, 0.86, isAisle);
+    if (isAisle > 0.5) {
+      // Returning light from the stair above fades at the inside corner.
+      // Keep the worn paint wrapped around the leading edge of the tread.
+      float steps = ${STEPS_PER_ROW}.0;
+      float down = fract((p.y-uSeatBottom)*steps/uRowRise);
+      float depth = fract(rowCoord*steps + 0.018);
+      float facing = n.y > 0.5 ? depth : 1.0-down;
+      float edgeDistance = facing * (n.y > 0.5 ? uRowDepth : uRowRise) / steps;
+      float side = abs(along - block*uBlockLength - 0.5*uAisleWidth);
+      vec2 grain = noise3(p * vec3(5.2,8.9,7.7)).rg;
+      float strip = 1.0-smoothstep(0.014,0.031,edgeDistance + 0.014*(grain.x-0.5));
+      float footfall = 1.0-smoothstep(0.055,0.26,abs(side-0.32));
+      float wear = 0.34*footfall*grain.y;
+      color *= (0.84 + 0.28*grain.x) * (1.0 - 0.47*smoothstep(0.62,1.0,facing));
+      color = mix(color,vec3(0.071,0.081,0.076),strip*(0.91-wear));
+      color *= 0.70 + 0.30*smoothstep(0.0,0.13,side);
+      color *= 1.0 - 0.39*smoothstep(0.39,0.64,side);
+    } else if (n.y > 0.5) {
       // 段の上: 座面
       float d = fract(rowCoord);
       float pan = smoothstep(0.3, 0.34, d) * (1.0 - smoothstep(0.92, 0.96, d));
