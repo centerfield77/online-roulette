@@ -5,6 +5,9 @@ import { boundaryHouses } from "./courseBoundary";
 // The public infield lies behind the chase course. Keep the sightlines from
 // the grandstand to the vision board, pond and finishing post clear.
 export const pavilion = { x: 204, z: 139, width: 116, depth: 23 };
+// Ground-floor bays with a path through the crowd to the public doors.
+export const pavilionEntrances = [1, 10, 19, 29, 38].map(i =>
+  pavilion.x + pavilion.width * ((i + 0.5) / 40 - 0.5));
 // Centres and ridge lengths shared by the sheds, planting beds and baked shade.
 export const serviceBuildings = [[-3, 157, 33], [61, 206, 28], [319, 215, 48], [353, 132, 34]] as const;
 export const serviceOffset = 25.4;
@@ -322,6 +325,8 @@ export function infieldMap(trees: readonly Planting[], sun: { x: number; y: numb
     for (let px = x - width/2; px <= x + width/2; px += 1) {
       // The access apron and two eaves touch the terrain even on a slope.
       mark(px, z + 4.9, 3.3, 0, 1, 0.55);
+      // Front returns meet the planted ends of each shed.
+      if (Math.abs(px-x) <= width/2-1.5) mark(px, z - 4.9, 3.3, 0, 1, 0.55);
       mark(px, z, 6.9, 1, 0.93, 0.63);
       mark(px + dx * 3.1, z + dz * 3.1, 5.5, 1, 0.72, 0.87);
     }
@@ -345,6 +350,15 @@ export function infieldMap(trees: readonly Planting[], sun: { x: number; y: numb
   for (let x = pavilion.x - pavilion.width/2; x <= pavilion.x + pavilion.width/2; x += 2) {
     mark(x, pavilion.z - pavilion.depth/2, 7.5, 1, 0.81);
     mark(x, pavilion.z + pavilion.depth/2, 7.5, 1, 0.81);
+  }
+  // Join the steps to the path at z=117. Use the same half-metre
+  // surface lookup so the paving follows the slope of the lawn.
+  const edge = pavilion.z - pavilion.depth/2;
+  for (const door of pavilionEntrances) {
+    for (let z = 118; z <= edge - 1.6; z += 0.4) {
+      mark(door, z, 2.22, 0, 1);
+    }
+    mark(door, edge - 2.03, 2.38, 1, 0.83, 0.38);
   }
   return pixels;
 }

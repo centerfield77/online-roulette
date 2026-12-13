@@ -1,5 +1,5 @@
 import { FINISH_S } from "../../../utils/trackPath";
-import { pavilion } from "./infieldLayout";
+import { pavilion, pavilionEntrances } from "./infieldLayout";
 import { gestures, type RaceViewer } from "./spectatorMotion";
 
 const edge = pavilion.z - pavilion.depth / 2;
@@ -67,6 +67,30 @@ function lawnPlaces(random: () => number) {
       places.push({ x: x + side, z, angle: angle + along * 0.2 });
     }
     x += span + clearance + frontage * gap / spaces;
+  }
+  // Keep paths to the entrance steps open. Re-seat only the people
+  // standing on them, in the nearest gap beside their friends. Keep the
+  // lawn population and the subsequent sequence of poses unchanged.
+  const onPath = (x: number) => pavilionEntrances.some(door => Math.abs(door - x) < 1.49);
+  const clear = places.filter(p => !onPath(p.x));
+  for (const p of places) {
+    if (!onPath(p.x)) continue;
+    search: for (let j = 1; j * 0.41 < end - start; j++) {
+      for (const side of [-1, 1]) {
+        const x = p.x + side * j * 0.41;
+        if (x < start || x > end || onPath(x)) continue;
+        const dx = Math.abs(x - pavilion.x);
+        const rows = dx > 34.9 && dx < 47.5 ? 3 : 5;
+        for (let k = 0; k < rows; k++) {
+          const z = edge - 7.74 + ((k + Math.round(p.z)) % rows) * 0.93;
+          if (clear.some(q => (x-q.x)**2 + (z-q.z)**2 < 0.73**2)) continue;
+          p.x = x;
+          p.z = z;
+          clear.push(p);
+          break search;
+        }
+      }
+    }
   }
   return places;
 }

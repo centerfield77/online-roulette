@@ -7,7 +7,7 @@ import { infieldGlass } from "./infieldGlass";
 import { createChaseRail } from "./infieldRail";
 import { DIRT_HALF_WIDTH, NAKAYAMA_DIRT } from "../../../utils/trackPath";
 import {
-  pavilion, serviceBuildings, vergeCoverOffset, vergeCoverRuns,
+  pavilion, pavilionEntrances, serviceBuildings, vergeCoverOffset, vergeCoverRuns,
 } from "./infieldLayout";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 import { createConcreteMaterial } from "./props";
@@ -19,9 +19,9 @@ import type { CourseUniforms } from "./surfaceCommon";
 export function createInfield(groundAt: (x: number, z: number) => number, uniforms: CourseUniforms, flora: THREE.Texture | null = null) {
   const group = new THREE.Group();
   const unit = new THREE.BoxGeometry();
-  const material = createConcreteMaterial(uniforms, { color: "#ffffff", joints: true, jointSpacing: 2.9 });
+  const material = createConcreteMaterial(uniforms, { color: "#ffffff" });
   const rail = new THREE.MeshStandardMaterial({ roughness: 0.64 });
-  const glass = infieldGlass(uniforms);
+  const glass = infieldGlass(uniforms, groundAt);
   const windows: THREE.Matrix4[] = [];
   const pose = new THREE.Object3D();
   const matrices: THREE.Matrix4[] = [], colors: THREE.Color[] = [];
@@ -145,10 +145,11 @@ export function createInfield(groundAt: (x: number, z: number) => number, unifor
     box(x+dx, 0.816, edge-0.65, 0.36, 0.26, 0.56, "#65716d");
     box(x+dx, 3.027, edge-0.72, 0.37, 0.49, 0.68, "#6c7b78");
     if (i < 40) {
+      const door = pavilionEntrances.some(px => Math.abs(px - x - dx - 1.45) < 0.01);
       box(x+dx+1.45, 1.94, edge-0.02, 2.78, 2.47, 0.06, glass);
       box(x+dx+1.45, 1.88, edge-0.09, 0.065, 2.43, 0.07, aluminium);
-      box(x+dx+1.45, 2.62, edge-0.09, 2.78, 0.07, 0.07, sill);
-      box(x+dx+1.45, 0.73, edge-0.25, 2.78, 0.092, 0.5, reveal);
+      box(x+dx+1.45, door ? 2.79 : 2.62, edge-0.09, 2.78, 0.07, 0.07, sill);
+      box(x+dx+1.45, door ? 0.69 : 0.73, edge-0.25, 2.78, door ? 0.052 : 0.092, 0.5, reveal);
       box(x+dx+1.45, 3.06, edge-0.58, 2.7, 0.32, 0.13, i % 8 < 4 ? teal : "#808f86");
       box(x+dx+1.45, 3.26, edge-1.01, 2.78, 0.06, 0.9, shadow);
       box(x+dx, 3.22, edge-1.49, 0.12, 0.2, 2.04, "#758480");
@@ -162,6 +163,28 @@ export function createInfield(groundAt: (x: number, z: number) => number, unifor
     if (Math.abs(dx) < 41) box(x+dx, 5.27, z-0.99, 0.14, 1.94, 0.24, light);
   }
   guard(x, edge-2.33, 2*landingStart);
+
+  // Five pairs of glazed doors serve the raised concourse. Keep the
+  // three treads and their nosings in the same batch as the fourth riser.
+  for (const door of pavilionEntrances) {
+    box(door, 2.89, edge-1.56, 3.67, 0.15, 3.19, shadow);
+    box(door, 3.02, edge-1.57, 3.76, 0.17, 3.31, green);
+    box(door, 3.13, edge-1.57, 3.82, 0.06, 3.38, sill);
+    box(door, 2.78, edge-3.03, 2.27, 0.07, 0.12, "#e6e1cb");
+    box(door, 0.801, edge-0.136, 1.87, 0.19, 0.05, aluminium);
+    box(door, 1.57, edge-0.14, 2.68, 0.086, 0.035, "#79a79b");
+    for (const side of [-1, 1]) {
+      box(door+side*0.96, 1.74, edge-0.12, 0.084, 2.09, 0.11, reveal);
+      box(door+side*0.114, 1.53, edge-0.192, 0.048, 0.57, 0.11, light);
+      box(door+side*1.45, 2.69, edge-1.67, 0.12, 0.097, 1.98, aluminium, 0, 0.19);
+      box(door+side*1.48, 0.205, edge-2.08, 0.14, 0.53, 1.2, fascia);
+    }
+    for (let i = 0; i < 3; i++) {
+      const top = (i+1)*0.165, rim = edge-1.5-(3-i)*0.39;
+      box(door, (top-0.08)/2, rim+0.195, 2.88, top+0.08, 0.39, "#747d76");
+      box(door, top-0.018, rim, 2.84, 0.036, 0.058, light);
+    }
+  }
 
   // Light tensile shade canopies over the end bays. A dark soffit and slim
   // rafters keep their outline legible at long focal lengths.
@@ -191,14 +214,27 @@ export function createInfield(groundAt: (x: number, z: number) => number, unifor
       box(cx, 3.65, cz+sign*2.35, span+1.63, 0.26, 4.89, sign < 0 ? "#637574" : "#546867", 0, sign*0.235);
       box(cx, 2.84, lip, span + 0.31, 0.42, 0.27, shadow);
       box(cx, 3.02, cz+sign*4.7, span + 1.52, 0.19, 0.2, fascia);
+      box(cx, 2.884, cz+sign*4.68, span + 1.55, 0.084, 0.19, reveal);
+      box(cx, 0.39, lip, span, 0.09, 0.17, "#696b68");
       for (let i = 0; i < bays; i++) {
         const bx = cx + (i + 0.5 - bays/2)*pitch;
+        // Folded standing seams run down the pitch, not across the roof.
+        box(bx-pitch/2, 3.782, cz+sign*2.38, 0.054, 0.057, 4.73, "#485e5c", 0, sign*0.235);
         box(bx - pitch/2, 1.52, lip, 0.24, 3.05, 0.35, light);
         if (i % 5 === 1 || i === bays-1) {
           // Recessed sliding doors and the rain hoods over the loading bays.
           box(bx, 1.35, lip, pitch - 0.36, 2.7, 0.13, shadow);
           box(bx, 1.26, lip+sign*0.09, pitch - 0.73, 2.44, 0.15, i % 2 ? "#748584" : "#667379");
           box(bx, 2.79, lip+sign*0.73, pitch, 0.14, 1.61, "#717977", 0, sign*0.165);
+          // Roller door sections, drain lip, side guides and hood shadow.
+          for (let row = 1; row < 6; row++) {
+            box(bx, row*0.407, lip+sign*0.165, pitch-0.73, 0.031, 0.027, reveal);
+          }
+          box(bx, 0.089, lip+sign*0.182, pitch-0.67, 0.123, 0.078, shadow);
+          box(bx, 2.47, lip+sign*0.19, pitch-0.63, 0.185, 0.16, reveal);
+          for (const side of [-1,1]) {
+            box(bx+side*(pitch-0.73)/2, 1.24, lip+sign*0.161, 0.087, 2.48, 0.16, aluminium);
+          }
         } else {
           box(bx, 1.9, lip, pitch - 0.48, 1.49, 0.12, glass);
           box(bx, 1.9, lip+sign*0.07, 0.12, 1.5, 0.12, light);
@@ -209,10 +245,18 @@ export function createInfield(groundAt: (x: number, z: number) => number, unifor
       for (let i = 0; i < 6; i++)
         box(cx + sign*(span/2-0.31), 3.18 + i*0.18, cz, 0.62, 0.19, 7.7 - i*1.26, fascia);
       box(cx + sign*span/2, 1.96, cz, 0.25, 1.53, 4.71, glass);
+      for (const offset of [-0.79,0.79]) {
+        box(cx + sign*(span/2+0.13), 1.96, cz+offset, 0.11, 1.55, 0.092, light);
+      }
+      box(cx + sign*(span/2+0.12), 1.138, cz, 0.29, 0.13, 4.98, sill);
+      box(cx + sign*(span/2+0.13), 3.29, cz, 0.12, 0.49, 1.89, reveal);
     }
     box(cx, 4.28, cz, span + 1.78, 0.18, 0.36, "#829492");
     for (let i = 4; i < span; i += 10.5) {
       box(cx - span/2+i, 4.36, cz, 1.28, 0.86, 1.28, shadow);
+      for (const y of [4.32, 4.49, 4.66]) {
+        box(cx - span/2+i, y, cz, 1.39, 0.067, 1.39, "#758583");
+      }
       box(cx - span/2+i, 4.81, cz, 1.47, 0.18, 1.49, fascia);
     }
   }

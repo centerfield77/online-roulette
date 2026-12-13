@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { createInfield } from "../infield";
-import { pavilion } from "../infieldLayout";
+import { infieldMap, mapArea, pavilion, pavilionEntrances } from "../infieldLayout";
 import { createCourseUniforms } from "../surfaceCommon";
 
 jest.mock("../environment", () => ({ POND: { x: 117, z: 90.5, radiusX: 55, radiusZ: 16 } }));
@@ -34,6 +34,25 @@ it("一階の窓は外壁から出し、すべての窓台を柱とガラスの�
     expect(sills[i].max.x).toBeCloseTo(pane.max.x, 4);
     expect(sills[i].min.z).toBeLessThan(pane.min.z);
     expect(sills[i].max.y).toBeGreaterThanOrEqual(pane.min.y);
+  }
+});
+
+it("一階の各入口で舗装が園路から階段につながり、段差が均等に続く", () => {
+  const ground = infieldMap([], new THREE.Vector3(-0.53, 0.45, -0.47));
+  const parts = bounds(walls);
+  expect(pavilionEntrances).toHaveLength(5);
+  for (const door of pavilionEntrances) {
+    for (let z = 117; z < edge-2.6; z += 0.5) {
+      const col = Math.floor((door-mapArea.x)*mapArea.scale);
+      const row = Math.floor((z-mapArea.z)*mapArea.scale);
+      expect(ground[2*(row*mapArea.width+col)]).toBeGreaterThan(162);
+    }
+    for (let i = 0; i < 4; i++) {
+      const z = edge-1.5-(2.5-i)*0.39;
+      const below = parts.filter(p => p.min.x < door && p.max.x > door &&
+        p.min.z < z && p.max.z > z && p.min.y < 0.66);
+      expect(Math.max(...below.map(p => p.max.y))).toBeCloseTo(0.165*(i+1), 4);
+    }
   }
 });
 
@@ -71,4 +90,25 @@ it("天候と視点に合わせて一つの不透明な窓材で反射と室内�
   expect(shader.vertexShader).toContain("pane - cameraPosition");
   expect(shader.fragmentShader).toContain("fwidth(vWindow)");
   expect(shader.fragmentShader).toContain("#include <fog_fragment>");
+});
+
+it("窓に映す観客も二つの奥行きに分かれ、入り口への通路を塞がない", () => {
+  const material = glazing.material as THREE.MeshStandardMaterial;
+  const shader = { ...THREE.ShaderLib.standard, uniforms: {} } as Parameters<typeof material.onBeforeCompile>[0];
+  material.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
+  const map = shader.uniforms.uLawn.value as THREE.DataTexture;
+  const { width, height, data } = map.image;
+  expect(map.format).toBe(THREE.RGFormat);
+  expect(map.generateMipmaps).toBe(true);
+  for (const band of [0, 1]) {
+    let covered = 0;
+    for (let i = band; i < data.length; i += 2) {
+      if (data[i] > 0) covered++;
+    }
+    expect(covered).toBeGreaterThan(0);
+    for (const door of pavilionEntrances) {
+      const col = Math.floor((0.5+(door-pavilion.x)/pavilion.width)*width);
+      for (let row = 0; row < height; row++) expect(data[2*(row*width+col)+band]).toBe(0);
+    }
+  }
 });

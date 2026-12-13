@@ -1,5 +1,5 @@
 import { pavilionSpectators } from "../pavilionSpectators";
-import { pavilion } from "../infieldLayout";
+import { pavilion, pavilionEntrances } from "../infieldLayout";
 import { gestures } from "../spectatorMotion";
 
 const ground = (x: number, z: number) => (x - z) * 0.001;
@@ -58,6 +58,7 @@ it.each([0, 9, 112, 411, 2048, 4067])("respects lawn capacity and stair clearanc
   expect(models.filter(v => v.z < edge - 2.33)).toHaveLength(42);
   let closest = Infinity;
   for (const [i, { x, z }] of lawn.entries()) {
+    expect(pavilionEntrances.every(door => Math.abs(door-x) >= 1.49)).toBe(true);
     const dx = Math.abs(x - pavilion.x);
     expect(dx).toBeLessThan(pavilion.width / 2);
     expect(z).toBeGreaterThan(119.5);
