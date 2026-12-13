@@ -21,6 +21,27 @@ it.each([0, 47, 3303216448, 0xffffffff])("keeps the jaw full below the eye and t
   head.dispose();
 });
 
+it("額と頬の個体差が大きくても正面から眼窩の縁が見え、鼻梁の断面が折り返さない", () => {
+  for (let variant = 0; variant < 16; ++variant) {
+    const seed = (variant & 1 ? 255 << 4 : 0) | (variant & 2 ? 255 << 13 : 0)
+      | (variant & 4 ? 255 << 21 : 0) | (variant & 8 ? 7 << 29 : 0);
+    const head = headShape(seed), s = headSurface(head);
+    const p = head.getAttribute("position");
+    let step = Infinity;
+    for (let i = 0; i < p.count; ++i) {
+      if (i % HEAD_SIDES < HEAD_SIDES / 2) step = Math.min(step, p.getY(i) - p.getY(i + 1));
+    }
+    // The brow projects outside the temple. Moving the eye without the
+    // surrounding bone would leave the cornea separated from the lids.
+    const brow = s.flank(EYE.x, EYE.y + 0.026);
+    expect(brow - s.flank(0.12, EYE.y + 0.026)).toBeGreaterThan(0.020);
+    expect(Math.abs(brow - s.flank(EYE.x, EYE.y))).toBeLessThan(0.020);
+    expect(s.flank(0.36, 0.094)).toBeGreaterThan(s.flank(0.36, 0) * 0.78);
+    expect(step).toBeGreaterThan(0);
+    head.dispose();
+  }
+});
+
 it("瞬きのときに左右のまつ毛は上まぶたから閉じ位置に沿い、ひげは動かない", () => {
   const head = headShape(47), surface = headSurface(head);
   const fringe = faceFringe(head, surface);

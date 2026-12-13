@@ -210,16 +210,17 @@ export function headShape(seed = 0) {
   const cheek = proportion(4) * 0.008;
   const brow = proportion(13) * 0.007;
   const nose = proportion(21) * 0.005;
+  const orbit = 0.021 + proportion(24) * 0.003;
   const head = contour([
     [-0.090, 0.054, -0.09, 0.043], [-0.048, 0.132, -0.173, 0.11], [0.022, 0.171, -0.211, 0.147],
     [0.104, 0.186 + brow, -0.248 - cheek, 0.169 + cheek],
     [0.165, 0.186 + brow, -0.253 - cheek, 0.175 + cheek],
     [EYE.x, 0.177 + brow, -0.234 - cheek, 0.170 + cheek],
-    [0.268, 0.166 + brow, -0.216 - cheek, 0.159 + cheek],
-    [0.309, 0.152, -0.193 - cheek, 0.145 + cheek],
-    [0.357, 0.136 + nose, -0.165, 0.128 + nose],
-    [0.408, 0.126 + nose, -0.139, 0.111 + nose],
-    [0.475, 0.111 + nose * 0.4, -0.120, 0.100 + nose],
+    [0.268, 0.171 + brow, -0.225 - cheek, 0.159 + cheek],
+    [0.309, 0.161, -0.204 - cheek, 0.145 + cheek],
+    [0.357, 0.145 + nose, -0.171, 0.132 + nose],
+    [0.408, 0.128 + nose, -0.145, 0.117 + nose],
+    [0.475, 0.111 + nose * 0.4, -0.121, 0.103 + nose],
     [0.526, 0.103, -0.117, 0.099], [0.57, 0.099, -0.131, 0.107],
     [0.588, 0.093, -0.148, 0.113 + nose * 0.23], [0.605, 0.089, -0.158, 0.117 + nose * 0.55],
     [0.622, 0.084, -0.157, 0.119 + nose * 0.82], [0.64, 0.079, -0.151, 0.114 + nose],
@@ -234,8 +235,17 @@ export function headShape(seed = 0) {
     const lips = THREE.MathUtils.smoothstep(x, 0.513, 0.55) * (1 - THREE.MathUtils.smoothstep(x, 0.682, 0.713));
     // Broad frontal plane between the eyes, transitioning to the two
     // slimmer nasal bones. A shallow channel runs behind each ala.
-    return 0.026 * muscle(x, y, 0.177, 0.147, 0.167, 0.039, -0.091)
-      + 0.016 * muscle(x, y, 0.355, 0.106, 0.135, 0.027, -0.21)
+    // The orbital rim stands outside the temple, not buried in the
+    // masseter. The curved ridge runs forwards to the tear duct and
+    // drops away under the eye before the long crest of the cheek.
+    const rim = orbit * muscle(x, y, 0.222, 0.081, 0.090, 0.074, 0.035)
+      + 0.007 * muscle(x, y, 0.236, 0.115, 0.075, 0.043, 0.11)
+      - 0.006 * muscle(x, y, 0.136, 0.080, 0.053, 0.049, 0.16)
+      - 0.006 * muscle(x, y, 0.302, 0.064, 0.041, 0.044, -0.37);
+    const jaw = 0.016 * muscle(x, y, 0.176, -0.060, 0.137, 0.109, -0.15)
+      + 0.008 * muscle(x, y, 0.273, -0.027, 0.074, 0.039, 0.05);
+    return rim - jaw + 0.027 * muscle(x, y, 0.177, 0.147, 0.167, 0.039, -0.091)
+      + 0.020 * muscle(x, y, 0.355, 0.106, 0.135, 0.030, -0.21)
       + 0.026 * muscle(x, y, 0.156, -0.123, 0.11, 0.090, 0.33)
       - 0.013 * muscle(x, y, 0.276, -0.111, 0.042, 0.065, 0.23)
       + 0.010 * muscle(x, y, 0.342, -0.101, 0.094, 0.032, 0.27)
@@ -255,9 +265,25 @@ export function headShape(seed = 0) {
       + 0.021 * muscle(x, y, EYE.x - 0.006, EYE.y + 0.032, 0.068, 0.028, 0.18)
       + 0.009 * muscle(x, y, EYE.x + 0.005, EYE.y - 0.028, 0.057, 0.015, Math.tan(EYE.angle))
       - 0.012 * muscle(x, y, EYE.x, EYE.y, 0.044, 0.018, Math.tan(EYE.angle))
-      + 0.014 * muscle(x, y, 0.287, -0.013, 0.105, 0.02, -0.24)
+      + 0.015 * muscle(x, y, 0.287, -0.013, 0.105, 0.027, -0.24)
       - 0.012 * muscle(x, y, 0.321, 0.033, 0.078, 0.04, -0.3);
   }, lipSection);
+  // Flatten the bridge in cross-section. A shallow channel separates
+  // the two nasal bones; the centreline and the entire muzzle stay put.
+  const p = head.getAttribute("position");
+  const { smoothstep } = THREE.MathUtils;
+  for (let row = 0; row < p.count; row += HEAD_SIDES) {
+    const x = p.getX(row), top = p.getY(row);
+    const spread = smoothstep(x, 0.03, 0.20) * (1 - smoothstep(x, 0.423, 0.559));
+    if (spread === 0) continue;
+    for (let j = row; j < row + HEAD_SIDES; j++) {
+      const drop = top - p.getY(j);
+      const lift = drop * 0.45 * (1 - smoothstep(drop, 0.008, 0.069));
+      const ridge = 0.0015 * smoothstep(drop, 0, 0.004)
+        * muscle(Math.abs(p.getZ(j)), drop, 0.037, 0, 0.015, 0.024, 0);
+      p.setY(j, p.getY(j) + spread * (lift + ridge));
+    }
+  }
   shapeMuzzle(head);
   return fitNostrils(head, seed);
 }
