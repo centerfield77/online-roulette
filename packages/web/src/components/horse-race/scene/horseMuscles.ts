@@ -288,13 +288,51 @@ function sculptElbows(geometry: THREE.BufferGeometry, offsets: THREE.BufferAttri
   }
 }
 
+// The outside of the knee rolls forward while the wrist folds. The
+// extensor mass continues up the radius, separated from the flexors by
+// a shallow furrow. Leave the compressed inside of the hinge alone.
+// Each row gives centre, radii and displacement in the sagittal plane.
+const carpalProfile = [
+  [0.677, 0.623, 0.049, 0.076, 0.006],
+  [0.669, 0.764, 0.054, 0.095, 0.013],
+  [0.571, 0.797, 0.048, 0.080, -0.011],
+] as const;
+
+function sculptCarpi(geometry: THREE.BufferGeometry, offsets: THREE.BufferAttribute[], turns: THREE.BufferAttribute[]) {
+  const { position: p, normal: n } = geometry.attributes;
+  const direction = new THREE.Vector3();
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    if (x < 0.42 || x > 0.84 || y < 0.48 || y > 0.985) continue;
+    const target = z < 0 ? 6 : 7;
+    let shift = 0, dx = 0, dy = 0;
+    for (const [cx, cy, width, height, amount] of carpalProfile) {
+      const u = (x - cx) / width, v = (y - cy) / height;
+      const d = amount * Math.exp(-u * u - v * v);
+      shift += d;
+      dx -= 2 * u * d / width;
+      dy -= 2 * v * d / height;
+    }
+    const t = (x - 0.625) / 0.082, h = (y - 0.637) / 0.059;
+    const rise = 0.134 * Math.exp(-t * t - h * h);
+    const flare = rise * (z - Math.sign(z) * 0.225);
+    offsets[target].setXYZ(i, shift, 0, flare);
+    // Transform the normal with the inverse transpose of the profile.
+    const nz = n.getZ(i) / (1 + rise);
+    const nx = (n.getX(i) + 2 * t * flare * nz / 0.082) / (1 + dx);
+    direction.set(nx, n.getY(i) - nx * dy + 2 * h * flare * nz / 0.059, nz).normalize();
+    turns[target].setXYZ(i, direction.x - n.getX(i), direction.y - n.getY(i), direction.z - n.getZ(i));
+  }
+}
+
 /** Sculpt once on the shared mesh, preserving its smooth marching-cubes
  * normals by applying the inverse transpose of each local deformation. */
 export function shapeRacehorse(geometry: THREE.BufferGeometry) {
   const p = geometry.getAttribute("position"), n = geometry.getAttribute("normal");
   const indices = geometry.getAttribute("skinIndex"), weights = geometry.getAttribute("skinWeight");
   const normal = new THREE.Vector3();
-  const target = () => Array.from({ length: 6 }, () => new THREE.Float32BufferAttribute(p.count * 3, 3));
+  // Four load targets, two elbow extensions and two carpal flexions.
+  const target = () => Array.from({ length: 8 }, () => new THREE.Float32BufferAttribute(p.count * 3, 3));
   const bulge = target(), turn = target();
   const cos = Math.cos(NECK_ANGLE), sin = Math.sin(NECK_ANGLE);
   // The GLB has UNORM8 weights, the procedural LOD uses Float32.
@@ -625,6 +663,7 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
     }
   }
   sculptElbows(geometry, bulge, turn);
+  sculptCarpi(geometry, bulge, turn);
   geometry.morphTargetsRelative = true;
   geometry.morphAttributes.position = bulge;
   geometry.morphAttributes.normal = turn;

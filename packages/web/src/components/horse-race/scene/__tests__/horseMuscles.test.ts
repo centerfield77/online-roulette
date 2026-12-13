@@ -157,6 +157,41 @@ it.each([true, false])("slides the elbow or stifle around a fixed hinge and rele
   expect(bone.matrix.equals(new THREE.Matrix4())).toBe(true);
 });
 
+it.each([-1, 1])("rounds the folded carpus without moving the shoe or opposite leg on side %i", side => {
+  const points: number[] = [];
+  const sample = (x: number, y: number, z = 0.225) => points.push(x, y, side * z);
+  sample(0.677, 0.625);
+  sample(0.670, 0.759);
+  sample(0.57, 0.798);
+  sample(0.62, 0.068);
+  sample(-0.64, 0.625);
+  sample(0.677, 0.625, -0.225);
+  const d = 0.0002;
+  for (const dx of [0, -d, d]) sample(0.646 + dx, 0.668, 0.27);
+  for (const dy of [-d, d]) sample(0.646, 0.668 + dy, 0.27);
+  const p = new THREE.Float32BufferAttribute(points, 3);
+  const n = new THREE.Float32BufferAttribute(points.length, 3);
+  for (let i = 0; i < p.count; i++) n.setZ(i, side);
+  const skin = new THREE.BufferGeometry().setAttribute("position", p).setAttribute("normal", n)
+    .setAttribute("skinIndex", new THREE.Uint8BufferAttribute(p.count * 4, 4))
+    .setAttribute("skinWeight", new THREE.Float32BufferAttribute(p.count * 4, 4));
+  shapeRacehorse(skin);
+  const index = side < 0 ? 6 : 7;
+  const delta = skin.morphAttributes.position![index], tilt = skin.morphAttributes.normal![index];
+  const point = (i: number) => new THREE.Vector3().fromBufferAttribute(p, i)
+    .add(new THREE.Vector3().fromBufferAttribute(delta, i));
+  expect(delta.getX(0)).toBeGreaterThan(0.004);
+  expect(delta.getX(1) - delta.getX(2)).toBeGreaterThan(0.018);
+  for (const i of [3, 4, 5]) {
+    expect(new THREE.Vector3().fromBufferAttribute(delta, i).length()).toBe(0);
+    expect(new THREE.Vector3().fromBufferAttribute(tilt, i).length()).toBe(0);
+  }
+  const facing = new THREE.Vector3().fromBufferAttribute(n, 6).add(new THREE.Vector3().fromBufferAttribute(tilt, 6));
+  const expected = point(8).sub(point(7)).cross(point(10).sub(point(9))).normalize().multiplyScalar(side);
+  expect(facing.distanceTo(expected)).toBeLessThan(0.002);
+  skin.dispose();
+});
+
 it("keeps skin samples in order on the compressed inside of a folded fore knee", () => {
   const heights = [0.595, 0.61, 0.625, 0.64, 0.655];
   const p = new THREE.Float32BufferAttribute(heights.flatMap(y => [0.557, y, 0.225]), 3);

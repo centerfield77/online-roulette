@@ -200,6 +200,9 @@ export function fitSkin(body: THREE.Group, neck: THREE.Group, legs: { shoulder: 
         const cap = caps[i];
         cap.rotation.z = half;
         if (LIMBS[i].front) {
+          // Measure the fold between the two skin bones. Each cannon
+          // opens independently, well before the foot takes weight.
+          skin.morphTargetInfluences![4 + i] = THREE.MathUtils.smoothstep(roll - lower.rotation.z, 0.39, 2.08);
           // Roll the skin over the carpal bones as the cannon folds back.
           // Offset along the bisector so neither shaft gets any longer.
           const arc = 0.017 * (1 - Math.cos(half - roll));
