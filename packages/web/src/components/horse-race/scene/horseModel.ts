@@ -164,11 +164,13 @@ export class HorseModel {
     this.silkBadge = createSilkBadge(silkTex.image);
     const silkMat = this.track(wovenFabric(new THREE.MeshPhysicalMaterial({
       map: silkTex, roughness: 0.665, sheen: 0.23, sheenColor: "#d5cfca", sheenRoughness: 0.74,
-    }), "silk"));
+    }), "silk", this.coatUniforms));
     const capMat = this.track(wovenFabric(new THREE.MeshPhysicalMaterial({
       color: spec.color, roughness: 0.73, sheen: 0.20, sheenRoughness: 0.83, sheenColor: "#c3c2be",
-    }), "cap"));
-    const breechesMat = this.track(wovenFabric(new THREE.MeshStandardMaterial({ color: "#e1ded7", roughness: 0.87 }), "breeches"));
+    }), "cap", this.coatUniforms));
+    const breechesMat = this.track(wovenFabric(
+      new THREE.MeshStandardMaterial({ color: "#e1ded7", roughness: 0.87 }), "breeches", this.coatUniforms
+    ));
     const bootMat = this.track(workedLeather("#221d1b", 0.50));
     const shaftMat = this.track(workedLeather("#ffffff", 0.50));
     shaftMat.vertexColors = true;
@@ -176,7 +178,8 @@ export class HorseModel {
     // ゼッケン（JRA と同じく馬番と馬名）。パドックでは騎手がいないので、鞍の下の布がよく見える
     this.cloth = this.track(createZekkenTexture(spec.number, spec.name, this.design));
     const clothMat = this.track(
-      wovenFabric(new THREE.MeshStandardMaterial({ map: this.cloth, roughness: 0.8, side: THREE.DoubleSide }), "saddlecloth")
+      wovenFabric(new THREE.MeshStandardMaterial({ map: this.cloth, roughness: 0.8, side: THREE.DoubleSide }),
+        "saddlecloth", this.coatUniforms)
     );
 
     const mesh = (geometry: THREE.BufferGeometry, material: THREE.Material) => {

@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { contour, oval, piping, sweptForm } from "./horseAnatomy";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
+import type { CoatUniforms } from "./horseCoat";
 import { racingGlove } from "./jockeyGlove";
 import { shadeClothes } from "./jockeyShade";
 import { fitRiderContact, goggleStud, helmetCover, helmetElastic, poseRiderFace, racingGoggle } from "./jockeyHeadgear";
@@ -590,15 +591,19 @@ function faceShape(features: THREE.Vector3) {
 const fabricDepth = { cap: 0.14, silk: 1, breeches: 1, saddlecloth: 0.32 };
 
 /** Filtered twill and folds read at paddock distance and average out in a wide shot. */
-export function wovenFabric(material: THREE.MeshStandardMaterial, cut: keyof typeof fabricDepth) {
+export function wovenFabric(
+  material: THREE.MeshStandardMaterial, cut: keyof typeof fabricDepth,
+  { uSand, uSpray, uGroom }: Pick<CoatUniforms, "uSand" | "uSpray" | "uGroom">,
+) {
   const relief = fabricDepth[cut];
   material.customProgramCacheKey = () => "woven-" + cut;
   const strain = new THREE.Uniform(new THREE.Vector2());
   material.onBeforeCompile = shader => {
-    Object.assign(shader.uniforms, noise3DUniform(), { uGather: { value: relief }, uStrain: strain });
+    Object.assign(shader.uniforms, noise3DUniform(), { uGather: { value: relief }, uStrain: strain, uSand, uSpray, uGroom });
     const panel = "centroid varying vec2 vPanel; centroid varying vec3 vClothPoint;\n";
     shader.vertexShader = panel + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vPanel = uv; vClothPoint = position;');
-    shader.fragmentShader = '#define WEAVE_' + cut.toUpperCase() + '\n' + NOISE3D_GLSL + panel + 'uniform float uGather; uniform vec2 uStrain;\n' + shader.fragmentShader.replace('#include <color_fragment>', `
+    const uniforms = "uniform float uGather; uniform vec2 uStrain; uniform vec2 uSand; uniform float uSpray; uniform vec3 uGroom;\n";
+    shader.fragmentShader = '#define WEAVE_' + cut.toUpperCase() + '\n' + NOISE3D_GLSL + panel + uniforms + shader.fragmentShader.replace('#include <color_fragment>', `
       #include <color_fragment>
       vec3 cp = vClothPoint;
       vec2 threads = noise3(cp * vec3(3.7, 9.1, 4.3)).rg - 0.5;
@@ -648,7 +653,16 @@ export function wovenFabric(material: THREE.MeshStandardMaterial, cut: keyof typ
         ridge -= 0.83 * roll;
         // The number print shares the deformation and remains matte.
         float ink = smoothstep(0.36, 0.82, dot(diffuseColor.rgb, vec3(0.25,0.62,0.13)));
-        finish = 0.09 * ink - 0.10 * welt * binding;
+        // 鞍の下から後ろの裾に扇状に広がる折り目。インクと布は同じ面に沿う。
+        float pull = smoothstep(-0.06, 0.44, -cp.x) * (1.0 - smoothstep(0.74, 0.95, vPanel.y));
+        float fan = atan(vPanel.y * 0.48 - 0.37, max(0.03, 0.14 - cp.x));
+        float dart = 31.0 * fan + 0.68 * sin(17.0 * cp.x + 4.0 * fan) + 2.0 * uGroom.z;
+        float resolve = pull * (1.0 - smoothstep(0.7, 2.4, fwidth(dart)));
+        float pinchLine = resolve * pow(0.5 + 0.5 * sin(dart), 6.0);
+        float rolledEdge = resolve * pow(0.5 + 0.5 * sin(dart - 1.45), 3.0);
+        ridge += 1.18 * pinchLine - 0.85 * rolledEdge;
+        diffuseColor.rgb *= 1.0 - 0.24 * pinchLine + 0.13 * rolledEdge;
+        finish = 0.09 * ink - 0.10 * welt * binding - 0.12 * rolledEdge;
       #elif defined(WEAVE_CAP)
         // Rigid batching places the dome in helmet-local coordinates.
         float shell = smoothstep(-0.151, -0.117, cp.y);
@@ -783,6 +797,29 @@ export function wovenFabric(material: THREE.MeshStandardMaterial, cut: keyof typ
         ridge = 0.93 * tuck - 0.32 * panel * piping + 0.31 * panel * welt + 0.81 * dart;
         finish = 0.064;
       #endif
+      // Accumulated kickback is shared with the muzzle. Sample the fabric
+      // before skinning so the flecks remain on the same folds in replays.
+      if (uSand.x > 0.0) {
+        float wet = uSand.y;
+        #if defined(WEAVE_SADDLECLOTH)
+          float hem = 1.0 - smoothstep(0.0, 0.34, vPanel.y);
+          float load = uSand.x * (0.04 + 0.42 * hem) + 0.32 * uSpray;
+        #elif defined(WEAVE_BREECHES)
+          float load = uSpray * (0.51 + 0.65 * knee) + 0.16 * knee * uSand.x;
+        #elif defined(WEAVE_SILK)
+          float load = uSpray * (0.83 - 0.52 * jacket);
+        #else
+          float load = 0.29 * uSpray;
+        #endif
+        vec4 mud = noise3(cp * vec3(6.1, 4.7, 5.1) + uGroom);
+        float speck = 1.0 - smoothstep(0.025, 0.20, mud.b - 0.13 * mud.a + 0.35 * threads.g);
+        float spray = smoothstep(0.44, 0.66, mud.r + 0.49 * twill.r);
+        float stain = 0.044 + 0.23 * spray + 0.28 * smoothstep(0.18, 0.38, twill.g + threads.r);
+        float deposit = min(0.93, load * (stain + (0.37 + 0.69 * wet) * speck * (0.48 + 0.75 * spray)));
+        vec3 earth = mix(vec3(0.34, 0.232, 0.136), vec3(0.095, 0.058, 0.036), wet);
+        diffuseColor.rgb = mix(diffuseColor.rgb, earth * (0.51 + mud.g), deposit);
+        finish -= 0.24 * deposit * wet;
+      }
     `).replace('#include <lights_physical_fragment>', `
       #include <lights_physical_fragment>
       #if defined(WEAVE_SILK) && defined(USE_SHEEN)
