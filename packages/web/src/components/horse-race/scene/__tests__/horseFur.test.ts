@@ -20,6 +20,29 @@ it("輪郭の一部だけを覆う三角形でも毛艶の反射幅が負にな�
   texture.dispose();
 });
 
+it("前腕の毛と艶が同じ方向を向き、遠景では前腕専用の読み取りを省く", () => {
+  const texture = new THREE.DataTexture();
+  const seed = 3303216448;
+  const material = createCoatMaterial(createCoatUniforms(texture, seed), {
+    color: racingCoat(seed).body, roughness: 0.64, dapple: true, gear: raceGear(seed), space: "part", neck: texture,
+    skin: { socks: 0, darkPoints: false, webbing: 0, trim: "#fff", coat: texture },
+  });
+  const shader = { ...THREE.ShaderLib.physical, uniforms: {} } as Parameters<typeof material.onBeforeCompile>[0];
+  material.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
+  const source = shader.fragmentShader;
+  // Derivatives must be available before the non-uniform coverage branch.
+  const gradient = source.indexOf("armDx = dFdx(armUV)");
+  const mask = source.indexOf("if (armCoat >");
+  expect(source).toContain("float armCoat = nearSkin *");
+  expect(gradient).toBeGreaterThan(0);
+  expect(mask).toBeGreaterThan(gradient);
+  expect(source.indexOf("textureGrad(uHorseFur, armUV, armDx, armDy)")).toBeGreaterThan(mask);
+  expect(source.indexOf("ex * armDy.y - ey * armDx.y")).toBeGreaterThan(mask);
+  expect(shader.uniforms.uHorseFur.value).toBe(texture);
+  material.dispose();
+  texture.dispose();
+});
+
 it("庇が直射光を遮っても空の反射は残り、手綱と隣の馬の陰では弱まる", () => {
   const seed = 4115619848, coat = racingCoat(seed), texture = new THREE.DataTexture();
   const material = createCoatMaterial(createCoatUniforms(texture, seed), {

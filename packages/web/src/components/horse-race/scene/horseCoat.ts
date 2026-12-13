@@ -351,6 +351,28 @@ const COAT_COLOR = /* glsl */ `
     vec2 guard = texture2D(uHorseFur, fibreUV * vec2(0.68, 1.35) + uGroom.yz).rg - 0.5;
   #endif
   vec2 fibres = mix(texture2D(uHorseFur, fibreUV).rg - 0.5, guard, 0.44);
+  #ifdef COAT_SKIN
+    // A standing coat turns almost a right angle between rib and
+    // forearm. Blending their coordinates pinches whole locks into
+    // whorls when the elbow opens. Blend sampled hairs instead.
+    float pixelSpan = length(fwidth(vCoatPart));
+    float nearSkin = 1.0 - smoothstep(0.018, 0.054, pixelSpan);
+    float armCoat = nearSkin * smoothstep(0.24, 0.41, pelt.x) * (1.0 - smoothstep(0.79, 1.01, pelt.x))
+      * smoothstep(0.46, 0.74, pelt.y) * (1.0 - smoothstep(1.23, 1.51, pelt.y));
+    float elbowRise = max(0.0, pelt.y - 0.94);
+    float row = -limbX + 0.10 * pelt.y + 0.69 * elbowRise * elbowRise + 0.13 * pelt.z;
+    vec2 armUV = vec2(pelt.y + 0.15 * limbX + 0.18 * pelt.z, row) * vec2(4.8, 5.4) + uGroom.xy;
+    vec2 armDx = dFdx(armUV), armDy = dFdy(armUV);
+    if (armCoat > 0.001) {
+      // Short straight growth runs along the radius and fans out
+      // over the triceps. Keep the larger colour variations in place.
+      vec2 roots = textureGrad(uHorseFur, armUV, armDx, armDy).rg - 0.5;
+      vec2 tips = textureGrad(uHorseFur, armUV * lockScale + uGroom.yz, armDx * lockScale, armDy * lockScale).rg - 0.5;
+      coatGrain.rg = mix(coatGrain.rg, 0.5 + 0.52 * (coatCloud.rg - 0.5) + 0.43 * tips, armCoat);
+      guard = mix(guard, tips, armCoat);
+      fibres = mix(fibres, mix(roots, tips, 0.44), armCoat);
+    }
+  #endif
   #ifdef COAT_MUZZLE
     // Crossfade two fixed sets of fibres. Interpolating coordinates
     // would stretch a single strand across the joint as the head turns.
@@ -553,8 +575,6 @@ const COAT_COLOR = /* glsl */ `
       diffuseColor.rgb *= 0.63 + 0.37 * smoothstep(0.032, 0.062, band);
       diffuseColor.rgb = mix(diffuseColor.rgb, strap, girth);
       // Keep narrow creases out of distant shots to avoid sparkling in a pan.
-      float pixelSpan = length(fwidth(vCoatPart));
-      float nearSkin = 1.0 - smoothstep(0.018, 0.054, pixelSpan);
       raisedEdge += (0.0048 + 0.0012 * seamLine + 0.0012 * binding + 0.00015 * rib) * girth
         + nearSkin * muscleRelief(vCoatPart, pixelSpan);
       fabric = girth;
@@ -913,7 +933,19 @@ const COAT_LIGHT = /* glsl */ `
       vec3 transverse = normalize(mat3(viewMatrix) * (vec4(1.0, slopeAcross, 0.0, 0.0) * uRootInverse).xyz);
       peltNormal = normalize(normal - transverse * (dot(normal, transverse) * napSpread * 0.62));
     #endif
-    vec3 projected = vHairFlow - peltNormal * dot(vHairFlow, peltNormal);
+    vec3 combed = vHairFlow;
+    #ifdef COAT_SKIN
+      // Use the actual deformed row tangent. A weighted average of
+      // bone rotations misses the shear between the blade and elbow.
+      if (armCoat > 0.001) {
+        vec3 alongRow = ex * armDy.y - ey * armDx.y;
+        alongRow *= inversesqrt(max(1e-18, dot(alongRow, alongRow)));
+        float alignment = dot(alongRow, combed);
+        float follow = smoothstep(0.04, 0.34, abs(alignment)) * armCoat;
+        combed = mix(combed, alongRow * sign(alignment), follow);
+      }
+    #endif
+    vec3 projected = combed - peltNormal * dot(combed, peltNormal);
     vec3 flow = projected / max(length(projected), 0.001);
     vec3 sunDir = directionalLights[0].direction;
     vec3 viewDir = normalize(vViewPosition);
