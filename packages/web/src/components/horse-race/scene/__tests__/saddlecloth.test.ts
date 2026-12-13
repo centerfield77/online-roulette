@@ -146,6 +146,34 @@ describe("race saddlecloth", () => {
     }
   });
 
+  it.each([-1, 1])("keeps the two shaded folds on the raised print and away from the seat on side %i", side => {
+    const pattern = drapedCloth(side), cloth = boundPanel(side);
+    const { position, uv, panelFolds } = cloth.attributes;
+    const key = (coords: typeof uv, i: number) => coords.getX(i) + "," + coords.getY(i);
+    const bed = new Map<string, number>();
+    for (let i = 0; i < pattern.attributes.uv.count; i++) {
+      bed.set(key(pattern.attributes.uv, i), pattern.attributes.position.getZ(i));
+    }
+    const peaks = [0, 0];
+    for (let i = 0; i < position.count; i++) {
+      const x = position.getX(i);
+      if (x > 0.025 || uv.getY(i) > 0.96) expect(panelFolds.getZ(i)).toBe(0);
+      if (x < -0.34 || x > -0.18) continue;
+      const rest = bed.get(key(uv, i));
+      if (rest === undefined || panelFolds.getZ(i) < 0.99) continue;
+      const rise = side * (position.getZ(i) - rest);
+      for (let fold = 0; fold < 2; fold++) {
+        if (Math.abs(panelFolds.getComponent(i, fold)) > 0.027) continue;
+        expect(rise).toBeGreaterThan(0.007);
+        expect(rise).toBeLessThan(0.017);
+        peaks[fold]++;
+      }
+    }
+    expect(Math.min(...peaks)).toBeGreaterThan(2);
+    cloth.dispose();
+    pattern.dispose();
+  });
+
   it("occludes both panels under the seat and flap but leaves the hanging hem open to light", () => {
     const points = (...p: number[]) => new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(p, 3));
     const seat = points(-0.31, 1.80, 0.196), flap = points(0.07, 1.61, 0.307);
@@ -159,12 +187,14 @@ describe("race saddlecloth", () => {
     for (const g of [seat, flap, cloth]) g.dispose();
   });
 
-  it("shares the mounted state and ankle joints between leather and cloth", () => {
+  it("shares rider joints but only wicks coat moisture into the number cloth", () => {
     const pose = new JockeyArticulation(new THREE.Group(), 37), shade = new CoatShade();
+    const sweat = { value: 0.73 };
     shade.bind(pose.sides);
     for (const cloth of [false, true]) {
       const shader = { ...THREE.ShaderLib.standard, uniforms: {} } as Parameters<typeof shadeSaddle>[0];
-      shadeSaddle(shader, shade, cloth);
+      shadeSaddle(shader, shade, cloth, sweat);
+      expect(shader.uniforms.uSweat).toBe(cloth ? sweat : undefined);
       shade.uMounted.value = false;
       expect(shader.uniforms.uMounted.value).toBe(false);
       shade.uMounted.value = true;

@@ -627,7 +627,7 @@ const fabricDepth = { cap: 0.14, silk: 1, breeches: 1, saddlecloth: 0.32 };
 /** Filtered twill and folds read at paddock distance and average out in a wide shot. */
 export function wovenFabric(
   material: THREE.MeshStandardMaterial, cut: keyof typeof fabricDepth,
-  { uSand, uSpray, uGroom, shade }: Pick<CoatUniforms, "uSand" | "uSpray" | "uGroom" | "shade">,
+  { uSand, uSpray, uGroom, uSweat, shade }: Pick<CoatUniforms, "uSand" | "uSpray" | "uGroom" | "uSweat" | "shade">,
 ) {
   const relief = fabricDepth[cut];
   material.customProgramCacheKey = () => "woven-" + cut;
@@ -682,7 +682,10 @@ export function wovenFabric(
         threads *= 0.63;
         twill *= 0.75;
       #elif defined(WEAVE_SADDLECLOTH)
-        fibres = 1.0;
+        // Leave room for the two deep folds cut into the number panel.
+        // The tight weave averages out when following the whole pack.
+        fold *= 0.55;
+        pinch *= 0.58;
       #endif
       diffuseColor.rgb *= 0.978 - 0.25 * fold - 0.27 * pinch + 0.13 * threads.r + 0.25 * twill.g * fibres;
       float ridge = 0.0;
@@ -1050,19 +1053,15 @@ export function wovenFabric(
       // Relief varies with the cut of the garment and fades to flat in a long shot.
       float height = -0.0023 * ridge + 0.0036 * fold - 0.0040 * pinch + fibres * (0.00024 * threads.r + 0.00022 * twill.r);
       vec3 slope = tx * dFdx(height) + ty * dFdy(height);
-      #if defined(WEAVE_SILK) || defined(WEAVE_CAP) || defined(WEAVE_BREECHES)
-        // Folded sleeves and crown seams can face away from their
-        // interpolated normal. Fade the slope near that tangent
-        // instead of flipping a highlight over the whole triangle.
-        vec3 faceArea = cross(dx, dy);
-        float plane = max(1e-12, length(faceArea));
-        float facingView = dot(normal, normalize(vViewPosition));
-        slope /= max(0.20 * plane, det);
-        float weight = smoothstep(0.12, 0.65, min(facingView, det / plane));
-        normal = normalize(normal - slope * weight * inversesqrt(1.0 + 6.0 * dot(slope, slope)));
-      #else
-        normal = normalize(max(abs(det), 1e-12) * normal - sign(det) * slope);
-      #endif
+      // Rolled bindings, folded sleeves and crown seams can face away
+      // from their interpolated normal. Fade the slope near that tangent
+      // instead of flipping a highlight over the whole triangle.
+      vec3 faceArea = cross(dx, dy);
+      float plane = max(1e-12, length(faceArea));
+      float facingView = dot(normal, normalize(vViewPosition));
+      slope /= max(0.20 * plane, det);
+      float weight = smoothstep(0.12, 0.65, min(facingView, det / plane));
+      normal = normalize(normal - slope * weight * inversesqrt(1.0 + 6.0 * dot(slope, slope)));
     `).replace('#include <opaque_fragment>', `
       #if defined(WEAVE_SILK)
         // A derivative of the print gives a single direction per triangle,
@@ -1103,7 +1102,7 @@ export function wovenFabric(
       #endif
       #include <opaque_fragment>
     `);
-    if (cut === "saddlecloth") shadeSaddle(shader, shade, true);
+    if (cut === "saddlecloth") shadeSaddle(shader, shade, true, uSweat);
   };
   return Object.assign(material, { strain, uSand, uSpray });
 }

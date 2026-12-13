@@ -17,6 +17,10 @@ export function boundPanel(side: number) {
   const rows = [...Array.from({ length: ny }, (_, i) => i), ny - 0.71, ny - 0.38, ny - 0.15, ny];
   const g = new THREE.PlaneGeometry(1, 1, columns.length - 1, rows.length - 1);
   const { position, uv } = g.attributes;
+  // Signed distances from the two folds and their opening. Keep the
+  // narrow shadow registered with the same pleat as the hem moves.
+  const folds = new THREE.Int16BufferAttribute(3 * position.count, 3, true);
+  g.setAttribute("panelFolds", folds);
   let i = 0;
   for (const row of rows) for (const col of columns) {
     const ix = Math.min(nx - 1, Math.floor(col)), iy = Math.min(ny - 1, Math.floor(row));
@@ -31,19 +35,23 @@ export function boundPanel(side: number) {
     const free = 1 - smoothstep(v, 0.72, 0.96);
     const edge = Math.min(0.712 * Math.min(u, 1 - u), 0.54 * v);
     const roll = smoothstep(edge, 0, 0.004) * (1 - smoothstep(edge, 0.008, 0.019));
-    // The girth holds the forward edge taut. Two folds spread from
-    // the skirt towards the rear corners, opening as the cloth hangs.
+    // The leather presses a small fan into the front of the panel. The
+    // upper ridge bows under the seat, the lower one falls away as it
+    // travels towards the haunch. Leave the full bridge undisturbed.
     const back = smoothstep(-x, -0.08, 0.55);
     const slack = free * back;
-    const split = 0.061 + 0.16 * back;
-    const line = v - (0.44 - 0.06 * back + 0.029 * Math.sin(15 * x + side));
-    const crest = Math.exp(-(((line - split) / 0.084) ** 2))
-      + 0.74 * Math.exp(-(((line + split) / 0.079) ** 2));
+    const span = Math.max(0, -x - 0.016);
+    const pull = free * smoothstep(span, 0, 0.15) * smoothstep(v, 0.015, 0.16);
+    const upper = v - (0.445 + span * (0.86 - 1.22 * span) + 0.024 * Math.sin(14 * span + side));
+    const lower = v - (0.402 - span * (0.52 + 0.056 * side) + 0.036 * Math.sin(10 * span + 0.53 * side));
+    folds.setXYZ(i, upper, lower, pull);
+    const crest = pull * (Math.exp(-((upper / (0.066 + 0.034 * back)) ** 2))
+      + 0.78 * Math.exp(-((lower / (0.065 + 0.026 * back)) ** 2)));
     const curl = slack * (1 - smoothstep(v, 0, 0.18));
-    const wave = Math.sin(30 * x + 1.2 * side);
-    const lift = slack * crest * 0.016 + curl * (0.007 + 0.006 * wave) + 0.0043 * free * roll;
-    position.setXYZ(i, x + slack * 0.006 * Math.sin(11 * v + side),
-      y + 0.009 * curl * wave + slack * (0.006 * crest - 0.006), z + side * lift);
+    const wave = Math.sin(30 * x + 1.2 * side + 0.42 * Math.cos(19 * x - 5 * v));
+    const lift = crest * (0.011 + 0.005 * back) + curl * (0.008 + 0.007 * wave) + 0.0048 * free * roll;
+    position.setXYZ(i, x + slack * 0.006 * Math.sin(11 * v + side) - 0.003 * crest,
+      y + 0.009 * curl * wave + 0.006 * crest - 0.006 * slack, z + side * lift);
     uv.setXY(i++, u, v);
   }
   g.computeVertexNormals();
@@ -102,13 +110,14 @@ const SEAT_COVER = /* glsl */ `
 
 /** The stirrup is fixed but the heel rocks. Recover the foot axis from
  * the ankle joint, keeping the ambient shadow in the same body frame. */
-export function shadeSaddle(shader: Shader, shade: CoatShade, cloth: boolean) {
-  const varying = "centroid varying float vTackShade;\n";
+export function shadeSaddle(shader: Shader, shade: CoatShade, cloth: boolean, sweat = { value: 0 }) {
+  const varying = "centroid varying float vTackShade;\n" + (cloth ? "centroid varying vec4 vFolds;\n" : "");
   Object.assign(shader.uniforms, { uMounted: shade.uMounted, uRider: shade.uRider });
+  if (cloth) shader.uniforms.uSweat = sweat;
   shader.vertexShader = varying + `
     uniform bool uMounted;
     uniform vec3 uRider[12];
-    ${cloth ? "attribute float contact;" : SEAT_COVER}
+    ${cloth ? "attribute float contact; attribute vec3 panelFolds;" : SEAT_COVER}
     float bootCover(vec3 p) {
       vec3 ankle = p.z < 0.0 ? uRider[2] : uRider[8];
       vec2 stirrup = vec2(${STIRRUP_TREAD.x}, ${STIRRUP_TREAD.y});
@@ -120,6 +129,7 @@ export function shadeSaddle(shader: Shader, shade: CoatShade, cloth: boolean) {
     }
   ` + shader.vertexShader.replace("#include <project_vertex>", `
     vTackShade = ${cloth ? "0.81 * contact" : "0.0"};
+    ${cloth ? "vFolds = vec4(panelFolds, contact);" : ""}
     if (uMounted && ${cloth ? "position.x > -0.12" : "uv.x > 7.9 && uv.x < 8.9"}) {
       vTackShade = max(vTackShade, 0.73 * bootCover(transformed));
     }
@@ -131,15 +141,17 @@ export function shadeSaddle(shader: Shader, shade: CoatShade, cloth: boolean) {
     reflectedLight.indirectDiffuse *= 1.0 - vTackShade;
     reflectedLight.indirectSpecular *= 1.0 - 0.86 * vTackShade;
   `);
-  if (cloth) shader.fragmentShader = shader.fragmentShader.replace("#include <opaque_fragment>", `
-    // A broad highlight on the nap follows the moving normal of the
-    // skirt. The printed number and name scarcely pick up this light.
+  if (cloth) shader.fragmentShader = "uniform float uSweat;\n" + shader.fragmentShader.replace("#include <opaque_fragment>", `
+    // The nap on the turned edge catches the sky as the hem lifts.
+    // Hold detail on the light inks and white cloth in full sun.
     vec3 sky = inverseTransformDirection(normal, viewMatrix);
     float turn = smoothstep(-0.02, 0.42, sky.y);
     float glancing = pow(1.0 - clamp(dot(normalize(vViewPosition), normal), 0.0, 1.0), 2.2);
-    float sheen = (0.056 * turn + 0.095 * glancing + 0.034 * binding) * (1.0 - vTackShade);
-    outgoingLight += (0.63 + 0.29 * twill.r + 0.52 * crest) * sheen
+    float sheen = (0.083 * turn + 0.103 * glancing + 0.041 * binding) * (1.0 - vTackShade);
+    outgoingLight += (0.62 + 0.24 * twill.r + 0.82 * crest + 0.46 * wear) * sheen
       * (1.0 - ink) * sqrt(max(diffuseColor.rgb, vec3(0.0)));
+    float bright = dot(outgoingLight, vec3(0.213, 0.715, 0.072));
+    outgoingLight *= 1.0 - (0.25 + 0.20 * pleat) * ink * smoothstep(0.36, 1.38, bright);
     #include <opaque_fragment>
   `);
 }
@@ -156,7 +168,7 @@ export const NUMBER_CLOTH = /* glsl */ `
     * resolved * (1.0 - smoothstep(0.91, 1.0, vPanel.y));
   float groove = min(abs(edge - 0.014), abs(edge - 0.022));
   float channel = 1.0 - smoothstep(0.0008, 0.0025 + pixel, groove);
-  float run = (border.x + border.y) * 102.0;
+  float run = (border.x < border.y ? 0.54 * vPanel.y : 0.712 * vPanel.x) * 102.0;
   float thread = mix(0.47, smoothstep(-0.67, 0.14, cos(6.2831853 * run)),
     1.0 - smoothstep(0.19, 0.60, fwidth(run)));
   float braid = binding * (1.0 - smoothstep(0.0, 0.0018 + 0.4 * pixel, groove));
@@ -164,15 +176,31 @@ export const NUMBER_CLOTH = /* glsl */ `
   ridge += binding * (0.73 * channel - 0.46 * welt) - 0.41 * braid * thread;
   diffuseColor.rgb *= 1.0 + binding * (0.32 * welt - 0.39 * channel);
   diffuseColor.rgb += braid * thread * vec3(0.055, 0.048, 0.039);
-  // Pull from the girth into the loose rear corners. Vary the spacing
-  // along the diagonal, and wash out the fine creases on a long lens.
-  float pull = smoothstep(-0.09, 0.42, -cp.x) * (1.0 - smoothstep(0.74, 0.95, vPanel.y));
-  float fan = atan(vPanel.y * 0.48 - 0.30, max(0.03, 0.12 - cp.x));
-  float dart = 21.0 * fan + 0.85 * sin(10.0 * cp.x + 5.3 * fan) + 1.6 * uGroom.z - 3.8 * cp.x;
-  float cloth = pull * (1.0 - smoothstep(0.7, 2.35, fwidth(dart))) * (1.0 - 0.72 * ink);
-  float pleat = cloth * pow(0.5 + 0.5 * sin(dart), 5.0);
-  float crest = cloth * pow(0.5 + 0.5 * sin(dart - 1.64), 3.0);
-  ridge += 1.56 * pleat - 0.90 * crest;
-  diffuseColor.rgb *= (1.0 - 0.23 * vTackShade) * (1.0 - 0.39 * pleat + 0.22 * crest);
-  finish = 0.09 * ink - 0.11 * welt * binding - 0.15 * crest;
+  // The print bends with the cloth. Shading the trough from the dye
+  // would also turn every edge of a glyph into a ridge in the normal.
+  vec2 nap = noise3(cp * vec3(1.11, 1.56, 1.08) + uGroom).rg - 0.5;
+  vec2 dart = vFolds.xy + nap * 0.036;
+  float pull = vFolds.z * (1.0 - smoothstep(0.010, 0.034, pixel));
+  vec2 shadow = (dart + vec2(0.073, 0.061)) / vec2(0.039, 0.029);
+  vec2 top = dart / vec2(0.068, 0.053);
+  float pleat = pull * dot(exp(-shadow * shadow), vec2(1.0, 0.76));
+  float crest = pull * dot(exp(-top * top), vec2(0.85, 0.54));
+  // The short pinch at the bottom of the saddle flap opens out and
+  // disappears towards the binding, below the printed number.
+  float below = 1.62 - cp.y;
+  float pinchLine = cp.x - 0.063 + below * (0.60 + 2.35 * below) + 0.008 * nap.r;
+  float gather = resolved * smoothstep(0.0, 0.039, below) * (1.0 - smoothstep(0.086, 0.23, below));
+  float width = 0.014 + 0.14 * max(0.0, below);
+  float crease = pinchLine / width;
+  pleat += 0.71 * gather * exp(-crease * crease);
+  crest += 0.62 * gather * exp(-(crease - 1.43) * (crease - 1.43));
+  ridge += 1.32 * pleat - 0.66 * crest;
+  // Sweat wicks from the seat, not the moving boot. Polished fibres
+  // remain on the rubbing edge of the leather and the lower binding.
+  float contactEdge = 1.0 - smoothstep(0.01, 0.34, abs(vFolds.w - 0.34));
+  float wear = (contactEdge + 0.74 * binding) * (0.62 + 0.66 * nap.r + 0.48 * threads.g);
+  float damp = uSweat * smoothstep(0.014, 0.50, vFolds.w + 0.22 * nap.g);
+  diffuseColor.rgb *= (1.0 - 0.32 * vTackShade - 0.33 * damp)
+    * (1.0 - 0.42 * pleat + 0.13 * crest + 0.15 * wear + 0.16 * nap.r);
+  finish = 0.09 * ink - 0.10 * welt * binding - 0.15 * crest - 0.13 * wear - 0.14 * damp;
 `;
