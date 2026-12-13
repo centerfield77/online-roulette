@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 import { coats, jacketPanels, spectatorGeometry } from "./paddockSpectators";
 import { createSceneryShade } from "./sceneryShade";
+import { CROWD_LIGHT_VERTEX } from "./crowdLight";
 import { cullStaticBatch } from "./staticBatch";
 import { assignRaceLooks, gestures, sampleRaceViewer, type Gesture, type RaceViewer } from "./spectatorMotion";
 import type { CrowdUniforms } from "./stands";
@@ -39,11 +40,12 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, unif
   material.onBeforeCompile = shader => {
     shader.uniforms.uPeople = { value: atlas };
     shader.uniforms.uPortraits = { value: portraits };
+    shader.uniforms.uFaces = { value: faces.map(([x, y, radius]) => new THREE.Vector3(x, y, radius)) };
     shader.uniforms.uSunDir = uniforms.uSunDir;
     shader.uniforms.uCloudCover = uniforms.uCloudCover;
     Object.assign(shader.uniforms, noise3DUniform());
-    shader.vertexShader = varying + /* glsl */ `
-      attribute vec4 portrait;
+    shader.vertexShader = CROWD_LIGHT_VERTEX + varying + /* glsl */ `
+      uniform vec3 uFaces[16];
       attribute vec4 surface;
       attribute vec3 lift;
       attribute vec4 outfit;
@@ -61,11 +63,12 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, unif
         bool face = part == 3.0;
         bool footwear = part == 0.0 && position.y < 0.14;
         bool jacket = part == 1.0 || part == 7.0;
-        // The integer selects the accessory, the fractional part stores
-        // how far the shoulders turn with the head.
-        bool cap = floor(style.w) == 1.0;
-        bool fist = floor(style.w) == 2.0;
-        float id = portrait.w;
+        // Reuse one channel for the portrait and the accessory to leave
+        // room for neighbourhood lighting on 16-attribute WebGL devices.
+        float id = floor(style.w / 3.0);
+        float accessory = floor(style.w) - id * 3.0;
+        bool cap = accessory == 1.0;
+        bool fist = accessory == 2.0;
         bool grey = id == 0.0 || id == 5.0 || id == 12.0;
         bool longHair = id == 1.0 || id == 4.0 || id == 6.0 || id == 8.0 || id == 11.0 || id == 14.0;
         // Independent seeds for haircut, complexion and frames. They stay
@@ -100,7 +103,7 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, unif
           vColor.xyz = mix(leather, vec3(0.54,0.54,0.51), sneaker * (0.41 + 0.54*style.x));
         }
         vFace = vec4(surface.x, surface.y, surface.z, part);
-        vPortrait = portrait;
+        vPortrait = vec4(uFaces[int(id)], id);
         vMood = mood.xyz;
         vCloth = vec4(position, style.z);
         vOutfit = outfit;
@@ -244,11 +247,15 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, unif
         vec3 n = normal;
         n.yz = nod * n.yz;
         n.xz = pan * n.xz;
-        n = normalize(mat3(instanceMatrix) * n);
+        mat3 body = mat3(instanceMatrix);
+        // The crowd instances do not scale equally across and up. Normals
+        // transform with the inverse transpose of the non-uniform scale.
+        n = normalize(body * (n / vec3(dot(body[0],body[0]),dot(body[1],body[1]),dot(body[2],body[2]))));
         float clear = 1.0 - uCloudCover;
-        float sun = max(dot(n, uSunDir), 0.0) * (0.16 + 0.92 * clear);
-        float ambient = 0.61 - clear*0.10 + 0.33 * n.y;
-        float rim = (0.08 + 0.09 * clear) * smoothstep(1.35,1.68,position.y);
+        float height = transformed.y / 1.68;
+        float sun = max(dot(n, uSunDir), 0.0) * (0.18 + 1.08 * clear) * openSun(height);
+        float ambient = (0.60 - clear*0.10 + 0.37 * n.y) * openSky(n.xz,height);
+        float rim = (0.08 + 0.09 * clear) * smoothstep(1.35,1.68,position.y) * openSun(height);
         vLight = (vec3(0.89,0.94,1.03) * ambient + vec3(1.22,1.08,0.92) * (sun + rim))
           * (0.54 + 0.55 * smoothstep(0.09,1.24,position.y));
       `);
@@ -463,6 +470,7 @@ export function createRaceViewers(
   const shade = new THREE.Object3D();
   const shape = new THREE.Object3D(), tint = new THREE.Color();
   const updates: (() => void)[] = [];
+  const batches: THREE.InstancedMesh[] = [];
   let seed = 1806, count = 0;
   const random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
   // Pick neighbours before grouping by gesture, so batching cannot put
@@ -481,7 +489,7 @@ export function createRaceViewers(
       geometry.setAttribute(name, attr);
       return attr;
     };
-    const portrait = attribute("portrait"), fabric = attribute("outfit"), variant = attribute("style");
+    const fabric = attribute("outfit"), variant = attribute("style");
     const pose = attribute("pose").setUsage(THREE.DynamicDrawUsage);
     const mood = attribute("mood").setUsage(THREE.DynamicDrawUsage);
     people.forEach((viewer, i) => {
@@ -494,14 +502,12 @@ export function createRaceViewers(
       mesh.setMatrixAt(i, shape.matrix);
       const look = looks.get(viewer)!;
       mesh.setColorAt(i, tint.set(outerwear[look.coat]));
-      const face = faces[look.face];
-      portrait.setXYZW(i, face[0], face[1], face[2], look.face);
       const cloth = jacketPanels[Math.floor(random() * jacketPanels.length)];
       fabric.setXYZW(i, cloth[0], cloth[1], cloth[2], cloth[3]);
       const pan = style === "camera" ? 0.96 : style === "cap" || style === "coat" ? 0.82 : 0.35;
       const accessory = style === "cap" ? 1 : style === "cheer" ? 2 : 0;
       const build = random(), stride = random();
-      variant.setXYZW(i, build, stride, cloth[4], accessory + pan);
+      variant.setXYZW(i, build, stride, cloth[4], 3 * look.face + accessory + pan);
       // Sole contacts and one soft shadow in the sun direction share
       // one batch. Upper steps clip the extent of the cast shadow.
       const reach = floor === apronY ? height : 0.33;
@@ -533,6 +539,7 @@ export function createRaceViewers(
     mesh.boundingSphere!.radius += 0.65;
     cullStaticBatch(mesh, 0.8);
     group.add(mesh);
+    batches.push(mesh);
     resources.push(geometry, mesh);
   }
   for (const style of gestures) {
@@ -548,6 +555,6 @@ export function createRaceViewers(
   }
   group.add(shadow);
   resources.push(material, shadow);
-  return { group, update() { for (const update of updates) update(); },
+  return { group, batches, update() { for (const update of updates) update(); },
     dispose() { for (const resource of resources) resource.dispose(); } };
 }

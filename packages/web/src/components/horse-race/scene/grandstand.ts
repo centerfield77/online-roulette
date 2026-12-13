@@ -7,6 +7,7 @@ import {
 import { pavilion } from "./infieldLayout";
 import { cullStaticBatch } from "./staticBatch";
 import { createRaceViewers } from "./raceSpectators";
+import { bakeCrowdLight } from "./crowdLight";
 import { gestures, type RaceViewer } from "./spectatorMotion";
 import { createConcreteMaterial } from "./props";
 import type { CourseUniforms } from "./surfaceCommon";
@@ -244,7 +245,7 @@ export function createGrandstand(start: number, end: number, front: number, fini
     group.add(mesh);
   }
 
-  const person = own(createSpectatorGeometry());
+  const person = own(createSpectatorGeometry(true));
   const crowdUniforms = {
     uSunDir: uniforms.uSunDir, uCloudCover: uniforms.uCloudCover,
     uTime: { value: 0 }, uAmp: { value: 0.02 }, uFinishSeconds: { value: -100 }, uField: { value: new THREE.Vector2() },
@@ -341,6 +342,7 @@ export function createGrandstand(start: number, end: number, front: number, fini
   addCrowdShadows(people, apronStart);
   cullStaticBatch(people, 1.1);
   const frontRow = own(createRaceViewers([...foreground, ...nearby], crowdMaterial.map!, crowdUniforms, apronY));
+  bakeCrowdLight(uniforms.uSunDir.value, people, frontRow.batches);
   group.add(people, frontRow.group);
 
   // Keep the infield spectators in their own, independently culled batch.
@@ -374,6 +376,7 @@ export function createGrandstand(start: number, end: number, front: number, fini
   const audience = own(new THREE.InstancedMesh(terrace, crowdMaterial, upstairs.length));
   upstairs.forEach((m, i) => { audience.setMatrixAt(i,m); audience.setColorAt(i,shades[i]); });
   addCrowdShadows(audience, 0);
+  bakeCrowdLight(uniforms.uSunDir.value, audience, []);
   group.add(audience);
   return { group, crowdUniforms, throwers, update: frontRow.update, dispose: () => resources.forEach(r => r.dispose()) };
 }

@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { createSceneryShade } from "./sceneryShade";
+import { CROWD_LIGHT_VERTEX } from "./crowdLight";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 import { COURSE_UNIFORMS_GLSL, NOISE_GLSL, SKY_GLSL, type CourseUniforms } from "./surfaceCommon";
 
@@ -103,8 +104,8 @@ export const createSeatMaterial = (options: SeatOptions) => {
 
 // The gently bowed mesh keeps its volume at oblique angles. Feet stay planted,
 // while the upper body can lean and the shoulder can rise at a ticket release.
-export function createSpectatorGeometry() {
-  const geometry = new THREE.PlaneGeometry(0.79, 1.56, 2, 4);
+export function createSpectatorGeometry(terrace = false) {
+  const geometry = new THREE.PlaneGeometry(0.79, 1.56, terrace ? 4 : 2, 4);
   geometry.translate(0, -0.22, 0);
   return geometry;
 }
@@ -208,7 +209,7 @@ export const createCrowdMaterial = (uniforms: CrowdUniforms & Partial<Pick<Cours
       varying float vSupporter;
       varying vec4 vRelief;
     `;
-    shader.vertexShader = (uniforms.uField ? "#define TRACK_FIELD\n" : "") + crowdVarying + /* glsl */ `
+    shader.vertexShader = (uniforms.uField ? "#define TRACK_FIELD\n" + CROWD_LIGHT_VERTEX : "") + crowdVarying + /* glsl */ `
       attribute float aPhase;
       attribute float aEnergy;
       #ifndef TRACK_FIELD
@@ -292,7 +293,21 @@ export const createCrowdMaterial = (uniforms: CrowdUniforms & Partial<Pick<Cours
         p.xz += right * position.x * width;
         p.xz += facing * lean + across * top * 0.027 * scan;
         p.y -= lean * lean * 0.55;
-        p.xz += axis * (0.27 * uv.x * (1.0 - uv.x) * top);
+        #ifdef TRACK_FIELD
+          // Shoulders recede on either side of the chest. Let the head
+          // lead the turn in depth, independent of the fixed feet.
+          float acrossChest = clamp((uv.x - 0.5) * 3.2, -1.0, 1.0);
+          float chest = 1.0 - acrossChest * acrossChest;
+          float head = smoothstep(0.73, 0.94, uv.y);
+          vec2 turn = mix(axis, facing + across * scan, 0.26 * attention);
+          p.xz += top * (axis * (0.136 * chest) + head * turn * 0.049);
+          vec2 n = normalize(axis * (1.0 - 0.62*abs(acrossChest)) + right * acrossChest);
+          float direct = openSun(uv.y);
+          vExposure *= openSky(n,uv.y) * (1.0 - (1.0-direct) * (1.0-uCloudCover) * 0.42);
+          vRelief.z *= direct;
+        #else
+          p.xz += axis * (0.27 * uv.x * (1.0 - uv.x) * top);
+        #endif
         p.y += position.y * length(world[1].xyz);
         vec4 mvPosition = viewMatrix * vec4(p, 1.0);
         gl_Position = projectionMatrix * mvPosition;
