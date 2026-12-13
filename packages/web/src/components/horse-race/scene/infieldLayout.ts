@@ -12,6 +12,18 @@ export const chaseOffset = serviceOffset + 3.64;
 export const chaseSegment = 4;
 export const bankRail = { from: 64, to: 164 };
 export const serviceSpurs = [50, 288] as const;
+
+// The dark band seen just behind the white dirt rail is low enough
+// to leave its top exposed. End a section before each service road.
+// The winning post and its beds use this verge on dirt race days.
+export const dirtHedgeOffset = DIRT_HALF_WIDTH + 3.55;
+export const dirtHedgeStations: number[] = [];
+for (let station = -33; station <= 321; station += 6) {
+  if (serviceSpurs.some(x => Math.abs(station - x) < 4 + 3)) continue;
+  if (Math.abs(station - FINISH_S) < 14 + 3) continue;
+  dirtHedgeStations.push(station);
+}
+
 // ダート内側のパトロールタワー。3角の合流を見るスタンドの望遠と
 // 4角の撮影台のどちらからも馬群を遮らないよう、奥の塔はカーブの後半に置く。
 export const PATROL_TOWER_X = [FINISH_S + 90, FINISH_S - 260, FINISH_S - 368];

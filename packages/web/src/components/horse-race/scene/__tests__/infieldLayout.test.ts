@@ -3,7 +3,7 @@ import { planBroadcast } from "../../../../utils/raceCamera";
 import { DIRT_HALF_WIDTH, FINISH_S, NAKAYAMA_DIRT, nearestCoursePoint, racePathFor, tracksideOffset } from "../../../../utils/trackPath";
 import { createInfield } from "../infield";
 import {
-  chaseBeamHeight, chaseOffset, infieldMap, mapArea, PATROL_TOWER_X, racePlantings, serviceBuildings,
+  chaseBeamHeight, chaseOffset, dirtHedgeOffset, dirtHedgeStations, infieldMap, mapArea, PATROL_TOWER_X, racePlantings, serviceBuildings,
   serviceOffset, serviceSpurs, vergeCoverOffset, vergeCoverRuns,
 } from "../infieldLayout";
 import { createCourseUniforms } from "../surfaceCommon";
@@ -128,6 +128,27 @@ it("bridges the three-metre survey steps under the rolled covers on the home cli
     }
   } finally {
     infield.dispose();
+  }
+});
+
+it("ダート直線の生垣は内ラチと管理道路の間に収まり、横断路と決勝線に開口部を残す", () => {
+  const front = dirtHedgeOffset - 0.8;
+  const rear = dirtHedgeOffset + 0.8;
+  expect(rear).toBeLessThan(serviceOffset - 4);
+  for (const station of dirtHedgeStations) {
+    // CourseExtras rejects an entire six-metre module if its bounding
+    // circle reaches the running strip, including on a bend.
+    const center = NAKAYAMA_DIRT.pointAt(station, dirtHedgeOffset);
+    expect(nearestCoursePoint(center.x, center.z).clearance).toBeGreaterThan(Math.hypot(3, 0.8));
+    for (const end of [-3, 3]) {
+      const p = NAKAYAMA_DIRT.pointAt(station + end, front);
+      expect(nearestCoursePoint(p.x, p.z).clearance).toBeGreaterThan(1.7);
+      for (const road of serviceSpurs) expect(Math.abs(p.x - road)).toBeGreaterThanOrEqual(3.99);
+      expect(Math.abs(p.x - FINISH_S)).toBeGreaterThan(13.99);
+    }
+  }
+  for (const x of [10, 90, 160, 210, 230, 310]) {
+    expect(dirtHedgeStations.some(s => Math.abs(x - s) <= 3)).toBe(true);
   }
 });
 

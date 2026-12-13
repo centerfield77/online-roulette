@@ -12,7 +12,7 @@ import { hedgeBatches, seatHedge, seatPlanting, shadePlanter, softenCanopy } fro
 import { planterFringe, planterJoints, planterOffset, planterShade, trimVisionHedge, visionPlanting } from "./visionBeds";
 import { hedgeShade, jumpShade, staggerHedgeJoints } from "./hedgeProfile";
 import { createInfield } from "./infield";
-import { PATROL_TOWER_X, serviceSpurs } from "./infieldLayout";
+import { dirtHedgeOffset, dirtHedgeStations, PATROL_TOWER_X, serviceSpurs } from "./infieldLayout";
 import { createGateCrew } from "./gateCrew";
 import { gateStaffLayout } from "./gateStaffLayout";
 import { cullStaticBatch } from "./staticBatch";
@@ -778,6 +778,10 @@ export class CourseExtras {
         placements.push({ node: "HedgeSegment", path: NAKAYAMA_OUTER, x: s, z: verge, heightScale: 2.10 });
       }
       s += 5.88 / Math.max(0.65, Math.hypot(b.x - a.x, b.z - a.z));
+    }
+
+    for (const x of dirtHedgeStations) {
+      placements.push({ node: "HedgeSegment", path: NAKAYAMA_DIRT, x, z: dirtHedgeOffset, heightScale: 0.54 });
     }
 
     // 植え込み: 池のほとり、ターフビジョンの両脇、ゴールの先の内馬場、地下馬道の両脇
