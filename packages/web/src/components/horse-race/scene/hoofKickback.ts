@@ -9,7 +9,8 @@ import { NOISE_GLSL } from "./surfaceCommon";
 const ATTRIBUTES = /* glsl */ `
   attribute vec4 launch;
   attribute vec4 velocity;
-  attribute vec3 particle;
+  // Seed, radius, appearance, terrain rise per local unit of travel.
+  attribute vec4 particle;
   uniform float clock;
 `;
 
@@ -27,7 +28,7 @@ const PRINT_VERTEX = /* glsl */ `
     printData = vec4(particle.x, particle.z, fade, velocity.y);
     vec2 along = velocity.xz;
     vec2 offset = mat2(along, vec2(along.y, -along.x)) * (sole * vec2(1.36, 1.0));
-    vec3 center = launch.xyz + vec3(offset.x, 0.0, offset.y) * particle.y * step(age, 1.0);
+    vec3 center = launch.xyz + vec3(offset.x, particle.w * sole.x * 1.36, offset.y) * particle.y * step(age, 1.0);
     gl_Position = projectionMatrix * viewMatrix * vec4(center, 1.0);
   }
 `;
@@ -48,7 +49,9 @@ const PRINT_FRAGMENT = /* glsl */ `
     float ink = mark.x * 0.61 + mark.y * 0.62 + mark.z * 0.19 + tear * (0.53 + 0.48 * grain);
     float opacity = min(0.88, ink) * printData.z * (1.0 - smoothstep(0.64, 2.1, length(fwidth(sole))));
     vec3 soil = mix(vec3(0.092, 0.048, 0.020), vec3(0.035, 0.023, 0.010), printData.y);
-    vec3 rim = vec3(0.51, 0.36, 0.20) * (0.72 + grain);
+    // The torn heel retains grass and shadow between the exposed grains.
+    opacity *= mix(1.0, 0.77 + 0.38 * grain, printData.y);
+    vec3 rim = mix(vec3(0.31, 0.20, 0.11), vec3(0.11, 0.14, 0.034), printData.y) * (0.72 + grain);
     vec3 imprint = mix(soil * (1.0 + grain), rim, mark.z);
     gl_FragColor = vec4(imprint * (1.0 - 0.54 * wet), opacity);
     #include <tonemapping_fragment>
@@ -129,7 +132,7 @@ const CLOD_VERTEX = /* glsl */ `
     turf = particle.z;
     bool crumb = aRoot == 5.0;
     bool ribbon = aRoot > 0.0 && !crumb;
-    if (t >= velocity.w || (ribbon && (turf < 0.5 || particle.y < 0.012)) || (crumb && particle.y < 0.008)) {
+    if (t >= velocity.w || (ribbon && (turf < 0.5 || particle.y < 0.009)) || (crumb && particle.y < 0.006)) {
       gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
       return;
     }
@@ -144,6 +147,10 @@ const CLOD_VERTEX = /* glsl */ `
       // Sand, individual blades and droplets separate into a fan. Their
       // initial velocities are related to the mass they broke away from.
       vec3 seed = fract((particle.x - aRoot) * vec3(11.716, 19.412, 7.242));
+      // Grit separates over the last part of breakover. The larger specks
+      // do not necessarily launch the fastest or spread the widest.
+      t -= 0.018 * seed.z;
+      float grainSize = fract(seed.y * 7.38 + seed.z * 13.79);
       float rise = velocity.y * (0.54 + seed.x * 0.62);
       float altitude = t * (rise - 4.905 * t);
       if (altitude < 0.0) {
@@ -151,20 +158,24 @@ const CLOD_VERTEX = /* glsl */ `
         return;
       }
       float leaf = turf * step(0.42, seed.z);
-      vec2 speed = velocity.xz * (0.76 + seed.z * 0.62) + (seed.yz - 0.5) * (2.28 - wet);
-      float drag = 1.0 + t * (0.56 + 0.68 * seed.x + leaf * t);
+      float release = 0.76 + seed.z * 0.62;
+      vec2 speed = velocity.xz * release + (seed.yz - 0.5) * (2.28 - wet);
+      float drag = 1.0 + t * (0.71 + 1.24 * (1.0 - grainSize) + leaf * 2.3 * t);
       vec2 delta = speed * (t / drag);
+      altitude += particle.w * release * (t / drag);
       float tilt = seed.y * 6.28 + 28.0 * seed.z * t;
       vec2 facet = position.xy * vec2(1.0, 0.88 + leaf * 1.75 + 0.34 * wet);
       vec4 mv = viewMatrix * vec4(origin + vec3(delta.x, altitude, delta.y), 1.0);
-      float radius = (0.0014 + 0.0048 * seed.y) * (1.0 + wet * (0.34 + 0.46 * (1.0 - turf)));
+      float radius = mix(0.00068 + 0.0027 * grainSize * grainSize, 0.00125 + 0.0028 * grainSize, leaf)
+        * (1.0 + wet * 0.27);
       vec2 flake = mat2(cos(tilt), sin(tilt), -sin(tilt), cos(tilt)) * facet * radius;
       if (turf < 0.5) {
         // Draw out the fine spray along its projected velocity over a
         // short exposure. A head-on view only sees the vertical component.
         vec2 v = speed / (drag * drag);
         vec2 streak = (mat3(viewMatrix) * vec3(v.x, rise - 9.81 * t, v.y)).xy;
-        flake += streak * dot(flake, streak) / max(0.1, length(streak)) * (0.08 + 0.19 * wet) * wet;
+        // An exposure streak has a length in metres, independent of grit size.
+        flake += streak * dot(flake, streak) / max(0.1, length(streak)) * 0.00052 / max(0.0015, radius);
       }
       mv.xy += flake;
       light = 0.46 + 0.82 * seed.x + 0.18 * leaf * cos(tilt);
@@ -183,10 +194,11 @@ const CLOD_VERTEX = /* glsl */ `
     float settle = smoothstep(hit, velocity.w, t);
     float drag = 0.52 - 0.30 * smoothstep(0.006, 0.028, particle.y);
     float skip = afterHit * (0.26 - 0.17 * wet) * (1.0 - 0.42 * settle);
-    vec3 offset = velocity.xyz * (flight / (1.0 + drag * flight) + skip);
+    float travel = flight / (1.0 + drag * flight) + skip;
+    vec3 offset = velocity.xyz * travel;
     offset.y = flight * (velocity.y - 4.905 * flight)
       + max(0.0, afterHit * (bounce - 4.905 * afterHit)) - clearance * settle;
-    float radius = particle.y * (1.0 - settle);
+    float radius = particle.y * (1.0 - settle) * smoothstep(0.0, 0.011, t);
 
     // Launch nearly horizontal with the grass facing up. Spin predominantly
     // across the trajectory, with a different amount of yaw for each chunk.
@@ -198,7 +210,7 @@ const CLOD_VERTEX = /* glsl */ `
     // opposite way when the underside catches on the lip of the divot.
     float spin = skew + (flight + skip) * spinRate * (skew < -0.32 ? 1.0 : -1.0);
     vec2 cs = vec2(cos(spin), sin(spin));
-    vec3 scale = vec3(1.02 + 0.42 * particle.x, 0.79 - turf * 0.20, 0.84 + 0.24 * skew);
+    vec3 scale = vec3(1.02 + 0.42 * particle.x, 0.72 - turf * 0.34, 0.84 + 0.24 * skew);
     vec3 shell = crumb ? normal : position;
     // A low, uneven fracture follows the mass. Large displacements of
     // individual corners produce sharp spikes when seen against the sky.
@@ -219,8 +231,9 @@ const CLOD_VERTEX = /* glsl */ `
     float facing = dot(n, sun);
     float diffuse = ribbon ? 0.52 + 0.74 * abs(facing) : 0.31 + 0.96 * max(facing, 0.0);
     light = diffuse * (0.64 + particle.x * 0.70) * (0.64 + 0.36 * smoothstep(0.0, 0.13, offset.y));
-    crown = turf * (ribbon ? smoothstep(1.0, 1.63, aRoot) : 0.68 * smoothstep(0.27, 0.95, shell.y));
+    crown = turf * (ribbon ? smoothstep(1.0, 1.51, aRoot) : 0.88 * smoothstep(-0.24, 0.64, shell.y));
     if (ribbon && aRoot > 2.0) crown = -0.46;
+    offset.y += particle.w * travel;
     vec3 world = origin + offset + local * radius;
     vec3 halfVector = normalize(sun + normalize(cameraPosition - world));
     glint = wet * mud * (0.09 + 0.17 * particle.x) * pow(max(0.0, dot(n, halfVector)), 22.0);
@@ -249,7 +262,7 @@ const CLOD_FRAGMENT = /* glsl */ `
     float mottling = max(0.0, 1.0 + 0.85 * (grain.r - 0.5) + 1.24 * (grain.g - 0.5) - 0.47 * (grain.b - 0.5));
     vec3 base = mix(sandColor, earthColor, turf);
     vec3 color = mix(base, grassColor, max(0.0, crown));
-    color = mix(color, vec3(0.45, 0.29, 0.12), max(0.0, -crown));
+    color = mix(color, vec3(0.28, 0.20, 0.08), max(0.0, -crown));
     float reflection = glint;
     if (splinter.z > 0.0) {
       // Round, shaded droplets on sand. On turf, fragments taper at the tip.
@@ -294,13 +307,14 @@ const CLOUD_VERTEX = /* glsl */ `
     // over one metre, even on the boundary between soft and dry conditions.
     float fine = step(1.0, particle.y);
     float friction = mix(2.24, 1.72, fine);
-    vec3 travel = velocity.xyz * ((1.0 - exp(-friction * t)) / friction);
+    float drift = (1.0 - exp(-friction * t)) / friction;
+    vec3 travel = velocity.xyz * drift;
     // The short-lived spray follows the same ballistic arc as the grit.
     // Shortening its lifetime on a wet track must not accelerate gravity.
     float arc = t * (velocity.y - 4.905 * t);
     float sprayHeight = mix(travel.y - 0.95 * age * age, arc, wet);
-    travel.y = mix(sprayHeight, travel.y + 0.20 * age - 0.38 * wet * age * age, fine);
-    float spread = particle.y * (0.17 + 1.97 * pow(age, 0.69)) * (1.0 - 0.39 * wet);
+    travel.y = mix(sprayHeight, travel.y + 0.20 * age - 0.38 * wet * age * age, fine) + particle.w * drift;
+    float spread = particle.y * (0.17 + 1.97 * pow(age, 0.69)) * (1.0 - 0.28 * wet);
     vec2 axis = (mat3(viewMatrix) * travel).xy;
     float lengthInView = length(axis);
     float yaw = particle.x * 6.28 + age * (0.42 + 0.51 * particle.x);
@@ -316,7 +330,10 @@ const CLOUD_VERTEX = /* glsl */ `
     seed = particle.x * 37.0 + 0.26 * age;
     jet = spray;
     opacity = smoothstep(0.0, 0.05, age) * pow(1.0 - age, 1.48 - wet * (1.0 - fine) * 0.61) * particle.z;
-    opacity *= 0.63 + 0.37 * smoothstep(7.0, 27.0, -mv.z);
+    // When a grain covers less than a pixel, carry its missing coverage
+    // in the jet. Use projected size so a long lens retains the fine spray.
+    float unresolved = smoothstep(1.6, 4.8, -mv.z / projectionMatrix[1][1]);
+    opacity *= 0.63 + (0.37 + 0.46 * wet * spray) * unresolved;
     float forward = max(dot(normalize(center - cameraPosition), sun), 0.0);
     backlight = (0.77 + 0.19 * fine + 0.78 * forward * forward) * (1.0 - 0.18 * wet);
   }
@@ -352,8 +369,8 @@ const CLOUD_FRAGMENT = /* glsl */ `
     if (wet > 0.0 && jet > 0.0) {
       vec4 spray = noise3(vec3(field * vec2(1.9, 7.2) + roll.rg * 0.34, seed));
       float beads = smoothstep(0.28, 0.76, spray.r + 0.46 * (grit.b - 0.5));
-      density *= mix(1.0, 0.18 + 1.68 * beads, wet * jet);
-      color *= 1.0 - wet * jet * (0.38 + 0.39 * beads);
+      density *= mix(1.0, 0.36 + 1.66 * beads, wet * jet);
+      color *= 1.0 - wet * jet * (0.24 + 0.38 * beads);
       color += vec3(0.21, 0.22, 0.24) * wet * jet * beads * smoothstep(0.55, 0.86, spray.g);
     }
     gl_FragColor = vec4(color, min(1.0, opacity * density * (1.0 + 0.87 * debris)));
@@ -417,9 +434,9 @@ const SPLASH_VERTEX = /* glsl */ `
     detail = axis * r;
     if (detached) {
       detail = position.z == -1.0 ? vec2(-1.73, -1.0) : position.z == -2.0 ? vec2(1.73, -1.0) : vec2(0.0, 2.0);
-      float radius = (0.0022 + 0.0056 * seed.x * seed.x) * particle.y;
+      float radius = (0.0016 + 0.0038 * seed.x * seed.x) * particle.y;
       vec2 motion = (mat3(viewMatrix) * vec3(d.x / max(t, 0.001), lift - 9.81 * t, d.y / max(t, 0.001))).xy;
-      mv.xy += detail * radius + 0.0013 * motion * detail.y;
+      mv.xy += detail * radius + 0.00065 * motion * detail.y;
       fade *= smoothstep(0.01, 0.045, t) * smoothstep(0.0, 0.02, h);
     }
     wave = vec4(detached ? -1.0 : r, seed.y, breakUp, fade * particle.z);
@@ -433,17 +450,18 @@ const SPLASH_FRAGMENT = /* glsl */ `
   varying vec2 detail;
   void main() {
     bool bead = wave.x < 0.0;
-    vec4 grain = noise3(vec3(detail * 0.81, wave.y * 0.33));
+    vec4 grain = noise3(vec3(detail * 1.65, wave.y * 0.33));
     float r = bead ? length(detail) : wave.x;
     float lip = smoothstep(0.32, 0.89, r);
-    float gaps = smoothstep(0.18 + wave.z * 0.40, 0.61 + wave.z * 0.25, grain.r + grain.g * 0.18);
+    float gaps = smoothstep(0.27 + wave.z * 0.35, 0.61 + wave.z * 0.24,
+      grain.r + grain.g * 0.18 + 0.52 * (grain.a - 0.5));
     float coverage = bead ? 1.0 : mix(1.0 - wave.z * 0.63, gaps, lip);
     coverage *= wave.w * (1.0 - smoothstep(0.71, 1.02, r));
     if (coverage < 0.015) discard;
     vec3 mud = vec3(0.053, 0.037, 0.026) * (0.46 + 1.15 * grain.g);
     // Slivers of sky caught along the broken edge of the sheet.
-    float glint = bead ? smoothstep(0.33, 0.83, detail.y) : lip * smoothstep(0.47, 0.79, grain.b);
-    vec3 color = mix(mud, vec3(0.43, 0.49, 0.58), glint * (0.45 + 0.39 * grain.r));
+    float glint = bead ? smoothstep(0.33, 0.83, detail.y) : lip * smoothstep(0.46, 0.82, grain.b + 0.6 * (grain.g - 0.5));
+    vec3 color = mix(mud, vec3(0.29, 0.35, 0.42), glint * (0.45 + 0.39 * grain.r));
     gl_FragColor = vec4(color, coverage);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
@@ -471,18 +489,18 @@ class StampPool {
     };
     this.launch = attribute("launch", 4);
     this.velocity = attribute("velocity", 4);
-    this.particle = attribute("particle", 3);
+    this.particle = attribute("particle", 4);
     this.mesh = new THREE.Mesh(geometry, material);
     this.mesh.frustumCulled = false;
     this.reset();
   }
 
   emit(t: number, x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number,
-    size: number, appearance: number, seed = Math.random()) {
+    size: number, appearance: number, terrainRise: number, seed = Math.random()) {
     const i = this.cursor;
     this.launch.setXYZW(i, x, y, z, t);
     this.velocity.setXYZW(i, vx, vy, vz, life);
-    this.particle.setXYZ(i, seed, size, appearance);
+    this.particle.setXYZW(i, seed, size, appearance, terrainRise);
     this.launch.needsUpdate = this.velocity.needsUpdate = this.particle.needsUpdate = true;
     this.mesh.geometry.instanceCount = Math.max(this.mesh.geometry.instanceCount, i + 1);
     this.mesh.visible = true;
@@ -548,7 +566,7 @@ export class HoofKickback {
     const shared = { clock: this.clock, sun: { value: sun.clone().normalize() }, ...noise3DUniform() };
     this.clods = new StampPool(fragmentShape(), new THREE.ShaderMaterial({
       vertexShader: CLOD_VERTEX, fragmentShader: CLOD_FRAGMENT, side: THREE.DoubleSide,
-      uniforms: { ...shared, wet: this.wet, earthColor: { value: this.earthColor }, sandColor: { value: this.sandColor }, grassColor: { value: new THREE.Color("#7a9339") } },
+      uniforms: { ...shared, wet: this.wet, earthColor: { value: this.earthColor }, sandColor: { value: this.sandColor }, grassColor: { value: new THREE.Color("#608034") } },
     }), 1152);
     this.cloud = new StampPool(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
       vertexShader: CLOUD_VERTEX, fragmentShader: CLOUD_FRAGMENT, transparent: true, depthWrite: false,
@@ -577,7 +595,7 @@ export class HoofKickback {
     this.surface = surface;
     const wet = THREE.MathUtils.clamp(wetness, 0, 1);
     this.wet.value = wet;
-    this.earthColor.set("#6a4d30").lerp(this.wetEarth, wet);
+    this.earthColor.set("#4e4128").lerp(this.wetEarth, wet);
     this.sandColor.set("#a78665").lerp(this.wetEarth, wet);
     this.dustColor.set("#e0c8a2").lerp(this.wetEarth, wet * 0.70);
     this.reset();
@@ -590,50 +608,51 @@ export class HoofKickback {
     const water = THREE.MathUtils.smoothstep(this.wet.value, 0.35, 1);
     const press = THREE.MathUtils.smoothstep(speed, 1.5, 15) * (0.52 + 0.48 * water);
     // A short, compact bruise below the sheet. Do not add a long tear until toe-off.
-    this.prints.emit(this.clock.value, x, groundY + 0.006, z, dirX, 0, dirZ, 0.68, 0.089, 0, seed);
+    this.prints.emit(this.clock.value, x, groundY + 0.006, z, dirX, 0, dirZ, 0.68, 0.089, 0, grade, seed);
     this.splash.emit(this.clock.value, x, groundY, z, dirX, grade, dirZ, 0.32,
-      press * (0.76 + 0.24 * seed), water * (0.68 + 0.28 * seed), seed);
+      press * (0.76 + 0.24 * seed), water * (0.68 + 0.28 * seed), 0, seed);
   }
 
-  emit(x: number, groundY: number, z: number, speed: number, dirX: number, dirZ: number, surface = this.surface) {
+  emit(x: number, groundY: number, z: number, speed: number, dirX: number, dirZ: number, surface = this.surface, grade = 0) {
     const onGrass = surface === "turf";
     const wet = this.wet.value;
     const t = this.clock.value;
     const impulse = THREE.MathUtils.smoothstep(speed, 1.5, 15);
     // A strike can tear one substantial slice of sod and several chips.
     const tear = Math.random();
-    const sod = onGrass && tear > 0.29 - wet * 0.19;
+    const sod = onGrass && tear > 0.58 - wet * 0.24;
     const energy = (0.29 + 0.71 * impulse) * (0.82 + 0.18 * tear);
-    this.prints.emit(t, x, groundY + 0.007, z, dirX, tear * impulse, dirZ, 3.4, 0.077 + Math.random() * 0.018, onGrass ? 1 : 0);
+    this.prints.emit(t, x, groundY + 0.007, z, dirX, tear * impulse, dirZ, 3.4, 0.077 + Math.random() * 0.018, onGrass ? 1 : 0, grade);
     const pieces = onGrass ? 8 : 14;
     for (let i = 0; i < pieces; i++) {
       const tuft = sod && i === 0;
       const speedFraction = Math.random();
       const spread = (Math.random() - 0.5) * (onGrass ? 2.10 : 2.83) * energy;
-      const throwback = speed * (0.11 + 0.37 * speedFraction) * (tuft ? 0.78 : 1) * (1 - 0.19 * wet);
-      const lift = (tuft ? 2.87 + Math.random() * 1.38
-        : 0.68 + speedFraction * 0.86 + Math.random() * (onGrass ? 2.38 : 2.76)) * energy;
+      const rise = tuft ? 2.3 + Math.random() * 1.2
+        : 0.68 + speedFraction * 0.86 + Math.random() * (onGrass ? 2.38 : 2.76);
       const scale = Math.random() ** 2;
-      const radius = (tuft ? 0.028 + scale * 0.019
-        : onGrass ? 0.005 + scale * 0.017 : 0.003 + scale * (0.012 + 0.0035 * wet * impulse))
-        * (0.58 + 0.42 * impulse) * (1 + wet * 0.32);
+      const throwback = speed * (0.11 + 0.37 * speedFraction) * (tuft ? 0.78 : 1) * (1 - 0.19 * wet - 0.1 * scale);
+      const lift = rise * energy * (1 - 0.15 * wet - 0.1 * scale);
+      const radius = (tuft ? 0.024 + scale * 0.013
+        : onGrass ? 0.004 + scale * 0.010 : 0.0021 + scale * (0.008 + 0.0027 * wet * impulse))
+        * (0.58 + 0.42 * impulse) * (1 + wet * 0.17);
       this.clods.emit(t, x, groundY, z, -dirX * throwback - dirZ * spread, lift,
-        -dirZ * throwback + dirX * spread, 2 * lift / 9.81 + 0.19, radius, onGrass ? 1 : 0);
+        -dirZ * throwback + dirX * spread, 2 * lift / 9.81 + 0.19, radius, onGrass ? 1 : 0, -grade * throwback);
     }
     if (!onGrass) {
       // Dry sand hangs in the air. Wet grit produces a shorter splash
       // that settles close to the point of impact.
       const kick = speed * (0.33 + Math.random() * 0.14) * (1 - 0.17 * wet);
       const life = (0.57 + Math.random() * 0.21) * (1.0 - 0.46 * wet);
-      this.cloud.emit(t, x, groundY + 0.035, z, -dirX * kick, (1.97 + Math.random() * 1.22) * energy,
-        -dirZ * kick, life, 0.42 + Math.random() * 0.22, (0.84 + 0.30 * wet) * (0.52 + 0.48 * impulse));
+      this.cloud.emit(t, x, groundY + 0.035, z, -dirX * kick, (1.97 + Math.random() * 1.22 + wet * 0.4) * energy,
+        -dirZ * kick, life, 0.42 + Math.random() * 0.22, (0.84 + 0.30 * wet) * (0.52 + 0.48 * impulse), -grade * kick);
       const suspension = (1 - wet) * (1 - wet) * impulse;
       if (suspension > 0.04) {
         const drift = (Math.random() - 0.5) * 1.65;
         const lift = (1.39 + Math.random() * 1.32) * (1 - 0.5 * wet);
         this.cloud.emit(t, x, groundY + 0.073, z, -dirX * kick * 0.31 - dirZ * drift, lift,
           -dirZ * kick * 0.31 + dirX * drift, (1.55 + Math.random() * 0.40) * (1 - 0.53 * wet),
-          1.04 + Math.random() * 0.69, 0.48 * suspension);
+          1.04 + Math.random() * 0.69, 0.48 * suspension, -grade * kick * 0.31);
       }
     }
   }

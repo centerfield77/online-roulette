@@ -1527,7 +1527,7 @@ export class RaceScene {
           const surface = raceSurfaceAt(this.surface, this.path, x + along, z + across);
           const y0 = p.y + horse.groundGrade * along;
           if (landings & bit) this.dust.land(x0, y0, z0, this.speeds[i], dirX, dirZ, horse.groundGrade, surface);
-          if (horse.hoofStrikes & bit) this.dust.emit(x0, y0, z0, this.speeds[i], dirX, dirZ, surface);
+          if (horse.hoofStrikes & bit) this.dust.emit(x0, y0, z0, this.speeds[i], dirX, dirZ, surface, horse.groundGrade);
         }
       }
     });

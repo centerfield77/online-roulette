@@ -86,6 +86,8 @@ it("presses wet dirt at touchdown, independent of the later kick and of adjacent
   expect(slope.getX(0)).toBeCloseTo(0.6);
   expect(slope.getY(0)).toBeCloseTo(-0.024);
   expect(slope.getZ(0)).toBeCloseTo(0.8);
+  const print = fx.points.getObjectByName("hoof-impressions") as THREE.Mesh<THREE.InstancedBufferGeometry>;
+  expect(print.geometry.getAttribute("particle").getW(0)).toBeCloseTo(-0.024);
   const strength = wave.geometry.getAttribute("particle").getY(0);
   fx.update(0.4);
   expect(wave.visible).toBe(false);
@@ -111,6 +113,7 @@ it("throws denser, heavier spray on wet sand without a lingering cloud", () => {
     fx.emit(0, 0, 0, 17, 1, 0);
     return {
       radius: fragments.getAttribute("particle").getY(0),
+      lift: fragments.getAttribute("velocity").getY(0),
       dropCount: fragments.instanceCount,
       density: spray.getAttribute("particle").getZ(0),
       lifetime: spray.getAttribute("velocity").getW(0),
@@ -122,6 +125,8 @@ it("throws denser, heavier spray on wet sand without a lingering cloud", () => {
     const dry = sample(0);
     const wet = sample(1);
     expect(wet.radius).toBeGreaterThan(dry.radius);
+    expect(wet.radius).toBeLessThan(0.015);
+    expect(wet.lift).toBeLessThan(dry.lift);
     expect(wet.dropCount).toBe(dry.dropCount);
     expect(wet.density).toBeGreaterThan(dry.density);
     expect(wet.layers).toBe(1);
@@ -158,7 +163,8 @@ it("anchors the grit and plume at the print and throws them behind the horse on 
   const fx = kickback();
   fx.setStyle("dirt", 0);
   fx.update(0.125);
-  fx.emit(1.25, 0.7, -0.375, 17, -0.6, 0.8);
+  const grade = 0.025;
+  fx.emit(1.25, 0.7, -0.375, 17, -0.6, 0.8, "dirt", grade);
   for (const child of fx.points.children) {
     const { geometry } = child as THREE.Mesh<THREE.InstancedBufferGeometry>;
     const origin = geometry.getAttribute("launch");
@@ -167,9 +173,10 @@ it("anchors the grit and plume at the print and throws them behind the horse on 
       expect(origin.getX(i)).toBe(1.25);
       expect(origin.getZ(i)).toBe(-0.375);
       expect(origin.getW(i)).toBe(0.125);
-      if (child.name !== "hoof-impressions") {
-        expect(-0.6 * velocity.getX(i) + 0.8 * velocity.getZ(i)).toBeLessThan(0);
-      }
+      const along = -0.6 * velocity.getX(i) + 0.8 * velocity.getZ(i);
+      if (child.name !== "hoof-impressions") expect(along).toBeLessThan(0);
+      // Rise per metre along the shoe, or per second of travel for ejecta.
+      expect(geometry.getAttribute("particle").getW(i)).toBeCloseTo(grade * along, 6);
     }
   }
   fx.dispose();
