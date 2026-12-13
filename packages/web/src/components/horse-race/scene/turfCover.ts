@@ -112,12 +112,16 @@ export const CUT_PIGMENT_GLSL = /* glsl */ `
     float span = fieldHeight / max(0.12, eye.y);
     float distant = smoothstep(6.0, 39.0, span);
     float unresolved = distant * (1.0 - flattened) * smoothstep(0.0, 0.067, skyDiffuse.g);
-    // In open shade the reflected light of neighbouring clumps fills
-    // narrow hollows. The exposed root mat remains dark under the shoe.
-    vec3 leafLight = mix(skyDiffuse, vec3(0.055, 0.095, 0.059), unresolved * 0.64);
-    vec3 sky = leafLight * vec3(0.34, 0.0, 0.035) + uSkyHorizon * (0.18 * leafLight.g + 0.003 * through);
+    // At grazing angles a bank of upright leaves breaks up the sky
+    // reflected by a flat surface. The shaded stems reflect light from
+    // the grass beside them. Soil, wet leaves and pressed tracks keep
+    // their own colour.
+    float canopy = clearShade * (1.0 - uWetness) * (1.0 - flattened);
+    vec3 leafLight = mix(skyDiffuse, vec3(0.067, 0.104, 0.041), unresolved * 0.38);
+    vec3 sky = leafLight * vec3(0.48, 0.04, -0.19) + uSkyHorizon * (0.092 * leafLight.g + 0.002 * through);
     sky += leafLight - skyDiffuse;
     filtered += mix(skyDiffuse * straw, sky, clearShade) * scatter;
+    filtered -= specular * (1.0 - through * 0.90) * canopy * vec3(0.22, 0.14, 0.51);
     return filtered * (1.0 - vec3(0.29, 0.22, 0.23) * through * (0.35 + backlight));
   }
 
