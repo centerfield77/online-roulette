@@ -1,7 +1,33 @@
 import * as THREE from "three";
 import { contour, sweptForm } from "../horseAnatomy";
 import { BREECHES_SIDES } from "../jockeyBreeches";
-import { armholeVertex, cutArmholes, gatherSleeve, sewSleeve, SLEEVE_SIDES } from "../jockeySilks";
+import { armholeVertex, cutArmholes, cutJacket, gatherSleeve, sewSleeve, SLEEVE_SIDES } from "../jockeySilks";
+
+it.each([0, 43, 986])("allows the back of jacket %i to relax without pulling away from a sewn edge", seed => {
+  const jacket = cutJacket(seed);
+  const { position, normal } = jacket.attributes;
+  const [loose] = jacket.morphAttributes.position!;
+  const [relaxed] = jacket.morphAttributes.normal!;
+  const fixed = new Set(Array.from({ length: BREECHES_SIDES }, (_, i) => i));
+  for (let i = 0; i < SLEEVE_SIDES; i++) {
+    fixed.add(armholeVertex(-1, i));
+    fixed.add(armholeVertex(1, i));
+  }
+  const a = new THREE.Vector3(), b = new THREE.Vector3();
+  let travel = 0, tilt = 0;
+  for (let i = 0; i < position.count; i++) {
+    const delta = a.fromBufferAttribute(position, i).distanceTo(b.fromBufferAttribute(loose, i));
+    if (fixed.has(i) || a.y > 0.07) expect(delta).toBe(0);
+    if (a.x < -0.10 && a.y > -0.075) {
+      travel = Math.max(travel, delta);
+      tilt = Math.max(tilt, a.fromBufferAttribute(normal, i).distanceTo(b.fromBufferAttribute(relaxed, i)));
+    }
+  }
+  expect(travel).toBeGreaterThan(0.005);
+  expect(travel).toBeLessThan(0.019);
+  expect(tilt).toBeGreaterThan(0.04);
+  jacket.dispose();
+});
 
 it("sews a matching sleeve around every open edge of both shoulders", () => {
   const chest = new THREE.Bone();

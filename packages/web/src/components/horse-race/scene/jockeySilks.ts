@@ -1,5 +1,6 @@
 import * as THREE from "three";
-import { BREECHES_SIDES } from "./jockeyBreeches";
+import { contour } from "./horseAnatomy";
+import { BREECHES_SIDES, JACKET_HEM } from "./jockeyBreeches";
 
 // The torso and trousers share a hem. Leave that boundary alone and cut a
 // six-by-six patch in each upper side panel. Its perimeter is the armhole.
@@ -50,6 +51,69 @@ export function cutArmholes(torso: THREE.BufferGeometry) {
   }
 }
 
+/** Form the jacket on a crouched back. The hem is tucked into the
+ * breeches and the armholes must stay matched as the reach changes.
+ * Keep the last three intervals for the shoulders and the collar. */
+export function cutJacket(seed: number) {
+  const jacket = contour([
+    JACKET_HEM, [-0.123, 0.115, -0.081, 0.151], [-0.094, 0.117, -0.085, 0.146],
+    [-0.054, 0.123, -0.096, 0.144], [0.007, 0.137, -0.109, 0.154],
+    [0.065, 0.148, -0.117, 0.160], [0.15, 0.133, -0.111, 0.165], [0.19, 0.105, -0.097, 0.138],
+    [0.235, 0.059, -0.068, 0.072],
+  ], BREECHES_SIDES).rotateZ(Math.PI / 2);
+  const { position, normal, uv } = jacket.attributes;
+  const loose = position.clone();
+  const { smoothstep } = THREE.MathUtils;
+  const phase = (seed % 73) * 0.086;
+  const bump = (d: number, width: number) => Math.exp(-((d / width) ** 2));
+  for (let i = 0; i < position.count; i++) {
+    const x = position.getX(i), y = position.getY(i), z = position.getZ(i);
+    const around = (i % BREECHES_SIDES) / BREECHES_SIDES;
+    const height = THREE.MathUtils.clamp((y - JACKET_HEM[0]) / (0.235 - JACKET_HEM[0]), 0, 1);
+    uv.setXY(i, around, 0.405 + 0.59 * height);
+    const waist = smoothstep(y, -0.14, -0.113) * bump(y + 0.091, 0.052);
+    const back = smoothstep(-x, -0.01, 0.11);
+    const flank = smoothstep(Math.abs(z), 0.063, 0.142);
+    const blades = back * bump(y - 0.082, 0.090) * bump(Math.abs(z) - 0.078, 0.054);
+    const spine = back * bump(y - 0.072, 0.108) * bump(z, 0.032);
+    // Short gathers above the belt. The seam stops them crossing the
+    // abdomen, where the cloth is pulled taut against the thigh.
+    const gather = waist * (back + 0.73 * flank);
+    const fold = y + 0.103 - 0.010 * Math.sin(28 * z + phase) + 0.13 * x;
+    const belt = gather * (0.008 + 0.008 * bump(fold, 0.015) - 0.005 * bump(fold - 0.019, 0.011));
+    // A pair of diagonal folds run from the back of each sleeve to
+    // the opposite flank. The deeper return sits below the raised edge.
+    const bias = y - 0.53 * z + 0.012 * Math.sin(21 * z + phase);
+    const cross = y + 0.43 * z - 0.059;
+    const cloth = (0.72 * back + flank) * smoothstep(y, -0.122, -0.060) * (1 - smoothstep(y, 0.055, 0.169));
+    const ridge = 0.008 * bump(bias, 0.024) - 0.005 * bump(bias + 0.029, 0.017)
+      + 0.006 * bump(cross, 0.028) - 0.003 * bump(cross - 0.028, 0.014);
+    const depth = 0.010 * blades - 0.007 * spine + belt + cloth * ridge;
+    const px = x + normal.getX(i) * depth, py = y + normal.getY(i) * depth, pz = z + normal.getZ(i) * depth;
+    position.setXYZ(i, px, py, pz);
+    // Ease the fabric as the hands come back. The motion vanishes
+    // below the lowest row of the armholes, before cutting them.
+    const give = (1 - smoothstep(y, 0.006, 0.065)) * (gather * 0.004 * Math.sin(107 * fold)
+      + cloth * (0.003 + 0.008 * bump(bias + 0.016, 0.026) - 0.005 * bump(cross, 0.022)));
+    loose.setXYZ(i, px + normal.getX(i) * give, py + normal.getY(i) * give, pz + normal.getZ(i) * give);
+  }
+  cutArmholes(jacket);
+  // Carry the newly cut shoulder rings into the flexed shape as well.
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < SLEEVE_SIDES; i++) {
+      const j = armholeVertex(side, i);
+      loose.setXYZ(j, position.getX(j), position.getY(j), position.getZ(j));
+    }
+  }
+  jacket.setAttribute("position", loose);
+  jacket.computeVertexNormals();
+  jacket.morphAttributes.normal = [normal.clone()];
+  jacket.morphAttributes.position = [loose];
+  jacket.setAttribute("position", position);
+  jacket.computeVertexNormals();
+  return jacket;
+}
+
 /** Form a sleeve cap between the armhole and the upper arm. Both the cut and
  * its first ring follow the chest exactly. The arm takes up the weight below
  * the shoulder so the print can stretch without opening a gap at the seam. */
@@ -65,12 +129,16 @@ export function sewSleeve(torso: THREE.Mesh, sleeve: THREE.BufferGeometry, chest
     const angle = 2 * Math.PI * i / SLEEVE_SIDES;
     const outer = side * Math.sin(angle), up = Math.cos(angle);
     start.fromBufferAttribute(body, armholeVertex(side, i)).applyMatrix4(torso.matrix).applyMatrix4(chest.matrix);
-    control.set(0.004 - 0.124 * outer - 0.052 * Math.max(0, outer), 0.482 + 0.113 * up,
-      side * (0.193 + 0.080 * outer + 0.018 * up)).applyMatrix4(chest.matrix);
+    control.set(0.004 - 0.124 * outer - 0.039 * Math.max(0, outer), 0.482 + 0.103 * up,
+      side * (0.190 + 0.077 * outer + 0.018 * up)).applyMatrix4(chest.matrix);
     target.fromBufferAttribute(arm, end * SLEEVE_SIDES + i);
     for (let row = 0; row < end; row++) {
       const t = row / end, u = 1 - t;
       p.copy(start).multiplyScalar(u * u).addScaledVector(control, 2 * t * u).addScaledVector(target, t * t);
+      // Turn the seam allowance back inside the sleeve. Light catches
+      // the raised side of the fold without opening the armhole.
+      const welt = (row === 1 ? 0.0027 : row === 2 ? -0.0014 : 0) * (0.74 + 0.26 * up);
+      p.z += side * welt;
       arm.setXYZ(row * SLEEVE_SIDES + i, p.x, p.y, p.z);
     }
   }
@@ -94,8 +162,14 @@ export function gatherSleeve(sleeve: THREE.BufferGeometry, side: number, seed: n
     const loose = exposed * THREE.MathUtils.smoothstep(s, 0.16, 0.29)
       * (1 - THREE.MathUtils.smoothstep(s, 0.32, 0.56));
     const fold = 32 * s + 1.8 * Math.cos(a + 6 * s) + phase;
+    // Leave a short diagonal ridge below the shoulder, where the cloth
+    // comes free of the seam before being pulled tight over the biceps.
+    const bias = s - 0.31 - 0.053 * Math.cos(a) + 0.016 * Math.sin(phase + 2.0 * a);
+    const edge = Math.exp(-((bias / 0.032) ** 2));
+    const dart = Math.exp(-(((bias + 0.042) / 0.024) ** 2));
     n.fromBufferAttribute(normal, i);
-    p.fromBufferAttribute(position, i).addScaledVector(n, loose * (0.005 + 0.0035 * Math.cos(fold)));
+    p.fromBufferAttribute(position, i).addScaledVector(n,
+      loose * (0.004 + 0.002 * Math.cos(fold) + 0.005 * edge - 0.004 * dart));
     position.setXYZ(i, p.x, p.y, p.z);
     p.addScaledVector(n, loose * (0.004 + 0.006 * Math.sin(fold)));
     target.setXYZ(i, p.x, p.y, p.z);

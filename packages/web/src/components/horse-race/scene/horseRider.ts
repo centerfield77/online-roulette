@@ -10,8 +10,8 @@ import { shapeElbow } from "./jockeyElbow";
 import { shadeClothes } from "./jockeyShade";
 import { fitRiderContact, goggleStud, helmetCover, helmetElastic, poseRiderFace, racingGoggle } from "./jockeyHeadgear";
 import type { createRiderFace } from "./horsePortraits";
-import { BREECHES_SIDES, JACKET_HEM, makeBreeches } from "./jockeyBreeches";
-import { cutArmholes, gatherSleeve, sewSleeve, SLEEVE_SIDES } from "./jockeySilks";
+import { BREECHES_SIDES, makeBreeches } from "./jockeyBreeches";
+import { cutJacket, gatherSleeve, sewSleeve, SLEEVE_SIDES } from "./jockeySilks";
 import { centroidColors } from "./centroidColors";
 import { JockeyArticulation, type JockeyPoseInput, type JockeySide } from "./jockeyPose";
 
@@ -244,39 +244,13 @@ function fitBootAndGlove(limb: JockeySide, mat: Materials, mesh: MeshFactory, se
   for (const part of racingGlove(side, !!(seed & 0x1000))) grip.add(mesh(part, mat.shaft));
 }
 
-function makeJacket(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory) {
-  const torso = mesh(contour([
-    JACKET_HEM, [-0.132, 0.116, -0.081, 0.153], [-0.115, 0.117, -0.084, 0.148],
-    [-0.093, 0.116, -0.084, 0.143], [-0.045, 0.134, -0.105, 0.144],
-    [0.065, 0.147, -0.117, 0.160], [0.15, 0.130, -0.111, 0.165], [0.19, 0.105, -0.097, 0.138],
-    [0.235, 0.059, -0.068, 0.072],
-  ], BREECHES_SIDES).rotateZ(Math.PI / 2), mat.silk);
+function makeJacket(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory, seed: number) {
+  const jacket = cutJacket(seed);
+  openPrintSeam(jacket, BREECHES_SIDES);
+  const torso = mesh(jacket, mat.silk);
   torso.position.y = 0.278;
   torso.scale.set(1.03, 1.23, 1.05);
   rig.chest.add(torso);
-  const pos = torso.geometry.getAttribute("position"), normals = torso.geometry.getAttribute("normal");
-  const atlas = torso.geometry.getAttribute("uv");
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
-    const around = (i % BREECHES_SIDES) / BREECHES_SIDES;
-    const height = THREE.MathUtils.clamp((y - JACKET_HEM[0]) / (0.235 - JACKET_HEM[0]), 0, 1);
-    atlas.setXY(i, around, 0.405 + 0.59 * height);
-    const waist = Math.exp(-(((y + 0.096) / 0.063) ** 2));
-    const underArm = Math.exp(-(((y - 0.083) / 0.085) ** 2)) * Math.abs(z) * 5.1;
-    const scapula = Math.exp(-(((y - 0.044) / 0.139) ** 2)) * THREE.MathUtils.smoothstep(-x, 0, 0.12);
-    // The waistband is pinned to the trousers. Material pulled toward
-    // the shoulder gathers just above it and clears the chest panel.
-    const slack = THREE.MathUtils.smoothstep(y, -0.137, -0.109) * waist
-      * (1 - THREE.MathUtils.smoothstep(x, 0, 0.090));
-    const tuck = Math.sin(89 * y - 2.3 * Math.cos(15 * z) + 0.7 * Math.sin(31 * z));
-    const crease = Math.sin(y * 103 + z * 30 + x * 15) * (0.001 + 0.003 * waist) + slack * (0.011 + 0.008 * tuck)
-      + 0.004 * underArm * Math.sin(115 * y - 37 * x + 1.3 * Math.cos(32 * z))
-      + scapula * (0.003 * Math.cos(35 * y + 44 * Math.abs(z)) - 0.009 * Math.exp(-((z * 27) ** 2)));
-    pos.setXYZ(i, x + normals.getX(i) * crease, y + normals.getY(i) * crease, z + normals.getZ(i) * crease);
-  }
-  cutArmholes(torso.geometry);
-  torso.geometry.computeVertexNormals();
-  openPrintSeam(torso.geometry, BREECHES_SIDES);
   const collar = mesh(contour([
     [-0.038, 0.084, -0.078, 0.084], [-0.021, 0.081, -0.074, 0.086],
     [0.002, 0.078, -0.076, 0.081], [0.029, 0.074, -0.072, 0.077],
@@ -522,7 +496,7 @@ export function dressJockey(jockey: THREE.Group, mat: Materials, mesh: MeshFacto
   // rounded across the larger range of racing poses instead of baking a
   // standing rider's crease into the neutral shape.
   rig.pose({phase: 0, speed: 11, effort: 0.45, bodyLift: 0, bodyPitch: 0, neckPitch: 0.78});
-  const torso = makeJacket(rig, mat, mesh);
+  const torso = makeJacket(rig, mat, mesh, seed);
   shadeClothes(rig, torso, mat.silk, mat.breeches);
   const expression = fitHead(rig, mat, mesh, seed);
   const clothes = rig.sides.map(limb => {
@@ -555,6 +529,7 @@ export function dressJockey(jockey: THREE.Group, mat: Materials, mesh: MeshFacto
       const { shoulder, wrist } = rig.sides[i];
       sleeveShape[i] = 1 - THREE.MathUtils.smoothstep(shoulder.position.distanceTo(wrist), 0.25, 0.49);
     }
+    torso.morphTargetInfluences![0] = (sleeveShape[0] + sleeveShape[1]) * 0.5;
     const exertion = THREE.MathUtils.smoothstep(input.speed, 2.5, 15);
     const draw = 0.5 + 0.5 * Math.sin(input.phase * 0.37 + (seed % 41));
     // Shoulder rotation pulls the jacket tight while the elbow gathers the
@@ -653,8 +628,8 @@ export function wovenFabric(
         // colours while leaving headroom for the sun on a tight shoulder.
         float dye = dot(diffuseColor.rgb, vec3(0.213, 0.715, 0.072));
         float saturation = max(max(diffuseColor.r, diffuseColor.g), diffuseColor.b) - dye;
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dye), 0.12 + 0.09 * saturation)
-          * (0.84 - 0.17 * dye - 0.09 * saturation);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dye), 0.14 + 0.12 * saturation)
+          * (0.78 - 0.14 * dye - 0.12 * saturation);
         // Tension fans radiate from the sleeve head and the tucked waist.
         // Follow the cut panels, including the cloth attached to the elbow.
         float jacket = step(0.40, vPanel.y);
@@ -664,7 +639,7 @@ export function wovenFabric(
         float elbow = 1.0 - smoothstep(0.0, 0.25, abs(along - 0.60));
         float waist = 1.0 - smoothstep(0.10, 0.49, along);
         float shoulder = (1.0 - jacket) * (1.0 - smoothstep(0.04, 0.36, along));
-        float gathering = mix(0.29 + 0.70 * elbow + 0.31 * shoulder, 0.22 + 0.60 * waist + 0.34 * side, jacket);
+        float gathering = mix(0.15 + 0.73 * elbow + 0.29 * shoulder, 0.09 + 0.50 * waist + 0.28 * side, jacket);
         float tensionPull = uStrain.x * (1.0 - 2.0 * jacket);
         // The cuff and collar are sewn shut. Only the loose span responds
         // to the hand returning, so folds cannot scroll over either edge.
@@ -712,7 +687,7 @@ export function wovenFabric(
         float crossBack = 6.4 * cos(angle) + along * (6.3 + slack * tensionPull) + 0.49 * sin(31.0 * cp.y);
         float pull = mix(sleevePull, crossBack, jacket);
         float biasFold = 3.8 * pull + 0.64 * sin(5.8 * pull + 6.0 * along);
-        float backPanel = jacket * (0.31 + 0.23 * side) * smoothstep(0.0, 0.22, along);
+        float backPanel = jacket * (0.22 + 0.17 * side) * smoothstep(0.0, 0.22, along);
         float drape = (shoulder * smoothstep(0.0, 0.035, along) + backPanel) * (1.0 - smoothstep(0.58, 1.65, fwidth(biasFold)));
         float trough = drape * pow(0.5 + 0.5 * sin(biasFold), 5.0);
         float crest = drape * pow(0.5 + 0.5 * sin(biasFold - 1.4), 4.0);
@@ -727,7 +702,24 @@ export function wovenFabric(
         diffuseColor.rgb *= 1.0 - 0.27 * valley + 0.13 * lip;
         ridge += 0.78 * trough - 0.53 * crest;
         diffuseColor.rgb *= 1.0 - 0.33 * trough + 0.12 * crest;
-        finish = 0.012 + 0.084 * gathering + 0.055 * pleat - 0.066 * crest + 0.10 * valley - 0.095 * lip;
+        // The bias-cut panel changes direction across the shoulder seam.
+        // One deep return below the yoke carries a broad satin highlight
+        // and narrows into the side seam. Let the elbow take up its slack.
+        float yoke = jacket * smoothstep(0.012, 0.105, -cp.x)
+          * smoothstep(0.08, 0.32, along) * (1.0 - smoothstep(0.70, 0.93, along));
+        float returnFold = cp.y - 0.060 + 0.43 * cp.z + 0.006 * slack * tensionPull;
+        float sleeveFold = 0.79 * along - 0.167 + 0.047 * cos(angle - 0.67)
+          + 0.015 * sin(3.0 * angle + 1.3) + 0.013 * slack * tensionPull;
+        float foldLine = mix(sleeveFold, returnFold, jacket);
+        float rollWidth = 0.013 + min(0.024, fwidth(foldLine));
+        float draped = (yoke + shoulder * smoothstep(0.018, 0.115, along))
+          * (1.0 - smoothstep(0.019, 0.058, fwidth(foldLine)));
+        float rolled = draped * (1.0 - smoothstep(0.0, rollWidth * 1.36, abs(foldLine)));
+        float dart = draped * (1.0 - smoothstep(0.0, rollWidth, abs(foldLine - 0.021)));
+        ridge += 1.34 * dart - 1.22 * rolled;
+        diffuseColor.rgb *= 1.0 - 0.48 * dart + 0.23 * rolled;
+        finish = -0.035 + 0.084 * gathering + 0.055 * pleat - 0.066 * crest
+          + 0.10 * valley - 0.095 * lip - 0.11 * rolled + 0.13 * dart;
         diffuseColor.rgb *= (1.0 - min(0.88, shade)) * (1.0 - 0.37 * pleat + 0.095 * gate * sin(arc));
       #elif defined(WEAVE_BREECHES)
         // Damp cotton at the knee. Filter the paired outseam before it
@@ -787,8 +779,8 @@ export function wovenFabric(
       #include <lights_physical_fragment>
       #if defined(WEAVE_SILK) && defined(USE_SHEEN)
         // Light grazing the dyed filaments takes on the racing colour.
-        material.sheenColor *= (0.38 + 0.55 * sqrt(max(vec3(0.0), diffuseColor.rgb))) * (1.0 - 0.49 * shade);
-        material.sheenRoughness = clamp(0.69 + 0.14 * trough - 0.12 * crest + 0.07 * twill.r, 0.50, 0.91);
+        material.sheenColor *= (0.28 + 1.24 * sqrt(max(vec3(0.0), diffuseColor.rgb))) * (1.0 - 0.49 * shade);
+        material.sheenRoughness = clamp(0.56 + 0.14 * trough - 0.12 * crest + 0.07 * twill.r, 0.41, 0.86);
       #endif
     `).replace('#include <roughnessmap_fragment>', `
       #include <roughnessmap_fragment>
@@ -801,6 +793,22 @@ export function wovenFabric(
       // Relief varies with the cut of the garment and fades to flat in a long shot.
       float height = -0.0023 * ridge + 0.0036 * fold - 0.0040 * pinch + fibres * (0.00024 * threads.r + 0.00022 * twill.r);
       normal = normalize(max(abs(det), 1e-12) * normal - sign(det) * (tx * dFdx(height) + ty * dFdy(height)));
+    `).replace('#include <opaque_fragment>', `
+      #if defined(WEAVE_SILK)
+        // A broad sky source runs along the warp. Derive the fibre
+        // direction from the actual print after skinning and morphing.
+        vec3 warp = dx * dFdy(vPanel.x) - dy * dFdx(vPanel.x);
+        warp *= inversesqrt(max(1e-18, dot(warp, warp)));
+        vec3 view = normalize(vViewPosition);
+        vec3 sky = normalize(mat3(viewMatrix) * vec3(0.32, 0.89, -0.32) + view);
+        float stretch = dot(warp, sky);
+        float glint = pow(max(0.0, dot(normal, sky)), 5.0) * exp(-21.0 * stretch * stretch);
+        float silk = glint * (0.71 + 0.65 * rolled + 0.36 * crest - 0.46 * valley + 0.23 * twill.g * fibres);
+        // Attenuate the glint under the arms and on the lightest dyes.
+        outgoingLight += (vec3(0.031, 0.039, 0.054) + 0.14 * diffuseColor.rgb)
+          * silk * (1.0 - min(shade, 0.91)) * (1.0 - 0.40 * min(1.0, dye));
+      #endif
+      #include <opaque_fragment>
     `);
     if (cut === "saddlecloth") shadeSaddle(shader, shade, true);
   };
