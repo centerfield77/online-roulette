@@ -873,10 +873,10 @@ const COAT_COLOR = /* glsl */ `
       // hangs over the opening at rest and retreats as the wing lifts.
       vec2 ala = nostrilAt(vCoatPart);
       float lift = clamp(uFlare * (1.0 + sign(vCoatPart.z) * (uGroom.z - 0.5) * 0.19), 0.0, 1.0);
-      float overhang = exp(-5.4 * (ala.x - 0.23) * (ala.x - 0.23)) * smoothstep(-0.39, 0.51, ala.y);
+      float overhang = exp(-6.4 * (ala.x - 0.14) * (ala.x - 0.14)) * smoothstep(-0.39, 0.51, ala.y);
       vec2 opening = vec2(ala.x + 0.12 * (ala.y - sqrt(ala.y * ala.y + 0.04)),
-        ala.y * (1.0 + 0.14 * clamp(ala.x, -1.0, 1.0)));
-      opening.y = mix(1.19, 0.98, lift) * opening.y + mix(0.56, 0.24, lift) * overhang;
+        ala.y * (1.0 + 0.09 * clamp(ala.x, -1.0, 1.0)));
+      opening.y = mix(1.10, 0.94, lift) * opening.y + mix(0.49, 0.27, lift) * overhang;
       float nostril = length(opening) + 0.009 * (coatGrain.r - 0.5);
       // Stippled bare skin and a soft fold at the corner of the upper lip.
       float muzzleDetail = smoothstep(0.49, 0.59, vCoatPart.x)
@@ -913,10 +913,13 @@ const COAT_COLOR = /* glsl */ `
       float sill = 1.0 - smoothstep(0.025, 0.21 + soft, abs(nostril - 0.79));
       vestibule = smoothstep(0.36, 0.97, nostril) * (0.16 + 0.68 * floorLight)
         + 0.26 * sill * floorLight * (0.69 + 0.66 * skinGrain.g);
-      float fold = opening.y - 0.47 - 0.18 * lift + 0.25 * opening.x + 0.46 * opening.x * opening.x;
-      innerFold = (1.0 - smoothstep(0.016, 0.235 + soft, abs(fold))) * smoothstep(-0.39, 0.30, opening.x)
-        * (1.0 - 0.32 * lift) * (0.72 + 0.56 * coatGrain.b) * cavity;
-      raisedEdge += 0.003 * innerFold - 0.0015 * pull + 0.0012 * (tension - nasalCrease);
+      // The inner wall catches reflected light at the end of the alar
+      // fold. Its moist underside becomes visible as the wing opens.
+      float fold = opening.y - 0.31 - 0.21 * lift + 0.33 * opening.x + 0.56 * opening.x * opening.x;
+      float foldTip = smoothstep(-0.14, 0.43, opening.x) * (1.0 - smoothstep(0.57, 0.87, opening.x));
+      innerFold = (1.0 - smoothstep(0.045, 0.27 + soft, abs(fold))) * foldTip
+        * (0.08 + 0.71 * lift) * (0.59 + 0.83 * coatGrain.b) * cavity;
+      raisedEdge += 0.005 * innerFold - 0.0015 * pull + 0.0012 * (tension - nasalCrease);
       float lip = smoothstep(0.51, 0.54, vCoatPart.x);
       float split = lipDistance(vCoatPart);
       // The upper lip folds in at its centre. A shallow groove runs down
@@ -930,7 +933,7 @@ const COAT_COLOR = /* glsl */ `
       float lobes = frontLip * smoothstep(0.001, 0.025, sideLip)
         * (1.0 - smoothstep(0.047, 0.079, sideLip));
       float stipple = frontLip * muzzleDetail * smoothstep(0.51, 0.73, coatGrain.r + 0.37 * fibres.r);
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.054, 0.045, 0.043), 0.58 * lobes);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.074, 0.063, 0.056), 0.69 * lobes);
       // The bit parts the lips at the corners. Their edges come back
       // together towards the middle instead of outlining the whole jaw.
       float corner = 1.0 - smoothstep(0.56, 0.69, vCoatPart.x);
@@ -963,7 +966,7 @@ const COAT_COLOR = /* glsl */ `
       raisedEdge += 0.0015 * alarRim - 0.00073 * mouth + 0.00055 * roll - 0.00016 * pores + 0.00031 * grain
         - 0.0017 * philtrum - 0.00038 * folds + 0.0009 * edge + 0.0016 * (saliva + froth)
         + 0.0014 * lobes - 0.00025 * stipple;
-      wetSkin = max(0.0, wetSkin + (0.29 * lobes + 0.16 * frontLip + 0.21 * roll + 1.34 * froth) * (1.0 - mouth));
+      wetSkin = max(0.0, wetSkin + (0.43 * lobes + 0.25 * frontLip + 0.21 * roll + 1.34 * froth) * (1.0 - mouth));
       sweatFilm = min(1.0, 0.57 * wetSkin + 0.84 * saliva + 0.36 * behindEar * uSweat);
       sweatFilm = mix(sweatFilm, neckMoisture(vPoll.xy, 0.0, patchiness), join);
       shine = (1.0 - cavity) * (1.0 - 0.52 * muzzle - 0.61 * socket + 0.24 * alarRim + 0.83 * roll + 0.72 * saliva)
@@ -1345,8 +1348,9 @@ const COAT_LIGHT = /* glsl */ `
     skin += vec3(0.067, 0.071, 0.079) * (rimView * rimView + damp * (0.44 + 0.74 * rimView));
     outgoingLight += wetSkin * skin * vPackSky;
     vec3 lining = vec3(0.0026, 0.0018, 0.0021) + 0.019 * outgoingLight;
-    lining += (vec3(0.025, 0.017, 0.016) + 0.26 * outgoingLight + 0.31 * damp * skin) * vestibule;
-    lining += (vec3(0.030, 0.021, 0.020) + 0.38 * outgoingLight + 0.54 * damp * skin) * innerFold;
+    lining += (vec3(0.033, 0.025, 0.024) + 0.34 * outgoingLight + 0.42 * damp * skin) * vestibule;
+    vec3 blush = mix(vec3(0.075, 0.043, 0.036), vec3(0.22, 0.052, 0.041), uGroom.y);
+    lining += (blush * vPackSky + 0.43 * outgoingLight + 0.72 * damp * skin) * innerFold;
     outgoingLight = mix(outgoingLight, lining, cavity);
   #endif
 `;

@@ -31,10 +31,16 @@ const vertex = /* glsl */ `
   vIris = vec2(0.0);
   if (uv.x < -0.5) {
     float drop = -uv.x - 1.0;
-    // The lid travel is constant along one lash. Use that value to
-    // break up the silvery ends without changing the muzzle whiskers.
-    float silver = uSilver * step(0.0001, drop) * smoothstep(0.28, 0.89, fract(1121.0 * drop));
-    vFringe = 1.0 + uv.y * (1.0 + 6.0 * silver);
+    // The lid travel is constant along one lash. The longer whiskers
+    // below the nose pick up a thin glint against the shaded chest.
+    float silver = uSilver * smoothstep(0.28, 0.89, fract(1121.0 * drop));
+    if (position.x > 0.5) {
+      vec3 view = normalize(-(modelViewMatrix * vec4(position, 1.0)).xyz);
+      float sky = dot(reflect(-view, normalize(normalMatrix * normal)), viewMatrix[1].xyz);
+      float facing = max(0.0, dot(view, modelViewMatrix[0].xyz));
+      silver = 0.15 + 0.26 * uSilver + (0.57 + 1.58 * facing) * smoothstep(-0.4, 0.5, sky);
+    }
+    vFringe = (position.x > 0.5 ? -1.0 : 1.0) * (1.0 + uv.y * (1.0 + 6.0 * silver));
     // Follow the curved cornea on the way down and brush the long
     // ends of the lashes forward. Whiskers have zero lid travel.
     transformed.xy += vec2(${Math.sin(EYE.angle)}, -${Math.cos(EYE.angle)}) *
@@ -106,8 +112,9 @@ const iris = /* glsl */ `
 // Reflections belong to directions in the world, not to the camera. The
 // sky probe and direct sun also respond to changes in track conditions.
 const fragment = /* glsl */ `
-  if (vFringe > 0.5) {
-    outgoingLight = vec3(0.018, 0.012, 0.010) * vFringe + 0.019 * reflectedLight.directDiffuse;
+  if (abs(vFringe) > 0.5) {
+    vec3 hair = vFringe < 0.0 ? vec3(0.015, 0.014, 0.013) : vec3(0.018, 0.012, 0.010);
+    outgoingLight = hair * abs(vFringe) + 0.019 * reflectedLight.directDiffuse;
   } else {
     vec3 n = normalize(vCornea);
     vec3 view = normalize(vViewPosition);

@@ -168,6 +168,33 @@ it("瞬きのときに左右のまつ毛は上まぶたから閉じ位置に沿�
   fringe.dispose();
 });
 
+it.each([0, 0xffffffff])("鼻翼より細い上唇に左右のひげが沿い、下顎のひげと分かれる（%i）", seed => {
+  const head = headShape(seed), face = headSurface(head);
+  const wing = face.flank(0.616, -0.012);
+  expect(wing - face.flank(0.680, -0.061)).toBeGreaterThan(0.022);
+  expect(NOSTRIL.y - mouthLine(0.681)).toBeGreaterThan(0.100);
+
+  const fringe = faceFringe(head, face), p = fringe.getAttribute("position");
+  for (const side of [-1, 1]) {
+    const upper: number[] = [], lower: number[] = [];
+    let minWidth = Infinity, maxFloat = 0;
+    for (let i = 0; i < p.count; i += 5) {
+      const x = (p.getX(i) + p.getX(i + 1)) / 2, z = side * p.getZ(i);
+      if (x < 0.54 || z < 0) continue;
+      const y = (p.getY(i) + p.getY(i + 1)) / 2;
+      maxFloat = Math.max(maxFloat, z - face.flank(x, y));
+      minWidth = Math.min(minWidth, side * p.getZ(i + 4) - z);
+      (y > mouthLine(x) ? upper : lower).push(x);
+    }
+    expect(Math.max(...upper) - Math.min(...upper)).toBeGreaterThan(0.083);
+    expect(Math.max(...lower) - Math.min(...lower)).toBeGreaterThan(0.060);
+    expect(maxFloat).toBeLessThan(0.002);
+    expect(minWidth).toBeGreaterThan(0.008);
+  }
+  head.dispose();
+  fringe.dispose();
+});
+
 it("varies the cheek, brow and bridge independently without moving the upper lip", () => {
   const profile = (seed: number) => {
     const geometry = headShape(seed), face = headSurface(geometry);

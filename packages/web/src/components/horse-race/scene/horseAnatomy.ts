@@ -150,9 +150,9 @@ export const NOSTRIL = { x: 0.645, y: 0.013, slope: -0.19, rx: 0.055, ry: 0.036 
 function alarProfile(x: number, y: number) {
   const dx = x - NOSTRIL.x;
   const u = dx / NOSTRIL.rx, v = (y - NOSTRIL.y - dx * NOSTRIL.slope) / NOSTRIL.ry;
-  const roll = Math.exp(-5.4 * (u - 0.23) ** 2) * THREE.MathUtils.smoothstep(v, -0.39, 0.51);
+  const roll = Math.exp(-6.4 * (u - 0.14) ** 2) * THREE.MathUtils.smoothstep(v, -0.39, 0.51);
   const across = u + 0.12 * (v - Math.sqrt(v * v + 0.04));
-  const up = v * (1 + 0.14 * THREE.MathUtils.clamp(u, -1, 1)) + 0.29 * roll;
+  const up = v * (1 + 0.09 * THREE.MathUtils.clamp(u, -1, 1)) + 0.37 * roll;
   return Math.hypot(across, up);
 }
 
@@ -165,13 +165,13 @@ function shapeMuzzle(head: THREE.BufferGeometry) {
     const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
     if (x < 0.548) continue;
     const lateral = Math.abs(z);
-    const pad = Math.exp(-(((lateral - 0.048) / 0.033) ** 2 + ((y + 0.037) / 0.031) ** 2));
+    const pad = Math.exp(-(((lateral - 0.041) / 0.032) ** 2 + ((y + 0.049) / 0.045) ** 2));
     const groove = Math.exp(-((lateral / 0.015) ** 2));
     const lip = THREE.MathUtils.smoothstep(x, 0.661, 0.722)
       * (1 - THREE.MathUtils.smoothstep(y, -0.105, 0.041));
     // Narrow the central column between the nostrils, opening the airway
     // towards the front instead of drilling a round hole into each side.
-    const column = Math.exp(-(((x - 0.684) / 0.040) ** 2 + ((y - 0.004) / 0.040) ** 2));
+    const column = Math.exp(-(((x - 0.684) / 0.043) ** 2 + ((y - 0.004) / 0.040) ** 2));
     const wing = Math.exp(-(((x - 0.611) / 0.027) ** 2 + ((y - 0.006) / 0.043) ** 2));
     const hollow = Math.exp(-(((x - 0.573) / 0.022) ** 2 + ((y - 0.057) / 0.035) ** 2));
     const edge = THREE.MathUtils.smoothstep(lateral, 0.028, 0.088);
@@ -180,8 +180,11 @@ function shapeMuzzle(head: THREE.BufferGeometry) {
     const chin = muscle(x, y, 0.605, -0.126, 0.035, 0.025, -0.15);
     const tuck = muscle(x, y, 0.654, -0.111, 0.016, 0.019, 0.48);
     p.setX(i, x - lip * (0.006 * groove + 0.0025 * (1 - pad)));
-    p.setZ(i, z + Math.sign(z) * edge * (0.009 * wing - 0.009 * column - 0.007 * hollow
-      + 0.009 * pad * lip + 0.009 * chin - 0.012 * tuck));
+    // The thick outer wing overhangs the narrower upper lip. Recess
+    // the sidewall underneath it, leaving room for the bit at the back.
+    const waist = muscle(x, y, 0.649, -0.063, 0.060, 0.039, -0.29);
+    p.setZ(i, z + Math.sign(z) * edge * (0.011 * wing - 0.019 * column - 0.008 * hollow
+      + 0.010 * pad * lip + 0.009 * chin - 0.028 * tuck - 0.012 * waist));
   }
   muzzleNormals(head);
 }
@@ -244,13 +247,13 @@ function fitNostrils(head: THREE.BufferGeometry, seed: number) {
       * THREE.MathUtils.smoothstep(position.getX(i), 0.548, 0.582);
     if (!weight && !pull) continue;
     const wing = THREE.MathUtils.smoothstep(-u, -0.82, 0.75);
-    const arch = Math.exp(-(((u - 0.16) / 0.76) ** 2 + ((v - 0.48) / 0.54) ** 2));
+    const arch = Math.exp(-(((u - 0.10) / 0.59) ** 2 + ((v - 0.48) / 0.54) ** 2));
     const flare = THREE.MathUtils.smoothstep(-v, -0.61, 0.57);
     const rim = THREE.MathUtils.smoothstep(r, 0.34, 1.11);
     // Leave room for the thinner rings at the bridge. A hard inhale
     // must not turn the moving top of the wing inside out.
     const clearance = position.getY(i - i % HEAD_SIDES) - h;
-    const lift = weight * (0.009 * v + 0.004 * wing + (0.010 + side * bias * 0.024) * arch);
+    const lift = weight * (0.009 * v + 0.004 * wing + (0.014 + side * bias * 0.024) * arch);
     // Spread the outer wall while the edge nearest the bridge peels
     // up and inwards. The two sides have slightly different leverage.
     expanded.setXYZ(i,
@@ -274,7 +277,7 @@ function fitNostrils(head: THREE.BufferGeometry, seed: number) {
 
 /** Both lips are part of the head. The crease starts at the bit, curves up
  * slightly, then turns down around the end of the chin. */
-const lipBends = [[0.010, 0.54, 0.61], [-0.009, 0.61, 0.675], [0.024, 0.675, 0.722]];
+const lipBends = [[0.010, 0.54, 0.61], [-0.021, 0.61, 0.681], [0.018, 0.681, 0.722]];
 export function mouthLine(x: number) {
   return lipBends.reduce((y, [dy, a, b]) => y + dy * THREE.MathUtils.smoothstep(x, a, b), -0.081);
 }
@@ -342,8 +345,8 @@ export function headShape(seed = 0) {
     [0.526, 0.101, -0.123, 0.099], [0.57, 0.098, -0.139, 0.106],
     [0.588, 0.094, -0.151, 0.113 + nose * 0.23], [0.605, 0.089, -0.158, 0.117 + nose * 0.55],
     [0.622, 0.084, -0.159, 0.119 + nose * 0.82], [0.64, 0.079, -0.153, 0.116 + nose],
-    [0.68, 0.064, -0.118, 0.101 + nose],
-    [0.707, 0.042, -0.074, 0.075], [0.718, 0.010, -0.067, 0.058], [0.722, -0.027, -0.054, 0.035],
+    [0.68, 0.064, -0.127, 0.096 + nose],
+    [0.707, 0.042, -0.095, 0.071], [0.718, 0.010, -0.084, 0.054], [0.722, -0.027, -0.074, 0.035],
   ], HEAD_SIDES, (x, y) => {
     // The raised alar fold wraps around the hollow, above a soft upper lip.
     const nostril = alarProfile(x, y);
@@ -380,7 +383,8 @@ export function headShape(seed = 0) {
       + 0.007 * muscle(x, y, 0.561, 0.025, 0.074, 0.043, -0.32)
       - 0.013 * muscle(x, y, 0.592, 0.057, 0.085, 0.025, 0.14)
       + 0.012 * muscle(x, y, 0.668, -0.050, 0.056, 0.021, -0.03)
-      + 0.013 * Math.exp(-(((nostril - 1.08) / 0.39) ** 2)) - 0.051 * Math.exp(-1.54 * nostril ** 2)
+      + 0.014 * Math.exp(-(((nostril - 1.08) / 0.41) ** 2)) - 0.051 * Math.exp(-1.54 * nostril ** 2)
+      + 0.010 * muscle(x, y, 0.670, -0.006, 0.024, 0.016, -0.34)
       + 0.010 * muscle(x, y, 0.614, 0.053, 0.028, 0.016, -0.19)
       + 0.010 * muscle(x, y, 0.651, 0.024, 0.041, 0.014, -0.36)
       - 0.011 * muscle(x, y, 0.580, 0.025, 0.021, 0.016, -0.55)
@@ -501,9 +505,12 @@ export function faceFringe(head: THREE.BufferGeometry, surface: ReturnType<typeo
   const rand = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
   function hair(x: number, y: number, z: number, dx: number, dy: number, dz: number, width: number, drop = 0) {
     const i = points.length / 3;
-    points.push(x - width, y, z, x + width, y, z,
-      x + dx * 0.55 - width * 0.58, y + dy * 0.36, z + dz * 0.53,
-      x + dx * 0.55 + width * 0.58, y + dy * 0.36, z + dz * 0.53, x + dx, y + dy, z + dz);
+    // Follow the projected tangent so a nearly horizontal whisker
+    // still has a visible tapered edge in profile.
+    const rise = drop ? 0 : width * dx / Math.hypot(dx, dy);
+    points.push(x - width, y - rise, z, x + width, y + rise, z,
+      x + dx * 0.55 - width * 0.58, y + dy * 0.36 - rise * 0.58, z + dz * 0.53,
+      x + dx * 0.55 + width * 0.58, y + dy * 0.36 + rise * 0.58, z + dz * 0.53, x + dx, y + dy, z + dz);
     for (const t of [0, 0, 0.5, 0.5, 1]) uv.push(-1 - drop, t);
     for (const [a, b, c] of [[0, 1, 2], [2, 1, 3], [2, 3, 4]]) {
       if (dy * z < 0) indices.push(i + a, i + c, i + b);
@@ -521,14 +528,27 @@ export function faceFringe(head: THREE.BufferGeometry, surface: ReturnType<typeo
       hair(x, y, side * (corneaDepth(orbit, u * 0.036, lid) - 0.0009), 0.009 * u + 0.003, 0.001 + rand() * 0.007,
         side * (0.008 + 0.023 * span * rand()), 0.00028 + 0.00037 * rand(), lid - closed * 0.020);
     }
-    for (let i = 0; i < 48; i++) {
-      const row = Math.floor((pos.count / HEAD_SIDES - 1) * (0.64 + 0.33 * rand()));
-      const section = Math.round(HEAD_SIDES * (0.281 + 0.18 * rand()));
-      const j = row * HEAD_SIDES + section;
-      if (pos.getY(j) > -0.032) continue;
-      const length = 0.011 + rand() ** 2 * 0.038;
-      hair(pos.getX(j), pos.getY(j), side * pos.getZ(j), length * (0.85 - rand()),
-        -length * 0.72, length * side * 0.78, 0.00036 + 0.0004 * rand());
+    // Place the roots by distance along the lips. Sampling by row
+    // count would clump the hairs where the nostril has extra rings.
+    let ring = 0;
+    for (let i = 0; i < 52; i++) {
+      const upper = i < 32;
+      if (i === 32) ring = 0;
+      const along = upper ? (i + rand()) / 32 : (i - 32 + rand()) / 20;
+      const station = upper ? 0.608 + along * 0.100 : 0.582 + along * 0.076;
+      const height = upper ? mouthLine(station) + 0.010 + rand() * 0.016 : -0.108 - rand() * 0.031;
+      // Anchor on an actual edge, including where the pads curl back
+      // towards the centre and their x differs from the bridge.
+      while (pos.getX(ring + HEAD_SIDES) < station) ring += HEAD_SIDES;
+      let j = ring;
+      while (j + 1 < ring + HEAD_SIDES / 2 && pos.getY(j + 1) > height) j++;
+      const t = THREE.MathUtils.inverseLerp(pos.getY(j), pos.getY(j + 1), height);
+      const x = THREE.MathUtils.lerp(pos.getX(j), pos.getX(j + 1), t);
+      const z = THREE.MathUtils.lerp(pos.getZ(j), pos.getZ(j + 1), t) - 0.0015;
+      const length = 0.013 + rand() ** 2 * (upper ? 0.044 : 0.031);
+      const rake = upper ? 0.13 + 0.67 * along : 0.22;
+      hair(x, height, side * z, length * (rake + 0.53 * (rand() - 0.5)),
+        -length * (0.25 + 0.63 * rand()), length * side * (0.67 + 0.31 * rand()), 0.00029 + 0.00020 * rand());
     }
   }
   const g = new THREE.BufferGeometry();
