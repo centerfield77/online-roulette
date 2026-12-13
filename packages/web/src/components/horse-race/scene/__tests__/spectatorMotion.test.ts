@@ -1,5 +1,18 @@
 import { assignRaceLooks, gestures, sampleRaceViewer, spaceReaders, type Gesture } from "../spectatorMotion";
 
+const palette = Array.from({length: 28}, (_, i) => "#" + (i * 0x090909).toString(16).padStart(6, "0"));
+
+it("同じ列で髪型が似た観客に白とアイボリーの上着が重ならない", () => {
+  const people = [0, 0.6, 1.2, 1.8].map(x => ({
+    x, z: -17, gesture: "coat" as const, energy: 0.4, phase: 0, yaw: 0, throwAt: 1000,
+  }));
+  const colours = ["#e1d4bf", "#e1d8d0", "#444446", "#9f4b56", "#224560", "#3d6754"];
+  const picks = [...assignRaceLooks(people, colours, () => 0).values()];
+  expect(picks[0]).toEqual({ face: 1, coat: 0 });
+  expect(picks[3].face).toBe(4); // 1番と同じ髪型
+  expect(picks.slice(1).every(v => v.coat > 1)).toBe(true);
+});
+
 it("separates matching papers across rows without displacing ticket throwers or duplicating phones", () => {
   const paper = { gesture: "paper" as const, x: 0, z: -17, energy: 0.4, phase: 0.5, yaw: 0, throwAt: 1000 };
   const people = [{ ...paper, x: 0.6, z: -18.5 }, paper, { ...paper, x: 3.5 },
@@ -16,7 +29,7 @@ it("separates matching facial expressions even when the faces are from different
   const cheering = { gesture: "cheer" as const, x: 0, z: -17, energy: 0.8, phase: 0, yaw: 0, throwAt: 1000 };
   const draws = [0,0,0.51,0];
   const people = [cheering, { ...cheering, x: 0.3, z: -18.4 }];
-  const picks = [...assignRaceLooks(people, 28, () => draws.shift()!).values()];
+  const picks = [...assignRaceLooks(people, palette, () => draws.shift()!).values()];
   expect(picks[0].face).toBe(7);
   expect([7,10]).not.toContain(picks[1].face % 16);
 });
@@ -26,7 +39,7 @@ it("avoids repeating faces and jackets across rows even when the random choices 
     x: 0.7 * (i % 4), z: Math.floor(i / 4) * 1.4, gesture: "camera" as const,
     energy: 0.3, phase: 0, yaw: 0, throwAt: 1000,
   }));
-  const looks = [...assignRaceLooks(people, 28, () => 0).values()];
+  const looks = [...assignRaceLooks(people, palette, () => 0).values()];
   expect(new Set(looks.map(v => v.face)).size).toBe(12);
   expect(new Set(looks.map(v => v.coat)).size).toBe(12);
 });
@@ -35,7 +48,7 @@ it("reuses the most distant face after exhausting a limited portrait set", () =>
   const people = Array.from({length: 13}, (_,i) => ({
     x: 0.7 * i, z: 0, gesture: "coat" as const, energy: 0.3, phase: 0, yaw: 0, throwAt: 1000,
   }));
-  const faces = [...assignRaceLooks(people, 28, () => 0).values()].map(v => v.face);
+  const faces = [...assignRaceLooks(people, palette, () => 0).values()].map(v => v.face);
   expect(new Set(faces.slice(0,10)).size).toBe(10);
   expect(faces.slice(10)).toEqual(faces.slice(0,3));
 });
@@ -45,7 +58,7 @@ it("mixes both portrait sheets across three rows within the same telephoto view"
     x: (i % 8) * 0.6, z: Math.floor(i / 8) * 1.4, gesture: "paper" as const,
     energy: 0.3, phase: 0, yaw: 0, throwAt: 1000,
   }));
-  const faces = [...assignRaceLooks(people, 28, () => 0.81).values()].map(v => v.face);
+  const faces = [...assignRaceLooks(people, palette, () => 0.81).values()].map(v => v.face);
   expect(new Set(faces).size).toBe(24);
   expect(faces.filter(n => n >= 16 && n < 32)).toHaveLength(12);
 });

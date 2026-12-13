@@ -70,22 +70,41 @@ export function spaceReaders(viewers: RaceViewer[]) {
 
 /** Maximise the separation of lookalikes in the telephoto view. Rows
  * behind the rail project closer together than neighbours along it. */
-export function assignRaceLooks(viewers: RaceViewer[], coatCount: number, random: () => number) {
+export function assignRaceLooks(viewers: RaceViewer[], shades: readonly string[], random: () => number) {
   const looks = new Map<RaceViewer, { face: number; coat: number }>();
   const neighbours: RaceViewer[] = [];
   // A lens looking across the rail can see ten phone users in one row.
   // Search past the full group before reusing a face at the far edge.
   const span = 8;
-  const faces = new Float32Array(2 * portraitsPerSheet), coats = new Float32Array(coatCount);
+  const faces = new Float32Array(2 * portraitsPerSheet), coats = new Float32Array(shades.length);
   const similar = new Float32Array(profile.length);
-  const palette = Array.from({length: coatCount}, (_, i) => i);
-  function choose(ids: number[], distances: Float32Array, profiles?: Float32Array) {
+  const tones = new Float32Array(shades.length);
+  const palette = shades.map((_, i) => i);
+  // Compare the displayed colours once per palette. Cream and white can
+  // look like identical jackets in a telephoto shot even on different fans.
+  const rgb = shades.map(hex => parseInt(hex.slice(1), 16));
+  const related = rgb.map(a => palette.filter(i => {
+    const b = rgb[i];
+    const r = (a >> 16) - (b >> 16);
+    const g = ((a >> 8) & 255) - ((b >> 8) & 255);
+    const blue = (a & 255) - (b & 255);
+    return r*r + g*g + blue*blue < 52*52;
+  }));
+  function choose(ids: number[], distances: Float32Array, resemblance: Float32Array, groups?: number[]) {
     const offset = Math.floor(random() * ids.length);
     let best = ids[offset];
-    for (let i = 1; i < ids.length; i++) {
+    let bestScore = -Infinity;
+    for (let i = 0; i < ids.length; i++) {
       const id = ids[(offset+i) % ids.length];
-      if (distances[id] > distances[best] || (profiles && distances[id] === distances[best] &&
-        profiles[profile[id % portraitsPerSheet]] > profiles[profile[best % portraitsPerSheet]])) best = id;
+      const distance = distances[id];
+      const group = groups ? groups[id % portraitsPerSheet] : id;
+      // Separate lookalikes in the same row without giving up the
+      // distance advantage of a portrait used far across the stand.
+      const score = distance + (groups ? 1.4 : 4) * resemblance[group];
+      if (score > bestScore) {
+        best = id;
+        bestScore = score;
+      }
     }
     return best;
   }
@@ -93,6 +112,7 @@ export function assignRaceLooks(viewers: RaceViewer[], coatCount: number, random
     while (neighbours.length && viewer.x-neighbours[0].x > span) neighbours.shift();
     faces.fill(span * span);
     similar.fill(5);
+    tones.fill(5);
     coats.fill(span * span);
     for (const other of neighbours) {
       const dz = (viewer.z-other.z)**2;
@@ -101,12 +121,27 @@ export function assignRaceLooks(viewers: RaceViewer[], coatCount: number, random
       const { face, coat } = looks.get(other)!;
       faces[face] = Math.min(faces[face], d);
       const group = profile[face % portraitsPerSheet];
-      similar[group] = Math.min(similar[group], d - 0.21*dz);
+      const proximity = (d - 0.21*dz) * (other.gesture === viewer.gesture ? 0.56 : 1);
+      similar[group] = Math.min(similar[group], proximity);
       coats[coat] = Math.min(coats[coat], d);
     }
     const vocal = viewer.gesture === "cheer" || viewer.gesture === "clap";
     const candidates = viewer.gesture === "coat" ? longCoat : vocal && viewer.energy > 0.54 ? cheering : quiet;
-    looks.set(viewer, {face: choose(candidates, faces, similar), coat: choose(palette, coats)});
+    const face = choose(candidates, faces, similar, profile);
+    const hair = profile[face % portraitsPerSheet];
+    // A similar haircut can be unavoidable in the front row. Check the
+    // clothes against the *selected* face before issuing the jacket.
+    for (let i = neighbours.length - 1; i >= 0; i--) {
+      const other = neighbours[i], dx = viewer.x - other.x;
+      if (dx > 3) break;
+      const d = dx*dx + 0.21 * (viewer.z - other.z)**2;
+      const proximity = d * (other.gesture === viewer.gesture ? 0.56 : 1);
+      if (proximity >= 5) continue;
+      const look = looks.get(other)!;
+      const twin = d < 4 && profile[look.face % portraitsPerSheet] === hair;
+      for (const shade of related[look.coat]) tones[shade] = Math.min(tones[shade], twin ? -10 : proximity);
+    }
+    looks.set(viewer, {face, coat: choose(palette, coats, tones)});
     neighbours.push(viewer);
   }
   return looks;

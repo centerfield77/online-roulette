@@ -1058,7 +1058,7 @@ export function createRaceViewers(
   // Share geometry and textures across the course. Keep the two sides'
   // bounds, nearest neighbours, and lighting grids independent.
   for (const crowd of [spaceReaders(viewers), infield]) {
-    const looks = assignRaceLooks(crowd, outerwear.length, random);
+    const looks = assignRaceLooks(crowd, outerwear, random);
     for (const style of gestures) {
       const sections = new Map<number, RaceViewer[]>();
       for (const viewer of crowd) {
