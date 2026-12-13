@@ -3,6 +3,30 @@ import { racingGlove } from "../jockeyGlove";
 
 describe("手綱を握る手袋", () => {
   for (const side of [-1, 1] as const) {
+    it(`${side < 0 ? "左" : "右"}の留め具が手首から甲の両端まで浮かずに沿う`, () => {
+      const parts = racingGlove(side, true);
+      const material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
+      const [hand, , , , , , cuff, tab] = parts.map(g => new THREE.Mesh(g, material));
+      // Check both faces of the fastening across the rolled wrist. A
+      // shared bounding box would also pass for an unsupported flap.
+      for (const x of [-0.067, -0.058, -0.051, -0.041, -0.033]) {
+        for (const z of [-0.014, 0, 0.014]) {
+          const roll = 0.32 * THREE.MathUtils.smootherstep(x, -0.067, -0.011);
+          const ray = new THREE.Raycaster(
+            new THREE.Vector3(x, 0.1, z * side + 0.044 * side * Math.sin(roll)),
+            new THREE.Vector3(0, -1, 0),
+          );
+          const surface = ray.intersectObjects([hand, cuff])[0].distance;
+          const hits = ray.intersectObject(tab);
+          expect(surface - hits[0].distance).toBeGreaterThan(0);
+          expect(surface - hits[0].distance).toBeLessThan(0.006);
+          expect(hits[hits.length - 1].distance).toBeGreaterThan(surface);
+        }
+      }
+      parts.forEach(g => g.dispose());
+      material.dispose();
+    });
+
     it(`${side < 0 ? "左" : "右"}手のひらが手綱の起点と手首を包み、親指が馬の首側を押さえる`, () => {
       const parts = racingGlove(side, true);
       const material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
