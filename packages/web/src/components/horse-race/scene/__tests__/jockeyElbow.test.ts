@@ -3,6 +3,26 @@ import { sweptForm } from "../horseAnatomy";
 import { shapeElbow } from "../jockeyElbow";
 import { gatherSleeve, SLEEVE_SIDES } from "../jockeySilks";
 
+it("上腕で一列だけ尖った布をならし、袖の縦糸はその折れ目をまたいでつなぐ", () => {
+  const sleeve = sweptForm(Array.from({ length: 17 }, (_, i) =>
+    [0, -0.035 * i, 0.2, 0.05, 0.05]), SLEEVE_SIDES);
+  const { uv, position } = sleeve.attributes;
+  for (let i = 0; i < uv.count; i++) uv.setY(i, 0.004 + 0.386 * uv.getY(i));
+  gatherSleeve(sleeve, 1, 27);
+  const i = 10 * SLEEVE_SIDES;
+  position.setX(i, 0.06);
+  shapeElbow(sleeve, 1);
+  expect(position.getX(i)).toBeGreaterThan(0.05);
+  expect(position.getX(i)).toBeLessThan(0.056);
+  const warp = sleeve.getAttribute("silkWarp");
+  expect(warp.count).toBe(position.count);
+  const a = new THREE.Vector3().fromBufferAttribute(warp, i - SLEEVE_SIDES);
+  const b = new THREE.Vector3().fromBufferAttribute(warp, i + SLEEVE_SIDES);
+  expect(a.y).toBeLessThan(-0.98);
+  expect(a.dot(b)).toBeGreaterThan(0.98);
+  sleeve.dispose();
+});
+
 it.each([-1, 1] as const)("flexes sleeve %i independently and preserves the armhole and wrist", side => {
   const sleeve = sweptForm(Array.from({ length: 17 }, (_, i) =>
     [0.001 * i * i, -0.035 * i, side * 0.2, 0.05, 0.05]), SLEEVE_SIDES);

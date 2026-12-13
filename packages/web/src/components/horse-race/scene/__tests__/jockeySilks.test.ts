@@ -3,6 +3,22 @@ import { contour, sweptForm } from "../horseAnatomy";
 import { BREECHES_SIDES } from "../jockeyBreeches";
 import { armholeVertex, cutArmholes, cutJacket, fillJacket, gatherSleeve, sewSleeve, SLEEVE_SIDES } from "../jockeySilks";
 
+it("背から肩の縦糸を頂点で共有し、身頃の両端や袖ぐりでも方向を反転させない", () => {
+  const jacket = cutJacket(42);
+  const { position, silkWarp } = jacket.attributes;
+  const thread = new THREE.Vector3();
+  expect(silkWarp.count).toBe(position.count);
+  let error = 0, forward = 1;
+  for (let i = 0; i < position.count; i++) {
+    thread.fromBufferAttribute(silkWarp, i);
+    error = Math.max(error, Math.abs(thread.length() - 1));
+    forward = Math.min(forward, thread.y);
+  }
+  expect(error).toBeLessThan(1e-6);
+  expect(forward).toBeGreaterThan(0);
+  jacket.dispose();
+});
+
 it("keeps wind off the waist, armholes and collar in both phases of a moving fold", () => {
   const jacket = cutJacket(42);
   const { position } = jacket.attributes;

@@ -1,4 +1,30 @@
 import * as THREE from "three";
+import { layWarp, SLEEVE_SIDES } from "./jockeySilks";
+
+type Attribute = THREE.BufferAttribute | THREE.InterleavedBufferAttribute;
+
+// Ease the one-row kinks between neighbouring darts. Work on each shape
+// once, before computing normals. The rows are not equally spaced at the
+// elbow, so use the cut length to place the point along the thread.
+function easeSleeve(position: Attribute, uv: Attribute) {
+  const sides = SLEEVE_SIDES;
+  const source = position.clone();
+  const point = new THREE.Vector3(), warp = new THREE.Vector3(), adjacent = new THREE.Vector3();
+  for (let i = sides * 3; i < position.count - sides; i++) {
+    const t = THREE.MathUtils.smoothstep(uv.getY(i), 0.055, 0.096);
+    if (!t) continue;
+    const before = uv.getY(i - sides), after = uv.getY(i + sides);
+    const fraction = (before - uv.getY(i)) / Math.max(1e-6, before - after);
+    warp.fromBufferAttribute(source, i - sides).lerp(adjacent.fromBufferAttribute(source, i + sides), fraction);
+    const left = i % sides === 0 ? i + sides - 1 : i - 1;
+    const right = (i + 1) % sides === 0 ? i + 1 - sides : i + 1;
+    point.fromBufferAttribute(source, i).multiplyScalar(1 - 0.64 * t)
+      .addScaledVector(warp, 0.39 * t)
+      .addScaledVector(adjacent.fromBufferAttribute(source, left), 0.125 * t)
+      .addScaledVector(adjacent.fromBufferAttribute(source, right), 0.125 * t);
+    position.setXYZ(i, point.x, point.y, point.z);
+  }
+}
 
 /** Continue the upper arm's gathered shape around the bent elbow. The silk
  * stretches over the point of the elbow and folds on the inside. The print
@@ -39,6 +65,8 @@ export function shapeElbow(sleeve: THREE.BufferGeometry, side: -1 | 1) {
     point.fromBufferAttribute(bent, i).addScaledVector(n.fromBufferAttribute(bentNormal, i), displacement);
     bent.setXYZ(i, point.x, point.y, point.z);
   }
+  easeSleeve(position, uv);
+  easeSleeve(bent, uv);
   sleeve.computeVertexNormals();
   const shape = new THREE.BufferGeometry();
   shape.setIndex(sleeve.index);
@@ -49,5 +77,6 @@ export function shapeElbow(sleeve: THREE.BufferGeometry, side: -1 | 1) {
   // sleeve in its rest pose, so the two elbows can take up slack separately.
   sleeve.morphAttributes.position = side < 0 ? [bent, position] : [position, bent];
   sleeve.morphAttributes.normal = side < 0 ? [flexed, normal] : [normal, flexed];
+  layWarp(sleeve, SLEEVE_SIDES);
   shape.dispose();
 }

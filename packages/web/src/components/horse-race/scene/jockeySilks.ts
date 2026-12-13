@@ -9,6 +9,24 @@ const span = 3;
 export const SLEEVE_SIDES = 8 * span;
 const column = (side: number) => BREECHES_SIDES * (side > 0 ? 0.25 : 0.75);
 
+/** The threads run along columns of the cloth. Share their direction
+ * across both triangles of each panel, before duplicating the print seam.
+ * A chord over two rows either side follows the arm without tracking
+ * every wrinkle. The surface normal will supply those shorter folds. */
+export function layWarp(cloth: THREE.BufferGeometry, sides: number) {
+  const position = cloth.getAttribute("position");
+  const thread = new THREE.BufferAttribute(new Float32Array(position.count * 3), 3);
+  const a = new THREE.Vector3(), b = new THREE.Vector3();
+  const last = position.count / sides - 1;
+  for (let i = 0; i < position.count; i++) {
+    const row = Math.floor(i / sides);
+    a.fromBufferAttribute(position, i - Math.min(row, 2) * sides);
+    b.fromBufferAttribute(position, i + Math.min(last - row, 2) * sides).sub(a).normalize();
+    thread.setXYZ(i, b.x, b.y, b.z);
+  }
+  cloth.setAttribute("silkWarp", thread);
+}
+
 // Two quadrature shapes carry a shallow travelling wave from the shoulder
 // blades towards the tucked waist. Use replay time through the run-out.
 export function fillJacket(weights: number[], speed: number, time: number, seed: number, wind?: THREE.Vector3, yaw = 0) {
@@ -160,6 +178,7 @@ export function cutJacket(seed: number) {
   });
   jacket.setAttribute("position", position);
   jacket.computeVertexNormals();
+  layWarp(jacket, BREECHES_SIDES);
   return jacket;
 }
 

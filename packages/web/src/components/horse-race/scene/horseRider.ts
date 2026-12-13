@@ -611,10 +611,21 @@ export function wovenFabric(
     Object.assign(shader.uniforms, noise3DUniform(), { uGather: { value: relief }, uStrain: strain, uSand, uSpray, uGroom });
     const trousers = cut === "breeches";
     const panel = "centroid varying vec2 vPanel; centroid varying vec3 vClothPoint;\n"
+      + (cut === "silk" ? "centroid varying vec3 vSilkWarp;\n" : "")
       + (trousers ? "centroid varying float vHem, vCuff;\n" : "");
     shader.vertexShader = panel + (trousers ? "attribute float hemDistance, cuffDistance;\n" : "")
       + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vPanel = uv; vClothPoint = position;'
         + (trousers ? ' vHem = hemDistance; vCuff = cuffDistance;' : ''));
+    if (cut === "silk") {
+      shader.vertexShader = "attribute vec3 silkWarp;\n" + shader.vertexShader.replace('#include <skinnormal_vertex>', `
+        #include <skinnormal_vertex>
+        vec3 thread = silkWarp;
+        #ifdef USE_SKINNING
+          thread = mat3(skinMatrix) * thread;
+        #endif
+        vSilkWarp = mat3(modelViewMatrix) * thread;
+      `);
+    }
     const uniforms = "uniform float uGather; uniform vec2 uStrain; uniform vec2 uSand; uniform float uSpray; uniform vec3 uGroom;\n";
     shader.fragmentShader = '#define WEAVE_' + cut.toUpperCase() + '\n' + NOISE3D_GLSL + panel + uniforms + shader.fragmentShader.replace('#include <color_fragment>', `
       #include <color_fragment>
@@ -977,9 +988,10 @@ export function wovenFabric(
       #endif
     `).replace('#include <opaque_fragment>', `
       #if defined(WEAVE_SILK)
-        // A broad sky source runs along the warp. Derive the fibre
-        // direction from the actual print after skinning and morphing.
-        vec3 warp = dx * dFdy(vPanel.x) - dy * dFdx(vPanel.x);
+        // A derivative of the print gives a single direction per triangle,
+        // making the sky reflection break at every diagonal. Project the
+        // shared warp into the folded, fully deformed tangent plane instead.
+        vec3 warp = vSilkWarp - normal * dot(vSilkWarp, normal);
         warp *= inversesqrt(max(1e-18, dot(warp, warp)));
         vec3 view = normalize(vViewPosition);
         vec3 sky = normalize(mat3(viewMatrix) * vec3(0.32, 0.89, -0.32) + view);
