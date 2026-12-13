@@ -87,6 +87,9 @@ export function planBroadcast(course: CoursePath, distance: number, fieldSize = 
       sections.splice(i + 1, 0, { from: from + (end - from) * 0.48, shot: "backstretchClose" });
     }
   }
+  // 最後の直線は下段スタンドから水平に近い角度で追う。多頭数では
+  // 手前の騎手で奥の馬が隠れにくいよう、発走前に一段高い位置を選ぶ。
+  const extraHeight = Math.min(1.4, Math.max(0, fieldSize - 8) * 0.14);
   const cuts: BroadcastCut[] = sections.map(({ shot, from }, index) => {
     const until = sections[index + 1]?.from ?? FINISH_S;
     const stationS = from + (until - from) * 0.72;
@@ -112,8 +115,8 @@ export function planBroadcast(course: CoursePath, distance: number, fieldSize = 
       case "thirdTurn": position = { ...THIRD_TURN_CAMERA }; break;
       case "fourthTurn": position = tripod(course, until - 8, -30, 12.5); break;
       case "headOn": position = tripod(course, FINISH_S - 128, -19.5, 4.9); break;
-      case "finish": position = { x: line.x, y: line.y + 8.8, z: -35.5 }; break;
-      case "home": position = { x: line.x - 23, y: line.y + 11.5, z: -31 }; break;
+      case "finish": position = { x: line.x, y: line.y + 6.25 + extraHeight, z: -29 }; break;
+      case "home": position = { x: line.x - 23, y: line.y + 8.2 + extraHeight, z: -29 }; break;
       default: position = { x: line.x - 35, y: line.y + 16, z: -33 }; break;
     }
     return { shot, from, position };

@@ -1,7 +1,7 @@
 import { PerspectiveCamera, Vector3 } from "three";
 import { DISTANCE_STEP, MAX_DISTANCE, MIN_DISTANCE } from "@tainakanchu/roulette-core";
 import { cutAt, frameBroadcast, planBroadcast } from "../raceCamera";
-import { FINISH_S, nearestCoursePoint, racePathFor } from "../trackPath";
+import { DIRT_HALF_WIDTH, FINISH_S, nearestCoursePoint, racePathFor, TURF_HALF_WIDTH } from "../trackPath";
 
 describe("中山の中継カメラ", () => {
   it.each(["turf", "dirt"] as const)("%sの発馬を正面寄りから捉え、走路外の別の撮影台へ一度だけ切り替える", surface => {
@@ -41,7 +41,35 @@ describe("中山の中継カメラ", () => {
     expect(passage.position.z).toBeGreaterThan(course.pointAt(firstPass).z);
     expect(cutAt(cuts, FINISH_S - 40).shot).toBe("finish");
     expect(cutAt(cuts, FINISH_S + 10)).toBe(cutAt(cuts, FINISH_S));
-    expect(cutAt(cuts, FINISH_S).position.z).toBeLessThan(-30);
+    expect(cutAt(cuts, FINISH_S).position.z).toBeLessThan(-(TURF_HALF_WIDTH + 9));
+  });
+
+  it.each(["turf", "dirt"] as const)("%sの直線では客席を越えて蹄を捉え、多頭数は少し高い位置から撮る", surface => {
+    const path = racePathFor(surface, 1200);
+    const regular = planBroadcast(path, 1200, 8).cuts;
+    const crowded = planBroadcast(path, 1200, 18).cuts;
+    for (const s of [FINISH_S - 200, FINISH_S - 75, FINISH_S - 60, FINISH_S]) {
+      const { position: low, shot } = cutAt(regular, s);
+      const { position: high } = cutAt(crowded, s);
+      expect(high.y - low.y).toBeGreaterThan(1);
+      expect(high.x).toBe(low.x);
+      expect(high.z).toBe(low.z);
+      const hoof = path.pointAt(s, 7);
+      // 下段席は1.02mごとに52cm上がる。一番近い列で立ち上がった人の頭と、
+      // 走路の手前のラチを、内を走る馬の蹄への視線が越えること。
+      const ray = (z: number) => low.y + (hoof.y - low.y) * (z - low.z) / (hoof.z - low.z);
+      const firstRow = -(TURF_HALF_WIDTH + 9);
+      expect(low.z).toBeLessThan(firstRow);
+      for (let row = 0; firstRow - 1.02 * row >= low.z; row++) {
+        expect(ray(firstRow - 1.02 * row)).toBeGreaterThan(0.52 * (row + 1) + 2.15);
+      }
+      const rail = path.pointAt(s, -(surface === "turf" ? TURF_HALF_WIDTH : DIRT_HALF_WIDTH));
+      expect(ray(rail.z) - rail.y).toBeGreaterThan(1.33);
+      if (shot === "finish") {
+        expect(low.x).toBeCloseTo(hoof.x + FINISH_S - s);
+        expect((low.y - hoof.y) / (hoof.z - low.z)).toBeLessThan(0.18);
+      }
+    }
   });
 
   it.each([1200, 1600, 2000, 2500, 3200, 3600])("%imでは同じ三脚で区間の終わりまでパンする", meters => {
