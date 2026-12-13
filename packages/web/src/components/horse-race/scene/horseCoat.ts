@@ -457,7 +457,12 @@ const COAT_COLOR = /* glsl */ `
       // space so the fringe follows the flexion all the way to the coronet.
       float fringe = pelt.y + 0.055 * sin(leg * 3.72) + 0.054 * (hair - 0.5)
         + 0.072 * (coatCloud.r - 0.5) + 0.021 * guard.r;
-      float stocking = (1.0 - smoothstep(0.31, 0.341, fringe)) * step(leg + 0.5, uSocks);
+      // White hairs end at different heights on either side of the
+      // cannon. Break up the outline without moving it as the leg bends.
+      float coronet = pelt.y + 0.22 * limbX;
+      fringe += limbX * (0.43 * sin(1.83 * leg + 4.2 * uGroom.x) - 0.21)
+        + 0.033 * (coatCloud.b - 0.38);
+      float stocking = (1.0 - smoothstep(0.301, 0.344, fringe)) * step(leg + 0.5, uSocks);
       float behind = 1.0 - smoothstep(-0.034, 0.042, limbX);
       float foldLine = pelt.y - 0.102 + 0.27 * limbX + 0.008 * fibres.g;
       float heel = (1.0 - smoothstep(0.005, 0.041, abs(foldLine))) * behind;
@@ -466,7 +471,14 @@ const COAT_COLOR = /* glsl */ `
         + 0.47 * fibres.r - 0.27 * heel - 0.12 * behind;
       vec3 whiteHair = mix(vec3(0.69, 0.66, 0.60), vec3(0.52, 0.435, 0.339), ends * uSweat);
       diffuseColor.rgb = mix(diffuseColor.rgb, whiteHair * max(0.26, root), stocking);
-      raisedEdge -= 0.0027 * heel * stocking;
+      // The flexor folds compress behind the fetlock. Shorter hairs
+      // below the joint turn towards the rim of the hoof and pick up
+      // a warm reflection from the horn, even on a white marking.
+      float flexor = ridge(vec2(limbX + 0.021, coronet - 0.10), vec2(0.027, 0.033), -0.54);
+      float cuff = 1.0 - smoothstep(0.029, 0.12, coronet + 0.014 * fibres.g);
+      diffuseColor.rgb *= (1.0 - 0.24 * flexor - 0.10 * heel)
+        * mix(vec3(1.0), vec3(0.92, 0.88, 0.81), cuff * (0.50 + 0.50 * stocking));
+      raisedEdge -= 0.0019 * heel + 0.0018 * flexor;
       // Under the shoulder, behind the elbow and around the gaskin the
       // coat receives less sky light and has a denser, cooler undercoat.
       float inner = (1.0 - smoothstep(0.074, 0.235, abs(vCoatPart.z)))
@@ -824,6 +836,7 @@ const COAT_ROUGHNESS = /* glsl */ `
   // Keep a broad reflection underneath the much narrower strand highlights.
   #ifdef COAT_SKIN
     float shortCoat = smoothstep(0.86, 1.31, vCoatPart.y);
+    roughnessFactor += 0.103 * (1.0 - smoothstep(0.135, 0.27, vCoatPart.y));
   #elif defined(COAT_MUZZLE)
     float shortCoat = vPoll.w;
   #endif
@@ -937,6 +950,9 @@ const COAT_LIGHT = /* glsl */ `
       ambient += vec3(0.039, 0.044, 0.051) * skyWrap * (1.0 - 0.4 * sweatFilm);
       #ifdef COAT_SKIN
         ambient *= localSky;
+        float fetlock = 1.0 - smoothstep(0.11, 0.24, vCoatPart.y);
+        sunSheen *= 1.0 - 0.42 * fetlock;
+        ambient *= 1.0 - 0.40 * fetlock;
       #endif
     #endif
     vec3 lustre = directionalLights[0].color * sunSheen * lit + ambient * vPackSky;
