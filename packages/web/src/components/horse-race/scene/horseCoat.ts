@@ -303,33 +303,42 @@ const COAT_COLOR = /* glsl */ `
       float spots = noise3(vCoatPos * 0.8 + 0.53).r;
       diffuseColor.rgb = mix(diffuseColor.rgb, uAccentA, smoothstep(0.55, 0.65, spots) * 0.85 * uAccent);
     }
-    // Grain, broad changes of pigment and the lighter tips never drift over the skin.
-    diffuseColor.rgb *= (0.79 + 0.42 * hair) * mix(vec3(0.79, 0.78, 0.80), vec3(1.26, 1.15, 1.06), coatCloud.r);
-    diffuseColor.rgb *= mix(0.55, 1.0, smoothstep(-0.82, 0.55, vCoatUp));
+    // Let hemisphere light and the shadowed sky model the underside.
+    // Multiplying the pigment by the full falloff a second time would
+    // black out the flexor side of a bay's legs and the lower barrel.
+    diffuseColor.rgb *= mix(0.84, 1.0, smoothstep(-0.82, 0.55, vCoatUp));
     #ifdef COAT_DAPPLE
-      // Pigment breaks into larger islands on the quarters. Bend their
-      // edges along the lay of the hair instead of drawing closed rings.
-      float fleck = 0.28 * (hair - 0.5) + 0.23 * (coatGrain.g - 0.5);
+      float fleck = 0.52 * (hair - 0.5) + 0.24 * (coatGrain.g - 0.5);
       float pepper = smoothstep(0.55, 0.76, 0.50 * coatGrain.r + 0.50 * coatGrain.g - 0.37 * guard.r);
-      vec3 greyTint = mix(vec3(0.84, 0.925, 1.01), vec3(1.02, 1.0, 0.953), coatCloud.r);
+      vec3 greyTint = mix(vec3(0.83, 0.89, 0.96), vec3(1.08, 1.05, 1.01), coatCloud.r);
       #ifdef COAT_SKIN
-        float quarters = 1.0 - smoothstep(-0.59, 0.82, pelt.x);
+        // Use the unlit grey coat range rather than the player's accent
+        // colours to fade the dapples as white hairs replace pigment.
+        float whitened = smoothstep(0.24, 0.54, diffuse.g);
+        // Scattered clusters break up over the ribs. Keep the neck and
+        // the leading edge of the shoulder mostly clear of large spots.
+        float quarters = 1.0 - smoothstep(-0.56, 0.73, pelt.x);
         vec3 lay = vec3(pelt.x + 0.10 * across, pelt.y - 0.21 * pelt.x, pelt.z);
-        vec3 warp = (coatCloud.rgb - 0.5) * vec3(0.108, 0.127, 0.079);
-        vec4 cells = noise3(lay * vec3(1.23, 1.69, 1.44) * (0.91 + 0.23 * uGroom.y) + warp + uGroom);
-        float radius = cells.b + 0.27 * (coatGrain.r - 0.5) + 0.17 * (cells.g - 0.5);
-        float pale = 1.0 - smoothstep(0.11, 0.60, radius);
-        float edge = smoothstep(0.28, 0.61, radius) * smoothstep(0.20, 0.66, cells.r);
-        float islands = (0.46 * pale - 0.47 * edge)
-          * (0.47 + 0.73 * quarters) * smoothstep(0.11, 0.67, coatCloud.g);
-        float silver = smoothstep(0.55, 1.49, pelt.y + 0.13 * (cells.r - 0.47) + 0.11 * (coatCloud.g - 0.5));
+        vec3 warp = (coatCloud.rgb - 0.5) * vec3(0.071, 0.087, 0.065);
+        vec4 cells = noise3(lay * vec3(1.67, 2.04, 1.81) * (0.91 + 0.23 * uGroom.y) + warp + uGroom);
+        float radius = cells.b + 0.31 * (coatGrain.r - 0.5) + 0.21 * (cells.g - 0.5);
+        float pale = 1.0 - smoothstep(0.13, 0.55, radius);
+        float edge = smoothstep(0.29, 0.62, radius) * smoothstep(0.28, 0.70, cells.r);
+        float clusters = smoothstep(0.19, 0.62, 0.58 * cells.a + 0.42 * coatCloud.r);
+        float islands = (0.46 * pale - 0.41 * edge) * (0.22 + 0.78 * quarters)
+          * (1.0 - 0.70 * whitened) * clusters;
+        float silver = smoothstep(0.51, 1.48 - 0.23 * whitened, pelt.y
+          + 0.11 * (cells.r - 0.47) + 0.085 * (coatCloud.g - 0.5));
         float soot = (1.0 - silver) * (0.34 + 0.46 * coatCloud.g);
         greyTint *= mix(vec3(1.0), vec3(0.66, 0.79, 0.925), soot);
-        float pattern = mix(0.20, 1.0, silver) * (1.0 + islands + fleck - pepper * (0.17 + 0.31 * soot));
+        float pattern = mix(0.21 + 0.10 * whitened, 0.91 + 0.09 * whitened, silver)
+          * (1.0 + islands + fleck - pepper * (0.14 + 0.27 * soot));
       #else
         float pattern = 0.98 + fleck - pepper * 0.14;
       #endif
       diffuseColor.rgb *= greyTint * max(0.045, pattern);
+    #else
+      diffuseColor.rgb *= (0.79 + 0.42 * hair) * mix(vec3(0.79, 0.78, 0.80), vec3(1.26, 1.15, 1.06), coatCloud.r);
     #endif
     #ifdef COAT_SKIN
       // The loins and gaskin have warm short hair, while the shoulder seam and
@@ -376,7 +385,7 @@ const COAT_COLOR = /* glsl */ `
       }
       // Dark creases occlude skylight. Avoid baking the light streaks
       // on the source shoulder and rump into every runner's pigment.
-      diffuseColor.rgb *= 1.0 + 0.93 * min(coatRelief, 0.0) + 0.55 * max(coatRelief, 0.0);
+      diffuseColor.rgb *= 1.0 + 0.71 * min(coatRelief, 0.0) + 0.38 * max(coatRelief, 0.0);
       // The saddle and mane occlude the short hair beneath them.
       float withers = smoothstep(1.68, 1.83, vCoatPart.y) * (1.0 - smoothstep(0.29, 0.51, abs(vCoatPart.x + 0.10)));
       float crest = smoothstep(0.79, 1.24, vCoatPart.x) * (1.0 - smoothstep(0.02, 0.20, abs(vCoatPart.z)));
@@ -720,8 +729,13 @@ const COAT_LIGHT = /* glsl */ `
     vec3 halfDir = normalize(sunDir + viewDir);
     float lay = 0.052 + 0.072 * uGroom.x + 0.12 * (coatCloud.r - 0.5);
     float pitch = dot(flow, halfDir) - lay;
-    float gloss = 20.0 + 17.0 * uGroom.z + 14.0 * sweatFilm;
-    float strand = pow(clamp(1.0 - pitch * pitch, 0.0, 1.0), gloss);
+    // The solar reflection is an ellipse on the local tangent plane.
+    // Constrain it in both directions so the hot spot turns with the
+    // shoulder rather than stretching into a stripe around the barrel.
+    float crossPitch = dot(cross(normal, flow), halfDir);
+    float gloss = 29.0 + 23.0 * uGroom.z + 18.0 * sweatFilm;
+    float strand = exp2(-gloss * (pitch * pitch + 0.28 * crossPitch * crossPitch));
+    strand *= smoothstep(0.025, 0.32, dot(projected, projected));
     float grazing = pow(1.0 - clamp(dot(normal, viewDir), 0.0, 1.0), 2.5);
     // The broad reflected sky breaks over the muscles while the narrower
     // lobe follows the lie of the hair as the neck and shoulder rotate.
@@ -730,7 +744,7 @@ const COAT_LIGHT = /* glsl */ `
     // Only the lit tips catch a narrow reflection. Attenuating it across
     // the grain avoids a stripe down the entire length of the neck.
     float facing = max(0.0, dot(halfDir, normal));
-    float sunSheen = (0.021 + 0.038 * grazing) * strand * smoothstep(0.28, 0.97, facing)
+    float sunSheen = (0.032 + 0.048 * grazing) * strand * smoothstep(0.28, 0.97, facing)
       * smoothstep(0.01, 0.72, dot(sunDir, normal));
     // The open sky spans the whole upper hemisphere. At a low camera
     // angle the highlights turn along the grain instead of forming a
@@ -738,23 +752,24 @@ const COAT_LIGHT = /* glsl */ `
     float tilt = dot(flow, viewDir) - lay;
     float reflection = skyRay.y + 0.58 * tilt * dot(flow, viewMatrix[1].xyz);
     float broad = smoothstep(-0.43, 0.26, reflection);
-    float ribbons = smoothstep(-0.06, 0.24, reflection) * (1.0 - smoothstep(0.37, 0.82, reflection));
-    float skySheen = (0.009 + 0.035 * grazing) * skyBand + 0.003 * max(0.0, vCoatUp);
+    float skySheen = (0.009 + 0.028 * grazing) * skyBand + 0.003 * max(0.0, vCoatUp);
 
     // Recover sun visibility from the already shadowed Lambert term. The
     // saddle and rider should block direct highlights as well as diffuse light.
     float key = dot(reflectedLight.directDiffuse, vec3(1.0)) / max(0.001, dot(diffuseColor.rgb, vec3(1.0)));
     float lit = smoothstep(0.01, 0.17, key);
     float dark = 1.0 - smoothstep(0.034, 0.24, dot(diffuseColor.rgb, vec3(0.3, 0.6, 0.1)));
-    float fill = (0.005 + 0.007 * dark) * (0.32 + 0.45 * broad + 1.35 * ribbons) * (1.0 - 0.65 * lit);
+    // Broad bounce from the track on the shaded side of brown and dark
+    // coats. Retain the existing occlusion between limbs and neighbours.
+    float fill = (0.005 + 0.010 * dark) * (0.62 + 0.43 * broad) * (1.0 - 0.72 * lit);
     vec3 ambient = vec3(0.78, 0.88, 1.0) * skySheen
       + mix(vec3(0.90, 0.75, 0.61), vec3(0.88, 0.95, 1.0), broad) * fill;
     #if defined(COAT_SKIN) || defined(COAT_MUZZLE)
       // The coat reflects a wider patch of sky across the grain than
       // along it. Follow the skinned tangent over the crest and quarters,
       // breaking the horizon into narrower runs on damp, combed hair.
-      float width = 0.19 + 0.17 * abs(dot(flow, viewMatrix[1].xyz)) - 0.061 * sweatFilm;
-      float layHeight = reflection - 0.28 + 0.14 * coatRelief + 0.10 * (coatCloud.g - 0.5);
+      float width = 0.32 + 0.21 * abs(dot(flow, viewMatrix[1].xyz)) - 0.095 * sweatFilm;
+      float layHeight = reflection - 0.32 + 0.16 * coatRelief + 0.14 * (coatCloud.g - 0.5);
       float streak = exp2(-layHeight * layHeight / (width * width));
       #ifdef COAT_SKIN
         float surface = smoothstep(0.86, 1.31, vCoatPart.y);
@@ -771,8 +786,8 @@ const COAT_LIGHT = /* glsl */ `
       float split = layHeight - 0.094 + 0.115 * (coatGrain.r - 0.5);
       float tips = exp2(-split * split / (0.19 * width * width));
       float resolved = 1.0 - smoothstep(0.012, 0.055, length(fwidth(vCoatPart)));
-      float shortHair = mix(streak, tips * 1.95, alignment * 0.57 * resolved);
-      ambient += vec3(0.81, 0.91, 1.0) * shortHair * lustrous * (0.052 + 0.024 * grazing);
+      float shortHair = mix(streak, tips * 1.71, alignment * 0.52 * resolved);
+      ambient += vec3(0.81, 0.91, 1.0) * shortHair * lustrous * (0.033 + 0.027 * grazing);
       #ifdef COAT_SKIN
         ambient *= vOpenSky;
       #endif
