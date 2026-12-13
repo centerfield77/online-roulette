@@ -9,6 +9,15 @@ const span = 3;
 export const SLEEVE_SIDES = 8 * span;
 const column = (side: number) => BREECHES_SIDES * (side > 0 ? 0.25 : 0.75);
 
+// Two quadrature shapes carry a shallow travelling wave from the shoulder
+// blades towards the tucked waist. Use replay time through the run-out.
+export function fillJacket(weights: number[], speed: number, time: number, seed: number) {
+  const pressure = THREE.MathUtils.smoothstep(speed, 3, 17);
+  const phase = 26 * time + (seed % 73) + 0.52 * Math.sin(6.7 * time + (seed % 41));
+  weights[1] = pressure * Math.sin(phase);
+  weights[2] = pressure * Math.cos(phase);
+}
+
 export function armholeVertex(side: number, i: number) {
   const d = Math.min(i, SLEEVE_SIDES - i);
   const dx = Math.min(d, span, 4 * span - d) * (i < 4 * span ? -1 : 1);
@@ -63,6 +72,7 @@ export function cutJacket(seed: number) {
   ], BREECHES_SIDES).rotateZ(Math.PI / 2);
   const { position, normal, uv } = jacket.attributes;
   const loose = position.clone();
+  const waves = [position.clone(), position.clone()];
   const { smoothstep } = THREE.MathUtils;
   const phase = (seed % 73) * 0.086;
   const bump = (d: number, width: number) => Math.exp(-((d / width) ** 2));
@@ -88,7 +98,11 @@ export function cutJacket(seed: number) {
     const cloth = (0.72 * back + flank) * smoothstep(y, -0.122, -0.060) * (1 - smoothstep(y, 0.055, 0.169));
     const ridge = 0.008 * bump(bias, 0.024) - 0.005 * bump(bias + 0.029, 0.017)
       + 0.006 * bump(cross, 0.028) - 0.003 * bump(cross - 0.028, 0.014);
-    const depth = 0.010 * blades - 0.007 * spine + belt + cloth * ridge;
+    // A shallow roll at the rear of the sleeve falls diagonally into the
+    // doubled layer over the waistband. Keep the leading shoulder taut.
+    const flankLine = y - 0.01 + 0.51 * x + 0.014 * Math.cos(26 * z + phase);
+    const drape = 0.012 * bump(flankLine, 0.029) - 0.006 * bump(flankLine + 0.039, 0.020);
+    const depth = 0.012 * blades - 0.008 * spine + 1.21 * belt + cloth * (ridge + flank * drape);
     const px = x + normal.getX(i) * depth, py = y + normal.getY(i) * depth, pz = z + normal.getZ(i) * depth;
     position.setXYZ(i, px, py, pz);
     // Ease the fabric as the hands come back. The motion vanishes
@@ -105,10 +119,24 @@ export function cutJacket(seed: number) {
       loose.setXYZ(j, position.getX(j), position.getY(j), position.getZ(j));
     }
   }
-  jacket.setAttribute("position", loose);
   jacket.computeVertexNormals();
-  jacket.morphAttributes.normal = [normal.clone()];
-  jacket.morphAttributes.position = [loose];
+  for (let i = 0; i < position.count; i++) {
+    const x = position.getX(i), y = position.getY(i), z = position.getZ(i);
+    const billow = smoothstep(-x, -0.018, 0.097) * smoothstep(y, -0.139, -0.073)
+      * (1 - smoothstep(y, 0.004, 0.058));
+    const wave = 52 * y + 21 * z + 1.1 * Math.sin(27 * z + phase);
+    const height = 0.0075 * billow * (0.73 + 0.27 * Math.cos(29 * x - 19 * z));
+    for (let k = 0; k < waves.length; k++) {
+      const lift = height * (k === 0 ? Math.cos(wave) : Math.sin(wave));
+      waves[k].setXYZ(i, x + normal.getX(i) * lift, y + normal.getY(i) * lift, z + normal.getZ(i) * lift);
+    }
+  }
+  jacket.morphAttributes.position = [loose, ...waves];
+  jacket.morphAttributes.normal = jacket.morphAttributes.position.map(shape => {
+    jacket.setAttribute("position", shape);
+    jacket.computeVertexNormals();
+    return normal.clone();
+  });
   jacket.setAttribute("position", position);
   jacket.computeVertexNormals();
   return jacket;
@@ -117,7 +145,7 @@ export function cutJacket(seed: number) {
 /** Form a sleeve cap between the armhole and the upper arm. Both the cut and
  * its first ring follow the chest exactly. The arm takes up the weight below
  * the shoulder so the print can stretch without opening a gap at the seam. */
-export function sewSleeve(torso: THREE.Mesh, sleeve: THREE.BufferGeometry, chest: THREE.Bone, side: number) {
+export function sewSleeve(torso: THREE.Mesh, sleeve: THREE.BufferGeometry, chest: THREE.Bone, side: number, seed = 0) {
   torso.updateMatrix();
   chest.updateMatrix();
   const body = torso.geometry.getAttribute("position");
@@ -150,6 +178,25 @@ export function sewSleeve(torso: THREE.Mesh, sleeve: THREE.BufferGeometry, chest
     }
   }
   sleeve.computeVertexNormals();
+  // The sleeve head is cut slightly longer than the armhole. Take up
+  // that length in shallow pleats opening towards the outer deltoid.
+  // Keep the sewn edge and the more tightly cut underarm smooth.
+  const normal = sleeve.getAttribute("normal");
+  const bias = 0.4 * Math.sin(seed % 71 + side);
+  for (let row = 1; row < end; row++) {
+    const t = row / end;
+    for (let col = 0; col < SLEEVE_SIDES; col++) {
+      const a = 2 * Math.PI * col / SLEEVE_SIDES;
+      const outer = THREE.MathUtils.smoothstep(side * Math.sin(a), -0.49, 0.58);
+      const phase = 5 * a + side * (3.3 * t + 0.72 * Math.sin(3 * a) + bias);
+      const draw = 0.5 + 0.5 * Math.cos(phase);
+      const depth = (0.0065 * draw ** 3 - 0.0030 * Math.sin(phase)) * outer * Math.sin(t * Math.PI);
+      const i = row * SLEEVE_SIDES + col;
+      p.fromBufferAttribute(arm, i).addScaledVector(tangent.fromBufferAttribute(normal, i), depth);
+      arm.setXYZ(i, p.x, p.y, p.z);
+    }
+  }
+  sleeve.computeVertexNormals();
 }
 
 /** Gather a little extra cloth on the outside of the upper arm as the
@@ -166,7 +213,7 @@ export function gatherSleeve(sleeve: THREE.BufferGeometry, side: number, seed: n
     if (s <= 0.16 || s >= 0.56) continue;
     const a = 2 * Math.PI * uv.getX(i);
     const exposed = THREE.MathUtils.smoothstep(side * Math.sin(a), -0.47, 0.62);
-    const loose = 0.74 * exposed * THREE.MathUtils.smoothstep(s, 0.16, 0.29)
+    const loose = 0.74 * exposed * THREE.MathUtils.smoothstep(s, 0.16, 0.27)
       * (1 - THREE.MathUtils.smoothstep(s, 0.32, 0.56));
     const fold = 32 * s + 1.8 * Math.cos(a + 6 * s) + phase;
     // Leave a short diagonal ridge below the shoulder, where the cloth
@@ -175,8 +222,13 @@ export function gatherSleeve(sleeve: THREE.BufferGeometry, side: number, seed: n
     const edge = Math.exp(-((bias / 0.032) ** 2));
     const dart = Math.exp(-(((bias + 0.042) / 0.024) ** 2));
     n.fromBufferAttribute(normal, i);
+    // The loose panel bridges the biceps, then turns inward as it reaches
+    // the elbow. The two ridges converge on the underarm seam.
+    const pleat = s - 0.402 + 0.061 * Math.cos(a) + 0.009 * Math.sin(2 * a + phase);
+    const tuck = Math.exp(-((pleat / 0.020) ** 2));
+    const roll = Math.exp(-(((pleat + 0.028) / 0.024) ** 2));
     p.fromBufferAttribute(position, i).addScaledVector(n,
-      loose * (0.004 + 0.002 * Math.cos(fold) + 0.005 * edge - 0.004 * dart));
+      loose * (0.005 + 0.002 * Math.cos(fold) + 0.010 * edge - 0.006 * dart + 0.006 * roll - 0.006 * tuck));
     position.setXYZ(i, p.x, p.y, p.z);
     p.addScaledVector(n, loose * (0.004 + 0.006 * Math.sin(fold)));
     target.setXYZ(i, p.x, p.y, p.z);

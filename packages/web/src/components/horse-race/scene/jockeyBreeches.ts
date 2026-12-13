@@ -40,7 +40,7 @@ export function easeKnee(thigh: THREE.BufferGeometry, first: number, last: numbe
 /** A single indexed trouser shell. The lower rim of the pelvis opens into
  * two legs at one shared crotch seam, much like the gusset in riding breeches. */
 export function makeBreeches(
-  rig: JockeyArticulation, torso: THREE.Mesh, thighs: readonly THREE.BufferGeometry[],
+  rig: JockeyArticulation, torso: THREE.Mesh, thighs: readonly THREE.BufferGeometry[], seed = 0,
 ) {
   const sides = BREECHES_SIDES, half = sides / 2;
   const movable: number[] = [];
@@ -207,13 +207,25 @@ export function makeBreeches(
   const axes = rig.sides.map(limb => new THREE.Vector2(
     limb.knee.position.x - limb.hip.position.x, limb.knee.position.y - limb.hip.position.y,
   ).normalize());
+  const cuts = axes.map((_, which) => ({
+    bias: Math.sin((seed % 113) + which * 0.68),
+    ease: Math.sin((seed % 59) - which * 0.57),
+  }));
   for (let i = 0; i < positions.length / 3; i++) {
     const which = positions[3 * i + 2] < 0 ? 0 : 1;
     const origin = rig.sides[which].hip.position;
     const dx = positions[3 * i] - origin.x, dy = positions[3 * i + 1] - origin.y;
     const axis = axes[which];
-    uv[2 * i] = dx * axis.x + dy * axis.y;
-    uv[2 * i + 1] = dy * axis.x - dx * axis.y;
+    const along = dx * axis.x + dy * axis.y;
+    const across = dy * axis.x - dx * axis.y;
+    // Each leg takes up a little more or less slack along the bias.
+    // Warp the cutting pattern once, before both shaping and shading it,
+    // so the hip and knee folds stay attached to their raised edges.
+    const { bias, ease } = cuts[which];
+    const biasCut = (0.025 * bias + 0.31 * ease * across)
+      * (1 - THREE.MathUtils.smoothstep(Math.abs(across), 0.055, 0.123));
+    uv[2 * i] = along + biasCut * (1 - 2 * THREE.MathUtils.smoothstep(along, 0.10, 0.29));
+    uv[2 * i + 1] = across;
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
@@ -266,7 +278,16 @@ function tailorBreeches(g: THREE.BufferGeometry, seatRows: number[][], overlap: 
     const fold = a - 0.333 + b * 0.41;
     const knee = (0.0055 * bump(fold, 0.013) - 0.004 * bump(fold + 0.019, 0.011)
       + 0.004 * bump(fold + 0.036, 0.016)) * (1 - smooth(a, 0.360, 0.395)) * smooth(b, -0.058, -0.008);
-    const height = welt + smooth(band[i], 0.018, 0.052) * shape + outer * taut * (hip + thigh + knee);
+    // Extra cotton concertinas above the boot. It piles on the bent
+    // side of the knee but lies smooth over the kneecap. Shape the folded
+    // edges after relaxation so they remain visible in silhouette.
+    const boot = a - 0.302 - 0.28 * b + 0.015 * Math.sin(36 * b);
+    const gathered = smooth(b, -0.084, -0.026) * (1 - smooth(b, 0.012, 0.082))
+      * (0.006 * bump(boot, 0.021) - 0.003 * bump(boot + 0.021, 0.012)
+        + 0.004 * bump(boot + 0.044, 0.019));
+    const hemFold = 0.0055 * bump(crease + 0.037, 0.026) - 0.004 * bump(crease + 0.012, 0.014);
+    const height = welt + smooth(band[i], 0.018, 0.052) * shape
+      + outer * taut * (1.30 * hip + hemFold + thigh + 1.34 * knee + gathered);
     p.addScaledVector(prev.fromBufferAttribute(normal, i), height);
     position.setXYZ(i, p.x, p.y, p.z);
   }

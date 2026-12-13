@@ -11,7 +11,7 @@ import { shadeClothes } from "./jockeyShade";
 import { fitRiderContact, goggleStud, helmetCover, helmetElastic, poseRiderFace, racingGoggle } from "./jockeyHeadgear";
 import type { createRiderFace } from "./horsePortraits";
 import { BREECHES_SIDES, easeKnee, makeBreeches } from "./jockeyBreeches";
-import { cutJacket, gatherSleeve, sewSleeve, SLEEVE_SIDES } from "./jockeySilks";
+import { cutJacket, fillJacket, gatherSleeve, sewSleeve, SLEEVE_SIDES } from "./jockeySilks";
 import { centroidColors } from "./centroidColors";
 import { JockeyArticulation, type JockeyPoseInput, type JockeySide } from "./jockeyPose";
 
@@ -196,7 +196,7 @@ function fitClothes(rig: JockeyArticulation, limb: JockeySide, seed: number, tor
     section(e, wrist, 0.89, 0.036, 0.035, 1), section(e, wrist, 0.92, 0.037, 0.036, 1),
     section(e, wrist, 1.01, 0.035, 0.035, 1), section(e, wrist, 1.03, 0.033, 0.033, 1),
   ], rig.bones.indexOf(shoulder), rig.bones.indexOf(elbow), "sleeve");
-  sewSleeve(torso, arm, rig.chest, limb.side);
+  sewSleeve(torso, arm, rig.chest, limb.side, seed);
   const armIndex = arm.getAttribute("skinIndex"), armWeights = arm.getAttribute("skinWeight");
   const uv = arm.getAttribute("uv"), chest = rig.bones.indexOf(rig.chest);
   for (let i = 0; i < uv.count; i++) {
@@ -546,7 +546,7 @@ export function dressJockey(jockey: THREE.Group, mat: Materials, mesh: MeshFacto
   let sleeveShape: number[];
   for (const [key, material] of [["thigh", mat.breeches], ["shaft", mat.shaft], ["arm", mat.silk]] as const) {
     const halves = clothes.map(side => side[key]);
-    const g = key === "thigh" ? makeBreeches(rig, torso, halves) : mergeGeometries(halves)!;
+    const g = key === "thigh" ? makeBreeches(rig, torso, halves, seed) : mergeGeometries(halves)!;
     halves.forEach(part => part.dispose());
     const skin = new THREE.SkinnedMesh(g, material);
     if (key === "arm") sleeveShape = skin.morphTargetInfluences!;
@@ -568,6 +568,7 @@ export function dressJockey(jockey: THREE.Group, mat: Materials, mesh: MeshFacto
       sleeveShape[i] = 1 - THREE.MathUtils.smoothstep(shoulder.position.distanceTo(wrist), 0.25, 0.49);
     }
     torso.morphTargetInfluences![0] = (sleeveShape[0] + sleeveShape[1]) * 0.5;
+    fillJacket(torso.morphTargetInfluences!, input.speed, input.raceElapsed ?? input.expressionTime ?? 0, seed);
     const exertion = THREE.MathUtils.smoothstep(input.speed, 2.5, 15);
     const draw = 0.5 + 0.5 * Math.sin(input.phase * 0.37 + (seed % 41));
     // Shoulder rotation pulls the jacket tight while the elbow gathers the
@@ -699,7 +700,7 @@ export function wovenFabric(
         float arc = along * mix(79.0, 62.0, jacket) + slack * (1.16 * tensionPull + 0.47 * uStrain.y)
           + 4.1 * sin(2.0 * angle + along * 5.5) + 1.35 * sin(angle + along * 21.0)
           + 0.56 * sin(5.0 * angle + along * 16.0);
-        float gate = (1.0 - smoothstep(0.85, 2.8, fwidth(arc))) * gathering;
+        float gate = (1.0 - smoothstep(0.85, 2.8, fwidth(arc))) * gathering * (0.56 + 0.16 * jacket);
         float pleat = gate * pow(0.5 + 0.5 * cos(arc), 4.0);
         ridge = pleat - 0.63 * gate * pow(0.5 + 0.5 * cos(arc - 1.65), 3.0);
         float shade = jacket * smoothstep(0.03, 0.11, cp.x) * (0.27 + 0.20 * side);
@@ -713,15 +714,15 @@ export function wovenFabric(
         vec2 cap = (cp.xy - vec2(-0.026, 0.131)) / vec2(0.084, 0.078);
         float contact = jacket * smoothstep(0.075, 0.140, abs(cp.z))
           * (1.0 - smoothstep(1.0, 1.55, length(cap)));
-        shade += contact * (0.16 + 0.18 * smoothstep(-0.012, 0.065, cp.x));
+        shade += contact * (0.24 + 0.22 * smoothstep(-0.012, 0.065, cp.x));
         float aa = max(0.001, fwidth(along));
-        float seam = shoulder * (1.0 - smoothstep(0.0, 0.009 + aa, along)) * min(1.0, 0.014 / aa);
+        float seam = shoulder * (1.0 - smoothstep(0.0, 0.013 + aa, along)) * min(1.0, 0.018 / aa);
         float cuff = (1.0 - jacket) * abs(along - 0.928);
         float trim = (1.0 - jacket) * (1.0 - smoothstep(0.0, 0.006 + aa, cuff)) * min(1.0, 0.008 / aa);
-        float fillet = shoulder * (1.0 - smoothstep(0.001, 0.004 + aa, abs(along - 0.015))) * min(1.0, 0.007 / aa);
+        float fillet = shoulder * (1.0 - smoothstep(0.001, 0.006 + aa, abs(along - 0.019))) * min(1.0, 0.009 / aa);
         float joinPhase = 102.0 * angle;
         float stitches = 0.5 + 0.5 * cos(joinPhase) * (1.0 - smoothstep(1.0, 3.0, fwidth(joinPhase)));
-        shade += 0.60 * seam + 0.27 * trim - (0.14 + 0.18 * stitches) * fillet;
+        shade += 0.68 * seam + 0.38 * trim - (0.24 + 0.23 * stitches) * fillet;
         ridge += 0.41 * seam + 0.29 * trim - 0.21 * fillet;
         // Bias-cut sleeves taper from the upper arm to a gathered cuff.
         // Stitching runs along the inside edge of the flattened seam.
@@ -749,7 +750,7 @@ export function wovenFabric(
         // elbow towards the wrist, anchored to the ends of each panel.
         float biasCut = 3.5 * angle + along * mix(-4.5, 6.8, jacket);
         float fan = 2.0 * biasCut + sin(2.0 * angle + 7.0 * along) + 1.4 * slack * tensionPull;
-        float loose = slack * (0.42 + 0.48 * gathering) * (1.0 - smoothstep(0.87, 2.8, fwidth(fan)));
+        float loose = slack * (0.32 + 0.38 * gathering) * (1.0 - smoothstep(0.87, 2.8, fwidth(fan)));
         float valley = loose * pow(0.5 + 0.5 * cos(fan), 5.0);
         float lip = loose * pow(0.5 + 0.5 * cos(fan - 1.26), 3.0);
         ridge += 1.15 * valley - 0.86 * lip;
@@ -772,8 +773,26 @@ export function wovenFabric(
         float dart = draped * (1.0 - smoothstep(0.0, rollWidth, abs(foldLine - 0.021)));
         ridge += 1.34 * dart - 1.22 * rolled;
         diffuseColor.rgb *= 1.0 - 0.48 * dart + 0.23 * rolled;
+        // Follow the two folded edges of the actual sleeve in shapeElbow.
+        // The concave side screens the sky. Only a thin sliver of the
+        // adjacent, raised fold catches light as the hand comes forward.
+        float hinge = along - 0.585;
+        float crook = min(hinge + 0.054 - 0.036 * cos(angle),
+          -hinge + 0.050 - 0.029 * cos(angle));
+        float foldWidth = min(0.043, fwidth(crook));
+        float elbowPanel = (1.0 - jacket) * elbow * (0.32 + 0.68 * side * side);
+        float foldAA = elbowPanel * (1.0 - smoothstep(0.015, 0.042, foldWidth));
+        float crease = foldAA * (1.0 - smoothstep(0.002, 0.015 + foldWidth, abs(crook - 0.025)));
+        float highlight = foldAA * (1.0 - smoothstep(0.0, 0.023 + foldWidth, abs(crook + 0.005)));
+        // Where the upper body folds forward, the loose panel doubles
+        // back on itself before disappearing into the waistband.
+        float flank = cp.y - 0.010 + 0.51 * cp.x;
+        float tuck = jacket * smoothstep(0.087, 0.147, abs(cp.z))
+          * (1.0 - smoothstep(0.0, 0.034 + min(0.022, fwidth(flank)), abs(flank + 0.039)));
+        ridge += 1.21 * crease - 0.94 * highlight + 0.91 * tuck;
+        diffuseColor.rgb *= (1.0 - 0.50 * crease + 0.22 * highlight) * (1.0 - 0.31 * tuck);
         finish = -0.035 + 0.084 * gathering + 0.055 * pleat - 0.066 * crest
-          + 0.10 * valley - 0.095 * lip - 0.11 * rolled + 0.13 * dart;
+          + 0.10 * valley - 0.095 * lip - 0.11 * rolled + 0.13 * dart + 0.12 * crease - 0.11 * highlight;
         diffuseColor.rgb *= (1.0 - min(0.88, shade)) * (1.0 - 0.37 * pleat + 0.095 * gate * sin(arc));
       #elif defined(WEAVE_BREECHES)
         // Damp cotton at the knee. Filter the paired outseam before it
@@ -805,24 +824,29 @@ export function wovenFabric(
         float tuck = tighten * (1.0 - smoothstep(0.002, 0.012 + legAA, abs(draw + 0.018)));
         float dart = panel * (1.0 - smoothstep(0.002, 0.016 + legAA, abs(hip - 0.032)))
           * (1.0 - smoothstep(0.018, 0.085, abs(vPanel.y)));
-        float gathering = vPanel.x + 0.145 * vPanel.y - 0.023 * sin(31.0 * vPanel.y);
-        float kneeFold = smoothstep(0.221, 0.306, vPanel.x) * (1.0 - smoothstep(0.386, 0.442, vPanel.x));
-        float ripple = 0.5 + 0.5 * sin(153.0 * gathering);
-        float bunching = kneeFold * pow(ripple, 4.0) * (1.0 - smoothstep(0.005, 0.018, fwidth(gathering)))
-          * (0.32 + 0.68 * smoothstep(-0.04, 0.074, vPanel.y)) * (0.34 + 0.66 * outside);
+        // The fabric under the thigh rolls over the rim of the boot.
+        // Keep the shadow registered to the sewn pattern in tailorBreeches.
+        float boot = vPanel.x - 0.302 - 0.28 * vPanel.y + 0.015 * sin(36.0 * vPanel.y);
+        float kneeFold = outside * smoothstep(-0.084, -0.026, vPanel.y) * (1.0 - smoothstep(0.012, 0.082, vPanel.y));
+        float bunching = kneeFold * (1.0 - smoothstep(0.002, 0.013 + legAA, abs(boot + 0.021)));
+        float rolled = kneeFold * (1.0 - smoothstep(0.001, 0.016 + legAA, abs(boot)));
+        float pull = panel * (1.0 - smoothstep(0.0, 0.019 + legAA, abs(hip + 0.012)));
+        float press = panel * (1.0 - smoothstep(0.0, 0.011 + aa, abs(seam + 0.009)));
         float sideFold = vPanel.y + 0.042 + 0.018 * sin(25.0 * vPanel.x + 0.42);
         float longFold = panel * (1.0 - smoothstep(0.001, 0.016 + aa, abs(sideFold)))
           * (1.0 - smoothstep(0.22, 0.30, vPanel.x));
         float thread = 0.5 + 0.5 * cos(vPanel.x * 1150.0);
         float stitch = thread * (1.0 - smoothstep(0.0006, 0.0025, fwidth(vPanel.x)));
         float piping = 1.0 - smoothstep(0.0, 0.004 + aa, abs(seam));
-        diffuseColor.rgb *= 0.71 * (1.0 - panel * welt * (0.36 - 0.19 * stitch) - 0.16 * tuck - 0.17 * dart)
+        diffuseColor.rgb *= 0.69 * (1.0 - panel * welt * (0.38 - 0.18 * stitch) - 0.22 * tuck - 0.22 * dart)
           * (1.0 - 0.36 * (1.0 - outside)) * (1.0 - knee * (0.10 + 0.14 * threads.g));
         diffuseColor.rgb *= (1.0 - 0.11 * binding - 0.33 * hem - 0.21 * centre - 0.14 * turned)
-          * (1.0 - 0.18 * bunching - 0.16 * longFold);
+          * (1.0 - 0.26 * bunching + 0.15 * rolled - 0.21 * longFold)
+          * (1.0 - 0.26 * pull - 0.12 * press);
         diffuseColor.rgb *= mix(vec3(1.0), vec3(0.78, 0.76, 0.74), sit);
         ridge = 0.88 * tuck - 0.30 * panel * piping + 0.32 * panel * welt + 0.79 * dart
-          + 0.65 * hem + 0.72 * centre + 0.61 * turned + 0.76 * bunching + 0.73 * longFold;
+          + 0.65 * hem + 0.72 * centre + 0.61 * turned + 0.67 * bunching + 0.73 * longFold
+          + 0.84 * pull + 0.38 * press - 0.49 * rolled;
         finish = -0.048 + 0.11 * sit + 0.072 * bunching;
       #endif
       // Accumulated kickback is shared with the muzzle. Sample the fabric
@@ -866,7 +890,7 @@ export function wovenFabric(
       // Relief varies with the cut of the garment and fades to flat in a long shot.
       float height = -0.0023 * ridge + 0.0036 * fold - 0.0040 * pinch + fibres * (0.00024 * threads.r + 0.00022 * twill.r);
       vec3 slope = tx * dFdx(height) + ty * dFdy(height);
-      #if defined(WEAVE_SILK) || defined(WEAVE_CAP)
+      #if defined(WEAVE_SILK) || defined(WEAVE_CAP) || defined(WEAVE_BREECHES)
         // Folded sleeves and crown seams can face away from their
         // interpolated normal. Fade the slope near that tangent
         // instead of flipping a highlight over the whole triangle.
@@ -888,10 +912,11 @@ export function wovenFabric(
         vec3 view = normalize(vViewPosition);
         vec3 sky = normalize(mat3(viewMatrix) * vec3(0.32, 0.89, -0.32) + view);
         float stretch = dot(warp, sky);
-        float glint = pow(max(0.0, dot(normal, sky)), 5.0) * exp(-21.0 * stretch * stretch);
-        float silk = glint * (0.71 + 0.65 * rolled + 0.36 * crest - 0.46 * valley + 0.23 * twill.g * fibres);
+        float glint = pow(max(0.0, dot(normal, sky)), 5.0) * exp(-17.0 * stretch * stretch);
+        float silk = glint * (0.67 + 0.86 * rolled + 0.46 * crest - 0.46 * valley + 0.23 * twill.g * fibres
+          + 0.88 * highlight - 0.36 * crease);
         // Attenuate the glint under the arms and on the lightest dyes.
-        outgoingLight += (vec3(0.031, 0.039, 0.054) + 0.14 * diffuseColor.rgb)
+        outgoingLight += (vec3(0.045, 0.056, 0.070) + 0.20 * diffuseColor.rgb)
           * silk * (1.0 - min(shade, 0.91)) * (1.0 - 0.40 * min(1.0, dye));
       #endif
       #include <opaque_fragment>

@@ -1,7 +1,42 @@
 import * as THREE from "three";
 import { contour, sweptForm } from "../horseAnatomy";
 import { BREECHES_SIDES } from "../jockeyBreeches";
-import { armholeVertex, cutArmholes, cutJacket, gatherSleeve, sewSleeve, SLEEVE_SIDES } from "../jockeySilks";
+import { armholeVertex, cutArmholes, cutJacket, fillJacket, gatherSleeve, sewSleeve, SLEEVE_SIDES } from "../jockeySilks";
+
+it("keeps wind off the waist, armholes and collar in both phases of a moving fold", () => {
+  const jacket = cutJacket(42);
+  const { position } = jacket.attributes;
+  const locked = new Set(Array.from({ length: BREECHES_SIDES }, (_, i) => i));
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < SLEEVE_SIDES; i++) locked.add(armholeVertex(side, i));
+  }
+  const [sine, cosine] = jacket.morphAttributes.position!.slice(1);
+  const offset = new THREE.Vector3(), point = new THREE.Vector3();
+  let amplitude = 0;
+  for (let i = 0; i < position.count; i++) {
+    point.fromBufferAttribute(position, i);
+    const travel = Math.hypot(...[sine, cosine].map(target => offset.fromBufferAttribute(target, i).distanceTo(point)));
+    if (locked.has(i) || point.y > 0.16) expect(travel).toBe(0);
+    amplitude = Math.max(amplitude, travel);
+  }
+  expect(amplitude).toBeGreaterThan(0.005);
+  expect(amplitude).toBeLessThan(0.008);
+  jacket.dispose();
+});
+
+it("drives airflow with speed and replay time without resetting the rider's reach", () => {
+  const weights = [0.73, 0, 0];
+  fillJacket(weights, 17, 56.72, 7);
+  const before = weights.slice();
+  expect(Math.hypot(...before.slice(1))).toBeCloseTo(1);
+  fillJacket(weights, 17, 56.76, 7);
+  expect(weights).not.toEqual(before);
+  fillJacket(weights, 1.5, 0, 7);
+  expect(Math.hypot(...weights.slice(1))).toBe(0);
+  fillJacket(weights, 17, 56.72, 7);
+  expect(weights).toEqual(before);
+  expect(weights[0]).toBe(0.73);
+});
 
 it.each([0, 43, 986])("allows the back of jacket %i to relax without pulling away from a sewn edge", seed => {
   const jacket = cutJacket(seed);
