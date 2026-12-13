@@ -10,11 +10,12 @@ jest.mock("../models", () => ({ takeNode: jest.fn() }));
 it("preserves the height of the inspection rail and drops its deck and brackets with the opening", () => {
   // Samples from the original glTF – the outer trim sits just behind the handrail returns.
   const sockets = Array.from({ length: 17 }, (_, i) => [(i - 8) * 2.4, 3.85, 1.1]);
+  const brackets = Array.from({ length: 13 }, (_, i) => [(i - 6) * 3, 3.64, 1.02]);
   const geometry = new THREE.BufferGeometry();
   const points = new THREE.Float32BufferAttribute([
     0, 3.85, 1.1, 0, 4.815, 1.1, 0, 4.815, 0.25,
     0, 3.64, -0.33, 0, 3.64, 1.19, 0, 3.86, 0.23,
-    ...sockets.flat(),
+    ...sockets.flat(), ...brackets.flat(),
   ], 3);
   geometry.setAttribute("position", points);
   jest.mocked(takeNode).mockReturnValue({
@@ -31,19 +32,39 @@ it("preserves the height of the inspection rail and drops its deck and brackets 
     expect(points.getY(3)).toBeCloseTo(points.getY(0) - 0.21, 5);
     expect(points.getY(5)).toBeGreaterThan(sill - 0.55);
     // The two short outer bays need the same compression as the trim.
-    // Test actual contact between every modelled upright and its socket.
+    // Check actual contact at the foot and both rails on every upright.
     const hardware = structure.group.children.find(o => o instanceof THREE.InstancedMesh)!;
     const matrix = new THREE.Matrix4();
     const unit = new THREE.Box3().setFromBufferAttribute(hardware.geometry.attributes.position);
-    const posts = sockets.map((_, i) => new THREE.Vector3().fromBufferAttribute(points, i + 6));
+    const joins = sockets.flatMap((_, i) => [0, 4.335 - 3.85, 4.815 - 3.85].map(dy => {
+      const post = new THREE.Vector3().fromBufferAttribute(points, i + 6);
+      post.y += dy;
+      return post;
+    }));
+    // Each hanger must meet both the bracket and the cable tray below.
+    const anchors = brackets.map((_, i) => new THREE.Vector3().fromBufferAttribute(points, i + 6 + sockets.length));
+    const hangers: THREE.Box3[] = [], spans: THREE.Box3[] = [];
     for (let i = 0; i < hardware.count; i++) {
       hardware.getMatrixAt(i, matrix);
       const bounds = unit.clone().applyMatrix4(matrix);
-      if (bounds.max.x - bounds.min.x > 0.2) continue;
-      const index = posts.findIndex(point => bounds.containsPoint(point));
-      if (index !== -1) posts.splice(index, 1);
+      if (bounds.max.x - bounds.min.x > 0.2) {
+        if (bounds.max.y < points.getY(3)) spans.push(bounds);
+        continue;
+      }
+      const index = joins.findIndex(point => bounds.containsPoint(point));
+      if (index !== -1) joins.splice(index, 1);
+      const bracket = anchors.findIndex(point => bounds.containsPoint(point));
+      if (bracket !== -1) {
+        hangers.push(bounds);
+        anchors.splice(bracket, 1);
+      }
     }
-    expect(posts).toEqual([]);
+    expect(joins).toEqual([]);
+    expect(anchors).toEqual([]);
+    hangers.sort((a, b) => a.min.x - b.min.x);
+    for (let i = 1; i < hangers.length; i++) {
+      expect(spans.some(span => span.intersectsBox(hangers[i - 1]) && span.intersectsBox(hangers[i]))).toBe(true);
+    }
   } finally {
     structure.dispose();
   }

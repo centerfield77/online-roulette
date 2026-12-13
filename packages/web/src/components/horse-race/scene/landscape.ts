@@ -6,6 +6,7 @@ import { SURFACE_GLSL, type CourseUniforms } from "./surfaceCommon";
 import { TURF_STRIPE_PERIOD } from "./trackRibbon";
 import { TURF_COVER_GLSL } from "./turfCover";
 import { surfaceShadow } from "./surfaceShadow";
+import { VISION_APRON_GLSL } from "./visionBeds";
 
 // 遠景のシェーダー（丘・コースの外側の地面）。
 // 共有の 3D テクスチャ（noise3）をワールド座標で大きく引いて、森と草地の塊・畑のような濃淡を作る。
@@ -137,6 +138,7 @@ const GROUND_COLOR = /* glsl */ `
       diffuseColor.rgb *= 1.0 - shoulder * (0.14 + 0.33 * damp + 0.06 * uWetness);
       lawnSky *= 1.0 - shoulder * (0.35 + 0.38 * damp);
       diffuseColor.rgb = mix(road, diffuseColor.rgb, verge) * (1.0 - 0.78 * plan.g);
+      ${VISION_APRON_GLSL}
     } else {
       // Keep the unmown paddock lawn independent of the race course.
       vec2 patchiness = noise3(vec3(p.xz * 0.018, 0.37)).rg;
@@ -157,6 +159,7 @@ export const createFarGroundMaterial = (
   map: THREE.Texture,
   paddockFloor: THREE.IUniform<THREE.Vector4>,
   uniforms: CourseUniforms,
+  board: { x: number; z: number },
 ) => {
   const material = new THREE.MeshStandardMaterial({ map, roughness: 0.95 });
   const {x, z, width, height, scale} = mapArea;
@@ -167,6 +170,7 @@ export const createFarGroundMaterial = (
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, noise3DUniform(), uniforms, {
       uPaddockFloor: paddockFloor, uGroundPlan: { value: plan },
+      uVisionBase: { value: new THREE.Vector2(board.x, board.z) },
       uStripePeriod: { value: TURF_STRIPE_PERIOD },
       uPlanArea: { value: new THREE.Vector4(x, z, width / scale, height / scale) },
     });
@@ -174,7 +178,7 @@ export const createFarGroundMaterial = (
     shader.vertexShader = "attribute float sandVerge;\n" + groundVaryings +
       shader.vertexShader.replace("#include <begin_vertex>", WORLD_VERTEX + "vSandVerge = sandVerge;\n");
     shader.fragmentShader =
-      groundVaryings + "uniform vec4 uPaddockFloor;\nuniform sampler2D uGroundPlan;\nuniform vec4 uPlanArea;\n" +
+      groundVaryings + "uniform vec4 uPaddockFloor;\nuniform sampler2D uGroundPlan;\nuniform vec4 uPlanArea;\nuniform vec2 uVisionBase;\n" +
       NOISE3D_GLSL + SURFACE_GLSL + SAND_VERGE_GLSL + TURF_COVER_GLSL +
       surfaceShadow(shader.fragmentShader).replace("#include <map_fragment>", GROUND_COLOR)
         .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>

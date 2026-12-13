@@ -163,6 +163,12 @@ function serviceHardware(uniforms: CourseUniforms) {
     const x = housingX(i * 2.4);
     box(x, walkway + 0.048, 1.104, 0.126, 0.28, 0.128, "#565f63");
     box(x, walkway + 0.197, 1.104, 0.108, 0.044, 0.108, steel);
+    // Galvanised slip joints at the post tops and ledge clamps. Keep
+    // the pipe's actual 0.965 m height and the existing GLB sockets.
+    for (const level of [0.485, 0.965]) {
+      box(x, walkway + level, 1.10, 0.118, 0.097, 0.092, "#697477");
+      box(x, walkway + level, 1.15, 0.036, 0.039, 0.018, zinc);
+    }
     if (i === 8) break;
     const dx = housingX((i + 1) * 2.4) - x, mid = x + dx / 2;
     box(mid, walkway - 0.018, 1.135, dx - 0.073, 0.217, 0.056, i % 3 ? "#707b7f" : "#7c8587");
@@ -175,6 +181,32 @@ function serviceHardware(uniforms: CourseUniforms) {
   box(0, underside + 0.063, 0.229, span, 0.025, 0.111, zinc);
   box(0, underside - 0.141, 0.079, span, 0.094, 0.10, cap);
   box(0, underside - 0.074, 0.083, span, 0.041, 0.086, shadow);
+  // A folded cable tray below the inspection deck follows the thirteen
+  // brackets already modelled at 3 m intervals in the original housing.
+  const tray = walkway - 0.28;
+  for (let i = -6; i <= 6; i++) {
+    const x = housingX(i * 3);
+    box(x, tray + 0.04, 1.02, 0.143, 0.21, 0.22, "#445154");
+    box(x, tray + 0.038, 1.13, 0.065, 0.074, 0.035, cap);
+    if (i < 6) {
+      const width = housingX((i + 1) * 3) - x;
+      const mid = x + width / 2;
+      box(mid, tray, 0.94, width, 0.056, 0.28, "#50575a");
+      box(mid, tray + 0.05, 0.93, width, 0.059, 0.18, "#21282b");
+      box(mid, tray - 0.002, 1.069, width, 0.082, 0.045, "#879091");
+    }
+    if (Math.abs(i) !== 4 && i !== 1) continue;
+    // Seal the junction boxes below the deck. The conduits return
+    // to the tray without crossing the walking surface.
+    box(x, tray - 0.108, 0.976, 0.52, 0.31, 0.238, "#596264");
+    box(x, tray - 0.106, 1.104, 0.49, 0.28, 0.035, "#9c9f9a");
+    box(x, tray - 0.118, 1.128, 0.139, 0.067, 0.021, "#b99e5e");
+    box(x, tray + 0.052, 0.994, 0.553, 0.048, 0.297, "#717b7c");
+    for (const side of [-1, 1]) {
+      box(x + side * 0.295, tray - 0.099, 0.98, 0.132, 0.065, 0.067, "#22282c");
+      brace(x + side * 0.342, tray - 0.099, 0.98, side * 0.18, 0.14, 0.043, "#22282c");
+    }
+  }
   for (let i = 0; i < 21; i++) {
     const x = -span / 2 + pitch * (i + 0.5);
     // 内側の影を残し、外側に下がる羽根の先端だけが光を拾う。

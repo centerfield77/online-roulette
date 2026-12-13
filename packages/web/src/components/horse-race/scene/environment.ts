@@ -316,7 +316,7 @@ export const createEnvironment = (sunDirection: THREE.Vector3, options: Environm
   // The 150 × 90 m concrete slab in paddock.py replaces the grass at the same elevation.
   const paddockFloor = { value: new THREE.Vector4(PADDOCK_AREA.x, PADDOCK_AREA.z, 0, 45) };
   // Match the verge to the terrain it meets, including under wet conditions.
-  const verge = track(createFarGroundMaterial(turfDetail, paddockFloor, courseUniforms));
+  const verge = track(createFarGroundMaterial(turfDetail, paddockFloor, courseUniforms, VISION_BASE));
   group.add(add(terrain, verge, { receive: true }));
   const dirtDetail = track(loadGroundDetail("sand"));
   const wear = track(createTurfWear());

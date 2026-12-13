@@ -9,7 +9,7 @@ import { createFlagDepthMaterial, createFlagMaterial, createFlagUniforms, type F
 import { createFlowerBed, createLeafTips } from "./paddockFlowers";
 import { centroidColors } from "./centroidColors";
 import { hedgeBatches, seatHedge, seatPlanting, shadePlanter, softenCanopy } from "./coursePlanting";
-import { planterFringe, planterJoints, planterShade, trimVisionHedge, visionPlanting } from "./visionBeds";
+import { planterFringe, planterJoints, planterOffset, planterShade, trimVisionHedge, visionPlanting } from "./visionBeds";
 import { hedgeShade, jumpShade, staggerHedgeJoints } from "./hedgeProfile";
 import { createInfield } from "./infield";
 import { PATROL_TOWER_X, serviceSpurs } from "./infieldLayout";
@@ -812,8 +812,8 @@ export class CourseExtras {
     shrub(FINISH_X + 86, -(inside + 14.5));
     shrub(FINISH_X + 104, -(inside + 14.5));
     // 花壇はターフビジョンの前、生垣の手前
-    for (const dx of [-12, 12]) {
-      placements.push({ node: "FlowerBed", x: VISION_BASE.x + dx, z: INFIELD.hedgeZ - 2.7 });
+    for (const dx of [-planterOffset.side, planterOffset.side]) {
+      placements.push({ node: "FlowerBed", x: VISION_BASE.x + dx, z: VISION_BASE.z - planterOffset.front });
     }
     return placements;
   }

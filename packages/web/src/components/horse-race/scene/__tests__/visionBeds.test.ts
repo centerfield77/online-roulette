@@ -45,6 +45,15 @@ it("刈り残した草は縁石の外側に根付き、花壇の下段に収ま�
     expect(fringe.length).toBeLessThan(70);
     expect(fringe.every(p => p.y < 0.075 && p.y + p.height > 0.075 && p.y + p.height < 0.18)).toBe(true);
     expect(fringe.every(p => Math.abs(p.x) > 4 || Math.abs(p.z) > 1.5)).toBe(true);
+    // Keep breaks and clusters within the unmown strip, rather than a
+    // continuous second kerb or a detached row in the mower track.
+    const setback = fringe.map(p => Math.hypot(Math.max(0, Math.abs(p.x) - 4), Math.max(0, Math.abs(p.z) - 1.5)));
+    expect(Math.max(...setback)).toBeLessThan(0.2);
+    expect(Math.max(...setback) - Math.min(...setback)).toBeGreaterThan(0.12);
+    const front = fringe.filter(p => p.z < -1.5).sort((a, b) => a.x - b.x);
+    const gaps = front.slice(1).map((p, i) => p.x - front[i].x - (p.width + front[i].width) / 2);
+    expect(Math.max(...gaps)).toBeGreaterThan(0.05);
+    expect(Math.min(...gaps)).toBeLessThan(-0.05);
   }
 });
 
