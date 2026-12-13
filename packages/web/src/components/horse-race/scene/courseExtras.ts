@@ -96,6 +96,18 @@ export const maintenanceParking = [
   { node: "WaterTruck", x: serviceSpurs[1] + 7, z: INFIELD.hedgeZ + 25, angle: FACE.stands },
 ] as const;
 
+/** 芝1,200mでは内馬場から発馬機の奥まで見えるので、
+ * ゲート車は外ラチに沿って誘導員の後方で待機させる。 */
+export function gateTractorParking(start: number, path: CoursePath) {
+  const outerSprint = path === NAKAYAMA_OUTER && start === FINISH_X - 1200;
+  return {
+    node: "GateTractor",
+    x: start - (outerSprint ? 58 : 9),
+    z: -(TRACK_HALF_WIDTH + 4),
+    angle: outerSprint ? FACE.finish : FACE.infield,
+  } as const;
+}
+
 export interface CourseExtraModels {
   nodes: Map<ExtraNode, ModelNode>;
   /** 救急車のローカル座標で、回転灯を載せる位置 */
@@ -692,7 +704,7 @@ export class CourseExtras {
     const outside = TRACK_HALF_WIDTH;
     // ゲート車は外ラチのすぐ外で、ゲートの方を向いて待つ。
     // 多頭数だとゲートが走路の幅いっぱいになり、つないだままでは外ラチにかかるので、切り離して待機させる
-    placements.push({ node: "GateTractor", x: startX - 9, z: -(outside + 4), angle: FACE.infield });
+    placements.push(gateTractorParking(startX, path));
     // ゲートの両脇の係員（発馬機の係員はゲートの後ろで馬を誘導し、発走の直前に離れる）
     placements.push(
       { node: "StaffPerson", x: startX + 1.6, z: -(outside + 1.9), angle: FACE.infield },

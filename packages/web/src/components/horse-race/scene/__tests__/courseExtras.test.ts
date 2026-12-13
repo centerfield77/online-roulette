@@ -1,10 +1,13 @@
 import { planBroadcast } from "../../../../utils/raceCamera";
-import { FINISH_S, NAKAYAMA_INNER, racePathFor } from "../../../../utils/trackPath";
-import { horseboxParking, maintenanceParking, needsInnerHedge } from "../courseExtras";
+import { FINISH_S, NAKAYAMA_INNER, racePathFor, tracksideOffset } from "../../../../utils/trackPath";
+import { gateTractorParking, horseboxParking, maintenanceParking, needsInnerHedge } from "../courseExtras";
 import { serviceSpurs } from "../infieldLayout";
 
 // No texture or GLTF loader is needed to check the fixed parking sites.
-jest.mock("../environment", () => ({ TRACK_HALF_WIDTH: jest.requireActual("../../../../utils/trackPath").TURF_HALF_WIDTH }));
+jest.mock("../environment", () => {
+  const track = jest.requireActual("../../../../utils/trackPath");
+  return { TRACK_HALF_WIDTH: track.TURF_HALF_WIDTH, FINISH_X: track.FINISH_S };
+});
 jest.mock("../models", () => ({}));
 jest.mock("../courseProps", () => ({}));
 jest.mock("../gateCrew", () => ({}));
@@ -28,6 +31,31 @@ const vehicles = maintenanceParking.map(({ node, x, z }) => ({
   // Half-diagonal of the bounds in course-extras.glb, including the harrow.
   radius: node === "HarrowTractor" ? Math.hypot(4.55, 3.3) : Math.hypot(4.52, 1.86),
 }));
+
+it("芝1200mでは外ラチと生垣の間にゲート車が収まり、発馬機の後ろに映り込まない", () => {
+  const start = FINISH_S - 1200, path = racePathFor("turf", 1200);
+  const site = gateTractorParking(start, path);
+  const radius = 3.5; // 牽引部を含む車両の外接円
+  const z = tracksideOffset(path, site.x, site.z, radius);
+  expect(z - radius).toBeGreaterThan(-23.7 + 1);
+  expect(z + radius).toBeLessThan(-13.5);
+  const vehicle = path.pointAt(site.x, z);
+  const camera = planBroadcast(path, 1200).cuts[0].position;
+  const gate = path.pointAt(start);
+  const dx = gate.x - camera.x, dz = gate.z - camera.z;
+  const vx = vehicle.x - camera.x, vz = vehicle.z - camera.z;
+  const angle = Math.atan2(Math.abs(dx * vz - dz * vx), dx * vx + dz * vz);
+  const apparentRadius = Math.asin(radius / Math.hypot(vx, vz));
+  expect(angle - apparentRadius).toBeGreaterThan(Math.atan(Math.tan(4 * Math.PI / 180) * 16 / 9));
+});
+
+it("ダートの引込線と他の芝の発走ではゲート車の待機位置を維持する", () => {
+  for (const [surface, distance] of [["dirt", 1200], ["turf", 2200]] as const) {
+    const start = FINISH_S - distance;
+    const site = gateTractorParking(start, racePathFor(surface, distance));
+    expect(site).toMatchObject({ x: start - 9, z: -17.5, angle: -Math.PI / 2 });
+  }
+});
 
 it("整備車両が管理道路にはみ出さず、互いに重ならない", () => {
   const [tractor, truck] = vehicles;
