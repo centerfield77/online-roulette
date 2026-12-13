@@ -147,7 +147,7 @@ function locks(seed: number, forelock: boolean) {
   const positions: number[] = [], colors: number[] = [], uvs: number[] = [], indices: number[] = [];
   const ribbons: number[] = [];
   const draft: number[] = [], waveA: number[] = [], waveB: number[] = [], wind: number[] = [];
-  const shoulderSin: number[] = [], shoulderCos: number[] = [];
+  const shoulderSin: number[] = [], shoulderCos: number[] = [], stream: number[] = [];
   const random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
   const comb = random() < 0.5 ? 1 : -1;
   const parting = random() * 2 * Math.PI;
@@ -182,6 +182,11 @@ function locks(seed: number, forelock: boolean) {
       // A lock of the same length wraps farther around the narrow poll.
       const fall = lay * (0.97 + 0.71 * u) - 0.29 * loose;
       const sweep = (under ? 0.086 : 0.140) + 0.056 * random() + 0.027 * Math.sin(19 * u + parting);
+      // A few exposed tufts break away together above the swept inner
+      // layer. The rest stay combed against the flank of the neck.
+      const crest = THREE.MathUtils.smoothstep(u, 0.28, 0.51) * (1 - 0.83 * poll);
+      const tuft = THREE.MathUtils.smoothstep(group + 2.1 * loose, -0.25, 1.33);
+      const catchWind = under ? 0 : crest * tuft * (wisps ? 1 : broad ? 0.63 : 0.86);
       for (let j = 0; j <= steps; j++) {
         const t = j / steps, arch = Math.sin(Math.PI * t);
         const free = t * t * envelope * length * (behindEars ? 0.38 : 1 - 0.49 * clearHands);
@@ -235,6 +240,15 @@ function locks(seed: number, forelock: boolean) {
               + lift + (0.011 + 0.042 * loose) * free - 0.093 * shoulder * t;
             const spread = (swept.radius + (under ? 0.006 : 0.026)) * Math.sin(bend) + t * 0.024 + ridge + 0.38 * ripple;
             draft.push(dx, raised - y, side * (spread - z));
+            // As a lock trails aft its ribbon would become edge-on to a
+            // tracking lens. Roll some of its width across the crest.
+            // Let the ends settle back before they reach the rider's grip.
+            const clear = THREE.MathUtils.smoothstep(x + dx, 0.26, 0.50);
+            const exposed = catchWind * clear * THREE.MathUtils.smoothstep(t, 0, 0.47);
+            const arc = (0.034 + 0.025 * loose + 0.012 * group) * (0.48 + 0.52 * arch);
+            const turn = across * (0.83 + 0.35 * Math.sin(phase + t * 6.2));
+            stream.push(-0.021 * exposed * t, exposed * (arc + turn + 0.65 * ripple),
+              side * exposed * (0.013 * arch - 0.30 * spread));
             // At the withers the skin itself is partly bound to the
             // barrel. Factor the same relative rotation into two shapes.
             const trunk = 1 - THREE.MathUtils.smoothstep(root, -0.04, 0.40);
@@ -284,7 +298,7 @@ function locks(seed: number, forelock: boolean) {
   g.computeVertexNormals();
   g.morphTargetsRelative = true;
   const shapes = [draft, waveA, waveB, wind];
-  if (!forelock) shapes.push(shoulderSin, shoulderCos);
+  if (!forelock) shapes.push(shoulderSin, shoulderCos, stream);
   g.morphAttributes.position = shapes.map(a => new THREE.Float32BufferAttribute(a, 3));
   return g;
 }
@@ -335,6 +349,9 @@ export class HorseMane {
     const weights = this.crest.morphTargetInfluences!;
     weights[4] = Math.sin(angle);
     weights[5] = Math.cos(angle) - 1;
+    // The neck starts down before the outer locks follow. Keep this extra
+    // loft out of the walking pose, even with a headwind in the paddock.
+    weights[6] = run * this.pressure * (0.94 + 0.13 * gust + 0.14 * Math.sin(phase - 1.02));
   }
 
   private pose(part: THREE.Mesh, sin: number, cos: number, delay: number, amplitude: number, wind: number) {

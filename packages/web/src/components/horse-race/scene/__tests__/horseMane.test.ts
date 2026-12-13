@@ -163,3 +163,31 @@ it("sweeps the main locks back while keeping shorter hair low at the rider's han
     expect(mean(mid)).toBeGreaterThan(1.5 * mean(base));
   }
 });
+
+it.each([37, 42, 47, 157])("streams only the exposed locks in a low arc at racing speed (seed %i)", seed => {
+  const mane = new HorseMane(seed, new THREE.MeshPhysicalMaterial());
+  const { geometry, morphTargetInfluences: weights } = mane.crest;
+  const { hairRibbon, uv, position } = geometry.attributes;
+  const loft = geometry.morphAttributes.position![6];
+  let raised = 0, peak = 0, fixed = 0;
+  for (let i = 0; i < loft.count; i++) {
+    const y = loft.getY(i);
+    peak = Math.max(peak, y);
+    if (y > 0.025 && loft.getX(i) < 0) raised++;
+    if (hairRibbon.getZ(i) < 0 || uv.getY(i) === 1 || position.getX(i) < 0.26) {
+      fixed = Math.max(fixed, Math.abs(y));
+    }
+  }
+  expect(fixed).toBe(0);
+  expect(raised).toBeGreaterThan(30);
+  mane.setWind(new THREE.Vector3(-6, 0, 0), 0);
+  mane.update(0, 1.5, 0, 0, true);
+  expect(weights![6]).toBe(0);
+  const heights: number[] = [];
+  for (let i = 0; i <= 24; i++) {
+    mane.update(0, 17, i * Math.PI / 12, 0, true);
+    heights.push(peak * weights![6]);
+  }
+  expect(Math.max(...heights)).toBeLessThan(0.105);
+  expect(Math.max(...heights) - Math.min(...heights)).toBeGreaterThan(0.008);
+});
