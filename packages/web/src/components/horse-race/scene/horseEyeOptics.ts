@@ -40,11 +40,11 @@ const vertex = /* glsl */ `
       float facing = max(0.0, dot(view, modelViewMatrix[0].xyz));
       silver = 0.15 + 0.26 * uSilver + (0.57 + 1.58 * facing) * smoothstep(-0.4, 0.5, sky);
     }
-    vFringe = (position.x > 0.5 ? -1.0 : 1.0) * (1.0 + uv.y * (1.0 + 6.0 * silver));
+    vFringe = position.x > 0.5 ? -(1.0 + uv.y * (1.0 + 6.0 * silver)) : 1.0 + uv.y * (0.54 + 2.2 * silver);
     // Follow the curved cornea on the way down and brush the long
     // ends of the lashes forward. Whiskers have zero lid travel.
     transformed.xy += vec2(${Math.sin(EYE.angle)}, -${Math.cos(EYE.angle)}) *
-      drop * uLid * (1.0 + uv.y * 0.24);
+      drop * (uLid + uv.y * (0.16 + 0.39 * uLid));
     // Evaluate z(open - travel) - z(open) on the same surface
     // as the visible lid. The lash tips turn down during closure.
     float travel = drop * uLid;
@@ -84,6 +84,7 @@ const vertex = /* glsl */ `
 // the stroma and a darker ring where the iris runs under the sclera.
 const iris = /* glsl */ `
   uniform vec3 uGroom;
+  uniform vec3 uLidCoat;
   vec3 irisLight(vec2 uv, float width, float daylight) {
     vec2 oval = uv / vec2(0.021, 0.0091);
     vec4 grain = noise3(vec3(uv * vec2(4.7, 7.2), 0.28) + uGroom);
@@ -103,9 +104,9 @@ const iris = /* glsl */ `
     float arc = smoothstep(1.00, 1.31, border) * (1.0 - smoothstep(1.38, 1.88, border));
     float structure = max(0.2, 0.64 + grain.r * 0.53 + 0.92 * fibre + 0.21 * arc);
     float light = 0.28 + 0.83 * (1.0 - smoothstep(-0.011, 0.013, uv.y));
-    vec3 umber = mix(vec3(0.016, 0.007, 0.0038), vec3(0.042, 0.019, 0.008), uGroom.y);
+    vec3 umber = mix(vec3(0.023, 0.009, 0.004), vec3(0.057, 0.026, 0.010), uGroom.y);
     vec3 iris = umber * light * structure * rim * (1.0 - 0.64 * clumps);
-    return vec3(0.0040, 0.0033, 0.0029) + iris * (1.0 - pupil) * daylight;
+    return vec3(0.0041, 0.0035, 0.0032) + iris * (1.0 - 0.90 * pupil) * daylight;
   }
 `;
 
@@ -132,16 +133,16 @@ const fragment = /* glsl */ `
       vec3 sun = directionalLights[0].direction;
       float power = dot(directionalLights[0].color, vec3(0.2126, 0.7152, 0.0722));
       daylight += 0.28 * max(0.0, dot(sun, n)) * min(1.0, power * 0.38);
-      float spread = 0.003 + min(0.65, 0.19 * footprint * footprint);
+      float spread = 0.0011 + min(0.65, 0.16 * footprint * footprint);
       float hotspot = exp((min(1.0, dot(reflect(-view, n), sun)) - 1.0) / spread);
-      specularSun = directionalLights[0].color * (0.0016 / spread) * hotspot;
+      specularSun = directionalLights[0].color * (0.0020 / spread) * hotspot;
     #endif
     float cover = noise3(ray * 0.21).r;
     float treeLine = 0.094 + 0.30 * (cover - 0.5) + 0.054 * sin(18.0 * ray.x + ray.z * 4.0);
     float sky = smoothstep(treeLine - 0.068 - footprint * 0.27, treeLine + 0.10 + footprint * 0.27, ray.y);
     // The cornea catches a narrow band of open sky below the upper lashes.
     float brow = 1.0 - smoothstep(0.52, 0.96, ray.y);
-    float bay = sin(18.0 * ray.x - 24.0 * ray.z);
+    float bay = sin(18.0 * ray.x - 24.0 * ray.z + 4.3 * cover);
     float rail = 1.0 - smoothstep(0.01, 0.035 + 0.35 * footprint, abs(ray.y + 0.096));
     rail *= smoothstep(0.36, 0.78, abs(bay)) * min(1.0, 0.054 / max(0.001, footprint));
     float turf = smoothstep(0.13, 0.65, -ray.y);
@@ -167,9 +168,14 @@ const fragment = /* glsl */ `
     float shade = 0.28 + 0.72 * smoothstep(0.01, 0.48, upper - p.y);
     // The lid and the outer fold occlude the wide band of sky towards
     // either corner. Expose the curved central reflection between them.
-    float opening = smoothstep(0.0, 0.42, upper - p.y + 0.04);
-    float aperture = opening * (1.0 - smoothstep(0.02, 0.79, abs(p.x + 0.07)));
-    outgoingLight = irisLight(vIris, pixel, daylight) * shade + reflection * (0.17 + 1.76 * aperture);
+    float opening = smoothstep(0.0, 0.35, upper - p.y + 0.04);
+    float aperture = opening * (1.0 - smoothstep(0.09, 0.87, abs(p.x + 0.07)));
+    // A comb of shadows from the lashes breaks the sky at the upper
+    // margin. Average over the lid when the eye is only a few pixels.
+    float lashes = smoothstep(0.43, 0.74, noise3(vec3(0.81 * p.x + 0.07 * ray.x, 0.035 * ray.y, uGroom.z)).g)
+      * smoothstep(0.17, 0.61, ray.y) * (1.0 - smoothstep(0.0004, 0.0024, pixel));
+    float glint = (0.17 + 2.05 * aperture) * (1.0 - 0.35 * lashes);
+    outgoingLight = irisLight(vIris, pixel, daylight) * shade + reflection * glint;
     float gap = min(upper - p.y, p.y - lower) - 1.5 * max(abs(p.x) - 1.0, 0.0);
     float aa = clamp(fwidth(gap), 0.025, 0.38);
     float edgeLight = 1.0 - smoothstep(0.015, 0.10 + aa, abs(gap + 0.09));
@@ -181,14 +187,19 @@ const fragment = /* glsl */ `
     // The pigmented third lid cuts a shallow crescent across the
     // cornea next to the tear duct. The waterline passes over it.
     float corner = p.x + 0.42 * p.y * p.y + 0.08 * p.y;
-    float membrane = smoothstep(0.76 - 0.34 * aa, 0.86 + 0.34 * aa, corner);
+    float membrane = smoothstep(0.76 - 0.34 * aa, 0.86 + 0.34 * aa, corner + 0.18 * uLid * uLid);
     vec4 grain = noise3(vec3(vOrbit * vec2(16.0, 31.0), 0.47));
     float glisten = smoothstep(0.55, 0.79, grain.r + 0.16 * grain.g);
     float moist = tears * (1.0 - uLid) * smoothstep(0.0, 0.40, halfSpan);
     outgoingLight = mix(outgoingLight, vec3(0.028, 0.012, 0.009) * (0.52 + grain.r) * daylight, membrane);
-    outgoingLight += vec3(0.079, 0.086, 0.092) * moist * (0.04 + glisten) * min(1.0, 0.054 / aa);
-    float folds = 0.5 + 0.5 * sin(20.0 * (p.y - 0.51 * upper) + 3.1 * grain.r);
-    float wrinkle = folds * (1.0 - smoothstep(0.05, 0.20, aa)) * smoothstep(upper, upper + 0.33, p.y);
+    outgoingLight += vec3(0.091, 0.097, 0.107) * moist * (0.17 + glisten) * min(1.0, 0.059 / aa);
+    // The upper fold unrolls as the lid descends. Wrinkles stretch
+    // vertically and the short hair above them moves with the skin.
+    float lift = max(0.0, p.y - upper);
+    float pull = lift / (0.57 + 0.59 * uLid);
+    vec4 fibres = noise3(vec3(0.14 * p.x, 0.66 * pull + 0.21 * p.y, uGroom.x));
+    float wrinkle = (fibres.g + 0.42 * grain.g) * (1.0 - smoothstep(0.05, 0.20, aa))
+      * smoothstep(0.0, 0.33, lift);
     vec3 lid = vec3(0.018, 0.014, 0.013) * (0.66 + 0.12 * p.y + 0.58 * arch);
     lid *= 0.51 + 0.73 * grain.g + 0.36 * wrinkle;
     lid += vec3(0.014, 0.015, 0.017) * edgeLight * (0.38 - 0.24 * p.y + 0.39 * grain.r);
@@ -200,23 +211,37 @@ const fragment = /* glsl */ `
     float radius = length(p) + 0.07 * (grain.r - 0.5);
     float margin = smoothstep(0.67, 0.88, radius) * (1.0 - smoothstep(0.89, 1.15, radius));
     vec3 skin = mix(vec3(0.036, 0.025, 0.019), vec3(0.045, 0.052, 0.063), uSilver);
-    float relief = 0.29 + 0.77 * grain.b + 0.47 * grain.g + 0.28 * wrinkle;
-    float dome = rolled * uLid * (0.10 + 0.85 * arch) * smoothstep(-0.86, 0.22, p.y);
+    float relief = 0.33 + 0.50 * grain.b + 0.24 * grain.g + 0.23 * wrinkle;
+    float dome = rolled * uLid * (0.23 + 0.77 * arch) * smoothstep(-0.87, 0.03, p.y);
     // Fade to pigmented skin and short fur at the outer rim. The lower
     // fold sees the sky, while the upper one stays tucked under the brow.
     float falloff = smoothstep(0.96, 1.26, radius) * (0.61 - 0.26 * p.y);
-    lid += (skin * daylight + 1.6 * reflectedLight.directDiffuse) * relief * (0.66 * dome + 0.27 * margin + falloff);
+    // Recover the irradiance on the curved skin, including the shadows
+    // of the bridle and the stand. The rolled edge stays pigmented.
+    vec3 diffuseLight = (reflectedLight.directDiffuse + reflectedLight.indirectDiffuse) / max(diffuseColor.rgb, vec3(0.001));
+    float coat = smoothstep(0.11, 0.65, lift + 0.14 * (fibres.r - 0.5));
+    // The convex part of the lid catches the sky. The outer edge
+    // tucks back into the dark orbital crease, above the lash line.
+    float tuck = smoothstep(0.45, 0.99, radius) * rolled;
+    vec3 tissue = mix(skin, uLidCoat, coat * (1.0 - 0.71 * tuck));
+    lid += tissue * diffuseLight * relief * (0.77 * dome + 0.45 * margin + falloff);
+    lid += vec3(0.024, 0.025, 0.028) * daylight * arch * rolled * (0.36 + 0.57 * wrinkle);
+    lid *= 1.0 - 0.18 * tuck;
     lid *= 1.0 - 0.55 * furrow;
     outgoingLight = mix(lid, outgoingLight, smoothstep(-aa, aa, gap) * (1.0 - smoothstep(0.88, 1.0, uLid)));
   }
   #include <opaque_fragment>
 `;
 
-export function eyeMaterial({ uGroom, uLid, uFlare }: Pick<CoatUniforms, "uGroom" | "uLid" | "uFlare">, grey: boolean) {
+export function eyeMaterial({ uGroom, uLid, uFlare }: Pick<CoatUniforms, "uGroom" | "uLid" | "uFlare">,
+  { body, dapple }: { body: string; dapple: boolean }) {
   const material = new THREE.MeshStandardMaterial({ color: "#16100e", roughness: 0.16 });
   material.customProgramCacheKey = () => "horse-eye";
   material.onBeforeCompile = shader => {
-    Object.assign(shader.uniforms, noise3DUniform(), { uGroom, uLid, uFlare, uSilver: { value: grey ? 1 : 0 } });
+    Object.assign(shader.uniforms, noise3DUniform(), {
+      uGroom, uLid, uFlare, uSilver: { value: dapple ? 1 : 0 },
+      uLidCoat: { value: new THREE.Color(body).multiplyScalar(dapple ? 0.42 : 0.72) },
+    });
     shader.vertexShader = MOUTH_GLSL + "uniform float uFlare;\n" + orbit +
       shader.vertexShader.replace("#include <begin_vertex>", vertex);
     shader.fragmentShader = NOISE3D_GLSL + orbit + iris +

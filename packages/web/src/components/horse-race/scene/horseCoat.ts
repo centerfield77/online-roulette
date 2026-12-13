@@ -80,15 +80,26 @@ export const createCoatUniforms = (fur: THREE.DataTexture, seed: number): CoatUn
   uAccent: { value: 0 },
 });
 
-/** A faster downward sweep and a slower return. Derive the whole motion
- * from elapsed time, including an occasional paired blink, for replay cuts. */
-export function horseBlink(time: number, seed: number) {
-  const offset = ((Math.imul(seed, 2654435761) >>> 0) / 4294967296) * 5.7;
-  const period = 6.1 + ((seed >>> 4) % 21) * 0.13;
-  const cycle = (time + offset) / period;
-  let t = (cycle - Math.floor(cycle)) * period;
-  if (t > 0.31 && (Math.floor(cycle) + seed) % 5 === 0) t -= 0.31;
-  return THREE.MathUtils.smoothstep(t, 0, 0.057) * (1 - THREE.MathUtils.smoothstep(t, 0.064, 0.168));
+/** Most blinks cover only part of the cornea. At rest a full blink
+ * averages 162 ms down, 316 ms up (Best et al., doi:10.2460/ajvr.79.6.650).
+ * Pick a time and excursion per interval so replay cuts are deterministic. */
+export function horseBlink(time: number, seed: number, gallop = 0) {
+  const period = 2.74 + (seed >>> 8) % 89 * 0.01;
+  const slot = Math.floor(time / period);
+  const key = Math.imul(seed ^ Math.imul(slot, 0x9e3779b1), 0x85ebca6b);
+  const bits = key ^ (key >>> 16);
+  const t = time - slot * period - 0.13 - (period - 0.78) * ((bits >>> 9) & 255) / 255;
+  if (t <= 0 || t >= 0.54) return 0;
+  // Shift some full closures to half blinks at racing speed. Keep the
+  // event times stable as the horse accelerates or eases after the line.
+  // A full closure at top speed is reserved for one event in sixteen.
+  const type = bits & 255;
+  const variation = (bits >>> 17) / 32768;
+  const depth = type < 76 ? 0.12 + 0.16 * variation : type < 162 ? 0.34 + 0.29 * variation
+    : type < 240 ? 1 - (0.50 + 0.18 * variation) * gallop : 1;
+  const durationScale = (0.86 + 0.26 * variation) * (0.47 + 0.53 * depth) * (1 - 0.29 * gallop);
+  const phase = t / durationScale;
+  return depth * THREE.MathUtils.smoothstep(phase, 0, 0.162) * (1 - THREE.MathUtils.smoothstep(phase, 0.162, 0.478));
 }
 
 /** 毛色にアイコンの色の斑を足す。ユニフォームを書き換えるだけなので、シェーダーは作り直さない */
@@ -853,8 +864,12 @@ const COAT_COLOR = /* glsl */ `
       #endif
       float pigmentation = (0.81 - 0.29 * sideMask) * socket;
       pigmentation += 0.31 * socket * (1.0 - smoothstep(1.00, 1.38, lid)) * sideMask;
+      // As the upper lid unrolls, the fold under the brow opens to
+      // the sky. Leave the dark tear duct and lower rim in place.
+      float unfold = uLid * smoothstep(0.003, 0.025, orbit.y) * (1.0 - smoothstep(0.022, 0.048, abs(orbit.x)));
+      pigmentation *= 1.0 - 0.30 * unfold;
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.018, 0.014, 0.013), pigmentation);
-      diffuseColor.rgb *= 1.0 - (0.36 - 0.21 * down) * crease * socket - 0.08 * browLine - 0.20 * tear;
+      diffuseColor.rgb *= 1.0 - (0.36 - 0.21 * down - 0.16 * unfold) * crease * socket - 0.08 * browLine - 0.20 * tear;
       raisedEdge = (0.0010 * crease - 0.0011 * browLine) * socket - 0.0012 * tear;
       raisedEdge += 0.00055 * masseter * sideMask * (softPlate.g - 1.0);
       neckDetail(vPoll.xyz, join, coatRelief, raisedEdge);

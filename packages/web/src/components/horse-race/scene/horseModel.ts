@@ -164,7 +164,7 @@ export class HorseModel {
     const earMat = this.track(earMaterial(this.coatUniforms.uHorseFur));
     const hoofMat = this.track(hoofMaterial(socks, this.coatUniforms.uSand, this.coatUniforms.uSweat, seed));
     const leatherMat = this.track(workedLeather("#332018", 0.53, this.coatUniforms.shade));
-    const eyeMat = this.track(eyeMaterial(this.coatUniforms, coat.dapple));
+    const eyeMat = this.track(eyeMaterial(this.coatUniforms, coat));
     const silks = racingColours(spec.color, seed);
     const silkTex = this.track(createSilkTexture(silks, seed >>> 3));
     this.silkBadge = createSilkBadge(silkTex.image);
@@ -400,7 +400,7 @@ export class HorseModel {
     this.hem[1] = gallop * Math.sin(ripple);
     this.hem[2] = gallop * Math.cos(ripple);
     this.updateHemShade();
-    this.coatUniforms.uLid.value = horseBlink(gallopTime ?? this.idleTime, this.spec.seed);
+    this.coatUniforms.uLid.value = horseBlink(courseTime ?? gallopTime ?? this.idleTime, this.spec.seed, gallop);
     this.coatUniforms.uFlare.value = THREE.MathUtils.lerp(
       0.12 + 0.10 * Math.sin(this.idleTime * 2),
       0.61 + 0.11 * effort + 0.28 * Math.sin(this.phase - 0.76), gallop);
