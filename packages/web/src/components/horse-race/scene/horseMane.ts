@@ -83,18 +83,20 @@ function fitHairFrames(g: THREE.BufferGeometry) {
 /** Keep each moving lock visible end-on, with the reflection running
  * across the fibre as it bends in the wind. */
 export function groomedMane(color: string, body: string, map: THREE.Texture, contact: ManeContact) {
+  const rootTint = new THREE.Color(body);
   const material = new THREE.MeshPhysicalMaterial({
-    color: new THREE.Color(color).lerp(new THREE.Color(body), 0.18).multiplyScalar(1.48),
-    vertexColors: true, roughness: 0.67, specularIntensity: 0.24,
+    color: new THREE.Color(color).lerp(rootTint, 0.13).multiplyScalar(1.39),
+    vertexColors: true, roughness: 0.72, specularIntensity: 0.19,
     sheen: 0.26, sheenRoughness: 0.75,
     sheenColor: new THREE.Color(color).lerp(new THREE.Color("#8b776b"), 0.48),
-    map, alphaTest: 0.19, transparent: true, side: THREE.DoubleSide, forceSinglePass: true,
+    map, alphaTest: 0.44, transparent: true, side: THREE.DoubleSide, forceSinglePass: true,
   });
   const height = { value: 720 }, viewport = new THREE.Vector4();
   material.onBeforeRender = renderer => { height.value = Math.max(1, renderer.getCurrentViewport(viewport).w); };
   material.onBeforeCompile = shader => {
     centroidColors(shader);
     shader.uniforms.uGloves = { value: contact.gloves };
+    shader.uniforms.uRootTint = { value: rootTint };
     shader.uniforms.uHairHeight = height;
     const ribbon = "centroid varying vec3 vRibbon, vStrand; centroid varying vec2 vHairUV; centroid varying vec4 vHairArea;\n";
     shader.vertexShader = ribbon + `
@@ -133,7 +135,10 @@ export function groomedMane(color: string, body: string, map: THREE.Texture, con
         lateral *= inversesqrt(max(dot(lateral, lateral), 1e-12));
         vStrand = lengthwise;
         float projected = dot(lateral, span);
-        float width = max(abs(projected), length(span) * mix(0.32, 0.62, max(0.0, hairRibbon.z)));
+        // A swept lock turns almost edge-on to a tracking camera.
+        // Keep the thickness of the shared core until its fibres part.
+        float core = (1.0 - abs(hairRibbon.z)) * smoothstep(0.10, 0.52, uv.y);
+        float width = max(abs(projected), length(span) * (0.39 + 0.18 * core + 0.23 * max(0.0, hairRibbon.z)));
         float pixel = max(1e-6, 2.0 * abs(center.z) / (uHairHeight * projectionMatrix[1][1]));
         // Give the rasterizer a soft edge even without multisampling.
         // The extra width is paid back in opacity, not added hair mass.
@@ -159,7 +164,7 @@ export function groomedMane(color: string, body: string, map: THREE.Texture, con
         mvPosition.xyz = covered;
         gl_Position = projectionMatrix * mvPosition;
       `);
-    shader.fragmentShader = ribbon + shader.fragmentShader.replace("#include <map_fragment>", `
+    shader.fragmentShader = ribbon + "uniform vec3 uRootTint;\n" + shader.fragmentShader.replace("#include <map_fragment>", `
       // At a grazing angle a hair can cover only one MSAA sample. Use a
       // covered point for the texture and the taper, including at the tips.
       vec4 sampledDiffuseColor = texture2D(map, vHairUV);
@@ -180,9 +185,13 @@ export function groomedMane(color: string, body: string, map: THREE.Texture, con
       // when the support is narrower than the MSAA derivative quad.
       vec3 axis = vStrand * inversesqrt(max(dot(vStrand, vStrand), 1e-12));
       float base = undercoat * smoothstep(0.04, 0.42, vHairUV.y);
-      float split = (1.0 - roots) * (1.0 - base);
+      // Each lock has a dense spine, with only its edges and the last
+      // few centimetres separating into individual shafts. Keep the
+      // far scenery out of focus through the body of the mane.
+      float bundle = (1.0 - undercoat - fineHair) * smoothstep(0.08, 0.43, vHairUV.y);
+      float split = (1.0 - roots) * (1.0 - base - 0.64 * bundle);
       float edge = abs(across + 0.105 * split * tuft);
-      float rim = smoothstep(0.19 + 0.39 * undercoat, 1.07, edge);
+      float rim = smoothstep(0.19 + 0.39 * undercoat + 0.21 * bundle, 1.07, edge);
       float tips = 1.0 - smoothstep(0.0, 0.63, vHairUV.y);
       // The map contains separate filaments. Below their resolving
       // distance, integrate the tapered lock instead of sampling holes.
@@ -191,18 +200,23 @@ export function groomedMane(color: string, body: string, map: THREE.Texture, con
       float density = mix(veil, 1.0, roots);
       density *= 1.0 - rim * (0.63 + 0.32 * split);
       density *= 1.0 - split * (0.22 + 0.29 * tips) * (1.0 - tuft);
-      float strand = max(base * (1.0 - 0.52 * rim), density * (1.0 - 0.25 * fineHair));
+      float spine = bundle * (1.0 - smoothstep(0.16, 0.78, edge));
+      float strand = max(base * (1.0 - 0.52 * rim) + spine, density * (1.0 - 0.25 * fineHair));
       float narrow = veil * (1.0 - smoothstep(0.24 * undercoat, 1.0, edge))
         * (1.0 - 0.24 * fineHair - 0.20 * tips);
       float integrated = mix(strand, narrow, smoothstep(0.24, 0.75, footprint));
       diffuseColor.a = integrated * mix(sqrt(vHairArea.x), vHairArea.x, fineHair);
       diffuseColor.a *= 1.0 - smoothstep(0.99, 1.14, abs(across));
-      diffuseColor.rgb *= 0.79 + sampledDiffuseColor.g * 0.49 - 0.25 * roots + 0.20 * tuft;
+      diffuseColor.rgb *= 0.81 + sampledDiffuseColor.g * 0.49 - 0.20 * roots + 0.20 * tuft - 0.14 * spine;
     `).replace("#include <alphatest_fragment>", `
       float coverage = clamp(diffuseColor.a, 0.0, 1.0);
       diffuseColor.a = mix(coverage, smoothstep(0.06, 0.89, coverage),
         max(undercoat, 0.33 * (1.0 - fineHair)) * vHairArea.x);
-      if (diffuseColor.a < 0.018) discard;
+      // A nearly clear edge must not bring a sharp strip of scenery
+      // forward to the focus plane. The flyaway pass writes no depth.
+      float focus = smoothstep(0.07, 0.31, footprint);
+      if (diffuseColor.a < mix(0.018, alphaTest, 0.16 + 0.84 * focus)) discard;
+      diffuseColor.a += alphaTest * focus * (1.0 - diffuseColor.a);
     `).replace("#include <normal_fragment_begin>", `
       #include <normal_fragment_begin>
       // Project the rest normal across the bent lock. A bundle of round
@@ -221,12 +235,13 @@ export function groomedMane(color: string, body: string, map: THREE.Texture, con
         float sky = smoothstep(-0.28, 0.47, dot(acrossSky, viewMatrix[1].xyz));
         float windowLight = mix(0.48, sky, 1.0 - smoothstep(0.24, 0.74, footprint));
         float grain = (0.24 + 1.24 * sampledDiffuseColor.g + 0.24 * tuft)
-          * (1.0 - 0.36 * undercoat) * (1.0 - 0.36 * roots);
-        outgoingLight += irradiance * vec3(0.035, 0.033, 0.033) * grain;
-        outgoingLight += vec3(0.023, 0.025, 0.029) * grain * windowLight;
+          * (1.0 - 0.36 * undercoat - 0.29 * spine) * (1.0 - 0.36 * roots);
+        outgoingLight += irradiance * vec3(0.032, 0.031, 0.032) * grain;
+        outgoingLight += vec3(0.018, 0.020, 0.024) * grain * windowLight;
         // Multiple scattering at the base picks up the colour of the
         // surrounding coat, particularly on pale and chestnut runners.
         outgoingLight += (diffuse * (0.09 + 0.30 * grain) + vec3(0.013, 0.012, 0.012) * grain) * roots;
+        outgoingLight += irradiance * uRootTint * (0.075 * roots);
       #endif
       #if NUM_DIR_LIGHTS > 0
         vec3 halfVector = normalize(directionalLights[0].direction + eye);
@@ -237,11 +252,11 @@ export function groomedMane(color: string, body: string, map: THREE.Texture, con
         float value = dot(reflectedLight.directDiffuse, vec3(1.0)) / max(dot(diffuseColor.rgb, vec3(1.0)), 0.001);
         // Warm light transmitted through the ends of the outer locks.
         float back = max(0.0, -dot(directionalLights[0].direction, eye));
-        float through = back * back * split * (0.25 + 0.75 * rim + 0.42 * tips);
-        float lobe = (0.002 + 0.033 * smoothstep(0.015, 0.2, value))
+        float through = back * back * split * (0.24 + 0.62 * rim + 0.30 * tips);
+        float lobe = (0.002 + 0.028 * smoothstep(0.015, 0.2, value))
           * shine * sampledDiffuseColor.r * (0.32 + 0.68 * vColor.r) * (1.0 - 0.74 * roots);
         outgoingLight += directionalLights[0].color * (lobe * (1.0 + 0.49 * tuft)
-          + vec3(0.023, 0.014, 0.008) * through * (0.62 + vRibbon.y));
+          + vec3(0.012, 0.008, 0.006) * through * (0.62 + vRibbon.y));
       #endif
       #include <opaque_fragment>
     `);
@@ -334,20 +349,21 @@ function locks(seed: number, brow?: number) {
         * (0.74 + random() * 0.53) * (1 - 0.28 * poll);
       // The thicker flyaways can fill a broadcast pixel and keep
       // their own focus. Leave the gaps between them to the background.
-      const fine = wisps && !forelock && width < 0.0043;
+      const fine = wisps && !forelock && width < 0.00466;
       const indices = layers[fine ? 3 : wisps ? 2 : under ? 0 : 1];
       const twist = (random() - 0.5) * (wisps ? 1.26 : under ? 0.25 : 0.88);
       const uvStart = 0.91 * random();
       // Neighbours share the broad bend but have distinct flyaway tips.
       const group = Math.sin(33.8 * u + parting + side) + 0.52 * Math.sin(71 * u + parting);
-      const length = (under ? 0.78 : 1) * (0.85 + 0.30 * random() + 0.09 * group);
-      const curl = (random() - 0.5) * (wisps ? 0.045 : 0.028) + 0.009 * group;
-      const phase = -13.7 * u + (wisps ? 1.9 : 0.88) * random() + 0.83 * side + parting;
+      const lock = !forelock && !under && !wisps;
+      const length = (under ? 0.78 : 1) * (1 + (random() - 0.5) * (lock ? 0.19 : 0.30) + 0.09 * group);
+      const curl = (random() - 0.5) * (wisps ? 0.045 : lock ? 0.014 : 0.028) + 0.009 * group;
+      const phase = -13.7 * u + (wisps ? 1.9 : lock ? 0.44 : 0.88) * random() + 0.83 * side + parting;
       const tint = (0.63 + 0.75 * random()) * (wisps ? 1.48 : 1);
       const envelope = (0.48 + 0.46 * Math.sqrt(span) + 0.19 * u * u) * (1 - 0.17 * poll);
       const loose = (wisps ? 0.18 + 0.55 * random() : 0.2 * random()) * (0.62 + 0.68 * u);
       const lay = side === comb ? 1 : 0.76;
-      const reach = (0.65 + 0.31 * random() + 0.12 * group + 0.34 * loose) * (under ? 0.63 : 1)
+      const reach = (0.805 + (lock ? 0.16 : 0.31) * (random() - 0.5) + 0.12 * group + 0.34 * loose) * (under ? 0.63 : 1)
         * (1 - 0.41 * clearHands);
       // A lock of the same length wraps farther around the narrow poll.
       const fall = lay * (0.97 + 0.71 * u) - 0.29 * loose;
@@ -381,7 +397,10 @@ function locks(seed: number, brow?: number) {
           const edge = k - 0.5;
           // Keep enough surface near the tip to filter the separate tufts.
           let flight = 0;
-          const across = edge * width * (1 - ((under ? 0.71 : wisps ? 0.49 : 0.78) - 0.23 * lifted) * t * t);
+          // The visible tip is a handful of separate hairs, even on a
+          // lock lifted by the wind. Avoid broad flags at full speed.
+          const taper = under ? 0.71 : wisps ? 0.74 : 0.91 - 0.066 * lifted;
+          const across = edge * width * (1 - taper * t * t);
           const ridge = across * twist * t;
           const ripple = curl * Math.sin(7.8 * t + phase) * t;
           if (behindEars) {
@@ -422,8 +441,8 @@ function locks(seed: number, brow?: number) {
             positions.push(x, y + (under ? 0.011 : 0.004) * band + (wisps ? 0.022 : 0.008) * free, z);
             const blown = free * (under ? 0.13 : 1);
             flight = wisps ? lifted * (free + 0.56 * t * arch) : 0;
-            draft.push(-(0.018 + 0.032 * loose) * blown - 0.086 * flight,
-              (0.011 + 0.033 * loose) * blown + 0.053 * flight, -0.017 * blown * comb);
+            draft.push(-(0.029 + 0.042 * loose) * blown - 0.094 * flight,
+              (0.009 + 0.027 * loose) * blown + 0.045 * flight, -0.017 * blown * comb);
           } else {
             const root = 0.214 + 0.765 * u + across;
             // At rest the weight of a lock pulls its free end back along
@@ -544,6 +563,7 @@ function hairMesh(seed: number, material: THREE.MeshPhysicalMaterial, brow?: num
     flyaway.onBeforeCompile = material.onBeforeCompile;
     flyaway.onBeforeRender = material.onBeforeRender;
     flyaway.depthWrite = false;
+    flyaway.alphaTest = 0.018;
     material.addEventListener("dispose", () => flyaway.dispose());
     part.material = [material, flyaway];
     geometry.addGroup(0, stops[3], 0);

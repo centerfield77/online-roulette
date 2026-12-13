@@ -43,6 +43,8 @@ it("keeps focus on full locks without assigning the rail behind a fine wisp to t
   expect(layer.getZ(index.getX(fringe.start))).toBe(1);
   expect(fine.depthWrite).toBe(false);
   expect(fine.depthTest).toBe(true);
+  expect(fine.alphaTest).toBeGreaterThan(0);
+  expect(fine.alphaTest).toBeLessThan(material.alphaTest);
   expect(fine.onBeforeCompile).toBe(material.onBeforeCompile);
   expect(fine.map).toBe(material.map);
   expect(mane.forelock.material).toBe(material);
@@ -243,6 +245,32 @@ it("breaks up the crest with narrow locks without increasing the race mesh trian
   expect(narrow).toBeGreaterThan(wide);
   expect(wide).toBeGreaterThan(0);
   expect(crest.getIndex()!.count / 3).toBeLessThanOrEqual(6160);
+});
+
+it("たてがみと前髪は風を受けても根元の幅を保ち、毛先は細く分かれる", () => {
+  const material = new THREE.MeshPhysicalMaterial();
+  const mane = new HorseMane(3303216448, material);
+  const a = new THREE.Vector3(), b = new THREE.Vector3();
+  for (const mesh of [mane.crest, mane.forelock]) {
+    const { position, uv, hairRibbon } = mesh.geometry.attributes;
+    for (const speed of [0, 18]) {
+      mane.update(0, speed, 1.3, 0, true);
+      let root = 0, largest = 0, count = 0;
+      for (let i = 0; i < position.count; i += 2) {
+        if (hairRibbon.getZ(i) !== 0) continue;
+        const width = mesh.getVertexPosition(i, a).distanceTo(mesh.getVertexPosition(i + 1, b));
+        if (uv.getY(i) === 1) root = width;
+        if (uv.getY(i) === 0) {
+          count++;
+          largest = Math.max(largest, width / root);
+        }
+      }
+      expect(count).toBeGreaterThan(45);
+      expect(largest).toBeLessThan(0.32);
+    }
+    mesh.geometry.dispose();
+  }
+  material.dispose();
 });
 
 it("joins the swept arcs with continuous slopes while the lifted locks keep their height", () => {
