@@ -9,14 +9,16 @@ jest.mock("../noise3d", () => ({ getNoise3D: () => null, NOISE3D_GLSL: "" }));
 it("leaves the short dirt start at its original cut and restores the full turf without rebuilding the field", () => {
   const contact = new GroundContact();
   const height = { value: 0.068 };
+  const wear = new THREE.Texture();
   const field = new GrassField(createCourseUniforms(new THREE.Vector3(0,1,0)), {
-    count: 64, contact, period: 112, stripePeriod: 16, finishX: 260, trackHalfWidth: 13.5,
+    count: 64, contact, wear, period: 112, stripePeriod: 16, finishX: 260, trackHalfWidth: 13.5,
     bladeWidth: 0.01, bladeHeight: height, color: "#68763d",
   });
   try {
     const shader = { uniforms: {}, vertexShader: "", fragmentShader: "" } as THREE.WebGLProgramParametersWithUniforms;
     const material = field.mesh.material as THREE.MeshStandardMaterial;
     material.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
+    expect(shader.uniforms.uTurfWear.value).toBe(wear);
     const { uFullTurf, uTurfEnd, uBladeHeight, uTrackSamples, uStripStart } = shader.uniforms;
     const geometry = field.mesh.geometry as THREE.InstancedBufferGeometry;
     const roots = geometry.getAttribute("aBlade");
@@ -39,6 +41,7 @@ it("leaves the short dirt start at its original cut and restores the full turf w
     expect(material.depthWrite).toBe(false);
   } finally {
     field.dispose();
+    wear.dispose();
     contact.dispose();
   }
 });

@@ -13,6 +13,19 @@ import { CUT_PIGMENT_GLSL, MOWING_GLSL, TURF_COVER_GLSL } from "./turfCover";
 // The lower surface and the tips must agree on where dense and sparse
 // groups lie. Use world coordinates so a camera cut can't move the roots.
 const SWARD_GLSL = /* glsl */ `
+  uniform sampler2D uTurfWear;
+  // Course station wraps at different points on the inner and outer
+  // loops. Keep the prints still using the dominant world axis along
+  // the track, easing between the two projections on the bends.
+  vec2 oldStrikes(vec2 xz, float lateral, vec2 forward, vec2 growth) {
+    float lane = lateral + 0.32 * (growth.r - 0.5);
+    float axis = smoothstep(0.24, 0.75, forward.y * forward.y);
+    vec2 s = (xz + 0.23 * (growth - 0.5)) / 48.0;
+    vec2 a = texture2D(uTurfWear, vec2(s.x, lane / 16.0)).rg;
+    vec2 b = texture2D(uTurfWear, vec2(s.y, lane / 16.0 + 0.37)).rg;
+    return mix(a, b, axis);
+  }
+
   // A metre of wear across the rail stretches over many metres along it.
   // The ribbon and the moving strip may use different lap numbers. Anchor
   // the long axis in world space so the cut doesn't jump at either seam.
@@ -53,6 +66,7 @@ const TURF_COLOR = /* glsl */ `
 
   float traffic = turfMargin(vRaceCoord.z, cover.patchiness.g);
   float line = racingTraffic(track.y, cover.patchiness.r);
+  vec2 strikes = oldStrikes(xz, track.y, vRaceTangent, cover.patchiness) * line;
   float wear = line * (0.08 + 0.92 * pressedLane(runs, cover.rootDensity));
   float trampled = wear * smoothstep(0.23, 0.69, 0.47 * thatch.r + 0.30 * runs.g + 0.23 * (1.0 - thatch.b));
   // Filter out the narrow shoe groove before the larger depression.
@@ -144,13 +158,23 @@ const TURF_COLOR = /* glsl */ `
   // Average the unresolved tip/soil mixture at telephoto distance.
   // The mowing bands are shared by both layers and retain their shape.
   float coverage = 0.49 + 0.51 * stems;
-  diffuseColor.rgb = wetTurf(mix(cover.color, base, traffic * coverage), moisture);
+  vec3 pitch = mix(cover.color, base, coverage);
+  // Smooth, pale cut ends around a short dark tear. Preserve the
+  // fraction of disturbed ground through the telephoto mip levels.
+  float pressureMark = strikes.r * (0.74 + 0.45 * wear);
+  float hole = min(1.0, strikes.g * (1.33 + 0.65 * wear));
+  pitch *= 1.0 - pressureMark * (0.45 - nap * 0.18);
+  pitch += vec3(0.059, 0.041, 0.008) * pressureMark;
+  pitch = mix(pitch, vec3(0.055, 0.036, 0.015) * (0.82 + 0.31 * thatch.r), hole);
+  diffuseColor.rgb = wetTurf(mix(cover.color, pitch, traffic), moisture);
 `;
 
-export function createTurfMaterial(map: THREE.Texture, uniforms: CourseUniforms, stripePeriod: number) {
+export function createTurfMaterial(map: THREE.Texture, uniforms: CourseUniforms, stripePeriod: number, wear: THREE.Texture) {
   const material = new THREE.MeshStandardMaterial({ map, roughness: 0.84 });
   material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, uniforms, { uNoise3D: { value: getNoise3D() }, uStripePeriod: { value: stripePeriod } });
+    Object.assign(shader.uniforms, uniforms, {
+      uNoise3D: { value: getNoise3D() }, uStripePeriod: { value: stripePeriod }, uTurfWear: { value: wear },
+    });
     const turfVaryings = "varying vec3 vRaceCoord;\nvarying vec2 vRaceTangent;\nvarying vec3 vTurfWorld;\n";
     shader.vertexShader = "attribute vec4 raceCoord;\n" + turfVaryings +
       shader.vertexShader.replace("#include <begin_vertex>", `#include <begin_vertex>
@@ -166,7 +190,8 @@ export function createTurfMaterial(map: THREE.Texture, uniforms: CourseUniforms,
           // detail. Divot and groove colours contain screen derivatives.
           float bladeHeight = cover.height + traffic * (0.013 * cover.crown + 0.011 * cover.rootDensity
             + 0.014 * raised * healthy + 0.007 * shaft * trampled + 0.009 * streak
-            - 0.013 * rubbed - 0.013 * torn - mark.x * 0.016 - mark.y * 0.006 + mark.z * 0.005);
+            - 0.013 * rubbed - 0.013 * torn - mark.x * 0.016 - mark.y * 0.006 + mark.z * 0.005
+            - 0.023 * strikes.x - 0.029 * strikes.y);
           vec3 n = normalize(cross(dFdx(vTurfWorld), dFdy(vTurfWorld)));
           // Bent stems tilt the average reflecting surface even after fine
           // relief has filtered away. Do not mute that sheen on long lenses.
@@ -223,7 +248,9 @@ const BLADE_VERTEX = /* glsl */ `
   float rise = (groupGrowth.x-0.5)*0.64 + (groupGrowth.y-0.5)*0.36;
   float traffic = racingTraffic(root.y, patchGrowth.r) * turfMargin(aBlade.y, patchGrowth.g);
   float worn = traffic * (0.22 + 0.78 * (1.0 - clump));
+  vec2 strikes = vec2(0.0);
   if (uFullTurf > 0.0) {
+    strikes = oldStrikes(anchor.xz, root.y, forward, patchGrowth.rg) * traffic;
     vec3 runs = hoofRuns(anchor.xz, root.y, patchGrowth.rg);
     worn = traffic * (0.08 + 0.92 * pressedLane(runs, clump));
   }
@@ -240,6 +267,7 @@ const BLADE_VERTEX = /* glsl */ `
   // Keep the original upper envelope and contact plane. Clusters of
   // shorter stems reveal the shadows between the longer ones.
   lengthAtRest *= 1.0 + 0.73*rise;
+  lengthAtRest *= 1.0 - min(0.94, 0.77 * strikes.r + 1.43 * strikes.g);
   lengthAtRest = min(lengthAtRest, 1.52*uBladeHeight*coverage);
   float height = lengthAtRest * (1.0 - 0.83 * pressed);
   float t = position.y;
@@ -282,7 +310,10 @@ const BLADE_VERTEX = /* glsl */ `
   // Low-frequency colour of the tuft when the camera can no longer
   // resolve its individual faces. Keep the hoof shadow in both bands.
   vBladeMean = (0.91 + 0.21 * clump - 0.22 * worn + 0.21 * rise) * fieldLight;
-  vBladeStraw = 0.45 * (1.0 - clump) + 0.27 * worn - 0.49 * rise;
+  float compression = 1.0 - min(0.78, 0.31 * strikes.r + 0.94 * strikes.g);
+  vBladeShade *= compression;
+  vBladeMean *= compression;
+  vBladeStraw = 0.45 * (1.0 - clump) + 0.27 * worn - 0.49 * rise + 0.38 * strikes.r;
   vBladeFold = dot(axis, eye.xz + uSunDir.xz) * t;
   // ゴール線は芝の上から白く塗ってある
   // 周回コースなので、ゴール線との距離は 1 周の長さで折り返して測る
@@ -294,6 +325,7 @@ export interface GrassFieldOptions {
   /** 葉の本数 */
   count: number;
   contact: GroundContact;
+  wear: THREE.Texture;
   /** x 方向の周期。この長さの帯を注視点の近くへ折り返して使う */
   period: number;
   /** 芝の面と葉で共有する刈り込みの縞の周期（m） */
@@ -373,6 +405,7 @@ export class GrassField {
       Object.assign(shader.uniforms, uniforms, {
         uCenter: this.center,
         uBladeAtlas: { value: this.atlas },
+        uTurfWear: { value: options.wear },
         uLeafShadow: { value: this.shadow.texture },
         uContactTransform: { value: this.shadow.transform },
         uNoise3D: { value: getNoise3D() },

@@ -7,6 +7,7 @@ import {
 import { createDirtMaterial } from "./dirt";
 import { WetMirror } from "./wetMirror";
 import { createTurfMaterial, GrassField } from "./grass";
+import { createTurfWear } from "./courseRelief";
 import { createTrackRibbon, TURF_STRIPE_PERIOD, vergeDrop } from "./trackRibbon";
 import type { GroundContact } from "./groundContact";
 import { loadGroundDetail } from "./groundTextures";
@@ -312,7 +313,8 @@ export const createEnvironment = (sunDirection: THREE.Vector3, options: Environm
   const verge = track(createFarGroundMaterial(turfDetail, paddockFloor, courseUniforms));
   group.add(add(terrain, verge, { receive: true }));
   const dirtDetail = track(loadGroundDetail("sand"));
-  const turfMat = track(createTurfMaterial(turfDetail, courseUniforms, TURF_STRIPE_PERIOD));
+  const wear = track(createTurfWear());
+  const turfMat = track(createTurfMaterial(turfDetail, courseUniforms, TURF_STRIPE_PERIOD, wear));
   const wetMirror = track(new WetMirror());
   const dirtMat = track(createDirtMaterial(courseUniforms, { detail: dirtDetail, trackHalfWidth: DIRT_HALF_WIDTH, wetMirror }));
   const ribbons = COURSE_SECTIONS.flatMap(section => {
@@ -326,6 +328,7 @@ export const createEnvironment = (sunDirection: THREE.Vector3, options: Environm
   const grass = track(
     new GrassField(courseUniforms, {
       count: options.grassBlades,
+      wear,
       contact: options.contact,
       // 注視点の前後 56 まで葉を生やす（望遠のカットでも遠くの芝まで葉が立って見える）
       period: 112,

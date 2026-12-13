@@ -1,5 +1,34 @@
 import * as THREE from "three";
-import { createBladeAtlas, createSandRelief } from "../courseRelief";
+import { createBladeAtlas, createSandRelief, createTurfWear } from "../courseRelief";
+
+it("keeps the broken roots inside broader hoof impressions with no line at the tile boundary", () => {
+  const map = createTurfWear();
+  const { data, width, height } = map.image;
+  expect(map.format).toBe(THREE.RGFormat);
+  expect(map.wrapS).toBe(THREE.RepeatWrapping);
+  expect(map.wrapT).toBe(THREE.RepeatWrapping);
+  expect(map.generateMipmaps).toBe(true);
+  const compression = (x: number, y: number) => data[2 * (y * width + x)];
+  let worn = 0, torn = 0, outside = 0, boundary = 0, across = 0;
+  for (let y = 0; y < height; y++) {
+    boundary += Math.abs(compression(width - 1, y) - compression(0, y));
+    for (let x = 0; x < width; x++) {
+      const load = compression(x, y);
+      if (load > 0) worn++;
+      if (data[2 * (y * width + x) + 1] > 0) {
+        torn++;
+        if (!load) outside++;
+      }
+      if (x) across += Math.abs(compression(x - 1, y) - load);
+    }
+  }
+  expect(outside).toBe(0);
+  expect(torn).toBeGreaterThan(0.01 * width * height);
+  expect(worn).toBeGreaterThan(2 * torn);
+  expect(worn).toBeLessThan(0.55 * width * height);
+  expect(boundary).toBeLessThan(2 * across / (width - 1));
+  map.dispose();
+});
 
 it("keeps transparent gutters around each tuft and tapers the tips", () => {
   const map = createBladeAtlas();

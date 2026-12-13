@@ -18,6 +18,53 @@ function randomSource() {
   return () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
 }
 
+/** Compression of the grass and breaks through to the roots, left by
+ * previous fields. One texel is 31.25 mm. Wrap each impression at the
+ * edge of the strip, then let mipmaps integrate the disturbed area. */
+export function createTurfWear() {
+  const width = 1536, height = 512;
+  const data = new Uint8Array(width * height * 2);
+  const random = randomSource();
+  const press = (x: number, y: number, force: number) => {
+    const length = 5.8 + random() * 5.2, radius = 3.1 + random() * 1.9;
+    const skew = (random() - 0.5) * 0.36;
+    const torn = Math.max(0, force * 1.24 + random() - 1.01);
+    for (let i = Math.floor(x - length); i <= x + length; i++) {
+      const a = (i - x) / length;
+      const centre = y + (i - x) * skew;
+      for (let j = Math.floor(centre - radius); j <= centre + radius; j++) {
+        const b = (j - centre) / radius;
+        const core = 1 - a * a - b * b;
+        if (core <= 0) continue;
+        const k = 2 * (((j + height) % height) * width + (i + width) % width);
+        // The toe tears a shorter, rough-edged hole in the flattened mat.
+        const root = Math.max(0, 1 - 2.6 * (a - 0.17) ** 2 - 2.1 * b * b + (random() - 0.5) * 0.56);
+        data[k] = Math.max(data[k], 255 * core * force);
+        data[k + 1] = Math.max(data[k + 1], Math.min(255, 310 * root * torn));
+      }
+    }
+  };
+  // Offset successive pairs of prints to either side of a drifting
+  // centreline. Vary stride and load independently for each runner.
+  for (let runner = 0; runner < 135; runner++) {
+    const step = 186 + 44 * random(), start = random() * height;
+    const drift = (random() - 0.5) * 0.057, load = 0.40 + 0.60 * random();
+    for (let x = random() * step; x < width; x += step) {
+      const y = start + x * drift + 2 * Math.sin(x * 0.012 + start);
+      for (const [offset, side] of [[0, 1], [0.19, -1], [0.33, 1], [0.57, -1]]) {
+        press(x + step * offset + random() * 8, y + side * (3 + 5 * random()), load * (0.52 + 0.48 * random()));
+      }
+    }
+  }
+  const map = new THREE.DataTexture(data, width, height, THREE.RGFormat);
+  map.generateMipmaps = true;
+  map.wrapS = map.wrapT = THREE.RepeatWrapping;
+  map.minFilter = THREE.LinearMipmapLinearFilter;
+  map.magFilter = THREE.LinearFilter;
+  map.needsUpdate = true;
+  return map;
+}
+
 /** Eight tufts, each with independent stems, bent tips and translucent
  * midribs. RGB stores light, straw content and the curl of the leaf,
  * premultiplied by coverage to preserve colour in the smaller mip levels. */
