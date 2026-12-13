@@ -264,7 +264,7 @@ export function createGrandstand(finishX: number, uniforms: CourseUniforms,
     "#ba664a","#79b0c0","#ebe9dd","#95a7b3","#b2a99b","#e3b0a6","#c9b689","#dee0d7","#aac4ca"];
   const pose = new THREE.Object3D();
   const nearby: RaceViewer[] = [];
-  function fan(x: number, y: number, z: number, exposure: number, at = 1000, standing = true) {
+  function fan(x: number, y: number, z: number, exposure: number, at = 1000, seated = 0) {
     const h = 0.98 + Math.random() * 0.20;
     pose.position.set(x, y + h, z);
     pose.rotation.y = (Math.random() - 0.5) * 1.25;
@@ -279,7 +279,7 @@ export function createGrandstand(finishX: number, uniforms: CourseUniforms,
     const byFinish = x > finishX - 37 && z > front - 4.5;
     const inView = z > front + 4 || seed < (z > front ? 0.52 : 0.23);
     const throws = at < 100;
-    if (throws || (byFinish && standing && inView)) {
+    if (throws || (byFinish && !seated && inView)) {
       // The split above must not also synchronise that section's movements.
       const phase = (seed * 19 % 1) * Math.PI * 2;
       const gesture = throws ? (seed < 0.61 ? "clap" : "cheer") : gestures[Math.floor(seed * 157) % gestures.length];
@@ -294,7 +294,7 @@ export function createGrandstand(finishX: number, uniforms: CourseUniforms,
     }
     positions.push(pose.matrix.clone());
     colors.push(new THREE.Color(coat));
-    variants.add(x, y, z, seed, exposure * (0.89 + 0.22 * seed));
+    variants.add(x, y, z, seed, exposure * (0.89 + 0.22 * seed), seated >= 0.32);
     phases.push(seed * Math.PI * 2);
     energies.push(0.3 + energy);
   }
@@ -310,7 +310,7 @@ export function createGrandstand(finishX: number, uniforms: CourseUniforms,
         const seated = Math.random() < 0.62 ? 0.24 + 0.20 * Math.random() : 0;
         fan(start + along + jitter + (row % 2) * 0.13, deck.bottom + rowRise * (row + 1) - seated,
           deck.front - row * rowDepth + (Math.random() - 0.5) * 0.35, (deck.bottom ? 0.49 : 1.07) - row * 0.031,
-          1000, seated === 0);
+          1000, seated);
       }
     }
   }

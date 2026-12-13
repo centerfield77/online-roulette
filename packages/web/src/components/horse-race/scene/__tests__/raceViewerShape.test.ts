@@ -317,3 +317,27 @@ it.each(gestures)("lights the %s sleeves using the normals of the raised pose", 
   expect(changed).toBeGreaterThan(10);
   expect(maxError).toBeLessThan(0.0001);
 });
+
+it.each([true, false])("mirrors both raised fists and keeps their wrists inside the cuffs (detailed=%s)", detailed => {
+  const geometry = raceViewerShape("cheer", detailed);
+  const {position, surface, lift} = geometry.attributes;
+  for (const fraction of [0, 0.5, 1]) {
+    const heights: number[] = [];
+    for (const side of [-1, 1]) {
+      const hands: Vector3[] = [], sleeves: Vector3[] = [];
+      for (let i = 0; i < position.count; i++) {
+        const part = surface.getW(i);
+        if ((part !== 7 && part !== 9) || position.getX(i) * side < 0) continue;
+        const p = new Vector3().fromBufferAttribute(position,i).addScaledVector(
+          new Vector3().fromBufferAttribute(lift,i), fraction);
+        (part === 9 ? hands : sleeves).push(p);
+      }
+      const gap = Math.min(...sleeves.map(p => Math.min(...hands.map(h => h.distanceTo(p)))));
+      expect(gap).toBeLessThan(0.025);
+      heights.push(Math.max(...hands.map(h => h.y)));
+    }
+    expect(heights[0]).toBeCloseTo(heights[1], 5);
+    expect(heights[0]).toBeCloseTo(1.448 + 0.529 * fraction, 1);
+  }
+  geometry.dispose();
+});

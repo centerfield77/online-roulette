@@ -213,16 +213,18 @@ export function spectatorGeometry(style: Outfit | "cheer" | "clap", detailed = f
     }
   }
   for (const side of [-1, 1]) {
-    if (style === "clap" || (style === "cheer" && side > 0)) {
+    // At the track either arm can pump independently as a runner passes.
+    // Give both fists the same articulated cuff and curled fingers.
+    if (style === "clap" || (style === "cheer" && (side > 0 || setting === "race"))) {
       const clap = style === "clap";
       const wrist = new THREE.Vector3(side * (clap ? 0.152 : 0.225), clap ? 1.228 : 1.347, clap ? 0.365 : 0.327);
       // Let one palm strike slightly higher so the thumbs pass one another.
       if (clap && atRail) wrist.add(new THREE.Vector3(0,side*0.011,-side*0.014));
       const elbow = new THREE.Vector3(side * 0.236, 1.082, 0.156);
       const elbowMove = clap ? new THREE.Vector3(-side * 0.038, 0.063, 0.019)
-        : new THREE.Vector3(0.074, 0.49, 0.045);
+        : new THREE.Vector3(side * 0.074, 0.49, 0.045);
       const handMove = clap ? new THREE.Vector3(-side * 0.132, 0.067, 0.018)
-        : new THREE.Vector3(0.133, 0.529, -0.142);
+        : new THREE.Vector3(side * 0.133, 0.529, -0.142);
       sleeve(side, elbow, wrist, elbowMove, handMove);
       const start = positions.length, { x, y, z } = wrist;
       // Flatten the palm across the clap. For a cheer, the four fingers

@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { createSceneryShade } from "./sceneryShade";
 import { CROWD_LIGHT_VERTEX } from "./crowdLight";
-import { spectatorCount, wardrobe } from "./standWardrobe";
+import { spectatorCount, standingCount, wardrobe } from "./standWardrobe";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 import { COURSE_UNIFORMS_GLSL, NOISE_GLSL, SKY_GLSL, type CourseUniforms } from "./surfaceCommon";
 
@@ -116,11 +116,11 @@ export function createSpectatorGeometry(terrace = false) {
 export function createCrowdVariants() {
   type Spot = { x: number; y: number; z: number; tile: number; mirror: number };
   const cells = new Map<number, Spot[]>();
-  const count = spectatorCount;
-  const distance = new Float32Array(count), reverse = new Uint8Array(count);
+  const distance = new Float32Array(spectatorCount), reverse = new Uint8Array(spectatorCount);
   const values: number[] = [];
   return {
-    add(x: number, y: number, z: number, seed: number, exposure: number) {
+    add(x: number, y: number, z: number, seed: number, exposure: number, seated = false) {
+      const count = seated ? spectatorCount : standingCount;
       distance.fill(25);
       const key = Math.floor(x / 5) + Math.floor(z / 5) * 2048;
       for (let a = -1; a <= 1; a++) {
@@ -139,7 +139,7 @@ export function createCrowdVariants() {
       for (let i = 0; i < count; i++) {
         // Step through both sheets with a stride coprime to the total.
         const id = (Math.floor(seed * count) + 11 * i) % count;
-        const gesture = id === 4 || id === 11 || id === 13 || id === 15;
+        const gesture = id === 4 || id === 11 || id === 13 || id === 15 || id === 28 || id === 31;
         const prominent = id === 6 || id === 10 || id === 21 || id === 27;
         const score = distance[id] * (gesture ? 0.34 : prominent ? 0.52 : 1);
         if (score > best) { best = score; tile = id; }
@@ -250,15 +250,21 @@ export const createCrowdMaterial = (uniforms: LitCrowd) => {
           height = uv.y == 0.25 ? 0.42 : uv.y == 0.5 ? 0.71 : uv.y == 0.75 ? 0.872 : uv.y;
         #endif
         vMapUv = (vec2(mod(id, 4.0), 3.0 - floor(id * 0.25)) + 0.007 + vec2(photoU, height) * 0.986) * 0.25;
-        // Rows differ in height. Only the first three rows of the
-        // second sheet contain full figures with visible shoes.
+        // Seated viewers are sunk into the solid steps. Keep the
+        // shoulders and eyes at the same scale as the standing rows,
+        // letting the bottom of the coat disappear into the seat.
         vSupporter = step(16.0, id);
         float photoWidth = 1.0;
         if (id >= 16.0) {
           vec2 range = id < 20.0 ? vec2(8.0,507.0) : id < 24.0 ? vec2(518.0,1013.0) : vec2(1023.0,1458.0);
           photoWidth = 433.0 / (range.y - range.x);
           vMapUv.x = (mod(id, 4.0) + mix(0.012, 0.988, photoU)) * 0.25;
-          vMapUv.y = 1.0 - mix(range.y, range.x, height) / 1774.0;
+          float row = mix(range.y, range.x, height);
+          if (id >= ${standingCount}.0) {
+            photoWidth = 433.0 / 486.0;
+            row = height == 0.0 ? 1771.0 : 1461.0 + (1.0 - height) * 486.0;
+          }
+          vMapUv.y = 1.0 - row / 1774.0;
         } else {
           vMapUv.y = (3.0 - floor(id * 0.25) + 0.0215 + 0.973 * height) * 0.25;
         }
@@ -306,8 +312,16 @@ export const createCrowdMaterial = (uniforms: LitCrowd) => {
           float follow = dot(across,target) / max(13.0,length(target));
           scan = mix(0.41 * scan, follow, urge);
           p.xz += top * (across * (0.026 * sway + 0.038 * scan) + facing * (0.111 * urge));
-          float call = sin(uTime * (6.1 + 3.2 * aEnergy) + aPhase);
-          p.y += top * (0.045 + uAmp * call * 0.29) * urge;
+          // A call rises through a section with the runner. Fans
+          // standing to cheer react more strongly than seated readers.
+          bool vocal = id == 7.0 || id == 11.0 || id == 14.0 || id == 16.0 || id == 18.0 ||
+            id == 23.0 || id == 27.0 || id == 28.0 || id == 31.0;
+          float wave = 1.0 - smoothstep(5.0,33.0,abs(target.x - 7.0 * sway));
+          float call = sin(uTime * (6.1 + 3.2 * aEnergy) + aPhase + sway);
+          float shout = vocal ? wave * (0.52 + 0.48 * call) : 0.0;
+          float leanOut = (fract(aPhase * 4.35) - 0.5) * (0.19 + 0.08 * wave);
+          p.xz += top * across * (leanOut + 0.058 * shout * sway);
+          p.y += top * urge * (0.033 + uAmp * call * 0.19 + 0.091 * shout);
           vExposure *= 0.91 + 0.26 * fract(5.0 * aEnergy) + 0.15 * dot(facing, sunshine);
           vClothingTint *= 0.48 + 0.77 * fract(aPhase * 13.7);
           // A range of dark navy and charcoal outerwear punctuated
@@ -340,7 +354,7 @@ export const createCrowdMaterial = (uniforms: LitCrowd) => {
         #ifdef TRACK_FIELD
           vec2 turn = mix(axis, facing + across * scan, 0.26 * attention);
           float shoulders = smoothstep(0.33,0.73,height) * (1.0 - head);
-          float tilt = 0.026*sway + 0.049*urge*call;
+          float tilt = 0.041*sway + 0.077*urge*call - 0.42*leanOut;
           p.xz += right * (0.047 * scan * head + position.x * shoulders * 0.076);
           p.y += (height - uv.y) * 1.56 * length(world[1].xyz) + head * tilt * (uv.x - 0.5);
           vExposure *= 0.76 + 0.24*smoothstep(0.46,1.0,height);

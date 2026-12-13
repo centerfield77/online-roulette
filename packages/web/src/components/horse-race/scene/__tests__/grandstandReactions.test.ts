@@ -19,6 +19,39 @@ it("opens the clapping hands for a ticket throw only at that bettor's release", 
   expect(reaction({}, 260, 2.2)).toEqual(resting);
 });
 
+it("keeps an idle pair of hands close and parts the palms before the next clap", () => {
+  const waiting = reaction({}, 60).pose[2];
+  expect(waiting).toBeGreaterThan(0.6);
+  expect(waiting).toBeLessThan(1);
+  const clap = (phase: number) => reaction({phase, energy: 0.75}, 260).pose[2];
+  const samples = Array.from({length: 80}, (_, i) => clap(i * 0.075));
+  expect(Math.min(...samples)).toBeLessThan(0.06);
+  expect(Math.max(...samples)).toBe(1);
+});
+
+it("lets either arm lead the cheer without moving a ticket release to the other hand", () => {
+  for (const phase of [0, 0.82]) {
+    const viewer: RaceViewer = {
+      x: 260, z: -17, phase, energy: 0.67, yaw: 0.14, throwAt: 1.3, gesture: "cheer",
+    };
+    const pose = new Float32Array(4), mood = new Float32Array(4);
+    const right: number[] = [], left: number[] = [];
+    for (let frame = 0; frame < 180; frame++) {
+      sampleRaceViewer(viewer, frame / 60, 263, 9, 1, -100, pose, mood, 0);
+      right.push(pose[2]);
+      left.push(mood[3]);
+    }
+    expect(Math.max(...right) > Math.max(...left)).toBe(phase === 0);
+    for (const arm of [left, right]) {
+      expect(Math.max(...arm)).toBeGreaterThan(0.22);
+      expect(Math.min(...arm)).toBeGreaterThanOrEqual(0);
+      expect(Math.max(...arm)).toBeLessThanOrEqual(1);
+    }
+    expect(right.indexOf(Math.max(...right))).not.toBe(left.indexOf(Math.max(...left)));
+    expect(reaction(viewer, 263, 1.3).pose[2]).toBe(1);
+  }
+});
+
 it("lets some phone users look down after the field passes while others keep recording", () => {
   const phone = { gesture: "cap", energy: 0.12 } as const;
   const approaching = reaction(phone, 255).pose;

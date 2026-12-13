@@ -76,7 +76,9 @@ export function sampleRaceViewer(
   // Photographers follow the leader. Some bettors keep watching a horse a
   // few lengths behind and only start to react as it comes level with them.
   const delayed = Math.sin(phase * 3.27);
-  const dx = leadX - x - (lens ? 0 : 3.5 + 11 * energy + 1.5 * delayed);
+  const cheering = gesture === "cheer" || gesture === "clap";
+  const favourite = cheering ? 1 + 16 * (0.5 + 0.5 * delayed) ** 2 : 3.5 + 11 * energy + 1.5 * delayed;
+  const dx = leadX - x - (lens ? 0 : favourite);
   // From the pavilion, the far edge of the home straight is over 100 m
   // away. React to the time left until the horse draws level, but pan
   // through the actual, much smaller angle seen from that distance.
@@ -104,12 +106,12 @@ export function sampleRaceViewer(
   const watching = 1 - passed * review;
   const action = lift * (0.58 + 0.42 * Math.min(1, excitement)) * watching;
   const beat = time + phase * 0.71;
-  const pulse = Math.sin(beat * (2.07 + 1.82 * energy) + 0.71 * scan);
+  const cadence = beat * (2.07 + 1.82 * energy) + 0.71 * scan;
+  const pulse = Math.sin(cadence);
   const anticipation = action * (0.52 + 0.48 * pulse);
   const shout = ease(Math.sin(beat * (5.2 + 2.8 * energy) + delayed * pulse), -0.53, 0.82);
   const sinceThrow = upsetTime - viewer.throwAt;
   const toss = ease(sinceThrow, -0.45, -0.034) * (1 - ease(sinceThrow, 0.16, 0.81));
-  const cheering = gesture === "cheer" || gesture === "clap";
   const enthusiasm = ease(energy, 0.07, 0.63);
   const reaction = (cheering ? 0.24 + 0.76 * enthusiasm : lens ? 0.08 : 0.45) * action;
   const attention = near * watching;
@@ -122,13 +124,28 @@ export function sampleRaceViewer(
   // different runner. A camera held to the eye steadies the head.
   const look = lens ? 0 : near * (0.021 + 0.03 * energy) * Math.sin(4.2 * beat + scan);
   pose[slot] = (tracking + look) * attention + ready * (1 - attention);
-  pose[slot + 1] = glance - 0.085 * reaction * shout + 0.028 * scan + 0.33 * look;
+  // Some rise out of a lean and call with their chin up. Others keep
+  // their eyes level, especially when a camera is pressed to the face.
+  const call = cheering ? reaction * (0.063 + 0.088 * energy) * shout : 0.085 * reaction * shout;
+  pose[slot + 1] = glance - call + 0.028 * scan + 0.33 * look;
+  let secondArm = 0;
   if (gesture === "clap") {
-    // A brief contact and a slower recovery, in short, irregular bursts.
-    const rhythm = Math.cos(beat * (13.25 + 6.31 * energy) + 0.67 * scan);
-    pose[slot + 2] = ease(rhythm, -1.0, 0.79) * lift * ease(anticipation, 0.05, 0.38) * (1 - toss);
+    // Rest with the palms almost together between bursts, rather than
+    // freezing at the widest point in the cycle.
+    const rhythm = Math.cos(beat * (13.25 + 6.31 * energy) + 0.67 * scan + 0.51 * pulse);
+    const active = lift * ease(anticipation, 0.035, 0.31);
+    const waiting = 0.78 + 0.17 * delayed;
+    const contact = ease(rhythm, -0.91, 0.84);
+    pose[slot + 2] = (waiting + (contact - waiting) * active) * (1 - toss);
   } else if (gesture === "cheer") {
-    pose[slot + 2] = Math.max(toss, reaction * (0.09 + 0.91 * ease(anticipation, 0.09, 0.92)));
+    // The other fist follows a little later and often stops at the
+    // chest. Ticket releases always use the original throwing hand.
+    const punch = reaction * (0.12 + 0.87 * anticipation);
+    const answer = reaction * (0.03 + 0.89 * ease(energy, 0.38, 0.97) *
+      ease(pulse - 0.46 * Math.cos(cadence), -0.91, 1.09));
+    const left = Math.sin(phase * 5.3) < -0.19;
+    pose[slot + 2] = Math.max(toss, left ? answer : punch);
+    secondArm = left ? punch : answer;
   } else if (phone) {
     // A phone can shoot over a neighbour's shoulder or just above
     // chest level. The wrist settles after aiming.
@@ -154,5 +171,7 @@ export function sampleRaceViewer(
   const vocal = cheering ? 1.0 : 0.13 + 0.38 * energy;
   expression[slot + 1] = reaction * vocal * (0.07 + 0.93 * shout) * (0.35 + 0.65 * ease(pulse, -0.7, 0.5));
   expression[slot + 2] = reaction * (0.37 + energy * 0.63) * (0.81 + 0.19 * scan);
-  expression[slot + 3] = gesture === "clap" ? toss : 0;
+  // Only clappers need a separate release. Reuse that lane for the
+  // second fist to stay within the WebGL attribute limit.
+  expression[slot + 3] = gesture === "clap" ? toss : secondArm;
 }

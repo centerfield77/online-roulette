@@ -182,8 +182,10 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, supp
         // turn them about the neck even when a fist is above the forehead.
         bool head = face || hair || part == 6.0 || (part == 0.0 && position.y > 1.51);
         bool neck = part == 12.0;
-        if (!head && !neck) transformed += lift * pose.z;
-        vec3 n = part == 7.0 ? mix(normal, surface.xyz, pose.z) : normal;
+        bool arm = part == 7.0 || part == 9.0;
+        float reachArm = fist && arm && position.x < 0.0 ? mood.w : pose.z;
+        if (!head && !neck) transformed += lift * reachArm;
+        vec3 n = part == 7.0 ? mix(normal, surface.xyz, reachArm) : normal;
         if (part == 7.0) {
           float seam = smoothstep(1.334,1.389,position.y) * (1.0-smoothstep(0.12,0.21,position.z));
           transformed.x *= 1.0 - 0.15 * seam;
@@ -215,7 +217,6 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, supp
         }
         float panRatio = fract(style.w);
         bool camera = panRatio > 0.92;
-        bool arm = part == 7.0 || part == 9.0;
         // The hips shift over the loaded foot as the field passes.
         // A photographer bends both knees to steady the telephoto lens.
         float balance = fract(19.3 * style.x + 11.1 * style.y) - 0.5;
@@ -265,17 +266,53 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, supp
         }
         // Bettors interrupt a clap to toss their tickets. Bend the right
         // sleeve at the elbow and carry the palm and fingers together.
-        if (mood.w > 0.0 && position.x > 0.0 && (part == 7.0 || part == 9.0)) {
+        if (clapping && mood.w > 0.0 && position.x > 0.0 && arm) {
           float elbow = smoothstep(0.054, 0.16, position.z);
           float palm = smoothstep(0.17, 0.32, position.z);
           transformed += mood.w * mix(vec3(0.05,0.441,0.046) * elbow, vec3(0.16,0.557,-0.139), palm);
         }
-        // Rotate about the shoulder so lowered fists don't all rest at face height.
-        if (arm && (clapping || (fist && position.x > 0.0))) {
+        if (arm && (clapping || fist)) {
           vec2 shoulder = vec2(1.336,0.025);
-          float pitch = clapping
-            ? (0.42 - 0.74 * traits.x - 0.29 * mood.z - 0.54 * pose.w) * (1.0 - mood.w)
-            : (0.17 + 0.89 * style.y) * (1.0 - pose.z);
+          float pitch;
+          float side = sign(position.x);
+          if (clapping) {
+            // Both palms share an oblique striking plane. One hand
+            // receives the other, then follows a short way on impact.
+            // Keep the wrist and its cuff together when tilting the pair.
+            float reach = smoothstep(0.094,0.285,position.z) * (1.0 - mood.w);
+            float lead = (traits.z < 0.5 ? -0.28 : 0.28) + 1.44 * (traits.z - 0.5);
+            float strike = pose.z - 0.5;
+            float slant = lead * reach * (0.61 + 0.17 * strike);
+            mat2 bank = mat2(cos(slant),sin(slant),-sin(slant),cos(slant));
+            vec2 centre = vec2(0.0,1.30+0.067*pose.z);
+            transformed.xy = centre + bank * (transformed.xy - centre);
+            n.xy = bank * n.xy;
+            float twist = (0.39 - 0.78 * style.x) * reach;
+            mat2 rotatePalms = mat2(cos(twist),sin(twist),-sin(twist),cos(twist));
+            vec2 plane = vec2(0.0,0.378);
+            transformed.xz = plane + rotatePalms * (transformed.xz - plane);
+            n.xz = rotatePalms * n.xz;
+            transformed.x += reach * lead * (0.063 + 0.073 * strike);
+            pitch = (0.49 - 0.74 * traits.x - 0.25 * mood.z - 0.47 * pose.w) * (1.0 - mood.w);
+          } else {
+            // A firmer wrist on the raised side and an independently
+            // folded elbow at rest. The shoulder itself stays anchored.
+            float forearm = smoothstep(0.152,0.273,position.z);
+            float low = 1.0 - smoothstep(0.0,0.75,reachArm);
+            float inward = side * forearm * (0.39 + 0.42 * traits.y) * (1.0 - 0.4 * reachArm);
+            vec2 axis = normalize(vec2(1.0,inward));
+            mat2 curl = mat2(axis,vec2(-axis.y,axis.x));
+            vec2 wrist = vec2(side*(0.225+0.133*reachArm),0.327-0.142*reachArm);
+            transformed.xz = wrist + curl * (transformed.xz - wrist);
+            n.xz = curl * n.xz;
+            float flex = forearm * low * (0.56 + 0.60 * traits.x + side * (style.x > 0.5 ? 0.45 : -0.45));
+            mat2 fold = mat2(cos(flex),sin(flex),-sin(flex),cos(flex));
+            vec2 elbow = vec2(1.082,0.156) + vec2(0.49,0.045) * reachArm;
+            transformed.yz = elbow + fold * (transformed.yz - elbow);
+            n.yz = mix(n.yz,fold * n.yz,0.47);
+            transformed.x -= side * forearm * (1.0-reachArm) * (0.041 + 0.068 * traits.y);
+            pitch = (0.13 + 0.30 * style.y + 0.10 * side) * (1.0 - reachArm);
+          }
           pitch *= smoothstep(0.025,0.19,length(position.yz - shoulder));
           mat2 swing = mat2(cos(pitch),sin(pitch),-sin(pitch),cos(pitch));
           transformed.yz = shoulder + swing * (transformed.yz - shoulder);
@@ -407,6 +444,15 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, supp
         float follow = head ? 1.0 : 0.0;
         if (neck) follow = smoothstep(1.405, 1.493, position.y);
         if (hair) follow *= smoothstep(1.31, 1.53, transformed.y);
+        if ((clapping || fist) && follow > 0.0) {
+          // Counterbalance the active arm. Roll the hair, face and
+          // ears together about the neck without tipping the collar.
+          float balanceHead = fist ? 0.106 * (pose.z - mood.w) : 0.14 * (traits.z - 0.5) * mood.z;
+          float angle = follow * (balanceHead + 0.048 * pose.x + 0.107 * (traits.y - 0.5));
+          mat2 bank = mat2(cos(angle),sin(angle),-sin(angle),cos(angle));
+          transformed.xy = vec2(0.0,1.465) + bank * (transformed.xy - vec2(0.0,1.465));
+          n.xy = bank * n.xy;
+        }
         float turn = pose.x * mix(0.13 * pelvis + (panRatio - 0.13) * upper, 1.0, follow);
         float tilt = pose.y * follow;
         mat2 nod = mat2(cos(tilt), sin(tilt), -sin(tilt), cos(tilt));
@@ -448,7 +494,7 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, supp
         float hip = (0.076 + 0.075 * style.x) * load;
         float sway = 0.058 * pose.x - 0.084 * load + (traits.y - 0.5) * 0.112;
         transformed.x += pelvis * hip + upper * sway;
-        float rise = mood.z * (0.031 + 0.041 * mood.y) + 0.053 * mood.w;
+        float rise = mood.z * (0.031 + 0.041 * mood.y) + 0.053 * (fist ? max(pose.z,mood.w) : mood.w);
         transformed.y += pelvis * (rise - 0.166 * crouch - 0.025 * abs(load));
         n.xz = pan * n.xz;
         mat3 body = mat3(instanceMatrix);
@@ -562,7 +608,7 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, supp
           float chin = smoothstep(0.88,1.04,p.y);
           photo.rgb = mix(photo.rgb, skin, 0.79 * chin);
           photo.rgb *= 1.0 - 0.31 * cheek - 0.37 * chin;
-          float gap = opening * 0.065 * (1.0 - smoothstep(0.08,0.39,abs(p.x)));
+          float gap = opening * (0.078 + 0.046 * vTraits.x) * (1.0 - smoothstep(0.08,0.39,abs(p.x)));
           float inside = (1.0 - smoothstep(gap, gap+0.014, abs(line))) * smoothstep(0.001, 0.024, gap);
           vec3 lips = mix(vec3(0.039,0.012,0.014), vec3(0.35,0.26,0.20), smoothstep(0.015,0.035,-line));
           photo.rgb = mix(photo.rgb, lips, inside * (smiling ? 0.0 : 0.75));
