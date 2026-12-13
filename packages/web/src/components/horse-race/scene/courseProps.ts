@@ -3,6 +3,7 @@ import { createCourseFlowers } from "./paddockFlowers";
 import { createSignTexture } from "./textures";
 import { createFinishBanner, createFinishPostArt, createFurlongNumberAtlas } from "./courseSignTextures";
 import type { VisionInfo } from "./turfVision";
+import { createEventPost } from "./eventPost";
 import type { ClothFlags } from "./clothFlag";
 import { createFlagMaterial, createFlagUniforms } from "./flag";
 import { createFlagCloth } from "./flagTextures";
@@ -123,6 +124,8 @@ export class CourseProps {
   private readonly furlongAtlas = createFurlongNumberAtlas();
   private readonly finishArt = createFinishPostArt();
   private readonly banner = createFinishBanner();
+  private readonly eventPost = createEventPost();
+  private regularPost?: THREE.Group;
   private readonly finishBed = createCourseFlowers(9.8, 1.25, 0.33, [0, 4, 1, 4, 0, 6]);
   /** 物理エンジンで布を動かす旗。物理エンジンを読み込むまでは null で、旗は頂点シェーダーでなびかせる */
   private clothFlags: ClothFlags | null = null;
@@ -132,10 +135,12 @@ export class CourseProps {
     sunDirection: THREE.Vector3
   ) {
     this.flagUniforms = createFlagUniforms(sunDirection);
-    this.disposables.push(this.furlongAtlas, this.finishArt, this.flagCloth, this.finishBed, this.banner);
+    this.disposables.push(this.furlongAtlas, this.finishArt, this.flagCloth, this.finishBed, this.banner, this.eventPost);
   }
 
   setFinishBanner(info: VisionInfo | null, distance: number) {
+    this.eventPost.update(info);
+    if (this.regularPost) this.regularPost.visible = !this.eventPost.mesh.visible;
     const course = `${info?.surface ?? ""} ${distance.toLocaleString("en-US")}m`.trim();
     this.banner.print(info ? `${info.raceNumber}R` : "", info?.title || "中山競馬場", course);
   }
@@ -152,6 +157,8 @@ export class CourseProps {
 
   /** 前回の組み立てで複製したジオメトリを捨てる（コースを組み直すたびに呼ぶ） */
   releaseInstances() {
+    this.regularPost = undefined;
+    this.eventPost.mesh.removeFromParent();
     this.instanceDisposables.forEach((d) => d.dispose());
     this.instanceDisposables = [];
   }
@@ -267,13 +274,17 @@ export class CourseProps {
 
   finishPost() {
     const group = new THREE.Group();
+    const regular = new THREE.Group();
+    this.regularPost = regular;
+    regular.visible = !this.eventPost.mesh.visible;
+    group.add(regular, this.eventPost.mesh);
     const archFrame = new THREE.Group();
     // Keep the crest above the sight slit but within the finish-line camera.
     archFrame.scale.set(0.89, 0.80, 1);
-    group.add(archFrame);
+    regular.add(archFrame);
     const post = this.build(this.models.finishPost, { material: this.signMaterial("finish", this.finishArt.texture) });
-    post.scale.set(0.63, 0.84, 1);
-    archFrame.add(post);
+    post.scale.set(0.63, 0.84, 1).multiply(archFrame.scale);
+    group.add(post);
 
     // Nakayama's decorated winning post has a high horseshoe-shaped arch around
     // the photo slit. Keep the field visible between its narrow uprights.
@@ -319,7 +330,7 @@ export class CourseProps {
     mirror.receiveShadow = true;
     group.add(mirror);
     this.instanceDisposables.push(silver, glass);
-    this.addFinishHardware(group);
+    this.addFinishHardware(group, regular);
 
     // Step the beds down towards the track. Offset the second row so
     // the flowers mask the base rather than ending along a ruler edge.
@@ -346,17 +357,20 @@ export class CourseProps {
     return group;
   }
 
-  private addFinishHardware(group: THREE.Group) {
-    // One batch for the enamelled uprights, footing plates, timing
-    // slit surround and the folded returns behind the two banners.
-    const blocks: [number, number, number, number, number, number, string][] = [];
+  private addFinishHardware(group: THREE.Group, regular: THREE.Group) {
+    // Keep the arch fittings separate from the permanent timing slit
+    // and banner supports when changing the fascia between races.
+    type Block = [number, number, number, number, number, number, string];
+    const arch: Block[] = [], blocks: Block[] = [];
     for (const side of [-1, 1]) {
       const x = side * 2.21;
-      blocks.push(
+      arch.push(
         [side * 2.127, 1.42, 0.318, 0.055, 1.89, 0.063, "#d4dfdc"],
         [x, 0.58, 0.15, 0.406, 0.38, 0.49, "#143853"],
         [x, 0.78, 0.15, 0.416, 0.047, 0.507, "#8ca1a4"],
         [x, 2.36, 0.15, 0.383, 0.026, 0.414, "#0c3148"],
+      );
+      blocks.push(
         [side * 0.129, 2.22, 0.181, 0.044, 3.84, 0.136, "#d0d5ca"],
         [side * 0.164, 2.22, 0.145, 0.03, 3.84, 0.117, "#1b313a"],
         [side * 8.23, 0.535, 0.27, 6.42, 0.566, 0.089, "#274539"],
@@ -364,12 +378,17 @@ export class CourseProps {
     }
     blocks.push([0, 4.118, 0.18, 0.354, 0.093, 0.164, "#193347"]);
     const block = new THREE.BoxGeometry();
-    const hardware = new THREE.InstancedMesh(block, this.material("FinishHardware", new THREE.Color(0xffffff)), blocks.length);
-    blocks.forEach(([x, y, z, w, h, d, tint], i) => {
-      hardware.setMatrixAt(i, new THREE.Matrix4().makeScale(w, h, d).setPosition(x, y, z));
-      hardware.setColorAt(i, new THREE.Color(tint));
-    });
-    hardware.receiveShadow = hardware.castShadow = true;
+    const paint = this.material("FinishHardware", new THREE.Color(0xffffff));
+    for (const [parent, pieces] of [[group, blocks], [regular, arch]] as const) {
+      const hardware = new THREE.InstancedMesh(block, paint, pieces.length);
+      pieces.forEach(([x, y, z, w, h, d, tint], i) => {
+        hardware.setMatrixAt(i, new THREE.Matrix4().makeScale(w, h, d).setPosition(x, y, z));
+        hardware.setColorAt(i, new THREE.Color(tint));
+      });
+      hardware.receiveShadow = hardware.castShadow = true;
+      parent.add(hardware);
+      this.instanceDisposables.push(hardware);
+    }
 
     const panels = new THREE.PlaneGeometry(6.38, 0.53, 60, 4);
     const left = panels.clone();
@@ -388,8 +407,7 @@ export class CourseProps {
       panel.receiveShadow = true;
       group.add(panel);
     }
-    group.add(hardware);
-    this.instanceDisposables.push(block, hardware, panels, left);
+    this.instanceDisposables.push(block, panels, left);
   }
 
   patrolTower() {

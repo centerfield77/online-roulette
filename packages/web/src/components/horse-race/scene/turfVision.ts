@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { FullScreenQuad } from "three/examples/jsm/postprocessing/Pass.js";
 import type { MarginLabels } from "../../../utils/raceResult";
+import type { RaceGrade } from "../../../utils/horseRaceStorage";
 import { numberInk } from "../broadcastGraphics";
 import { createLedModuleDetail, LED_MODULE_SIZE, LEDS_PER_MODULE } from "./ledTextures";
 import { PHOTO_VIEW_HEIGHT, PHOTO_TAG_BAND } from "./photoFinish";
@@ -32,6 +33,7 @@ export interface VisionLabels extends MarginLabels {
 
 export interface VisionInfo {
   raceNumber: number;
+  grade?: RaceGrade;
   distanceMeters?: number;
   /** 中央の出馬表に出すレース名（格付けを含む） */
   title: string;

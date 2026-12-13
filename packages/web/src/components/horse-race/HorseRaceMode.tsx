@@ -263,6 +263,7 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
     // 着順・着差・時計はシーンがレースの進み具合から決めるので、ここではレースの情報と表示の言葉だけ渡す
     scene.setVision({
       raceNumber,
+      grade: raceGrade,
       title: `${raceName || t("race.vision.title")}${raceGrade ? ` (${raceGrade})` : ""}`,
       surface: t(`race.course.surfaces.${surface}`),
       going: t(`race.course.goings.${surface}.${going}`),

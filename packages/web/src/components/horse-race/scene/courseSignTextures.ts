@@ -7,7 +7,7 @@ import * as THREE from "three";
 /**
  * 2D Canvas 要素とそのコンテキストを初期化して返す
  */
-const makeCanvas = (width: number, height: number) => {
+export const makeCanvas = (width: number, height: number) => {
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
@@ -21,7 +21,7 @@ const makeCanvas = (width: number, height: number) => {
 /**
  * Canvas から標識用 Three.js テクスチャを生成して共通設定を適用する
  */
-const toSignTexture = (canvas: HTMLCanvasElement): THREE.CanvasTexture => {
+export const toSignTexture = (canvas: HTMLCanvasElement): THREE.CanvasTexture => {
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 8;
