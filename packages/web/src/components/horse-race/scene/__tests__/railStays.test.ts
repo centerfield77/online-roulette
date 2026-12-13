@@ -3,21 +3,27 @@ import { NAKAYAMA_INNER } from "../../../../utils/trackPath";
 import { createRailStay, railStayProfile, railStayTransforms } from "../railStays";
 
 it.each([
-  { inner: true, top: 0.64, heel: -0.436, toe: -1.23 },
+  { inner: true, top: 0.78248, heel: -0.36667, toe: -1.167 },
   { inner: false, top: 0.83, heel: 0, toe: -0.84 },
 ])("fits the rail stay to a sloping verge without pulling the top off its post (inner=$inner)", ({ inner, top, heel, toe }) => {
   const post = new THREE.Matrix4().makeRotationY(0.78)
     .scale(new THREE.Vector3(0.52, 1.08, 1)).setPosition(810, 2, 810);
-  const base = new THREE.Vector3(0, 0, toe).applyMatrix4(post);
   const ground = (x: number, z: number) => 1.65 + 0.12 * (x - 810) - 0.09 * (z - 810);
   const original = post.clone();
   const [stay] = railStayTransforms(inner, [post], ground);
   const attach = new THREE.Vector3(0, top, heel);
   expect(attach.clone().applyMatrix4(stay).distanceTo(attach.applyMatrix4(post))).toBeLessThan(1e-6);
   expect(post.equals(original)).toBe(true);
-  expect(new THREE.Vector3(0, 0, toe).applyMatrix4(stay).y).toBeCloseTo(ground(base.x, base.z), 6);
+  const base = new THREE.Vector3(0, 0, toe).applyMatrix4(stay);
+  expect(base.y).toBeCloseTo(ground(base.x, base.z), 6);
   const upright = new THREE.Vector3(0, 0, heel).applyMatrix4(stay);
   expect(upright.y).toBeCloseTo(ground(upright.x, upright.z), 6);
+  const offset = base.clone().sub(upright).setY(0);
+  expect(offset.length()).toBeCloseTo(heel - toe, 6);
+  // Look squarely at a bank of rails. Both feet must remain distinct
+  // and neither can lean back onto the running line.
+  expect(offset.dot(new THREE.Vector3(1, 0, 0).transformDirection(post))).toBeLessThan(-0.6);
+  expect(offset.dot(new THREE.Vector3(0, 0, 1).transformDirection(post))).toBeLessThan(-0.2);
   const mesh = createRailStay(inner);
   const positions = mesh.getAttribute("position");
   const verge = mesh.getAttribute("verge");

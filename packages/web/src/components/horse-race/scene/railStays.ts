@@ -2,33 +2,46 @@ import * as THREE from "three";
 import { nearestCoursePoint } from "../../../utils/trackPath";
 
 type GroundLevel = (x: number, z: number) => number;
+// The kickers run along the rail as well as away from it. A purely
+// transverse brace disappears behind its upright in a side-on pan.
+const sweep = (inner: boolean) => inner ? 1.273 : 1.12;
+// The inside fixing is centred on the third sample of the swept bend
+// in tools/blender/rails.py. The outer upright remains straight.
 export const railStayProfile = (inner: boolean) => inner
-  ? { top: 0.64, heel: -0.436, toe: -1.23 }
+  ? { top: 0.78248, heel: -0.36667, toe: -1.167 }
   : { top: 0.83, heel: 0, toe: -0.84 };
 
 /** Both glTF rail types face the runners along +Z. Keep the attachment
  * on the post as the ground drops away on its field side. */
 export function railStayTransforms(inner: boolean, matrices: THREE.Matrix4[], groundLevel: GroundLevel) {
   const { top, heel, toe } = railStayProfile(inner);
+  const cos = Math.cos(sweep(inner)), sin = Math.sin(sweep(inner));
   const foot = new THREE.Vector3();
   const stays: THREE.Matrix4[] = [];
   for (const transform of matrices) {
     const e = transform.elements;
     // Slivers closing oblique ends have no room for another brace.
     if (e[0] ** 2 + e[2] ** 2 < 0.20) continue;
-    foot.set(0, 0, toe).applyMatrix4(transform);
-    if (nearestCoursePoint(foot.x, foot.z).clearance < 0.25) continue;
-    const toeY = groundLevel(foot.x, foot.z);
     foot.set(0, 0, heel).applyMatrix4(transform);
     const heelY = groundLevel(foot.x, foot.z);
+    // Pivot around the centre of the split collar, including where a
+    // tight curve has shortened the rail's longitudinal basis.
+    const zx = cos * e[8] + sin * e[10], zz = cos * e[10] - sin * e[8];
+    const x = foot.x + (toe - heel) * zx, z = foot.z + (toe - heel) * zz;
+    if (nearestCoursePoint(x, z).clearance < 0.25) continue;
+    const toeY = groundLevel(x, z);
     const jointY = e[13] + e[5] * top;
     if (jointY - Math.max(toeY, heelY) < 0.16) continue;
     // Keep the collar and bolt round even when a module is cut short.
     const stay = transform.clone();
     const s = stay.elements;
-    s[0] = e[10];
+    s[0] = zz;
     s[1] = 0;
-    s[2] = -e[8];
+    s[2] = -zx;
+    s[8] = zx;
+    s[10] = zz;
+    s[12] = foot.x - zx * heel;
+    s[14] = foot.z - zz * heel;
     // Follow the crossfall between the two sockets. This anchors both
     // tufts while preserving the exact height of the bolted joint.
     s[5] = (jointY - heelY) / top;
@@ -71,6 +84,7 @@ export function createRailStay(inner: boolean) {
   ring(0, 0.108, toe + 0.019, 0.026, paint, angle);
   ring(0, top, heel, 0.026, paint, angle);
   // A split collar wraps around the upright at the upper joint.
+  const collar = position.length;
   ring(0, top - 0.059, heel, 0.042, boot, 0, false);
   ring(0, top - 0.048, heel, 0.053, contact);
   ring(0, top + 0.043, heel, 0.053, paint);
@@ -91,6 +105,16 @@ export function createRailStay(inner: boolean) {
     }
   }
 
+  // Tilt the sleeve and both fasteners together to follow the post
+  // through the bend. Its tangent has dz/dy = 0.905 before the sweep.
+  if (inner) {
+    const axis = new THREE.Vector3(-0.905 * Math.sin(sweep(inner)), 1, 0.905 * Math.cos(sweep(inner))).normalize();
+    const turn = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), axis);
+    const pivot = new THREE.Vector3(0, top, heel), p = new THREE.Vector3();
+    for (let i = collar; i < position.length; i += 3) {
+      p.fromArray(position, i).sub(pivot).applyQuaternion(turn).add(pivot).toArray(position, i);
+    }
+  }
   // Five crossed clumps replace ten solid triangular fans per socket.
   // The same twenty triangles now carry the track's individual leaf tips.
   const hardware = position.length / 3;
@@ -100,6 +124,9 @@ export function createRailStay(inner: boolean) {
   for (let i = 0; i < 8; i++) uv[(shaft + 8 + i) * 2] = 1;
   const stem = new THREE.Color("#304021"), tip = new THREE.Color("#788944");
   for (const centre of [toe, heel]) {
+    // The base of the curved post sits further back than the clamp.
+    const offset = inner && centre === heel ? -0.45 - heel : 0;
+    const x = -offset * Math.sin(sweep(inner)), z = centre + offset * Math.cos(sweep(inner));
     for (let i = 0; i < 5; i++) {
       // Shoots emerge from pockets beside the socket. A narrow root
       // widens into a lopsided fan, with open ground between the pockets.
@@ -108,14 +135,15 @@ export function createRailStay(inner: boolean) {
       const radius = 0.069 + 0.016 * Math.cos(4 * a);
       const width = 0.066 + 0.012 * Math.sin(3 * a);
       const rise = 0.081 + 0.018 * Math.sin(2 * a);
+      const lean = Math.cos(2.8 * a);
       const p = position.length / 3;
       for (const t of [0, 1]) {
         const r = radius + t * (0.020 + 0.011 * Math.sin(5 * a));
         const tint = t ? tip : stem;
         for (const side of [-1, 1]) {
           const span = side * width * (t ? 1 : 0.57) + t * 0.016 * Math.cos(4 * a);
-          const top = rise + side * 0.018 * Math.cos(2.8 * a);
-          position.push(r * dx - span * dz, t ? top : -0.041, centre + r * dz + span * dx);
+          const top = rise + side * (0.015 * lean + Math.sign(lean) * 0.003);
+          position.push(x + r * dx - span * dz, t ? top : -0.041, z + r * dz + span * dx);
           color.push(tint.r, tint.g, tint.b);
           uv.push((side + 1) / 2, t);
         }

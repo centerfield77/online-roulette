@@ -100,7 +100,7 @@ const POST_BOUNCE = /* glsl */ `
   }
 `;
 
-function createStayMaterials(uniforms: CourseUniforms, atlas: THREE.Texture) {
+function createStayMaterials(uniforms: CourseUniforms, atlas: THREE.Texture, detail: THREE.Data3DTexture) {
   const paint = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.64, metalness: 0.06, alphaToCoverage: true });
   const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
   // Cut out the same leaves in the shadow map to keep each clump from casting a solid rectangle.
@@ -108,8 +108,28 @@ function createStayMaterials(uniforms: CourseUniforms, atlas: THREE.Texture) {
     if (material === paint) {
       centroidColors(shader);
       shader.uniforms.uSkyHorizon = uniforms.uSkyHorizon;
+      shader.uniforms.uRailDetail = { value: detail };
+      const surface = "centroid varying vec3 vStayPoint;\n";
+      shader.vertexShader = surface + shader.vertexShader.replace("#include <project_vertex>", `
+        vStayPoint = position * vec3(1.82, 0.87, 1.28) + vec3(3.43, 1.28, 2.76) * vVerge.w;
+        #include <project_vertex>
+      `);
       shader.fragmentShader = "uniform vec3 uSkyHorizon; uniform float uWetness;\n" +
-        POST_BOUNCE + shader.fragmentShader;
+        surface + "uniform sampler3D uRailDetail;\n" + POST_BOUNCE + shader.fragmentShader
+          .replace("#include <color_fragment>", `
+            #include <color_fragment>
+            if (vVerge.z < 0.5) {
+              // The same enamel as the upright, with exposed zinc at the
+              // edges of chips and a darker return inside the socket.
+              vec3 paint = texture(uRailDetail, vStayPoint).rgb;
+              float scratch = smoothstep(0.16, 0.54, paint.b);
+              float run = smoothstep(0.061, 0.34, paint.r);
+              float dirt = smoothstep(0.12, 0.44, paint.g) * (1.0 - smoothstep(0.08, 0.56, vVerge.x));
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.31, 0.32, 0.27), 0.70 * scratch);
+              diffuseColor.rgb *= 1.0 - 0.30 * run;
+              diffuseColor.rgb *= mix(vec3(1.0), vec3(0.72, 0.46, 0.37), dirt);
+            }
+          `);
     }
     shader.uniforms.uBladeAtlas = { value: atlas };
     shader.uniforms.uWetness = uniforms.uWetness;
@@ -413,7 +433,7 @@ export const createModelRails = (gltf: GLTF, uniforms: CourseUniforms, layout: R
   const group = new THREE.Group();
   const detail = createRailDetail();
   const disposables: Array<{ dispose: () => void }> = [detail];
-  const stay = createStayMaterials(uniforms, bladeAtlas);
+  const stay = createStayMaterials(uniforms, bladeAtlas, detail.texture);
   const projection = new RailShadow(uniforms.uSunDir.value);
   disposables.push(stay.paint, stay.depth);
   const sides = [

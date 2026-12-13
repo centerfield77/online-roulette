@@ -34,14 +34,15 @@ it("keeps the fittings centred on the inner and outer pipes and shares the weath
     // One draw apiece for the beams, the hardware and the braces on each side.
     const meshes = rails.group.children as THREE.InstancedMesh[];
     expect(meshes).toHaveLength(6);
+    const volumes = new Set();
     for (const mesh of meshes.filter(mesh => mesh.geometry.hasAttribute("verge"))) {
       const brace = inspectMaterial(mesh);
       expect(brace.uWetness).toBe(uniforms.uWetness);
       expect(brace.uSkyHorizon).toBe(uniforms.uSkyHorizon);
       expect(brace.uBladeAtlas.value).toBe(atlas);
+      volumes.add(brace.uRailDetail.value);
     }
     const panels = meshes.filter(mesh => !mesh.geometry.hasAttribute("verge"));
-    const volumes = new Set();
     for (const [paint, fixing] of [[panels[0], panels[1]], [panels[2], panels[3]]]) {
       const tube = paint.geometry.getAttribute("aTube");
       const hardware = inspectMaterial(fixing);
