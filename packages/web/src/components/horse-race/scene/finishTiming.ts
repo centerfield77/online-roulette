@@ -15,23 +15,25 @@ function timingFaces() {
     ctx.fill();
   };
   const casePaint = ctx.createLinearGradient(0, -192, 0, 192);
-  casePaint.addColorStop(0, "#828880");
-  casePaint.addColorStop(0.22, "#c3c1b3");
-  casePaint.addColorStop(0.74, "#a7a696");
-  casePaint.addColorStop(1, "#848677");
+  casePaint.addColorStop(0, "#585f5d");
+  casePaint.addColorStop(0.22, "#a3a397");
+  casePaint.addColorStop(0.64, "#8c9188");
+  casePaint.addColorStop(1, "#686f65");
   disc(188, casePaint);
   // Quarter-turn fasteners, outside the lettering.
   for (let i = 0; i < 8; i++) {
     ctx.save();
     ctx.translate(0, -179);
-    disc(3.5, "#52584f");
-    disc(2.6, "#d1cec2");
-    ctx.fillStyle = "#6c746d";
-    ctx.fillRect(-1.5, -0.6, 3, 1.2);
+    disc(4.0, "#383f40");
+    ctx.translate(0, -0.48);
+    disc(3.1, "#b2baae");
+    ctx.rotate(Math.sin(i * 7.1));
+    ctx.fillStyle = "#4c5853";
+    ctx.fillRect(-2.5, -0.7, 5, 1.4);
     ctx.restore();
     ctx.rotate(Math.PI / 4);
   }
-  ctx.fillStyle = "#9b2732";
+  ctx.fillStyle = "#811f23";
   ctx.font = "bold 25px sans-serif";
   ctx.textAlign = "center";
   ctx.save();
@@ -44,10 +46,10 @@ function timingFaces() {
   disc(147, "#72786d");
   disc(142, "#172426");
   const dial = ctx.createLinearGradient(0, -138, 0, 138);
-  dial.addColorStop(0, "#708186");
-  dial.addColorStop(0.16, "#959d99");
-  dial.addColorStop(0.56, "#a7a79d");
-  dial.addColorStop(1, "#848d83");
+  dial.addColorStop(0, "#55615e");
+  dial.addColorStop(0.17, "#89918d");
+  dial.addColorStop(0.56, "#9c9c90");
+  dial.addColorStop(1, "#79807a");
   disc(137, dial);
   ctx.fillStyle = "#132630";
   for (let i = 0; i < 60; i++) {
@@ -103,8 +105,7 @@ function clockCase() {
   const { position, uv } = drum.attributes;
   const scale = 192 / 0.812;
   for (let i = 0; i < position.count; i++) {
-    if (position.getZ(i) < 0.07) uv.setXY(i, 0.015, 0.025);
-    else uv.setXY(i, (192 + position.getX(i) * scale) / 384, (320 + position.getY(i) * scale) / 512);
+    uv.setXY(i, (192 + position.getX(i) * scale) / 384, (320 + position.getY(i) * scale) / 512);
   }
   return drum;
 }
@@ -158,8 +159,14 @@ function dialFinish(map: THREE.Texture, direction: THREE.Vector4) {
         float lip = smoothstep(0.765,0.785,radius) + (1.0-smoothstep(0.012,0.028,abs(radius-0.615)));
         float pin = (1.0-smoothstep(0.036,0.049,radius)) * step(0.16,vCase.z);
         float chrome = max(pin,lip) * smoothstep(0.126,0.172,vCase.z);
-        diffuseColor.rgb = mix(diffuseColor.rgb,vec3(0.42,0.45,0.46),chrome);
-        roughnessFactor = mix(roughnessFactor,0.20,chrome);
+        // The stock atlas is projected onto the front alone. Use bare
+        // metal on the barrel so no dial lettering wraps over the sides.
+        float drum = 1.0-smoothstep(0.113,0.126,vCase.z);
+        if (vCase.z < 0.0 || radius > 0.804) {
+          diffuseColor.rgb = mix(diffuseColor.rgb,vec3(0.095,0.115,0.107),drum);
+        }
+        diffuseColor.rgb = mix(diffuseColor.rgb,vec3(0.30,0.34,0.35),chrome);
+        roughnessFactor = mix(roughnessFactor,0.25,chrome);
       `).replace("#include <metalnessmap_fragment>", `
         #include <metalnessmap_fragment>
         metalnessFactor = mix(metalnessFactor,0.81,chrome);
@@ -169,14 +176,15 @@ function dialFinish(map: THREE.Texture, direction: THREE.Vector4) {
           vec3 eye = normalize(vViewer);
           // Recessed glass under the gasket. Its slight curvature bends
           // the stand roof, reflected sky and lawn with the viewing angle.
-          vec3 ray = reflect(-eye,normalize(vec3(vCase.xy * 0.23,1.0)));
-          float pane = ray.y + 0.018*ray.x + 0.0019*sin(42.0*ray.x);
+          vec3 ray = reflect(-eye,normalize(vec3(vCase.xy * (0.29 + 0.12*radius*radius),1.0)));
+          float pane = ray.y - 0.042*ray.x - 0.34*ray.x*ray.x;
           vec3 glazing = mix(vec3(0.088,0.14,0.087),vec3(0.045,0.065,0.092),
             smoothstep(-0.20,-0.04,pane));
-          glazing += vec3(0.32,0.42,0.54)*smoothstep(0.095,0.18,pane);
-          glazing += vec3(0.38,0.42,0.45)*(1.0-smoothstep(0.0,0.038,abs(pane-0.093)));
-          float mullion = 0.66+0.34*smoothstep(0.62,0.99,cos(43.0*ray.x));
-          glazing += vec3(0.29,0.38,0.47)*mullion*(1.0-smoothstep(0.018,0.036,abs(pane-0.025)));
+          glazing += vec3(0.30,0.40,0.53)*smoothstep(0.115,0.25,pane);
+          float roof = 1.0-smoothstep(0.003,0.014+blur,abs(pane-0.129));
+          glazing += vec3(0.36,0.41,0.44)*roof*(0.82+0.16*sin(14.0*ray.x));
+          float mullion = 0.69-0.43*smoothstep(0.49,0.94,cos(57.0*ray.x));
+          glazing += vec3(0.23,0.32,0.41)*mullion*(1.0-smoothstep(0.012,0.038+blur,abs(pane-0.076)));
           float recess = smoothstep(0.49,0.59,radius);
           float shade = 0.0;
           #if NUM_DIR_LIGHTS > 0
@@ -190,8 +198,23 @@ function dialFinish(map: THREE.Texture, direction: THREE.Vector4) {
             shade = max(rim,max(h,m))*smoothstep(0.0,4.0,directionalLights[0].color.r)
               * (1.0 - smoothstep(0.088,0.108,vCase.z));
           #endif
-          outgoingLight *= (0.83-0.33*recess)*(1.0-0.53*shade);
-          outgoingLight += glazing * (0.145 + 0.36*pow(1.0-max(eye.z,0.0),3.0));
+          // In the shadow of the grandstand the raised blades still
+          // occlude the diffuse sky locally. Soften toward their tips.
+          float plate = 1.0-smoothstep(0.087,0.102,vCase.z);
+          float soft = blur + 0.018 + radius*0.044;
+          vec2 under = vCase.xy + vec2(0.0,0.014);
+          float relief = max(
+            handShade(under,uPointers.xy,${handsSpec[0].length},${handsSpec[0].width},soft),
+            handShade(under,uPointers.zw,${handsSpec[1].length},${handsSpec[1].width},soft+0.013));
+          outgoingLight *= (0.79-0.45*recess)*(1.0-max(0.56*shade,0.34*plate*relief));
+          outgoingLight += glazing * (0.152 + 0.36*pow(1.0-max(eye.z,0.0),3.0));
+        } else if (vCase.z > 0.16) {
+          // Each turned lip darkens the printed band below it. The
+          // camera platform above the case shelters the upper crescent.
+          float gap = min(radius-0.624,0.778-radius);
+          float trim = 1.0-smoothstep(0.0,0.038+blur,gap);
+          float hood = smoothstep(0.57,0.82,vCase.y);
+          outgoingLight *= (1.0-0.30*trim*(1.0-chrome))*(1.0-0.26*hood);
         }
         #include <opaque_fragment>
       `);
@@ -204,8 +227,34 @@ function dialFinish(map: THREE.Texture, direction: THREE.Vector4) {
 export function createFinishTiming() {
   const group = new THREE.Group();
   const block = new THREE.BoxGeometry();
-  const paint = new THREE.MeshStandardMaterial({ roughness: 0.52, metalness: 0.17 });
-  const mountX = 2.52;
+  const paint = new THREE.MeshStandardMaterial({ roughness: 0.62, metalness: 0.21 });
+  const mountX = 2.52, mountY = 3.54;
+  const leftDeck = 3.45, rightDeck = 4.43;
+  // Local occlusion stays attached to the metalwork even when the race
+  // shadow camera follows the field away from the timing platforms.
+  // Clock hands share the paint but sit in front of the frame (z > 0).
+  paint.onBeforeCompile = shader => {
+    const varying = "varying vec3 vTimingRig;\n";
+    shader.vertexShader = varying + shader.vertexShader.replace("#include <begin_vertex>", `
+      #include <begin_vertex>
+      vTimingRig = (instanceMatrix * vec4(position, 1.0)).xyz;
+    `);
+    shader.fragmentShader = varying + shader.fragmentShader.replace("#include <color_fragment>", `
+      #include <color_fragment>
+      if (vTimingRig.z < 0.0) {
+        float deck = vTimingRig.x < 0.0 ? ${leftDeck} : ${rightDeck};
+        float y = vTimingRig.y - deck;
+        float underDeck = (1.0-smoothstep(0.08,0.42,-y)) * (1.0-step(-0.068,y));
+        float barrel = length(vTimingRig.xy-vec2(${mountX},${mountY}));
+        float clockShade = 1.0-smoothstep(0.78,0.97,barrel);
+        // Leave the projecting lip in sunlight, darken the housing
+        // under the visor and the receiver between motor and deck.
+        float motor = smoothstep(0.096,0.15,y) * (1.0-smoothstep(0.15,0.37,y));
+        float visor = smoothstep(0.40,0.61,y) * (1.0-step(0.581,y));
+        diffuseColor.rgb *= (1.0-0.48*underDeck)*(1.0-0.62*clockShade)*(1.0-0.34*motor-0.38*visor);
+      }
+    `);
+  };
   const pieces: [number, number, number, number, number, number, string, number?][] = [];
   // Behind the lip of the arch, tie the timing column to the lintel.
   pieces.push([0, 4.27, 0.13, 0.34, 0.13, 0.25, "#385954"]);
@@ -219,7 +268,7 @@ export function createFinishTiming() {
   const map = timingFaces();
   const enamel = new THREE.MeshStandardMaterial({ map, roughness: 0.35, metalness: 0.14 });
   const barrel = lensBarrel();
-  const rigs = [[-1.86, 3.45, 0.64], [mountX, 4.43, 1.09]];
+  const rigs = [[-1.86, leftDeck, 0.64], [mountX, rightDeck, 1.09]];
   const lenses = new THREE.InstancedMesh(barrel, enamel, rigs.length);
   lenses.receiveShadow = true;
   group.add(lenses);
@@ -227,32 +276,50 @@ export function createFinishTiming() {
     const z = -1.57;
     const steps = Math.round(height / 0.91);
     for (const side of [-1, 1]) {
+      const leg = x + side * span / 2;
+      // Recess the web between the two folded returns. The inward
+      // flange is in the shadow of the clock case and the camera deck.
       pieces.push(
-        [x + side * span / 2, height / 2, z, 0.086, height, 0.18, "#a0abab"],
-        [x + side * span / 2, height / 2, z - 0.34, 0.065, height, 0.11, "#889492"],
-        [x + side * span / 2, height / 2, z - 0.17, 0.09, 0.051, 0.52, "#9da8ab"],
-        [x + side * span / 2, 0.13, z, 0.21, 0.42, 0.52, "#6b7876"],
+        [leg, height / 2, z - 0.018, 0.086, height, 0.144, "#626e70"],
+        [leg + side * 0.033, height / 2, z + 0.068, 0.023, height, 0.044, "#98a09f"],
+        [leg - side * 0.033, height / 2, z + 0.068, 0.023, height, 0.044, "#778080"],
+        [leg, height / 2, z - 0.34, 0.065, height, 0.11, "#566461"],
+        [leg, height / 2, z - 0.17, 0.09, 0.051, 0.52, "#758183"],
+        [leg, 0.13, z, 0.21, 0.42, 0.52, "#586466"],
+        [leg, height - 0.139, z - 0.17, 0.13, 0.15, 0.56, "#41494b"],
       );
+      if (x === mountX) {
+        // Four saddle clamps meet the flat back, inside the rolled rim.
+        for (const y of [mountY - 0.33, mountY + 0.33]) pieces.push([leg, y, z + 0.069, 0.13, 0.11, 0.058, "#455457"]);
+      }
     }
     const rise = height / steps;
     for (let i = 0; i < steps; i++) {
       pieces.push([x, (i + 0.5) * rise, z, 0.058, Math.hypot(rise, span), 0.071,
-        "#9cacaf", (i % 2 ? 1 : -1) * Math.atan2(span, rise)]);
+        "#7f8988", (i % 2 ? 1 : -1) * Math.atan2(span, rise)]);
       if (i > 0) {
         const leg = x + (i % 2 ? 1 : -1) * span / 2;
-        pieces.push([leg, i * rise, z + 0.06, 0.114, 0.131, 0.082, "#7b8b8f"]);
+        pieces.push(
+          [leg, i * rise, z + 0.06, 0.114, 0.131, 0.082, "#566569"],
+          [leg, i * rise, z + 0.103, 0.089, 0.111, 0.021, "#88908c"],
+        );
+        for (const dy of [-0.029, 0.029]) {
+          pieces.push([leg, i * rise + dy, z + 0.115, 0.02, 0.02, 0.017, "#526165", Math.PI / 6]);
+        }
       }
     }
     // Deck, mounting plate, motor, hood and lens behind the hood lip.
     pieces.push(
-      [x, height, z, span + 0.32, 0.135, 0.94, "#abb2ae"],
+      [x, height, z, span + 0.32, 0.135, 0.94, "#7b8280"],
+      [x, height - 0.047, z + 0.469, span + 0.32, 0.043, 0.017, "#42494b"],
+      [x, height + 0.024, z + 0.47, span + 0.33, 0.026, 0.021, "#9da7a3"],
       [x, height + 0.081, z, span + 0.34, 0.04, 0.99, "#657577"],
       [x, height + 0.129, z, 0.441, 0.061, 0.48, "#47545a"],
       [x, height + 0.195, z, 0.215, 0.11, 0.29, "#839194"],
       [x, height + 0.256, z, 0.355, 0.043, 0.46, "#313a3e"],
-      [x, height + 0.42, z - 0.02, 0.46, 0.31, 0.79, "#bcc2be"],
+      [x, height + 0.42, z - 0.02, 0.46, 0.31, 0.79, "#939c99"],
       [x, height + 0.572, z, 0.48, 0.023, 0.83, "#4a555b"],
-      [x, height + 0.608, z + 0.069, 0.52, 0.053, 1.02, "#c1cdcf"],
+      [x, height + 0.608, z + 0.069, 0.52, 0.053, 1.02, "#9fa6a6"],
       [x, height + 0.425, z + 0.39, 0.375, 0.245, 0.089, "#343b3e"],
     );
     lenses.setMatrixAt(index, new THREE.Matrix4().makeTranslation(x, height + 0.423, z + 0.47));
@@ -270,7 +337,7 @@ export function createFinishTiming() {
   const direction = new THREE.Vector4();
   const finish = dialFinish(map, direction);
   const clock = new THREE.Mesh(drum, finish);
-  clock.position.set(mountX, 3.54, -1.32);
+  clock.position.set(mountX, mountY, -1.32);
   clock.castShadow = clock.receiveShadow = true;
   group.add(clock);
   const blade = pointer();

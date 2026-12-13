@@ -22,6 +22,27 @@ it("keeps the timekeepers' rigs behind the flowers, leaving the sight line open 
     }
     const clock = hits(2.52, 3.54).find(h => h.object.children.length > 0)!.object;
     const hands = clock.children[0] as THREE.InstancedMesh;
+    // All four mountings touch the barrel back and their uprights,
+    // without protruding through the barrel. Keep the rig in one batch.
+    expect(timing.group.children).toHaveLength(3);
+    const frame = timing.group.children.find(child => child instanceof THREE.InstancedMesh
+      && child.geometry instanceof THREE.BoxGeometry) as THREE.InstancedMesh;
+    const unit = new THREE.Box3().setFromBufferAttribute(frame.geometry.attributes.position as THREE.BufferAttribute);
+    const parts = Array.from({ length: frame.count }, (_, i) => {
+      const matrix = new THREE.Matrix4();
+      frame.getMatrixAt(i, matrix);
+      return unit.clone().applyMatrix4(matrix);
+    });
+    const uprights = parts.filter(bounds => bounds.max.y - bounds.min.y >= 4);
+    for (const dx of [-0.545, 0.545]) {
+      for (const dy of [-0.33, 0.33]) {
+        const back = new THREE.Vector3(clock.position.x + dx, clock.position.y + dy, clock.position.z - 0.155);
+        const clamps = parts.filter(bounds => bounds.containsPoint(back));
+        expect(clamps).toHaveLength(1);
+        expect(clamps[0].max.z - back.z).toBeLessThan(0.01);
+        expect(uprights.some(bounds => bounds.intersectsBox(clamps[0]))).toBe(true);
+      }
+    }
     // The centre pin, bezel and both blades sit in front of the printed
     // face. Each blade clears the other even when their angles coincide.
     const front = (offset: number) => hits(2.52, 3.54 + offset)
