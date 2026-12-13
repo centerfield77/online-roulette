@@ -357,6 +357,50 @@ it("moves the near side of the neck under foreleg load without pulling the mane 
   skin.dispose();
 });
 
+it("胸前のくぼみから首の付け根まで皮膚が滑らかにつながり、陰影が輪郭に沿う", () => {
+  const p = new THREE.Float32BufferAttribute([
+    0.98, 1.412, 0, 0.98, 1.415, 0, 0.98, 1.418, 0,
+  ], 3);
+  const n = new THREE.Float32BufferAttribute([1, 0, 0, 1, 0, 0, 1, 0, 0], 3);
+  const skin = new THREE.BufferGeometry().setAttribute("position", p).setAttribute("normal", n)
+    .setAttribute("skinIndex", new THREE.Uint8BufferAttribute(p.count * 4, 4))
+    .setAttribute("skinWeight", new THREE.Float32BufferAttribute(p.count * 4, 4));
+  shapeRacehorse(skin);
+  // Check the transformed normal against a secant across the crest.
+  const tangent = new THREE.Vector3().fromBufferAttribute(p, 2)
+    .sub(new THREE.Vector3().fromBufferAttribute(p, 0)).normalize();
+  expect(p.getX(1)).toBeGreaterThan(0.98);
+  expect(p.getX(1)).toBeLessThan(1.0);
+  expect(new THREE.Vector3().fromBufferAttribute(n, 1).dot(tangent)).toBeCloseTo(0, 3);
+  skin.dispose();
+});
+
+it.each([-1, 1])("踏み込みで首と肩が一緒に張り、前に伸ばすと同じ側の上腕が前へ動く（%i）", side => {
+  const points = [
+    [0.618, 1.526, 0.356], [0.806, 1.506, 0.304], [0.910, 1.764, 0.237],
+    [0.737, 1.338, 0.345], [0.855, 1.520, 0.284],
+  ];
+  const p = new THREE.Float32BufferAttribute(points.flatMap(([x, y, z]) => [x, y, side * z]), 3);
+  const n = new THREE.Float32BufferAttribute(points.flatMap(() => [0.6, 0, side * 0.8]), 3);
+  const skin = new THREE.BufferGeometry().setAttribute("position", p).setAttribute("normal", n)
+    .setAttribute("skinIndex", new THREE.Uint8BufferAttribute(p.count * 4, 4))
+    .setAttribute("skinWeight", new THREE.Float32BufferAttribute(p.count * 4, 4));
+  shapeRacehorse(skin);
+  const { position, normal } = skin.morphAttributes;
+  const load = side < 0 ? 2 : 3, reach = load + 2;
+  for (let i = 0; i < p.count; i++) {
+    const target = i < 3 ? load : reach;
+    const delta = new THREE.Vector3().fromBufferAttribute(position![target], i);
+    if (i < 3) expect(delta.z * side).toBeGreaterThan(0.007);
+    else expect(delta.x).toBeGreaterThan(0.009);
+    expect(delta.length()).toBeLessThan(0.03);
+    expect(new THREE.Vector3().fromBufferAttribute(position![target - side], i).length()).toBe(0);
+    const tilt = new THREE.Vector3().fromBufferAttribute(normal![target], i);
+    expect(tilt.add(new THREE.Vector3().fromBufferAttribute(n, i)).length()).toBeCloseTo(1, 6);
+  }
+  skin.dispose();
+});
+
 it.each([true, false])("releases the muscle as the limb folds (front = %s)", front => {
   const bend = front ? -0.094 : 0.4;
   const loaded = muscleTension(front, -0.1, bend, 1);

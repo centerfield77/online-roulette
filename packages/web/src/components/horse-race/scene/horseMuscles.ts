@@ -28,28 +28,31 @@ const contours: Relief[] = [
   [-0.402, 1.205, 0.065, 0.114, -0.30, 0.018],
   [-0.343, 1.226, 0.033, 0.087, -0.44, -0.008],
   [-0.334, 1.160, 0.109, 0.049, -0.73, 0.012],
-  // Blade of the scapula and the triangular triceps behind the shoulder.
-  [0.605, 1.610, 0.092, 0.212, -0.60, 0.034],
-  [0.503, 1.502, 0.060, 0.167, -0.43, -0.019],
-  [0.495, 1.307, 0.094, 0.180, 0.35, 0.032],
+  // The barrel already includes the bulk of the scapula. Round its
+  // leading edge into the neck, keeping the hollow behind it shallow.
+  [0.608, 1.621, 0.129, 0.222, -0.61, 0.020],
+  [0.476, 1.533, 0.084, 0.154, -0.40, -0.011],
+  [0.492, 1.319, 0.110, 0.191, 0.28, 0.029],
   // The deltoid crosses the blade towards the upper arm. A diagonal
   // valley separates it from the triceps and narrows into the elbow.
-  [0.599, 1.300, 0.060, 0.159, -0.32, -0.031],
-  [0.686, 1.325, 0.086, 0.152, -0.31, 0.024],
+  [0.598, 1.291, 0.064, 0.151, -0.25, -0.023],
+  [0.692, 1.331, 0.094, 0.157, -0.31, 0.020],
   [0.633, 1.103, 0.140, 0.066, 0.68, -0.013],
   [0.743, 1.233, 0.066, 0.145, 0.59, 0.013],
-  [0.742, 1.593, 0.065, 0.217, -0.56, -0.015],
-  [0.833, 1.361, 0.080, 0.138, -0.32, 0.019],
+  [0.748, 1.607, 0.093, 0.204, -0.57, -0.009],
+  [0.838, 1.352, 0.091, 0.134, -0.32, 0.017],
   [0.672, 0.999, 0.061, 0.174, 0.24, 0.028],
   [0.606, 0.978, 0.031, 0.157, 0.12, -0.014],
   [0.551, 1.021, 0.065, 0.178, -0.29, 0.020],
-  [0.772, 1.518, 0.051, 0.231, -0.36, -0.010],
-  [0.849, 1.476, 0.083, 0.164, -0.27, 0.016],
+  // The brachiocephalicus runs diagonally from the upper arm up to
+  // the throat. Its belly fans over the point of the shoulder.
+  [0.891, 1.608, 0.119, 0.242, 0.83, 0.018],
+  [0.970, 1.584, 0.078, 0.154, 0.86, -0.008],
   // Splenius and jugular groove, tapering off under the jaw.
   [1.027, 1.926, 0.092, 0.180, 0.83, 0.008],
   [1.083, 1.921, 0.056, 0.148, 0.96, -0.005],
   [1.204, 2.118, 0.082, 0.138, 0.95, 0.009],
-  [0.847, 1.693, 0.071, 0.109, 0.76, -0.006],
+  [0.840, 1.712, 0.099, 0.119, 0.80, 0.010],
   [0.980, 1.960, 0.130, 0.210, 0.81, 0.015],
   [1.143, 1.876, 0.093, 0.216, 0.92, 0.020],
   [1.218, 1.864, 0.058, 0.215, 0.89, -0.016],
@@ -69,6 +72,8 @@ const forequarter: Relief[] = [
   [0.66, 1.035, 0.090, 0.117, -0.27, 0.012],
   // Carry the load into the same side of the neck. The crest and poll
   // stay still as the base widens just above the working shoulder.
+  [0.618, 1.526, 0.123, 0.181, -0.54, 0.013],
+  [0.806, 1.506, 0.104, 0.144, 0.69, 0.009],
   [0.910, 1.764, 0.121, 0.116, 0.40, 0.013],
   [1.067, 1.900, 0.092, 0.115, 0.81, 0.014],
   [1.151, 1.875, 0.068, 0.121, 0.63, -0.007],
@@ -391,6 +396,11 @@ const driveHip: Fibre[] = [
   [-0.700, 0.789, 0.279, 0.037, 0.154, 0.070, -0.12, 0.002, 0.006, -0.009],
 ];
 const reachFore: Fibre[] = [
+  // With the foreleg reaching, draw the lower end of the blade
+  // forward and tighten the long band along the side of the neck.
+  // Keep this pull out of the saddle, withers and opposite shoulder.
+  [0.737, 1.338, 0.352, 0.135, 0.138, 0.159, -0.24, 0.015, 0.008, -0.009],
+  [0.855, 1.520, 0.294, 0.126, 0.218, 0.135, 0.64, 0.014, 0.016, 0.014],
   // Preserve the long extensor and the hollow behind it as the arm
   // straightens. This is applied after relaxing the folded elbow.
   [0.491, 0.994, 0.222, 0.167, 0.180, 0.186, -0.22, 0.044, 0.011, -0.006],
@@ -744,10 +754,13 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
       const pec = 0.044 * Math.exp(-side * side - h * h);
       const crease = -0.015 * Math.exp(-edge * edge - h * h);
       const groove = -0.022 * Math.exp(-((z / 0.064) ** 2) - h * h);
-      const lift = pec + groove + crease;
+      // Fill out the hollow above the pectorals so the underside of
+      // the neck meets the chest without a step at the breast collar.
+      const join = 0.016 * Math.exp(-(((y - 1.415) / 0.146) ** 2) - (z / 0.18) ** 2);
+      const lift = pec + groove + crease + join;
       const slope = side * pec / 0.089 + edge * crease / 0.054;
-      const dy = -2 * (h * lift / 0.170 + 0.335 * slope);
-      const dz = -2 * (z / radius * slope + z * groove / (0.064 ** 2));
+      const dy = -2 * (h * (pec + groove + crease) / 0.170 + 0.335 * slope + join * (y - 1.415) / (0.146 ** 2));
+      const dz = -2 * (z / radius * slope + z * groove / (0.064 ** 2) + z * join / (0.18 ** 2));
       p.setX(i, p.getX(i) + fade * lift);
       const nx = n.getX(i) / (1 + 6 * front * (1 - front) * lift / 0.19);
       normal.set(nx, n.getY(i) - nx * fade * dy, n.getZ(i) - nx * fade * dz).normalize();
