@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { centroidColors } from "./centroidColors";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
-import { EYE, EYE_CURVE, EYE_FRAME, EYE_SLOPE, maneTexture, MOUTH_GLSL } from "./horseAnatomy";
+import { EYE, maneTexture } from "./horseAnatomy";
 import type { CoatUniforms } from "./horseCoat";
 
 /** All runners share the mane and portrait maps. The coat renders while the photographs load. */
@@ -263,179 +263,70 @@ export function createRiderFace(map: THREE.Texture, portrait: number, { uGroom, 
 
 /** Curved, wet surfaces pick up the sky and a narrow glint even without an
  * environment cubemap. Use the reflected view ray so the lights move in a pan. */
-export function polishedGlass(color: string, surface: "eye" | { goggle: RiderSpray }, lid = { value: 0 }, flare = { value: 0 }) {
+export function goggleMaterial(color: string, { uGroom, uSand, uSpray }: RiderSpray) {
   const material = new THREE.MeshPhysicalMaterial({
     color, roughness: 0.16, specularIntensity: 0.76, clearcoat: 1, clearcoatRoughness: 0.08,
   });
-  material.customProgramCacheKey = () => surface === "eye" ? "horse-eye" : "rider-goggle";
+  material.customProgramCacheKey = () => "rider-goggle";
   material.onBeforeCompile = shader => {
-    shader.uniforms.uEye = { value: surface === "eye" };
-    shader.uniforms.uLid = lid;
-    shader.uniforms.uFlare = flare;
-    Object.assign(shader.uniforms, noise3DUniform());
-    // Both eyes are batched into the head frame. The pupil follows the
-    // eye socket, while reflected light travels across the cornea.
-    const orbit = "uniform bool uEye; uniform float uLid; centroid varying vec2 vOrbit; centroid varying float vFringe;\n";
-    shader.vertexShader = MOUTH_GLSL + "uniform float uFlare;\n" + orbit + shader.vertexShader.replace("#include <begin_vertex>", `
-      #include <begin_vertex>
-      vOrbit = ${EYE_FRAME} * (position.xy - vec2(${EYE.x}, ${EYE.y}));
-      vFringe = 0.0;
-      if (uEye && uv.x < -0.5) {
-        vFringe = 1.0 + uv.y;
-        float drop = -uv.x - 1.0;
-        // Follow the curved cornea on the way down and brush the long
-        // ends of the lashes forward. Whiskers have zero lid travel.
-        transformed.xy += vec2(${Math.sin(EYE.angle)}, -${Math.cos(EYE.angle)}) *
-          drop * uLid * (1.0 + uv.y * 0.24);
-        // Evaluate z(open - travel) - z(open) on the same surface
-        // as the visible lid. The lash tips turn down during closure.
-        float travel = drop * uLid;
-        float height = vOrbit.y - uv.y * 0.004;
-        transformed.z += sign(position.z) * travel * (${EYE_CURVE} * (2.0 * height - travel) - ${EYE_SLOPE});
-        transformed += jawMotion(position, uFlare);
-      } else if (uEye) {
-        vec2 p = vOrbit / vec2(0.036, 0.020);
-        float span = max(0.0, 1.0 - p.x * p.x);
-        float upper = mix(0.83 - 0.19 * p.x, -0.63, uLid) * span;
-        float lower = mix(-0.83 - 0.16 * p.x, -0.63, uLid) * span;
-        float lip = smoothstep(-0.12, 0.10, max(p.y - upper, lower - p.y));
-        transformed.z += sign(position.z) * lip * 0.0017 * (1.0 - smoothstep(0.87, 1.21, length(p)));
-      }`);
-    shader.fragmentShader = orbit + shader.fragmentShader.replace("#include <opaque_fragment>", `
+    Object.assign(shader.uniforms, noise3DUniform(), { uGroom, uSand, uSpray });
+    const lens = "centroid varying vec3 vLens;\n";
+    shader.vertexShader = lens + shader.vertexShader.replace("#include <begin_vertex>",
+      "#include <begin_vertex>\n vLens = position;");
+    shader.fragmentShader = NOISE3D_GLSL + RIDER_SPRAY + lens + shader.fragmentShader.replace("#include <opaque_fragment>", `
       vec3 ray = inverseTransformDirection(reflect(-normalize(vViewPosition), normal), viewMatrix);
       float sky = smoothstep(-0.03, 0.14, ray.y) * (1.0 - 0.8 * smoothstep(0.2, 1.0, ray.y));
       float rail = 1.0 - smoothstep(0.013, 0.062, abs(ray.y + 0.097));
       float horizon = smoothstep(-0.17, 0.02, ray.y) * (1.0 - smoothstep(0.05, 0.33, ray.y));
       float edge = pow(clamp(1.0 - abs(dot(normal, normalize(vViewPosition))), 0.0, 1.0), 2.4);
-      if (uEye) {
-        vec2 iris = vOrbit - vec2(0.003, 0.0);
-        float rim = 1.0 - smoothstep(0.68, 1.0, length(iris / vec2(0.032, 0.019)));
-        vec2 pupilFrame = vec2(0.90 * iris.x + 0.436 * iris.y, -0.436 * iris.x + 0.90 * iris.y);
-        vec2 oval = pupilFrame / vec2(0.024, 0.0088);
-        vec4 pigment = noise3(vec3(pupilFrame * vec2(3.7, 9.6), 0.28));
-        float fringe = smoothstep(0.0, 0.76, oval.y) * (1.0 - smoothstep(0.19, 0.78, abs(oval.x)));
-        float radius = length(oval) - 0.44 * fringe * pigment.b;
-        float penumbra = 0.053 + min(0.43, fwidth(radius));
-        float pupil = 1.0 - smoothstep(0.86 - penumbra, 0.86 + penumbra, radius);
-        // The horizontal pupil stays under a warm iris; the upper lid
-        // shades the upper half even when the eye is fully open.
-        float angle = atan(iris.y, iris.x + 0.00001);
-        float spokes = sin(57.0 * angle + 3.0 * cos(21.0 * angle)) * (1.0 - smoothstep(0.017, 0.19, fwidth(angle)));
-        float amber = (1.0 - smoothstep(-0.011, 0.013, iris.y)) * (0.41 + 0.14 * spokes + pigment.g);
-        outgoingLight = 0.083 * outgoingLight + vec3(0.024, 0.011, 0.0047) * rim * (1.0 - pupil) * (0.28 + amber);
-        outgoingLight += vec3(0.003, 0.002, 0.0018) * (1.0 + pigment.r);
-        // The skyline and the breaks between trees interrupt the reflected
-        // rail. The superior eyelid cuts the light reaching the cornea.
-        float bank = 0.048 * sin(32.0 * ray.z) + 0.067 * sin(19.0 * ray.x) + 0.022 * sin(97.0 * ray.z);
-        float canopy = smoothstep(-0.061, 0.118, ray.y - 0.137 - bank);
-        float shadedSky = canopy * (1.0 - smoothstep(0.15, 0.94, ray.y));
-        float clouds = noise3(ray * 0.29).r;
-        outgoingLight += vec3(0.072, 0.102, 0.14) * shadedSky * (0.19 + 0.97 * clouds + 0.62 * edge);
-        vec3 view = inverseTransformDirection(normalize(vViewPosition), viewMatrix);
-        vec3 opening = normalize(vec3(view.x + 0.16, 0.59, view.z - 0.12));
-        float windowLight = max(0.0, dot(ray, opening));
-        float broad = pow(windowLight, 41.0);
-        float pin = pow(windowLight, 282.0);
-        outgoingLight += vec3(0.56, 0.66, 0.74) * (0.24 * broad + 0.67 * pin) * (0.41 + clouds);
-        // Reflections run across the iris. Keep the interruptions in
-        // the rail at the same azimuth as the horse turns.
-        float bays = 0.31 + 0.69 * smoothstep(0.18, 0.56, abs(sin(25.0 * ray.z + 14.0 * ray.x)));
-        float resolve = 1.0 - smoothstep(0.05, 0.37, fwidth(ray.y));
-        outgoingLight += vec3(0.018, 0.019, 0.020) * rail * bays * resolve * smoothstep(0.27, 0.63, clouds);
-        outgoingLight += vec3(0.008, 0.007, 0.004) * smoothstep(0.17, 0.48, -ray.y) * (0.38 + edge);
-      } else {
-        // Light entering straight through the lens reveals more of the
-        // rider. At grazing angles the reflected field dominates.
-        float fresnel = 0.42 + 0.58 * edge;
-        diffuseColor.a = mix(0.29 + 0.76 * diffuseColor.a, 0.97, edge);
-        outgoingLight *= vec3(0.66, 0.71, 0.72);
-        outgoingLight += vec3(0.050, 0.065, 0.079) * sky + vec3(0.032, 0.032, 0.028) * rail;
-        float turf = smoothstep(-0.74, -0.24, ray.y) * (1.0 - smoothstep(-0.18, -0.086, ray.y));
-        float canopy = 1.0 - smoothstep(0.012, 0.066, abs(ray.y - 0.18 - 0.022 * sin(6.0 * ray.z)));
-        // Broad breaks in the reflected sky separate the two curved
-        // lenses even when the race camera can no longer resolve the eyes.
-        float cloud = noise3(ray * 0.17).r;
-        float window = smoothstep(0.065, 0.30, ray.y + 0.21 * cloud)
-          * (1.0 - smoothstep(0.30, 0.69, ray.y));
-        outgoingLight += vec3(0.16, 0.24, 0.32) * window * (0.13 + cloud + 0.35 * edge);
-        // A dark smoked lens, with near-vertical supports breaking up
-        // the glints from the stand and the second, lower rail.
-        float bay = 31.0 * ray.z + 16.0 * ray.x;
-        float bays = mix(0.67 + 0.33 * smoothstep(0.12, 0.54, abs(sin(bay))), 0.92, smoothstep(0.6, 2.4, fwidth(bay)));
-        float rail2 = 1.0 - smoothstep(0.011, 0.047, abs(ray.y + 0.19));
-        outgoingLight += vec3(0.025, 0.038, 0.051) * horizon * bays + vec3(0.063, 0.047, 0.027) * edge;
-        outgoingLight += vec3(0.016, 0.021, 0.010) * turf + vec3(0.12, 0.15, 0.17) * canopy * bays + vec3(0.019) * rail2;
-        // A clear glint from the skylight and broken highlights off the
-        // inner rail travel across each half as the head turns.
-        float glint = pow(max(0.0, dot(ray, normalize(vec3(0.35, 0.72, -0.61)))), 76.0);
-        float line = 1.0 - smoothstep(0.006, 0.015 + fwidth(ray.y), abs(ray.y + 0.098));
-        float width = min(1.0, 0.036 / max(0.001, fwidth(ray.y)));
-        outgoingLight += fresnel * (vec3(0.51, 0.61, 0.71) * glint + vec3(0.29,0.25,0.19) * line * width * bays);
-      }
+      // Light entering straight through the lens reveals more of the
+      // rider. At grazing angles the reflected field dominates.
+      float fresnel = 0.42 + 0.58 * edge;
+      diffuseColor.a = mix(0.29 + 0.76 * diffuseColor.a, 0.97, edge);
+      outgoingLight *= vec3(0.66, 0.71, 0.72);
+      outgoingLight += vec3(0.050, 0.065, 0.079) * sky + vec3(0.032, 0.032, 0.028) * rail;
+      float turf = smoothstep(-0.74, -0.24, ray.y) * (1.0 - smoothstep(-0.18, -0.086, ray.y));
+      float canopy = 1.0 - smoothstep(0.012, 0.066, abs(ray.y - 0.18 - 0.022 * sin(6.0 * ray.z)));
+      // Broad breaks in the reflected sky separate the two curved
+      // lenses even when the race camera can no longer resolve the eyes.
+      float cloud = noise3(ray * 0.17).r;
+      float window = smoothstep(0.065, 0.30, ray.y + 0.21 * cloud)
+        * (1.0 - smoothstep(0.30, 0.69, ray.y));
+      outgoingLight += vec3(0.16, 0.24, 0.32) * window * (0.13 + cloud + 0.35 * edge);
+      // A dark smoked lens, with near-vertical supports breaking up
+      // the glints from the stand and the second, lower rail.
+      float bay = 31.0 * ray.z + 16.0 * ray.x;
+      float bays = mix(0.67 + 0.33 * smoothstep(0.12, 0.54, abs(sin(bay))), 0.92, smoothstep(0.6, 2.4, fwidth(bay)));
+      float rail2 = 1.0 - smoothstep(0.011, 0.047, abs(ray.y + 0.19));
+      outgoingLight += vec3(0.025, 0.038, 0.051) * horizon * bays + vec3(0.063, 0.047, 0.027) * edge;
+      outgoingLight += vec3(0.016, 0.021, 0.010) * turf + vec3(0.12, 0.15, 0.17) * canopy * bays + vec3(0.019) * rail2;
+      // A clear glint from the skylight and broken highlights off the
+      // inner rail travel across each half as the head turns.
+      float glint = pow(max(0.0, dot(ray, normalize(vec3(0.35, 0.72, -0.61)))), 76.0);
+      float line = 1.0 - smoothstep(0.006, 0.015 + fwidth(ray.y), abs(ray.y + 0.098));
+      float width = min(1.0, 0.036 / max(0.001, fwidth(ray.y)));
+      outgoingLight += fresnel * (vec3(0.51, 0.61, 0.71) * glint + vec3(0.29,0.25,0.19) * line * width * bays);
       #if NUM_DIR_LIGHTS > 0
         vec3 sun = inverseTransformDirection(directionalLights[0].direction, viewMatrix);
         outgoingLight += vec3(0.97, 0.99, 1.0) * pow(max(0.0, dot(ray, sun)), 84.0);
       #endif
-      if (uEye) {
-        // Both lids travel over the convex cornea. Clip its moving
-        // highlights too, leaving a moist line at the aperture.
-        vec2 p = vOrbit / vec2(0.036, 0.020);
-        float halfSpan = max(0.0, 1.0 - p.x * p.x);
-        float upper = mix((0.83 - 0.19 * p.x) * halfSpan, -0.63 * halfSpan, uLid);
-        float lower = mix((-0.83 - 0.16 * p.x) * halfSpan, -0.63 * halfSpan, uLid);
-        outgoingLight *= 0.23 + 0.77 * smoothstep(0.01, 0.62, upper - p.y);
-        float gap = min(upper - p.y, p.y - lower) - 1.5 * max(abs(p.x) - 1.0, 0.0);
-        float aa = clamp(fwidth(gap), 0.025, 0.38);
-        float edgeLight = 1.0 - smoothstep(0.015, 0.10 + aa, abs(gap + 0.09));
-        float arch = max(0.0, 1.0 - 0.76 * dot(p, p));
-        float furrow = 1.0 - smoothstep(0.012, 0.098 + aa, abs(p.y - upper));
-        // The lower waterline catches the sky in a broken bright arc.
-        // Keep the tear duct warm and taper the reflection at both ends.
-        float tears = 1.0 - smoothstep(0.006, 0.039 + aa, abs(p.y - lower - 0.032));
-        float corner = smoothstep(0.74, 0.94, p.x) * (1.0 - smoothstep(0.92, 1.12, p.x));
-        vec4 grain = noise3(vec3(vOrbit * vec2(16.0, 31.0), 0.47));
-        float glisten = smoothstep(0.55, 0.79, grain.r + 0.16 * grain.g);
-        float moist = tears * (1.0 - uLid) * smoothstep(0.0, 0.40, halfSpan);
-        outgoingLight += vec3(0.075, 0.084, 0.095) * moist * (0.09 + glisten) * min(1.0, 0.075 / aa);
-        outgoingLight += vec3(0.037, 0.014, 0.009) * corner * (0.52 + grain.r);
-        float folds = 0.5 + 0.5 * sin(20.0 * (p.y - 0.51 * upper) + 3.1 * grain.r);
-        float wrinkle = folds * (1.0 - smoothstep(0.05, 0.20, aa)) * smoothstep(upper, upper + 0.33, p.y);
-        vec3 lid = vec3(0.018, 0.014, 0.013) * (0.66 + 0.12 * p.y + 0.58 * arch);
-        lid *= 0.51 + 0.73 * grain.g + 0.36 * wrinkle;
-        lid += vec3(0.014, 0.015, 0.017) * edgeLight * (0.38 - 0.24 * p.y + 0.39 * grain.r);
-        lid += vec3(0.018, 0.020, 0.023) * uLid * arch * (0.27 + 0.73 * grain.r) * sky;
-        lid *= 1.0 - 0.74 * furrow;
-        outgoingLight = mix(lid, outgoingLight, smoothstep(-aa, aa, gap) * (1.0 - smoothstep(0.88, 1.0, uLid)));
-        if (vFringe > 0.5) outgoingLight = vec3(0.018, 0.012, 0.010) * vFringe + 0.019 * reflectedLight.directDiffuse;
+      // The visor masks the sky directly below its edge. A slim
+      // crescent of light survives near the inside of each lens.
+      float bridge = abs(vLens.z) - 0.043;
+      float shade = smoothstep(0.558, 0.577, vLens.y + 3.7 * bridge * bridge);
+      float glimmer = smoothstep(0.529, 0.565, vLens.y) * (1.0 - shade);
+      outgoingLight *= 1.0 - 0.47 * shade;
+      outgoingLight += vec3(0.021, 0.041, 0.056) * glimmer * (0.44 + 0.56 * horizon);
+      // Opaque deposits sit over the smoked lens and interrupt glints.
+      // The upper edge is shielded by the peak of the helmet.
+      if (uSpray > 0.0) {
+        vec4 dirt = dirtFlecks(vLens);
+        float cover = min(1.0, dirt.a * 1.48) * (1.0 - 0.87 * smoothstep(0.553, 0.582, vLens.y));
+        outgoingLight = mix(outgoingLight, dirt.rgb * mix(0.54, 0.23, uSand.y), cover);
+        diffuseColor.a = mix(diffuseColor.a, 1.0, cover);
       }
       #include <opaque_fragment>
     `);
-    if (surface !== "eye") {
-      const { uGroom, uSand, uSpray } = surface.goggle;
-      Object.assign(shader.uniforms, { uGroom, uSand, uSpray });
-      const lens = "centroid varying vec3 vLens;\n";
-      shader.vertexShader = lens + shader.vertexShader.replace("#include <begin_vertex>",
-        "#include <begin_vertex>\n vLens = position;");
-      shader.fragmentShader = RIDER_SPRAY + lens + shader.fragmentShader.replace("#include <opaque_fragment>", `
-        // The visor masks the sky directly below its edge. A slim
-        // crescent of light survives near the inside of each lens.
-        float bridge = abs(vLens.z) - 0.043;
-        float shade = smoothstep(0.558, 0.577, vLens.y + 3.7 * bridge * bridge);
-        float glimmer = smoothstep(0.529, 0.565, vLens.y) * (1.0 - shade);
-        outgoingLight *= 1.0 - 0.47 * shade;
-        outgoingLight += vec3(0.021, 0.041, 0.056) * glimmer * (0.44 + 0.56 * horizon);
-        // Opaque deposits sit over the smoked lens and interrupt glints.
-        // The upper edge is shielded by the peak of the helmet.
-        if (uSpray > 0.0) {
-          vec4 dirt = dirtFlecks(vLens);
-          float cover = min(1.0, dirt.a * 1.48) * (1.0 - 0.87 * smoothstep(0.553, 0.582, vLens.y));
-          outgoingLight = mix(outgoingLight, dirt.rgb * mix(0.54, 0.23, uSand.y), cover);
-          diffuseColor.a = mix(diffuseColor.a, 1.0, cover);
-        }
-        #include <opaque_fragment>
-      `);
-    }
-    shader.fragmentShader = NOISE3D_GLSL + shader.fragmentShader;
   };
   return material;
 }

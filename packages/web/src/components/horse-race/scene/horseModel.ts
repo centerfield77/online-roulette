@@ -6,7 +6,8 @@ import { hoof, hoofMaterial } from "./horseHoof";
 import { HorseMane, groomedMane, ManeContact } from "./horseMane";
 import { pollProfile } from "./pollProfile";
 import { batchRigidMeshes, BIT_RING, fitBridle, fitSaddle, numberCloth, Reins, workedLeather } from "./horseTack";
-import { acquirePortraits, createRiderFace, fitHeadPortrait, polishedGlass } from "./horsePortraits";
+import { acquirePortraits, createRiderFace, fitHeadPortrait, goggleMaterial } from "./horsePortraits";
+import { eyeMaterial } from "./horseEyeOptics";
 import { dressJockey, wovenFabric, type JockeyRig } from "./horseRider";
 import type { JockeyPoseInput } from "./jockeyPose";
 import { fitSkin, LIMBS, NECK_ANGLE, HIP_HEIGHT, UPPER_LENGTH, CANNON_LENGTH } from "./thoroughbredSkin";
@@ -156,7 +157,7 @@ export class HorseModel {
     const earMat = this.track(earMaterial(this.coatUniforms.uHorseFur));
     const hoofMat = this.track(hoofMaterial(socks, this.coatUniforms.uSand, this.coatUniforms.uSweat, seed));
     const leatherMat = this.track(workedLeather("#332018", 0.53, this.coatUniforms.shade));
-    const eyeMat = this.track(polishedGlass("#16100e", "eye", this.coatUniforms.uLid, this.coatUniforms.uFlare));
+    const eyeMat = this.track(eyeMaterial(this.coatUniforms));
     const silks = racingColours(spec.color, seed);
     const silkTex = this.track(createSilkTexture(silks, seed >>> 3));
     this.silkBadge = createSilkBadge(silkTex.image);
@@ -271,7 +272,7 @@ export class HorseModel {
       silk: silkMat, trim: this.track(new THREE.MeshStandardMaterial({ color: silks.trim, roughness: 0.68 })),
       cap: capMat, breeches: breechesMat, boot: bootMat, shaft: shaftMat, skin: skinMat,
       face: this.track(createRiderFace(portraits.rider, (seed >>> 10) % 2, this.coatUniforms)),
-      lens: this.track(polishedGlass(["#211a15", "#172629", "#311d0d", "#11141b"][(seed >>> 11) % 4], { goggle: this.coatUniforms })),
+      lens: this.track(goggleMaterial(["#211a15", "#172629", "#311d0d", "#11141b"][(seed >>> 11) % 4], this.coatUniforms)),
     }, mesh, seed));
     this.coatUniforms.shade.bind(this.rider.sides);
     this.reins = new Reins(leatherMat);
