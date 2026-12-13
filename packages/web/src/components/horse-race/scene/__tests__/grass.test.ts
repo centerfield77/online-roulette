@@ -2,18 +2,24 @@ import * as THREE from "three";
 import { DIRT_CHUTE, DIRT_1200_TURF_END, NAKAYAMA_OUTER } from "../../../../utils/trackPath";
 import { createTurfMaterial, GrassField } from "../grass";
 import { GroundContact } from "../groundContact";
+import { createFarGroundMaterial } from "../landscape";
 import { createCourseUniforms } from "../surfaceCommon";
+import { TURF_STRIPE_PERIOD } from "../trackRibbon";
 import { CourseWind } from "../wind";
 
 jest.mock("../noise3d", () => {
   const volume = {};
-  return { getNoise3D: () => volume, NOISE3D_GLSL: "" };
+  return { getNoise3D: () => volume, noise3DUniform: () => ({ uNoise3D: { value: volume } }), NOISE3D_GLSL: "" };
 });
 
-function inspect(material: THREE.Material) {
-  const shader = { uniforms: {}, vertexShader: "", fragmentShader: "" } as THREE.WebGLProgramParametersWithUniforms;
+function assemble(material: THREE.Material) {
+  const shader = { ...THREE.ShaderLib.standard, uniforms: {} } as THREE.WebGLProgramParametersWithUniforms;
   material.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
-  return shader.uniforms;
+  return shader;
+}
+
+function inspect(material: THREE.Material) {
+  return assemble(material).uniforms;
 }
 
 function createField(stripePeriod = 16, count = 64) {
@@ -74,6 +80,35 @@ it("keeps the mowing passes, wear and daylight aligned on the blade tips and the
     dispose();
     cut.dispose();
     map.dispose();
+  }
+});
+
+it("keeps the cut in focus across the inside rail on a zoom, with hoof pressure only on the course", () => {
+  const { material, weather, wear, dispose } = createField(TURF_STRIPE_PERIOD);
+  const map = new THREE.Texture();
+  const cut = createTurfMaterial(map, weather, TURF_STRIPE_PERIOD, wear);
+  const lawn = createFarGroundMaterial(map, { value: new THREE.Vector4() }, weather, { x: 0, z: 0 });
+  try {
+    const tips = assemble(material), track = assemble(cut), infield = assemble(lawn);
+    for (const { uniforms } of [tips, track, infield]) {
+      expect(uniforms.uStripePeriod.value).toBe(TURF_STRIPE_PERIOD);
+      expect(uniforms.uNoise3D.value).toBe(tips.uniforms.uNoise3D.value);
+      expect(uniforms.uSunDir).toBe(weather.uSunDir);
+    }
+    for (const shader of [tips.vertexShader, track.fragmentShader, infield.fragmentShader]) {
+      expect(shader).toMatch(/mowingLight\([^;]+projectionMatrix\[1\]\[1\]/);
+    }
+    expect(infield.uniforms.uTurfWear).toBeUndefined();
+    for (const shader of [tips.vertexShader, track.fragmentShader]) {
+      expect(shader).toMatch(/oldStrikes\([^;]+\* survivingPrint\(/);
+    }
+    // Preserve skylight on a shaded blade even at the bottom of a print.
+    expect(track.fragmentShader).toMatch(/min\(outgoingLight, reflectedLight\.directDiffuse\)[^;]+scuffShade/);
+  } finally {
+    lawn.dispose();
+    cut.dispose();
+    map.dispose();
+    dispose();
   }
 });
 

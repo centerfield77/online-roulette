@@ -55,6 +55,14 @@ const SWARD_GLSL = /* glsl */ `
     return min(1.0, pressure * (0.32 + 1.36 * runs.g));
   }
 
+  // An isolated footprint survives outside the compressed inner lane.
+  // Keep the disturbed roots and bent leaves together, even where the
+  // horses have spread across the full width after the start.
+  float survivingPrint(float load) {
+    float lightTraffic = 1.0 - load;
+    return load + 0.39 * lightTraffic * lightTraffic;
+  }
+
   // A run of overlapping prints is a few strides long, not an unbroken
   // stripe. Anchor it in world space so the cut doesn't jump between laps.
   // The fourth channel breaks the wear into groups of neighbouring roots.
@@ -120,7 +128,7 @@ const TURF_COLOR = /* glsl */ `
 
   float traffic = turfMargin(vRaceCoord.z, cover.patchiness.g);
   float line = laneLoad(track.y, cover.patchiness.r, vRaceTangent, runs);
-  vec2 strikes = oldStrikes(xz, track.y, vRaceTangent, cover.patchiness) * line;
+  vec2 strikes = oldStrikes(xz, track.y, vRaceTangent, cover.patchiness) * survivingPrint(line);
   float wear = line * (0.08 + 0.92 * pressedLane(runs, cover.rootDensity));
   float trampled = wear * smoothstep(0.23, 0.69, 0.47 * thatch.r + 0.30 * runs.g + 0.23 * (1.0 - thatch.b));
   // Filter out the narrow shoe groove before the larger depression.
@@ -207,13 +215,14 @@ const TURF_COLOR = /* glsl */ `
   // parts of a rim survive the next pass, so no complete ring forms.
   float frayed = smoothstep(0.32, 0.78, 0.67 * thatch.a + 0.33 * thatch.g);
   float clipped = wear * frayed * smoothstep(0.41, 0.57, scuff) * (1.0 - smoothstep(0.57, 0.71, scuff));
-  // Seen across the course, the next row of leaves hides most of a
-  // scuff. Retain the separate, deeper holes punched out by the hooves.
+  // Unbroken stems screen the soil between isolated scuffs. The blade
+  // tips hide more of the soil as the camera looks across the course.
+  // Deeper holes punched through the roots remain visible below.
   float viewHeight = sight.y;
-  float exposedArea = max(rubbed, cut) * mix(0.55, 0.93, smoothstep(0.0, 0.51, viewHeight));
+  float exposedArea = max(rubbed, cut) * mix(0.39, 0.77, smoothstep(0.0, 0.51, viewHeight));
   base = mix(base, exposed, exposedArea);
   base = mix(base, vec3(0.265, 0.231, 0.081), clipped * (0.56 - 0.29 * uWetness));
-  base *= 1.0 - 0.32 * cut;
+  base *= 1.0 - 0.23 * cut;
   base = mix(base, vec3(0.072, 0.048, 0.021), torn * (0.27 + 0.43 * closeDetail));
   base = mix(base, vec3(0.043, 0.028, 0.013), divot * (0.37 + 0.43 * wear) * shoeDetail);
   base += vec3(0.097, 0.079, 0.036) * mark.z * groove;
@@ -303,6 +312,18 @@ export function createTurfMaterial(map: THREE.Texture, uniforms: CourseUniforms,
         .replace("#include <opaque_fragment>", `
           outgoingLight = canopyLight(outgoingLight, totalSpecular, reflectedLight.indirectDiffuse,
             vTurfWorld, pressureMark * traffic);
+          // The sun picks out swaths of bent stems along the direction
+          // of mowing. Light from the whole sky fills in these furrows
+          // in the shadow of the grandstand and of the running field.
+          float glancing = traffic * (1.0 - 0.72 * rootDepth) * (1.0 - 0.66 * uWetness);
+          float cutLight = (pass.x * (0.48 + 0.40 * nap) + 0.63 * streak) * (1.0 - wear);
+          // The sunlight just misses the bottom of individual shallow
+          // prints. In a continuous churn the exposed soil already
+          // carries that shadow. Fade before the lens loses each dent.
+          float scuffShade = smoothstep(0.034, 0.16, pressureMark + 0.46 * hole)
+            * (1.0 - line) * (1.0 - smoothstep(0.08, 0.32, footprint));
+          outgoingLight += min(outgoingLight, reflectedLight.directDiffuse) * glancing
+            * (0.24 * cutLight - 0.66 * scuffShade);
           if (uWetness > 0.0) {
             // The sky is reflected by many damp leaves within one
             // pixel. Average their normals as the blades merge, keeping
@@ -374,8 +395,9 @@ const BLADE_VERTEX = /* glsl */ `
   vec3 eye = normalize(cameraPosition - anchor);
   if (uFullTurf > 0.0) {
     vec3 runs = hoofRuns(anchor.xz, root.y, patchGrowth.rg);
-    float traffic = laneLoad(root.y, patchGrowth.r, forward, runs) * edgeCover;
-    strikes = oldStrikes(anchor.xz, root.y, forward, patchGrowth.rg) * traffic;
+    float load = laneLoad(root.y, patchGrowth.r, forward, runs);
+    float traffic = load * edgeCover;
+    strikes = oldStrikes(anchor.xz, root.y, forward, patchGrowth.rg) * survivingPrint(load) * edgeCover;
     worn = traffic * (0.08 + 0.92 * pressedLane(runs, clump));
     pass = finishingPass(root.y, clump, worn, runs, dot(eye.xz - 0.52 * uSunDir.xz, forward)) * edgeCover;
   } else {
@@ -420,10 +442,10 @@ const BLADE_VERTEX = /* glsl */ `
   float light = mix(0.49, 1.43 + transmitted * 0.69, t) * (0.76 + 0.48 * fract(aBlade.z * 7.0));
   // GroundContact will shade both the turf and the leaf tips. Its map
   // is only needed here to bend the stems underneath a planted hoof.
-  float lawn = mix(mowingLight(anchor.xz, patchGrowth), 1.0, edgeCover);
+  float lawn = mix(mowingLight(anchor.xz, patchGrowth, projectionMatrix[1][1]), 1.0, edgeCover);
   float fieldLight = mix(1.0, 0.74, uWetness) * lawn * (1.0 - 0.44 * pressed);
   fieldLight *= 1.0 + windSheen(gust, eye.xz, worn, clump) * (1.0 - pressed) * edgeCover;
-  fieldLight *= tuftLight(patchGrowth, edgeCover * uFullTurf) * (1.0 + pass.y);
+  fieldLight *= tuftLight(patchGrowth, edgeCover, uFullTurf) * (1.0 + pass.y);
   vBladeShade = mix(1.0, light, coverage) * fieldLight * (0.89 + 0.26 * clump - 0.22 * worn);
   // The shoe holds the leaves flat. As each tip springs up it flashes
   // in the direction of travel, then returns to the surrounding growth.

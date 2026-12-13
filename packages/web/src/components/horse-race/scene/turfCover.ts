@@ -28,20 +28,22 @@ export const MOWING_GLSL = TURF_PATCH_COORD_GLSL + /* glsl */ `
   }
   // At a low angle individual blades merge. Preserve the contrast
   // between taller patches and the shaded stems around them on both layers.
-  float tuftLight(vec3 patchGrowth, float running) {
+  float tuftLight(vec3 patchGrowth, float running, float fullTurf) {
     float rise = 0.78 * patchGrowth.g + 0.22 * patchGrowth.b;
     // Raised and sparse patches can be a metre or more across even
     // when a single stem is invisible. Both layers share this light.
     float groupRise = 0.68 * patchGrowth.r + 0.32 * (1.0 - patchGrowth.b);
+    // The mower leaves a taller, uninterrupted mat under and behind
+    // the rail. Leave the short blades in the dirt chute ungrouped.
     return 1.0 + (0.27 - 0.11 * uCloudCover) * (rise - 0.5)
-      + running * (0.42 * (groupRise - 0.5) + 0.19 * (rise - 0.5));
+      + fullTurf * (mix(0.52, 0.42, running) * (groupRise - 0.5) + 0.19 * running * (rise - 0.5));
   }
   // The lawn is rolled across the infield, nearly perpendicular to the
   // home straight. Keep the coordinates continuous across track strips.
   vec2 lawnAxes(vec2 xz) {
     return vec2(xz.x + 0.106 * xz.y, xz.y - 0.106 * xz.x);
   }
-  float mowingLight(vec2 xz, vec3 roots) {
+  float mowingLight(vec2 xz, vec3 roots, float focalScale) {
     vec2 lane = lawnAxes(xz);
     float across = lane.x + 0.48 * sin(lane.y * 0.039) + 0.23 * (roots.r - 0.5);
     float phase = across / uStripePeriod;
@@ -50,13 +52,18 @@ export const MOWING_GLSL = TURF_PATCH_COORD_GLSL + /* glsl */ `
     float overlap = 1.0 - smoothstep(0.0, 0.11, abs(band));
     vec2 eye = cameraPosition.xz - xz;
     float distanceToEye = length(eye);
-    float fade = 1.0 - 0.85 * smoothstep(145.0, 310.0, distanceToEye);
     // The roller lays the fibres down in alternating directions. At
     // grazing angles one pass catches more sky and the other more sun.
     float direction = dot(eye, vec2(-0.106, 0.994)) / max(8.0, distanceToEye);
     float sunward = 1.0 - uCloudCover;
     float pass = nap * (0.012 + direction * (0.061 + 0.023 * sunward));
-    return 1.0 + (pass - overlap * 0.074) * (0.35 + roots.r + 0.30 * roots.b) * fade;
+    // The stand camera can fill the frame with a strip of grass 300 m
+    // away. Fade by projected width, first the small overlap between
+    // rolls and then the broader change in the lie of the leaves.
+    float projected = uStripePeriod * focalScale * (0.12 + abs(direction)) / max(16.0, distanceToEye);
+    float rolled = pass * smoothstep(0.012, 0.087, projected);
+    float edge = overlap * smoothstep(0.065, 0.31, projected);
+    return 1.0 + (rolled - edge * 0.074) * (0.35 + roots.r + 0.30 * roots.b);
   }
 `;
 
@@ -195,7 +202,7 @@ export const TURF_COVER_GLSL = MOWING_GLSL + CUT_PIGMENT_GLSL + /* glsl */ `
     // On the running lanes the last cut follows the rail. Blend it back
     // into the cross-cut lawn at the verge without stacking both stripes.
     float running = turfMargin(lateralFraction, patchGrowth.g);
-    float tuft = tuftLight(patchGrowth, running);
+    float tuft = tuftLight(patchGrowth, running, 1.0);
     base *= (0.90 + 0.16 * stand) * tuft;
     // Short cut fibres catch the sun when viewed against the nap. Scatter
     // light along the local lay of the grass on both sides of the rail.
@@ -205,9 +212,12 @@ export const TURF_COVER_GLSL = MOWING_GLSL + CUT_PIGMENT_GLSL + /* glsl */ `
     float rim = max(0.0, -dot(eye, uSunDir.xz));
     base *= 1.0 + 0.14 * (stubble.g - 0.5) + 0.09 * dot(lay, uSunDir.xz);
     base += vec3(0.026, 0.036, 0.018) * (0.32 + dry) * (sheen + 0.21 * rim) * (1.0 - uCloudCover);
-    // Multiple scattering between adjacent leaves fills in the small
-    // gaps, without reducing the contrast of tracks, mowing or shade.
-    vec3 canopy = mix(vec3(0.085, 0.157, 0.054), vec3(0.128, 0.166, 0.056), straw);
+    // Smooth individual leaves at range, but retain the colour of the
+    // mower-width swath and the groups of roots within it. Using one
+    // average for the infield makes the grass stop at the white rail.
+    float clippings = smoothstep(0.27, 0.71, 0.55 * straw + 0.28 * (1.0 - patchGrowth.r) + 0.17 * growth.b);
+    vec3 canopy = mix(vec3(0.081, 0.148, 0.055), vec3(0.141, 0.174, 0.052), clippings)
+      * (0.88 + 0.24 * stand);
     // Keep field-scale colour while averaging individual leaves. Grass
     // in a hollow holds a cooler green than the sunlit cut ends alongside
     // it. Read both from the same mip-filtered sample.
@@ -215,8 +225,12 @@ export const TURF_COVER_GLSL = MOWING_GLSL + CUT_PIGMENT_GLSL + /* glsl */ `
     vec3 standColor = mix(vec3(0.072, 0.194, 0.043), vec3(0.193, 0.215, 0.059), pale);
     canopy = mix(canopy, standColor * (0.83 + 0.34 * stand), running);
     float canopyWeight = 0.16 + 0.32 * broad + 0.25 * overlap;
-    base = mix(base, canopy * mix(1.0, tuft, running), canopyWeight);
-    base *= mix(mowingLight(xz, patchGrowth), 1.0, running);
+    base = mix(base, canopy * tuft, canopyWeight);
+    // Adjacent ranks of stems bend the same way, even if the tips
+    // themselves disappear in the mip levels. Keep this directional
+    // change on the scale of a roll rather than each patch of roots.
+    float layContrast = (0.70 + 0.60 * growth.g) * (1.0 - 0.27 * dry);
+    base *= mix(1.0 + (mowingLight(xz, patchGrowth, projectionMatrix[1][1]) - 1.0) * layContrast, 1.0, running);
     return TurfCover(cutPigment(base), growth.rg, patchiness, dry, height, cover, crown, lay);
   }
 
