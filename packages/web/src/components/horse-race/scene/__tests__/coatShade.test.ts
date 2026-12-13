@@ -3,6 +3,31 @@ import { CoatShade } from "../coatShade";
 import { JockeyArticulation } from "../jockeyPose";
 import { SOLE_CENTER, SOLE_DEPTH } from "../hoofSupport";
 
+it("tracks the lower jaw and both upper forelegs before a camera cut updates the world matrices", () => {
+  const shade = new CoatShade();
+  const body = new THREE.Group(), neck = new THREE.Group(), head = new THREE.Group();
+  body.add(neck);
+  neck.add(head);
+  body.position.set(32, 5, -47);
+  body.rotation.set(0.17, 0.94, -0.12);
+  neck.position.set(0.78, 1.58, 0);
+  head.position.x = 0.98;
+  const [cheek, chin, left, right] = shade.uForehand.value;
+  const near = new THREE.Vector3(0.64, 1.28, -0.26), far = new THREE.Vector3(0.49, 1.18, 0.22);
+  for (const t of [0, 1, 0.45, 0]) {
+    neck.rotation.set(0.02, 0.10 * t, 0.92 - 0.53 * t);
+    head.rotation.set(-0.04 * t, 0.06, -1.63 + 0.28 * t);
+    near.x = 0.6 + t * 0.085;
+    far.z = 0.24 - t * 0.044;
+    shade.setForehand(neck, head, near, far);
+    const local = (x: number, y: number) => body.worldToLocal(head.localToWorld(new THREE.Vector3(x, y, 0)));
+    expect(cheek.distanceTo(local(0.19, -0.062))).toBeLessThan(1e-10);
+    expect(chin.distanceTo(local(0.59, -0.039))).toBeLessThan(1e-10);
+    expect(left).toEqual(near);
+    expect(right).toEqual(far);
+  }
+});
+
 it("keeps the shade volumes on the folded cannon and tilted shoe in body space", () => {
   const shade = new CoatShade();
   const frame = new THREE.Matrix4().makeRotationZ(Math.PI / 2).setPosition(0.32, 0.66, -0.23);

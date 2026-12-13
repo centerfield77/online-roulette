@@ -1,4 +1,4 @@
-import { Vector3, type Matrix4, type Mesh } from "three";
+import { Vector3, type Matrix4, type Mesh, type Object3D } from "three";
 import { SOLE_CENTER, SOLE_DEPTH } from "./hoofSupport";
 import type { JockeySide } from "./jockeyPose";
 
@@ -16,6 +16,7 @@ export class CoatShade {
   // Each row holds the knee/hock, fetlock and hoof. The skin and instanced
   // shoes both use these body-local matrices before banking on a turn.
   readonly uLegs = { value: Array.from({ length: 12 }, () => new Vector3()) };
+  readonly uForehand = { value: Array.from({ length: 4 }, () => new Vector3()) };
   readonly uHem = { value: Array.from({ length: 2 * HEM_SAMPLES }, () => new Vector3()) };
 
   /** Follow the actual pleats, including their independent left/right phases.
@@ -39,6 +40,20 @@ export class CoatShade {
     };
     update();
     return update;
+  }
+
+  // Before the renderer updates matrixWorld, take the moving jaw and
+  // the tops of the two forearms into the same frame as the knees.
+  setForehand(neck: Object3D, head: Object3D, near: Vector3, far: Vector3) {
+    const [cheek, chin, left, right] = this.uForehand.value;
+    cheek.set(0.19, -0.062, 0);
+    chin.set(0.59, -0.039, 0);
+    for (let i = 0; i < 2; i++) {
+      this.uForehand.value[i].applyQuaternion(head.quaternion).add(head.position)
+        .applyQuaternion(neck.quaternion).add(neck.position);
+    }
+    left.copy(near);
+    right.copy(far);
   }
 
   setCannon(index: number, joint: Matrix4, foot: Matrix4) {
@@ -65,6 +80,7 @@ export const COAT_SHADE_VERTEX = /* glsl */ `
   uniform bool uMounted;
   uniform vec3 uRider[12];
   uniform vec3 uLegs[12];
+  uniform vec3 uForehand[4];
   uniform vec3 uReins[12];
   uniform vec3 uHem[${2 * HEM_SAMPLES}];
   varying vec4 vCoatSky;
@@ -112,7 +128,32 @@ export const COAT_SHADE_VERTEX = /* glsl */ `
     return projected * r2 * invDist * invDist;
   }
 
+  // A static crease map cannot follow the jaw tucking into the throat
+  // or a knee coming up against the brisket. Measure the intervening
+  // space on the posed skin. Apply the masks in the rest pose so they
+  // never switch sides as the forelegs cross in a bend.
+  float forehandSky(vec3 p, vec3 n, vec3 rest) {
+    if (rest.x <= 0.12 || rest.y <= 0.33) return 1.0;
+    float shade = 0.0;
+    if (rest.y > 0.94 && rest.x > 0.44) {
+      float face = blocked(p, n, uForehand[0], uForehand[1], 0.149);
+      shade += 0.81 * face * smoothstep(0.44, 0.81, rest.x) * smoothstep(0.94, 1.31, rest.y);
+    }
+    if (rest.y < 1.57) {
+      // On the upper foreleg only the opposite arm casts this shade.
+      // Both arms can shade the sternum between them.
+      float arm = smoothstep(0.045, 0.16, abs(rest.z)) * (1.0 - smoothstep(0.83, 1.07, rest.x));
+      float left = blocked(p, n, uForehand[2], uLegs[6], 0.126);
+      float right = blocked(p, n, uForehand[3], uLegs[9], 0.126);
+      float gap = left + right - arm * (rest.z < 0.0 ? left : right);
+      shade += 0.86 * gap * smoothstep(0.12, 0.39, rest.x) * smoothstep(0.33, 0.64, rest.y)
+        * (1.0 - smoothstep(1.19, 1.57, rest.y));
+    }
+    return max(0.20, 1.0 - shade);
+  }
+
   float coatSky(vec3 p, vec3 n, vec3 rest) {
+    float openSky = forehandSky(p, n, rest);
     if (p.y < 1.18) {
       // When a hoof folds towards the belly, skylight falls off on the
       // upper side of the cannon. Warm light reflected from the track remains.
@@ -133,9 +174,9 @@ export const COAT_SHADE_VERTEX = /* glsl */ `
       }
       float leg = smoothstep(0.16, 0.35, abs(rest.x)) * smoothstep(0.04, 0.14, abs(rest.z));
       float occlusion = 0.72 * belly + 0.74 * nearby * leg;
-      return 1.0 - min(0.89, occlusion) * (1.0 - smoothstep(0.84, 1.18, p.y));
+      return openSky * (1.0 - min(0.89, occlusion) * (1.0 - smoothstep(0.84, 1.18, p.y)));
     }
-    if (!uMounted || p.x < -0.71 || p.y < 1.18) return 1.0;
+    if (!uMounted || p.x < -0.71) return openSky;
     vec3 hips = 0.5 * (uRider[0] + uRider[6]);
     vec3 chest = 0.5 * (uRider[3] + uRider[9]);
     float torso = blocked(p, n, hips, chest, 0.209);
@@ -150,7 +191,7 @@ export const COAT_SHADE_VERTEX = /* glsl */ `
     }
     float coverage = (0.62 * torso + 0.78 * limbs)
       * smoothstep(-0.71, -0.32, p.x) * smoothstep(1.18, 1.53, p.y);
-    return max(0.17, 1.0 - coverage);
+    return openSky * max(0.17, 1.0 - coverage);
   }
 `;
 

@@ -270,7 +270,7 @@ export class HorseModel {
 
     this.skinDetail = this.track(fitSkin(this.body, this.neck, this.legs, bodyMat));
     this.setWeight(horseWeight(seed, 0));
-    this.poseHooves();
+    this.poseShoesAndShade();
     const { skin } = this.skinDetail;
     this.coatUniforms.uPoll.value = pollProfile(skin.geometry);
     const stirrupMat = this.track(new THREE.MeshStandardMaterial({ color: "#94999b", metalness: 0.74, roughness: 0.34 }));
@@ -396,7 +396,7 @@ export class HorseModel {
     frame.bodyLift = this.body.position.y;
     adjustWithers(this.body, this.legs, this.withers, this.localUp);
     this.updateTail(dt, speed, newRacePose && gallopTime > 0.91);
-    this.poseHooves();
+    this.poseShoesAndShade();
     const gallop = THREE.MathUtils.smoothstep(speed, 2, 15);
     this.skinDetail.poseJoints(gallop, ribExpansion(this.phase, this.idleTime, gallop));
     const ripple = 2 * this.phase + (this.spec.seed % 31) * 0.2;
@@ -673,7 +673,8 @@ export class HorseModel {
 
   // One draw for the four shoes, including the shadow pass. Build in
   // body space so an oblique finish camera sees exactly the same feet.
-  private poseHooves() {
+  private poseShoesAndShade() {
+    this.coatUniforms.shade.setForehand(this.neck, this.head, this.legs[2].upper.position, this.legs[3].upper.position);
     for (let i = 0; i < this.legs.length; ++i) {
       const { upper, lower, foot, shoe } = this.legs[i];
       upper.updateMatrix();

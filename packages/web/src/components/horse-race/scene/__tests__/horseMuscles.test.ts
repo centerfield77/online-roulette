@@ -1143,6 +1143,24 @@ it.each([
   }
 });
 
+it("胸骨の下端が両脇よりも奥に収まり、左右の胸筋が前肢の内側に向かって下がる", () => {
+  const { p, n, skin } = sampleMuscles([
+    0.95, 1.17, 0, 0.95, 1.17, 0.12, 0.95, 1.17, -0.12, 0.95, 1.17, 0.22, 0.95, 1.17, -0.22,
+  ], [1, 0, 0]);
+  expect(p.getX(1) - p.getX(0)).toBeGreaterThan(0.05);
+  expect(p.getX(1) - p.getX(0)).toBeLessThan(0.08);
+  expect(p.getY(0) - p.getY(1)).toBeGreaterThan(0.015);
+  expect(n.getZ(0)).toBeCloseTo(0);
+  expect(n.getZ(1)).toBeLessThan(0);
+  expect(n.getZ(3)).toBeGreaterThan(0);
+  for (const i of [1, 3]) {
+    expect(p.getX(i)).toBeCloseTo(p.getX(i + 1), 6);
+    expect(p.getY(i)).toBeCloseTo(p.getY(i + 1), 6);
+    expect(n.getZ(i)).toBeCloseTo(-n.getZ(i + 1), 6);
+  }
+  skin.dispose();
+});
+
 it("joins the forearm to the paired pectorals and hands off the elbow to the shoulder", () => {
   const skin = new THREE.BufferGeometry();
   const positions = new THREE.Float32BufferAttribute([

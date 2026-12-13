@@ -527,9 +527,17 @@ const braceFetlock: Fibre[] = [
 // a shallow hollow on either side of the sternum behind the attachment.
 // https://pressbooks.umn.edu/largeanimalanatomy/chapter/thoracic-limb-forelimb/
 const breastProfile: Fibre[] = [
-  [0.828, 1.101, 0.120, 0.185, 0.170, 0.120, 0.75, 0.008, -0.019, 0],
+  [0.828, 1.101, 0.120, 0.185, 0.170, 0.111, 0.75, 0.008, -0.023, 0],
   [0.765, 1.084, 0.216, 0.148, 0.128, 0.086, 0.46, -0.013, 0.012, 0],
   [0.606, 0.993, 0.107, 0.190, 0.127, 0.099, 0.56, -0.008, 0.029, 0],
+  // Recess the midline over the breastbone and under its lower turn.
+  // On each side the descending sheet runs obliquely into the arm.
+  // Keep the hollow continuous around the turn, away from the girth.
+  [0.922, 1.171, 0, 0.195, 0.171, 0.138, 0.87, -0.021, 0.009, 0],
+  [0.802, 1.092, 0, 0.172, 0.117, 0.084, 0.88, -0.009, 0.010, 0],
+  [0.956, 1.247, 0.171, 0.147, 0.168, 0.119, 0.40, 0.010, -0.005, 0],
+  [0.883, 1.181, 0.198, 0.153, 0.106, 0.102, 0.75, 0.013, -0.002, 0],
+  [0.897, 1.279, 0.240, 0.153, 0.114, 0.121, 0.38, -0.009, 0.006, 0],
 ];
 const braceChest: Fibre[] = [
   // The descending pectoral rolls forward beside the sternum while
@@ -1063,7 +1071,7 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
       normal.set(nx, n.getY(i) * dx - nx * fade * dy, n.getZ(i) * dx - nx * fade * dz).normalize();
       n.setXYZ(i, normal.x, normal.y, normal.z);
     }
-    if (x > 0.38 && y < 1.28 && Math.abs(z) < 0.31) {
+    if (x > 0.38 && y < 1.45 && Math.abs(z) < 0.37) {
       jointPoint.fromBufferAttribute(p, i);
       normal.fromBufferAttribute(n, i);
       if (contractFibre(jointPoint, normal, breastProfile)) {
