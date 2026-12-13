@@ -93,7 +93,8 @@ export function rollUpperLeg(bone: THREE.Bone, length: number, front: boolean, s
   // chest. Don't pull its skin back through the flexor tendons.
   const fold = front ? smoothstep(-bend, 1.61, 2.20) * smoothstep(sweep, 0.42, 0.94) : 0;
   const roll = gallop * (front
-    ? 0.235 * smoothstep(sweep, 0.32, 1.19) - 0.093 * fold - 0.096 * smoothstep(-sweep, 0.05, 0.36)
+    ? 0.235 * smoothstep(sweep, 0.32, 1.19) + 0.078 * smoothstep(sweep, 0.89, 1.24)
+      - 0.093 * fold - 0.096 * smoothstep(-sweep, 0.05, 0.36)
     : 0.147 * smoothstep(sweep, 0.09, 0.54) - 0.116 * smoothstep(-sweep, 0.08, 0.73) + 0.079 * recovery);
   bone.rotation.z = roll;
   // T(0,-length) R(roll) T(0,length) keeps the joint centre fixed.
@@ -107,6 +108,7 @@ export function glideShoulder(bone: THREE.Bone, sweep: number, gallop: number) {
   const extension = gallop * THREE.MathUtils.smoothstep(sweep, 0.38, 1.05);
   bone.position.x = -0.08 * extension;
   bone.rotation.z = 0.116 * extension;
+  return gallop * THREE.MathUtils.smoothstep(sweep, 0.58, 1.22);
 }
 
 /** As the tibia trails the body, the skin over the hamstrings glides
@@ -186,13 +188,100 @@ export function refineLimbJoints(geometry: THREE.BufferGeometry) {
     .setAttribute("skinIndex", ids).setAttribute("skinWeight", weights);
 }
 
+/** At maximum reach the forearm turns almost horizontal and the outside
+ * of the elbow folds through the chest. Relax that patch in the flexed
+ * pose, then pull the correction back into bind space. Bake once per LOD,
+ * so each horse only needs two independent morph weights while running. */
+function sculptElbows(geometry: THREE.BufferGeometry, offsets: THREE.BufferAttribute[], turns: THREE.BufferAttribute[]) {
+  const index = geometry.index;
+  if (!index) return;
+  const p = geometry.getAttribute("position"), n = geometry.getAttribute("normal");
+  const w = geometry.getAttribute("skinWeight"), joints = geometry.getAttribute("skinIndex");
+  const { smoothstep } = THREE.MathUtils;
+  // Reference pose at peak protraction. Work in mirrored coordinates so
+  // both sides use the same carpus and scapula landmarks, in metres.
+  const arm = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(0.156, 0, 1.58))
+    .setPosition(1.38, 1.20, 0.19).multiply(new THREE.Matrix4().makeTranslation(-0.62, -0.625, -0.225));
+  const blade = new THREE.Matrix4().makeRotationZ(0.535)
+    .setPosition(0.805, 1.47, 0.225).multiply(new THREE.Matrix4().makeTranslation(-0.62, -1.265, -0.225));
+  const identity = new THREE.Matrix4();
+  const points: THREE.Vector3[] = [], normals: THREE.Vector3[] = [];
+  const inverse: THREE.Matrix4[] = [], neighbours: number[][] = [], patch: number[] = [];
+  const influence = new Float32Array(p.count);
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = Math.abs(p.getZ(i));
+    if (x < 0.22 || y < 0.70 || y > 1.45 || z < 0.02) continue;
+    const upper = joints.getY(i) >= 8 ? w.getY(i) : 0, shoulder = w.getW(i);
+    const pose = new THREE.Matrix4();
+    for (let j = 0; j < 16; j++) {
+      pose.elements[j] = upper * arm.elements[j] + shoulder * blade.elements[j]
+        + (1 - upper - shoulder) * identity.elements[j];
+    }
+    points[i] = new THREE.Vector3(x, y, z).applyMatrix4(pose);
+    normals[i] = new THREE.Vector3();
+    neighbours[i] = [];
+    influence[i] = smoothstep(x, 0.33, 0.58) * (1 - smoothstep(x, 0.86, 1.12))
+      * smoothstep(y, 0.78, 0.89) * (1 - smoothstep(y, 1.16, 1.36)) * smoothstep(z, 0.055, 0.157);
+    if (influence[i] > 0) {
+      inverse[i] = pose.invert();
+      patch.push(i);
+    }
+  }
+  const triangles: number[] = [];
+  for (let i = 0; i < index.count; i += 3) {
+    const a = index.getX(i), b = index.getX(i + 1), c = index.getX(i + 2);
+    if (!points[a] || !points[b] || !points[c]) continue;
+    // Reverse the mirrored triangles to keep their winding.
+    if (p.getZ(a) < 0) triangles.push(a, c, b);
+    else triangles.push(a, b, c);
+    neighbours[a].push(b, c);
+    neighbours[b].push(c, a);
+    neighbours[c].push(a, b);
+  }
+  // Each vertex's one-ring centroid smooths the fold. Taper to the
+  // unmodified sternum, ribs and distal limb, including at lower LODs.
+  const passes = p.count > 12000 ? 14 : 4;
+  for (let pass = 0; pass < passes; pass++) {
+    for (const i of patch) {
+      const sum = normals[i].set(0, 0, 0);
+      for (const j of neighbours[i]) sum.add(points[j]);
+    }
+    for (const i of patch) {
+      if (neighbours[i].length) points[i].lerp(normals[i].multiplyScalar(1 / neighbours[i].length), 0.58 * influence[i]);
+      normals[i].set(0, 0, 0);
+    }
+  }
+  const v = new THREE.Vector3(), other = new THREE.Vector3();
+  for (let i = 0; i < triangles.length; i += 3) {
+    const a = triangles[i], b = triangles[i + 1], c = triangles[i + 2];
+    v.subVectors(points[b], points[a]).cross(other.subVectors(points[c], points[a]));
+    normals[a].add(v);
+    normals[b].add(v);
+    normals[c].add(v);
+  }
+  // Smooth the normals over one ring to avoid small facets in the hide
+  // where marching cubes creates very narrow triangles.
+  for (const i of patch) {
+    const side = Math.sign(p.getZ(i)), target = side < 0 ? 4 : 5;
+    v.copy(points[i]).applyMatrix4(inverse[i]);
+    offsets[target].setXYZ(i, v.x - p.getX(i), v.y - p.getY(i), side * v.z - p.getZ(i));
+    // Three.js transforms normals with the same bone blend as positions.
+    other.copy(normals[i]).multiplyScalar(neighbours[i].length * 0.5);
+    for (const j of neighbours[i]) other.add(normals[j]);
+    other.transformDirection(inverse[i]);
+    other.z *= side;
+    v.fromBufferAttribute(n, i).lerp(other, 0.78 * influence[i]).normalize();
+    turns[target].setXYZ(i, v.x - n.getX(i), v.y - n.getY(i), v.z - n.getZ(i));
+  }
+}
+
 /** Sculpt once on the shared mesh, preserving its smooth marching-cubes
  * normals by applying the inverse transpose of each local deformation. */
 export function shapeRacehorse(geometry: THREE.BufferGeometry) {
   const p = geometry.getAttribute("position"), n = geometry.getAttribute("normal");
   const indices = geometry.getAttribute("skinIndex"), weights = geometry.getAttribute("skinWeight");
   const normal = new THREE.Vector3();
-  const target = () => Array.from({ length: 4 }, () => new THREE.Float32BufferAttribute(p.count * 3, 3));
+  const target = () => Array.from({ length: 6 }, () => new THREE.Float32BufferAttribute(p.count * 3, 3));
   const bulge = target(), turn = target();
   const cos = Math.cos(NECK_ANGLE), sin = Math.sin(NECK_ANGLE);
   // The GLB has UNORM8 weights, the procedural LOD uses Float32.
@@ -514,6 +603,7 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
       }
     }
   }
+  sculptElbows(geometry, bulge, turn);
   geometry.morphTargetsRelative = true;
   geometry.morphAttributes.position = bulge;
   geometry.morphAttributes.normal = turn;

@@ -32,14 +32,48 @@ it("keeps a single curved surface across neighbouring triangles when a fetlock t
 
 it("slides the shoulder skin on protraction and resets it on the very next walking frame", () => {
   const skin = new THREE.Bone();
-  glideShoulder(skin, 1.2, 1);
+  expect(glideShoulder(skin, 1.2, 1)).toBeGreaterThan(0.99);
   const upper = skin.localToWorld(new THREE.Vector3());
   const elbow = skin.localToWorld(new THREE.Vector3(0, -0.36, 0));
   expect(upper.x).toBeLessThan(elbow.x);
   expect(elbow.x).toBeLessThan(0);
-  glideShoulder(skin, 1.2, 0);
+  expect(glideShoulder(skin, 1.2, 0)).toBe(0);
   skin.updateMatrix();
   expect(skin.matrix.equals(new THREE.Matrix4())).toBe(true);
+});
+
+it("relaxes each folded elbow independently without moving the breast collar or carpus", () => {
+  const points: number[] = [], triangles: number[] = [], joints: number[] = [], weights: number[] = [];
+  for (const side of [-1, 1]) {
+    const base = points.length / 3;
+    for (const [x, y, z] of [[0.62, 1, 0.32], [0.55, 0.95, 0.29], [0.69, 0.95, 0.29],
+      [0.62, 1.08, 0.30], [0.62, 1.45, 0.37], [0.62, 0.625, 0.28]]) {
+      points.push(x, y, z * side);
+      joints.push(0, side < 0 ? 8 : 11, 0, 0);
+      weights.push(0, 1, 0, 0);
+    }
+    for (const [a, b] of [[1, 2], [2, 3], [3, 1]]) {
+      triangles.push(base, base + (side > 0 ? a : b), base + (side > 0 ? b : a));
+    }
+  }
+  const skin = new THREE.BufferGeometry().setIndex(triangles)
+    .setAttribute("position", new THREE.Float32BufferAttribute(points, 3))
+    .setAttribute("skinIndex", new THREE.Uint8BufferAttribute(joints, 4))
+    .setAttribute("skinWeight", new THREE.Float32BufferAttribute(weights, 4));
+  skin.computeVertexNormals();
+  shapeRacehorse(skin);
+  const [, , , , left, right] = skin.morphAttributes.position!;
+  expect(Math.abs(left.getZ(0))).toBeGreaterThan(0.001);
+  expect(left.getZ(0)).toBeCloseTo(-right.getZ(6), 6);
+  expect(left.getX(0)).toBeCloseTo(right.getX(6), 6);
+  expect(left.getY(0)).toBeCloseTo(right.getY(6), 6);
+  for (const index of [4, 5, 10, 11]) {
+    expect(new THREE.Vector3().fromBufferAttribute(left, index).length()).toBe(0);
+    expect(new THREE.Vector3().fromBufferAttribute(right, index).length()).toBe(0);
+  }
+  expect(left.getZ(6)).toBe(0);
+  expect(right.getZ(0)).toBe(0);
+  skin.dispose();
 });
 
 it("keeps the hamstring under the pelvis as the hind limb trails and releases it on recovery", () => {

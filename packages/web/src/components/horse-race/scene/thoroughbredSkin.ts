@@ -193,7 +193,7 @@ export function fitSkin(body: THREE.Group, neck: THREE.Group, legs: { shoulder: 
     poseJoints(gallop: number) {
       for (let i = 0; i < caps.length; i++) {
         const { upper, lower, load, foot, shoulder } = legs[i];
-        if (LIMBS[i].front) glideShoulder(bones[14 + i], upper.rotation.z, gallop);
+        if (LIMBS[i].front) skin.morphTargetInfluences![2 + i] = glideShoulder(bones[14 + i], upper.rotation.z, gallop);
         else glideThigh(bones[14 + i], shoulder.rotation.z, gallop);
         const roll = rollUpperLeg(bones[2 + 3 * i], UPPER_LENGTH, LIMBS[i].front, upper.rotation.z, gallop, lower.rotation.z);
         const half = (lower.rotation.z + roll) * 0.5;
