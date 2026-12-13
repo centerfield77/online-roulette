@@ -199,6 +199,7 @@ export const COAT_INDIRECT = /* glsl */ `
   #include <aomap_fragment>
   // The residual fill beneath a rider comes mostly from the turf or dirt.
   float visibility = vPackSky;
+  vec3 neighbour = vPackBounce;
   #ifdef COAT_SKIN
     // Integrate the narrow shadow over a pixel. Keep the unfiltered
     // gap for distance falloff so the band fades as the camera pulls out.
@@ -215,6 +216,7 @@ export const COAT_INDIRECT = /* glsl */ `
     float skirt = solid.x * solid.y * smoothstep(1.13, 1.31, vCoatPart.y);
     float localSky = vCoatSky.x * (1.0 - 0.79 * leather) * (1.0 - 0.91 * skirt);
     visibility *= localSky;
+    neighbour *= localSky;
   #endif
   // The horizon at the track is greener than the sky over the course.
   // Only downward-facing hairs pick up the reflected ground colour,
@@ -226,7 +228,9 @@ export const COAT_INDIRECT = /* glsl */ `
     reflectedLight.indirectDiffuse *= mix(vec3(1.0), ground, underside * shortCoat);
     bounce += ground * 0.16 * underside * shortCoat;
   #endif
-  reflectedLight.indirectDiffuse *= mix(bounce, vec3(1.0), visibility);
+  // Light returned from another horse replaces part of the residual
+  // sky fill. Keep the underside and the cloth contact in local shade.
+  reflectedLight.indirectDiffuse *= mix(bounce, vec3(1.0), visibility) + neighbour * (1.0 - bounce);
   reflectedLight.indirectSpecular *= visibility;
   #ifdef USE_SHEEN
     sheenSpecularIndirect *= visibility;

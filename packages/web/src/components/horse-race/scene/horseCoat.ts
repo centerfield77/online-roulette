@@ -1397,7 +1397,7 @@ const COAT_LIGHT = /* glsl */ `
       #endif
     #endif
     vec3 lustre = directionalLights[0].color * ((vec3(sunSheen) + scattered * vPackSky) * lit)
-      + ambient * vPackSky;
+      + ambient * (vec3(vPackSky) + 0.68 * vPackBounce);
     #if defined(COAT_SKIN) || defined(COAT_MUZZLE)
       // A damp patch resolves into light and dark locks instead of a
       // continuous white line along the shoulder.
@@ -1471,6 +1471,7 @@ export const createCoatMaterial = (uniforms: CoatUniforms, options: CoatOptions)
   material.onBeforeCompile = (shader) => {
     const { shade, pack, ...shared } = uniforms;
     shader.uniforms.uPack = { value: pack.lobes };
+    shader.uniforms.uPackReturn = { value: pack.returnLight };
     Object.assign(shader.uniforms, shared, noise3DUniform());
     shader.uniforms.uNeckImage = { value: options.neck };
     if (options.skin) {
@@ -1503,7 +1504,7 @@ export const createCoatMaterial = (uniforms: CoatUniforms, options: CoatOptions)
       "uniform mat4 uRootInverse;\nvarying vec3 vCoatPos;\nvarying vec3 vCoatPart;\nvarying float vCoatUp;\nvarying vec3 vHairFlow;\n" +
       shader.vertexShader.replace("#include <begin_vertex>", COAT_VERTEX);
     shader.fragmentShader =
-      "varying float vPackSky;\n" +
+      "varying float vPackSky; varying vec3 vPackBounce;\n" +
       "uniform float uSocks;\nuniform float uWebbing;\nuniform vec3 uTrim;\nuniform float uSweat;\nuniform vec3 uAccentA;\nuniform vec3 uAccentB;\nuniform float uAccent;\nvarying vec3 vCoatPos;\nvarying vec3 vCoatPart;\nvarying float vCoatUp;\nvarying vec3 vHairFlow;\n" +
       NOISE3D_GLSL + COAT_RELIEF +
       shader.fragmentShader

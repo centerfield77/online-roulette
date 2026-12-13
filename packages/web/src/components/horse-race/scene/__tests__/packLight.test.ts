@@ -1,4 +1,5 @@
 import { Group } from "three";
+import { JockeyArticulation } from "../jockeyPose";
 import { PackLight } from "../packLight";
 
 function runner(x: number, z: number, yaw = 0) {
@@ -58,4 +59,41 @@ it("samples the posed head and fades through the centre of the wake", () => {
   const extended = shadow(0);
   head.position.x -= 0.28;
   expect(shadow(0)).toBeLessThan(extended);
+});
+
+it("returns a neighbour's linear coat colour only to the facing side and clears it on a cut", () => {
+  const { light, body, head } = runner(0, 0);
+  const neighbour = runner(0, 1.12);
+  neighbour.light.setColours("#ff0000", { cloth: "#ffffff", sleeve: "#ffffff" });
+  light.block(neighbour.light);
+  const near = light.returnLight[5];
+  expect(near.x).toBeGreaterThan(0.3);
+  expect(near.x).toBeCloseTo(light.lobes[5].w);
+  expect(near.y + near.z).toBe(0);
+  expect(light.returnLight[1].length()).toBe(0);
+  light.place(body, head);
+  expect(light.returnLight.every(v => v.lengthSq() === 0)).toBe(true);
+});
+
+it("follows the rider's shoulders through the drive and drops the silks in the paddock", () => {
+  const { light, body, head } = runner(0, 0);
+  const neighbour = runner(0.38, 1.05);
+  neighbour.light.setColours("#000000", { cloth: "#00ff00", sleeve: "#0000ff" });
+  const rig = new JockeyArticulation(neighbour.body, 15);
+  const sample = (reach?: number) => {
+    rig.hips.position.set(-0.12, 1.97, 0);
+    rig.sides.forEach(({ shoulder }, i) => shoulder.position.set(reach ?? 0, 2.04, i ? -0.15 : 0.15));
+    neighbour.light.place(neighbour.body, neighbour.head, reach === undefined ? undefined : {
+      hips: rig.hips.position, sides: rig.sides,
+    });
+    light.place(body, head);
+    light.block(neighbour.light);
+    return light.returnLight[6].clone();
+  };
+  const before = sample(0.14), after = sample(0.69);
+  expect(after.y).toBeGreaterThan(before.y);
+  expect(after.z / (after.y + after.z)).toBeCloseTo(0.36);
+  expect(after.x).toBe(0);
+  expect(sample().length()).toBe(0);
+  expect(sample(0.14)).toEqual(before);
 });

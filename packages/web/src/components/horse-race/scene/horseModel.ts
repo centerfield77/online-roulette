@@ -172,6 +172,7 @@ export class HorseModel {
     const leatherMat = this.track(workedLeather("#332018", 0.53, this.coatUniforms.shade, rein));
     const eyeMat = this.track(eyeMaterial(this.coatUniforms, coat, this.reflectionTrack, this.reflectionRing));
     const silks = racingColours(spec.color, seed);
+    this.coatUniforms.pack.setColours(coat.body, silks);
     const silkTex = this.track(createSilkTexture(silks, seed >>> 3));
     this.silkBadge = createSilkBadge(silkTex.image);
     const silkMat = this.track(wovenFabric(new THREE.MeshPhysicalMaterial({
@@ -772,7 +773,7 @@ export class HorseModel {
 
   /** 毛並みの模様を体に貼りつけるため、描画直前（行列の更新後）に呼ぶ */
   syncCoatSpace(camera?: THREE.PerspectiveCamera, viewportHeight = 720) {
-    this.coatUniforms.pack.place(this.body, this.head);
+    this.coatUniforms.pack.place(this.body, this.head, this.jockey.visible ? this.rider : undefined);
     const distance = camera?.position.distanceTo(this.root.position) ?? 1;
     const pixels = camera ? 1.3 * viewportHeight * camera.projectionMatrix.elements[5] / Math.max(0.1, distance) : Infinity;
     this.skinDetail.setProjectedHeight(pixels);
