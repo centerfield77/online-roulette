@@ -99,18 +99,25 @@ const VIDEO_FRAGMENT = /* glsl */ `
   uniform sampler2D uOverlay;
   uniform vec2 uFrameScale;
   uniform bool uStill;
+  uniform vec2 uStillLevels;
   uniform float uVideoShare;
   uniform vec3 uLedDrive;
   ${LED_MODULE_GLSL}
   varying vec2 vUv;
-  // The finish image has already passed through the broadcast camera's
-  // contrast curve. Reserve the extra LED current for highlights, so a
-  // white post reads white without raising the turf or clipping the coats.
   vec3 drivePicture(vec3 linear) {
     float peak = max(linear.r, max(linear.g, linear.b));
-    vec3 gain = mix(vec3(1.0), uLedDrive, smoothstep(0.24,0.88,peak));
     float luma = dot(linear, vec3(0.2126,0.7152,0.0722));
     vec3 signal = linear + 0.43 * (uLedDrive - 1.0) * (linear - luma);
+    if (uStill) {
+      // The finish frame has already passed through the broadcast camera.
+      // Spread pale coats and rails out below the LED shoulder before the
+      // camera films them a second time. Scale all channels (and the halo)
+      // together so the saturation boost cannot overdrive coloured silks.
+      float level = mix(uStillLevels.x, uStillLevels.y, peak * peak * peak);
+      float boosted = max(signal.r, max(signal.g, signal.b));
+      return max(signal, vec3(0.0)) * (peak * level / max(0.00001, boosted));
+    }
+    vec3 gain = mix(vec3(1.0), uLedDrive, smoothstep(0.24,0.88,peak));
     return max(signal, vec3(0.0)) * gain;
   }
   void main() {
@@ -132,6 +139,12 @@ const VIDEO_FRAGMENT = /* glsl */ `
         + texture2D(uVideo, st-a+b) + texture2D(uVideo, st+a+b);
       color = sRGBTransferEOTF(samples * 0.25).rgb;
       halo = sRGBTransferEOTF(halo);
+      // The clock hands and rails are already softened by the first
+      // camera. Recover some of their local contrast from the same four
+      // surrounding taps. Keep black and white anchored without an outline.
+      float peak = max(color.r, max(color.g, color.b));
+      float surround = max(halo.r, max(halo.g, halo.b));
+      color *= 1.0 + 0.52 * (peak - surround) * (1.0 - peak);
     } else {
       color = texture2D(uVideo, st).rgb;
       vec4 overlay = texture2D(uOverlay, vUv);
@@ -201,6 +214,7 @@ export class TurfVision {
   private judgeX = 0;
   private readonly videoMaterial: THREE.ShaderMaterial;
   private readonly drive = new THREE.Color();
+  private readonly stillLevels = new THREE.Vector2();
   private readonly cloudCover: { value: number };
 
   constructor(daylight: LedModules["daylight"]) {
@@ -238,6 +252,7 @@ export class TurfVision {
         uOverlay: { value: this.overlayTexture },
         uFrameScale: { value: new THREE.Vector2(1, 1) },
         uStill: { value: false },
+        uStillLevels: { value: this.stillLevels },
         uVideoShare: { value: VIDEO_SHARE },
         uLedDrive: { value: this.drive },
         ...ledModuleUniforms(modules),
@@ -369,6 +384,9 @@ export class TurfVision {
   private adjustDrive() {
     const cloud = THREE.MathUtils.smoothstep(this.cloudCover.value, CLEAR_SKY.cloudCover, OVERCAST_SKY.cloudCover);
     this.drive.setScalar(1.34 - 0.34 * cloud);
+    // Linear midtone and peak white gains for the developed photo only.
+    // Leave headroom for the reflection from the glass and module gain.
+    this.stillLevels.set(0.70 - 0.025 * cloud, 0.97 - 0.055 * cloud);
   }
 
   /** 変わった所の Canvas を描き直す（毎フレーム呼んでよい） */

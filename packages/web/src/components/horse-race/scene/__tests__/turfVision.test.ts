@@ -40,13 +40,27 @@ it("raises the LED output in daylight without redrawing the photo or standings",
     const drive = panel.material.color;
     expect(video.material.uniforms.uLedDrive.value).toBe(drive);
     const clear = drive.r;
+    const levels = video.material.uniforms.uStillLevels.value as THREE.Vector2;
+    const sunny = levels.clone();
+    // Keep the developed photo below panel white. Its brightest details
+    // have space above the midtones, even under full daylight drive.
+    expect(clear).toBeGreaterThan(1);
+    expect(sunny.y).toBeLessThan(1);
+    expect(sunny.y).toBeGreaterThan(sunny.x);
     daylight.uCloudCover.value = (CLEAR_SKY.cloudCover + OVERCAST_SKY.cloudCover) / 2;
     board.update();
     const cloudy = drive.r;
+    const mid = levels.clone();
+    expect(mid.x).toBeLessThan(sunny.x);
+    expect(mid.y).toBeLessThan(sunny.y);
     expect(cloudy).toBeLessThan(clear);
     daylight.uCloudCover.value = OVERCAST_SKY.cloudCover;
     board.update();
     expect(drive.r).toBeLessThan(cloudy);
+    expect(levels.x).toBeLessThan(mid.x);
+    expect(levels.y).toBeLessThan(mid.y);
+    expect(levels.x).toBeGreaterThan(0.5);
+    expect(levels.y).toBeGreaterThan(levels.x);
     expect(drive.toArray()).toEqual([1, 1, 1]);
     expect(map.version).toBe(version);
     expect(video.material.uniforms.uVideo.value).toBe(still);
@@ -91,6 +105,7 @@ it("keeps the panel out of the picture during live, photo and result, including 
     expect(leftEdge(video)).toBeCloseTo(-VISION_WIDTH / 2);
     board.setPhoto(still, [], 0);
     board.setState({ mode: "photo" });
+    expect(video.material.uniforms.uStill.value).toBe(false);
     expect(leftEdge(panel)).toBeCloseTo(boundary);
     expect(video.material.uniforms.uOverlay.value).toBeInstanceOf(THREE.CanvasTexture);
 
@@ -99,11 +114,13 @@ it("keeps the panel out of the picture during live, photo and result, including 
     expect(leftEdge(panel)).toBeCloseTo(-VISION_WIDTH / 2);
     board.setFinishFrame(still);
     expect(video.visible).toBe(true);
+    expect(video.material.uniforms.uStill.value).toBe(true);
     expect(leftEdge(panel)).toBeCloseTo(boundary);
     expect(video.material.uniforms.uOverlay.value).toBeNull();
 
     board.reset();
     expect(board.showsVideo).toBe(true);
+    expect(video.material.uniforms.uStill.value).toBe(false);
     expect(video.material.uniforms.uOverlay.value).toBeInstanceOf(THREE.CanvasTexture);
   } finally {
     board.dispose();
