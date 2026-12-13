@@ -2,7 +2,7 @@ import * as THREE from "three";
 import type { TrackSurface } from "../../../utils/raceCourse";
 import { centroidColors } from "./centroidColors";
 import type { GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { createRailStay, innerPostRadius, railStayProfile, railStayTransforms } from "./railStays";
+import { createRailStay, innerPostRadius, railEnamel, railStayProfile, railStayTransforms } from "./railStays";
 import { takeNode } from "./models";
 import { createRailDetail } from "./railTextures";
 import { RailShadow } from "./railShadow";
@@ -22,8 +22,8 @@ const railTextureFrame = new THREE.Matrix3().set(
   0, 1, 0,
   Math.sin(bearing), 0, Math.cos(bearing),
 ).multiplyScalar(1 / 3);
-export const RAIL_POST_COLOR = new THREE.Color(0.039, 0.138, 0.078);
-const innerPostColor = new THREE.Color("#4b775d");
+export const RAIL_POST_COLOR = railEnamel(false);
+const innerPostColor = railEnamel(true);
 // Local axes of the inner/outer rail modules in rails.glb. The outer
 // module carries a second, lower beam.
 const LOWER_AXIS = 0.55;
@@ -38,11 +38,12 @@ const RAIL_OUTPUT = "#include <opaque_fragment>\ngl_FragColor.a = 2.0;";
 
 // Retaining saddle around the joint. Shape the rolled ends against the
 // actual pipe in the mesh's local frame, including on shortened segments.
-function railHardware(uniforms: CourseUniforms, top: number) {
-  const material = new THREE.MeshStandardMaterial({ color: "#3d5f4e", roughness: 0.48, metalness: 0.11 });
+function railHardware(uniforms: CourseUniforms, top: number, inner: boolean) {
+  const material = new THREE.MeshStandardMaterial({ color: railEnamel(inner), roughness: 0.53, metalness: 0.08 });
   material.onBeforeCompile = shader => {
     const frame = "centroid varying vec4 vSaddle;\n";
     shader.uniforms.uWetness = uniforms.uWetness;
+    shader.uniforms.uSaddleCover = { value: new THREE.Color(inner ? "#d5d6ca" : "#8ba08e") };
     shader.uniforms.uSaddleHeight = { value: new THREE.Vector2(top, LOWER_AXIS) };
     shader.vertexShader = frame + "uniform vec2 uSaddleHeight;\n" + shader.vertexShader.replace("#include <begin_vertex>", `
       #include <begin_vertex>
@@ -51,7 +52,7 @@ function railHardware(uniforms: CourseUniforms, top: number) {
       float axis = position.y < 0.72 ? uSaddleHeight.y : uSaddleHeight.x;
       vSaddle = vec4(position.x, position.y - axis, normal.yz);
     `);
-    shader.fragmentShader = frame + "uniform float uWetness;\n" + shader.fragmentShader
+    shader.fragmentShader = frame + "uniform float uWetness; uniform vec3 uSaddleCover;\n" + shader.fragmentShader
       .replace("#include <color_fragment>", `
         #include <color_fragment>
         float s = abs(vSaddle.x);
@@ -66,7 +67,11 @@ function railHardware(uniforms: CourseUniforms, top: number) {
         float visible = (1.0 - smoothstep(0.006,0.031,pixel)) * smoothstep(0.47,0.88,abs(vSaddle.w));
         float washer = visible * (1.0 - smoothstep(0.011,0.015 + 0.45 * pixel,radius));
         float head = visible * (1.0 - smoothstep(0.006,0.009 + 0.34 * pixel,radius));
-        float zinc = mix(0.20, edging, resolved);
+        // The protective cap wraps over the crown. Only expose the
+        // fastening below it, so the white run reads through in a pan.
+        float wrap = smoothstep(-0.031, 0.012, vSaddle.y) * (1.0 - washer);
+        diffuseColor.rgb = mix(diffuseColor.rgb, uSaddleCover, wrap);
+        float zinc = mix(0.16, edging, resolved) * (1.0 - 0.72 * wrap);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.27, 0.30, 0.26), zinc);
         diffuseColor.rgb *= (1.0 - 0.54 * recess * resolved) * (0.83 + 0.48 * vSaddle.z);
         diffuseColor.rgb *= 1.0 - 0.76 * washer;
@@ -75,7 +80,7 @@ function railHardware(uniforms: CourseUniforms, top: number) {
       `)
       .replace("#include <roughnessmap_fragment>", `
         #include <roughnessmap_fragment>
-        roughnessFactor += 0.12 * recess - 0.09 * zinc - 0.08 * uWetness;
+        roughnessFactor += 0.12 * recess - 0.09 * zinc - 0.08 * uWetness + 0.11 * wrap;
       `)
       .replace("#include <metalnessmap_fragment>", `
         #include <metalnessmap_fragment>
@@ -95,15 +100,19 @@ function railHardware(uniforms: CourseUniforms, top: number) {
   return material;
 }
 
-// The uprights and their diagonal braces share the same coat of green
-// paint. Its broad reflection remains visible even on the shaded side.
+// The enamel reflects a narrow strip of sky at grazing angles. The
+// face of each pipe mostly sees the grass on the opposite side.
 const POST_BOUNCE = /* glsl */ `
-  vec3 postBounce(float rayY, float age, float clearance) {
+  vec3 postBounce(float rayY, float age, float clearance, float grazing) {
     // Close to the socket, the reflected hemisphere fills with leaves
     // and earth. Only the exposed part of the tube catches the sky.
     vec3 verge = vec3(0.168, 0.192, 0.074);
-    vec3 sky = mix(verge, uSkyHorizon * vec3(0.85, 0.86, 0.64), smoothstep(-0.29, 0.69, rayY) * clearance);
-    return sky * (0.043 + 0.069 * age + 0.017 * uWetness);
+    vec3 sky = mix(verge, uSkyHorizon * vec3(0.74, 0.78, 0.60), smoothstep(-0.12, 0.56, rayY) * clearance);
+    float rim = grazing * grazing;
+    // Diffuse bounce from the grass still reaches the shaded face.
+    // It falls off under the collar and at the soil line.
+    vec3 grass = verge * uSkyHorizon.g * (0.164 + 0.071 * age) * (1.0 - 0.41 * uWetness);
+    return grass * clearance + sky * (0.018 + 0.026 * age + 0.017 * uWetness) * (0.62 + 1.28 * rim);
   }
 `;
 
@@ -217,8 +226,11 @@ function createStayMaterials(uniforms: CourseUniforms, atlas: THREE.Texture, det
           // full length between the two rings of the diagonal.
           float clean = smoothstep(0.045, 0.37 + 0.21 * vVerge.w, vVerge.x);
           float collar = smoothstep(0.81, 0.98, vVerge.y);
-          vec3 ray = reflect(-normalize(vViewPosition), normal);
-          vec3 bounce = postBounce(dot(ray, viewMatrix[1].xyz), vVerge.w, clean);
+          vec3 sight = normalize(vViewPosition);
+          vec3 ray = reflect(-sight, normal);
+          float edge = 1.0 - clamp(dot(sight, normal), 0.0, 1.0);
+          vec3 bounce = postBounce(dot(ray, viewMatrix[1].xyz), vVerge.w, clean, edge);
+          outgoingLight -= totalSpecular * (0.38 - 0.22 * edge);
           outgoingLight *= mix(vec3(0.63, 0.52, 0.29), vec3(0.81, 0.83, 0.72), clean);
           outgoingLight += bounce * clean;
           outgoingLight *= 1.0 - 0.52 * collar;
@@ -285,14 +297,17 @@ const RAIL_COLOR = /* glsl */ `
   // Green uprights, white safety tubes. Let the undersides pick up some
   // green from below and shade the collars where each tube meets its post.
   float toClamp = min(abs(vRailAlong), abs(3.0 - vRailAlong));
-  float joint = (1.0 - smoothstep(0.047, 0.125 + 0.154 * underside, toClamp)) * vBeam;
+  float underCap = smoothstep(0.18, 0.87, underside);
+  float joint = (1.0 - smoothstep(0.047, 0.125 + 0.154 * underside, toClamp)) * vBeam * (0.16 + 0.84 * underCap);
   // The gasket and a flange on either side of the coupler need to
   // disappear before a distant pan can turn them into flashing dots.
   float seamWidth = max(0.003, 0.5 * fwidth(vRailAlong));
   float jointDetail = vBeam * (1.0 - smoothstep(0.045, 0.114, seamWidth));
-  float gasket = railBand(toClamp - 0.055, 0.007, seamWidth) * jointDetail;
+  float gasket = railBand(toClamp - 0.055, 0.007, seamWidth) * jointDetail * (0.46 + 0.54 * underCap);
   float flange = railBand(toClamp - 0.073, 0.006, seamWidth) * jointDetail;
-  float foot = (1.0 - smoothstep(0.055, 0.35 + 0.19 * vRailAge, vRailHeight)) * (1.0 - vBeam);
+  // Occlusion belongs to the socket, not the entire lower half of the
+  // upright. Above the soil stain the green tube sees the grass again.
+  float foot = (1.0 - smoothstep(0.055, 0.20 + 0.12 * vRailAge, vRailHeight)) * (1.0 - vBeam);
   float sleeve = (1.0 - vBeam) * (1.0 - uBrace.y) * (1.0 - smoothstep(0.54, 0.74, vRailHeight));
   float wear = 0.68 + railDetail.b * 0.22 + 0.56 * vRailAge - 0.42 * chalk;
   // Faded green above the buried sleeve, where damp moss collects.
@@ -370,6 +385,7 @@ const RAIL_REFLECTION = /* glsl */ `
   float horizon = smoothstep(-skyWidth, skyWidth, skyRay.y);
   // On the upright the shadow of the sleeve extends past the immediate
   // contact patch. Let the lower post reflect the darker grass beneath it.
+  outgoingLight -= totalSpecular * (1.0 - vBeam) * (0.23 + 0.14 * sleeve);
   outgoingLight *= 1.0 - 0.28 * postShade - (0.18 - 0.13 * sleeve) * foot - 0.13 * runOff;
   outgoingLight *= 1.0 - vBeam * (0.037 + 0.12 * joint + 0.13 * weathering + 0.31 * stain + 0.14 * patina);
   outgoingLight *= mix(vec3(1.0), vec3(0.71, 0.79, 0.69), vBeam * (1.0 - horizon));
@@ -378,15 +394,18 @@ const RAIL_REFLECTION = /* glsl */ `
   // in the downward reflection on the shaded side of the rail.
   float clearCoat = gloss * vRailCoverage * (1.0 - 0.72 * stain) * (1.0 - bleed);
   float grazing = 1.0 - clamp(-dot(viewRay, tubeNormal), 0.0, 1.0);
+  // Across the upright the satin finish scatters the environment
+  // reflection. Keep the extra polished lobe on the vinyl tube.
+  clearCoat *= mix(0.23 + 0.46 * grazing, 1.0, vBeam);
   vec3 reflected = mix(vec3(0.105,0.153,0.054),uSkyHorizon,horizon);
   outgoingLight += reflected * (0.066 + 0.21 * grazing * grazing) * clearCoat * (1.0 - postShade);
   outgoingLight += mix(uSkyHorizon, vec3(1.0), 0.52) * skyBand * clearCoat
     * (0.089 + 0.132 * vBeam) * (0.18 / skyWidth) * (1.0 - postShade);
   // White vinyl picks up diffuse light across the whole lower arc.
   // Keep the dark return confined to the seam and its mounting saddle.
-  vec3 bounce = postBounce(skyRay.y, vRailAge, 1.0 - foot) * (1.0 - 0.54 * postShade - 0.81 * foot);
+  vec3 bounce = postBounce(skyRay.y, vRailAge, 1.0 - foot, grazing) * (1.0 - 0.54 * postShade - 0.81 * foot);
   // The matte sleeve scatters the green reflected off the verge.
-  bounce = mix(bounce, 0.43 * bounce + uPostColor * (0.082 + 0.076 * foot), sleeve);
+  bounce = mix(bounce, 0.77 * bounce + uPostColor * (0.082 + 0.076 * foot), sleeve);
   // A distant inner rail gathers the bright crown and the underside
   // into one pixel. Resolve the two lobes separately in the close pass.
   vec3 skyFill = mix(vec3(0.98, 0.986, 1.0), uSkyHorizon, 0.2);
@@ -592,7 +611,7 @@ export const createModelRails = (gltf: GLTF, uniforms: CourseUniforms, layout: R
       const material =
         part.materialName === "RailWhite"
           ? createRailPaintMaterial(uniforms, detail.texture, part.color, inner)
-          : railHardware(uniforms, top);
+          : railHardware(uniforms, top, inner);
       disposables.push(part.geometry, material);
       // The embedded feet extend below the bounds in the original GLB.
       part.geometry.computeBoundingBox();

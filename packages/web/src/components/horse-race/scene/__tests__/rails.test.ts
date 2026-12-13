@@ -46,7 +46,8 @@ it("keeps the fittings centred on the inner and outer pipes and shares the weath
     const meshes = rails.group.children as THREE.InstancedMesh[];
     expect(meshes).toHaveLength(6);
     const volumes = new Set();
-    for (const mesh of meshes.filter(mesh => mesh.geometry.hasAttribute("verge"))) {
+    const stays = meshes.filter(mesh => mesh.geometry.hasAttribute("verge"));
+    for (const mesh of stays) {
       const brace = inspectMaterial(mesh);
       expect(brace.uWetness).toBe(uniforms.uWetness);
       expect(brace.uSkyHorizon).toBe(uniforms.uSkyHorizon);
@@ -82,6 +83,25 @@ it("keeps the fittings centred on the inner and outer pipes and shares the weath
       }
       const p = paint.geometry.getAttribute("position");
       const inner = paint === panels[0];
+      // Follow the paint from the brace to the saddle. Its protective
+      // cap should read as part of the pale run even on the outer rail.
+      const enamel: THREE.Color = finish.uPostColor.value;
+      const cover: THREE.Color = hardware.uSaddleCover.value;
+      const beam: THREE.Color = finish.uBeamTint.value;
+      expect((fixing.material as THREE.MeshStandardMaterial).color).toEqual(enamel);
+      expect(enamel.g).toBeGreaterThan(Math.max(enamel.r, enamel.b));
+      expect(cover.g).toBeLessThan(beam.g);
+      expect(beam.g - cover.g).toBeLessThan(cover.g - enamel.g);
+      const { uv, color, verge } = stays[inner ? 0 : 1].geometry.attributes;
+      let shaft = 0;
+      for (let i = 0; i < uv.count; i++) {
+        if (verge.getX(i) > 0 || uv.getX(i) !== 1 || uv.getY(i) !== 0) continue;
+        shaft++;
+        expect(color.getX(i)).toBeCloseTo(enamel.r, 6);
+        expect(color.getY(i)).toBeCloseTo(enamel.g, 6);
+        expect(color.getZ(i)).toBeCloseTo(enamel.b, 6);
+      }
+      expect(shaft).toBeGreaterThan(0);
       expect(tube.getY(clamp)).toBeLessThan(0);
       expect(p.getX(clamp)).toBeCloseTo(inner ? 0.041 : 0.043, 6);
       const shoulder = clamp + 1, ring = shoulder + 1;

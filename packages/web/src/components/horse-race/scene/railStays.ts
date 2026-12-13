@@ -10,6 +10,9 @@ const sweep = (inner: boolean) => inner ? 1.273 : 1.12;
 // angled fixing. Share the exposed profiles with the ground shadow.
 export const innerPostRadius = 0.069;
 export const stayRadius = (inner: boolean) => inner ? 0.032 : 0.026;
+// Flat colour of the enamel before it picks up the sky and the grass.
+// The upright, brace and retaining collar belong to the same assembly.
+export const railEnamel = (inner: boolean) => new THREE.Color(inner ? "#354f39" : "#344c37");
 // The inside fixing is centred on the third sample of the swept bend
 // in tools/blender/rails.py. The outer upright remains straight.
 export const railStayProfile = (inner: boolean) => inner
@@ -77,8 +80,8 @@ export function railStayTransforms(inner: boolean, matrices: THREE.Matrix4[], gr
 export function createRailStay(inner: boolean) {
   const { top, heel, toe } = railStayProfile(inner);
   const position: number[] = [], color: number[] = [], indices: number[] = [];
-  const paint = new THREE.Color(inner ? "#4b745b" : "#3f6b4c"), zinc = new THREE.Color("#747a69"), boot = new THREE.Color("#454c37");
-  const collarPaint = new THREE.Color(inner ? "#43694d" : "#345740");
+  const paint = railEnamel(inner), zinc = new THREE.Color("#747a69"), boot = new THREE.Color("#454c37");
+  const collarPaint = paint.clone().multiplyScalar(0.86);
   const contact = paint.clone().multiplyScalar(0.36);
   const ring = (x: number, y: number, z: number, radius: number, tint: THREE.Color, angle = 0, join = true) => {
     const start = position.length / 3;
