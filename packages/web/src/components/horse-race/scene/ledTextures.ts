@@ -13,8 +13,7 @@ import * as THREE from "three";
 //      平均 0.5、モジュール内は一様、モジュールごとに +-0.06 程度ばらつく。
 //      隣接モジュール間の極端な段差を防ぐため、画面全体に広がる周期的な低周波ムラと、
 //      モジュール単位の小さな個体差乱数を加算合成している。
-// - G: モジュール継ぎ目のマスク。
-//      モジュール境界の 1〜2 ピクセル幅のスリット線で 1、それ以外は 0。線の縁は 1 ピクセルでなめらかに減衰する。
+// - G: モジュール継ぎ目のマスク。境界を挟む両側の素子に同じ減光量を割り振る。
 // - B: モジュールごとの色味のずれ。
 //      0.5 が無補正、0..1 でわずかに赤寄り〜青寄り。
 //      モジュール内は一様。
@@ -95,22 +94,13 @@ const createPeriodicNoise2D = (
   };
 };
 
-// 継ぎ目は先頭の列とその左右で減光する。次のモジュールとの境界では最終列が左隣になる。
-const createEdgeLut = (): Float32Array => {
-  const lut = new Float32Array(LEDS_PER_MODULE);
-  lut[0] = 1.0;
-  lut[1] = 0.5;
-  lut[LEDS_PER_MODULE - 1] = 0.5;
-  return lut;
-};
-
 /**
  * 競馬場ターフビジョン用の LED モジュール詳細テクスチャを生成する。
  *
  * 【どう実現しているか】
  * - 乱数シードを固定し、モジュール単位の明暗・色味・減光端テーブルを事前生成。
  * - 各モジュールの R 値および B 値は平均 0.5 に厳密補正し、モジュール内は均一値とする。
- * - ピクセルループでは事前計算テーブルと継ぎ目 LUT を組み合わせて RGBA8 バッファを一括構築する。
+ * - ピクセルループでは事前計算テーブルと継ぎ目の減光量を組み合わせて RGBA8 バッファを一括構築する。
  */
 export const createLedModuleDetail = (): LedModuleDetail => {
   const random = seededRandom(0x51ed0001);
@@ -178,8 +168,13 @@ export const createLedModuleDetail = (): LedModuleDetail => {
     moduleDimEdge[selectedModule] = edgeDirection;
   }
 
-  // G チャンネル用継ぎ目 LUT
-  const edgeLut = createEdgeLut();
+  // 10 mm の素子間隔より狭い継ぎ目は、隣り合う2列に等分して積分する。
+  // props.ts の減光係数 0.41 で、暗部の実効幅が約2〜5 mmになるようにする。
+  // 境界ごとの取り付けの差は、欠陥素子の乱数列に影響しない別シードで決める。
+  const jointRandom = seededRandom(0x51ed0002);
+  const joints = () => Float32Array.from({ length: MODULE_COUNT }, () => 0.25 + jointRandom() * 0.36);
+  const left = joints(), bottom = joints();
+  const last = LEDS_PER_MODULE - 1;
 
   // --- テクスチャバッファの生成（RGBA8） ---
   const data = new Uint8Array(TOTAL_PIXELS * 4);
@@ -198,8 +193,12 @@ export const createLedModuleDetail = (): LedModuleDetail => {
       // R: モジュール単位の明暗（モジュール内一様）
       const rVal = moduleR[mIdx];
 
-      // G: モジュール境界の継ぎ目スリット
-      const gVal = Math.max(edgeLut[px], edgeLut[py]);
+      // 右端と上端は隣のモジュールの値を使う。タイルの端も同じ幅でつなぐ。
+      const vertical = px === 0 ? left[mIdx]
+        : px === last ? left[my * MODULES_PER_TILE + (mx + 1) % MODULES_PER_TILE] : 0;
+      const horizontal = py === 0 ? bottom[mIdx]
+        : py === last ? bottom[(mIdx + MODULES_PER_TILE) % MODULE_COUNT] : 0;
+      const gVal = Math.max(vertical, horizontal);
 
       // B: モジュール単位の色味のずれ（モジュール内一様）
       const bVal = moduleB[mIdx];
