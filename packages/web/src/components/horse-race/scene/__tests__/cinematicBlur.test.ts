@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { broadcastCocScale, CinematicBlurPass } from "../postprocess";
+import { broadcastCocScale, CinemaGradePass, CinematicBlurPass } from "../postprocess";
 
 jest.mock("three/examples/jsm/postprocessing/Pass.js", () => ({
   Pass: class {},
@@ -31,6 +31,26 @@ it("入線後の寄りから掲示板に切り替えると中継レンズのぼ�
   expect(u.uFocusRange.value).toBe(5);
   expect(u.uMaxCoc.value).toBe(0.0045);
   pass.dispose();
+  depth.dispose();
+});
+
+it("望遠と曇天で中間調を持ち上げ、カットをまたいで前の露出を引きずらない", () => {
+  const depth = new THREE.DepthTexture(1, 1);
+  const grade = new CinemaGradePass(new THREE.PerspectiveCamera(), depth);
+  const iris = (distance: number, sun = 1, shade = 0, live = true) => {
+    grade.setAmount(0.32, live, distance, 0, shade, sun);
+    return grade["material"].uniforms.uIrisLift.value;
+  };
+  const clear = iris(80);
+  expect(iris(80, 0)).toBeGreaterThan(clear);
+  expect(iris(80, 1, 0.7)).toBeGreaterThan(clear);
+  expect(iris(160)).toBeGreaterThan(clear);
+  expect(iris(160)).toBeLessThan(iris(290));
+  expect(iris(320)).toBe(iris(290));
+  expect(iris(80)).toBe(clear);
+  expect(iris(0, 0)).toBe(0); // 着順掲示板
+  expect(iris(80, 0, 0, false)).toBe(0); // パドック
+  grade.dispose();
   depth.dispose();
 });
 

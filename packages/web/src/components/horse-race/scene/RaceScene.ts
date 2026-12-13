@@ -1826,7 +1826,7 @@ export class RaceScene {
     const sunshine = THREE.MathUtils.smoothstep(this.sun.intensity, 0.95, 4);
     const backlight = THREE.MathUtils.smoothstep(sunAngle, 0.09, 0.63) * sunshine;
     const shade = focus > 0 ? THREE.MathUtils.smoothstep(standShadeMargin(this.lookAt), -3.5, 3.5) * sunshine : 0;
-    this.cinema.setAmount(this.cinemaAmount, broadcast, focus, backlight, shade);
+    this.cinema.setAmount(this.cinemaAmount, broadcast, focus, backlight, shade, sunshine);
   }
 
   /** 同じ地点の風をたてがみ、尾、勝負服に渡す。旗は布の物理でなびく。 */

@@ -1057,6 +1057,7 @@ const CINEMA_FRAGMENT = /* glsl */ `
   uniform float uFocus;
   uniform float uBacklight;
   uniform float uStandShade;
+  uniform float uIrisLift;
   uniform float uAmount;
   uniform bool uBroadcast;
   uniform float uAspect;
@@ -1193,10 +1194,16 @@ const CINEMA_FRAGMENT = /* glsl */ `
       // lift on saturated silks and leave the emissive tote alone.
       if (uFocus > 0.0) {
         float neutral = min(color.r, min(color.g, color.b)) / max(0.001, peak);
-        float shoulder = smoothstep(0.23, 1.25, dot(color, weights));
-        float whites = 1.0 + shoulder * (0.10 + 0.46 * neutral);
-        color *= whites;
-        peak *= whites;
+        float light = dot(color, weights);
+        float shoulder = smoothstep(0.19, 1.14, light);
+        float whites = 1.0 + shoulder * (0.09 + 0.55 * neutral);
+        // Keep separation in the dark mane and roll off before the
+        // sunlit grey coat loses its markings to the output curve.
+        float meter = mix(0.28, 1.0, smoothstep(0.010, 0.137, light))
+                    * (1.0 - 0.78 * smoothstep(0.31, 1.43, light));
+        float response = whites * (1.0 + uIrisLift * meter);
+        color *= response;
+        peak *= response;
       }
       float knee = max(0.0, peak - 0.76);
       color *= (min(peak, 0.76) + knee / (1.0 + 0.18 * knee)) / max(peak, 0.0001);
@@ -1262,6 +1269,7 @@ export class CinemaGradePass extends Pass {
         uFocus: { value: 0 },
         uBacklight: { value: 0 },
         uStandShade: { value: 0 },
+        uIrisLift: { value: 0 },
         uAmount: { value: 0 },
         uBroadcast: { value: false },
         uAspect: { value: 16 / 9 },
@@ -1270,7 +1278,14 @@ export class CinemaGradePass extends Pass {
     this.quad = new FullScreenQuad(this.material);
   }
 
-  setAmount(amount: number, broadcast: boolean, focusDistance: number, backlight: number, standShade: number) {
+  setAmount(amount: number, broadcast: boolean, focusDistance: number, backlight: number, standShade: number, sunshine: number) {
+    // Meter the field, never the passing whites in the viewfinder. Allow
+    // for the long path across the infield and the stand shadow, without
+    // bringing the previous camera's gain into the next shot.
+    const distance = THREE.MathUtils.smoothstep(focusDistance, 92, 250);
+    this.material.uniforms.uIrisLift.value = broadcast && focusDistance > 0
+      ? 0.235 + 0.19 * distance + 0.38 * standShade + 0.095 * backlight + 0.22 * (1 - sunshine)
+      : 0;
     this.material.uniforms.uFocus.value = focusDistance;
     this.material.uniforms.uBacklight.value = backlight;
     this.material.uniforms.uStandShade.value = standShade;
