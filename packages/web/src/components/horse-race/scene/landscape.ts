@@ -77,7 +77,13 @@ const GROUND_COLOR = /* glsl */ `
       // A narrow rolled service track, its pale aggregate rubbed dark by
       // tyres, with a drainage channel and a concrete sill on either side.
       float aa = min(0.43, 0.04 + 0.42 * fwidth(d));
-      float wheel = 1.0 - smoothstep(0.03, 0.39 + aa, abs(d - 0.79));
+      // Overlapping tyre marks wander and fade as the loose top layer
+      // dries. Reuse the turf's metre-scale and broader ground variation
+      // so the wet patches extend past the kerb into the verge.
+      float worn = smoothstep(0.32, 0.68, 0.70 * patchiness.r + 0.30 * cover.g);
+      float track = d - 0.79 + 0.38 * (patchiness.g - 0.5) + 0.09 * (cover.r - 0.5);
+      float wheel = (0.16 + 0.84 * worn)
+        * (1.0 - smoothstep(0.04, 0.25 + 0.20 * worn + aa, abs(track)));
       float gutter = 1.0 - smoothstep(0.04, 0.14 + aa, abs(d - 1.93));
       float edging = smoothstep(1.97 - aa, 2.08 + aa, d);
       vec3 road = mix(vec3(0.224,0.21,0.184), vec3(0.54,0.55,0.53), edging);
@@ -86,6 +92,11 @@ const GROUND_COLOR = /* glsl */ `
       grassMask = verge;
       diffuseColor.rgb = wetTurf(field.color, uWetness) * (0.73 + 0.27 * smoothstep(2.08, 2.87, d));
       float grain = field.height * 66.0 - 0.46;
+      // Fines wash out of the wheel paths and collect on the shoulder.
+      float silt = smoothstep(1.05, 1.87, d + 0.58 * (cover.r - 0.5) + 0.23 * grain)
+        * (1.0 - edging) * smoothstep(0.26, 0.72, patchiness.g + 0.30 * grain);
+      road = mix(road, vec3(0.30, 0.243, 0.17) * (1.0 - 0.56 * uWetness), 0.58 * silt);
+      road *= 0.95 + 0.12 * patchiness.g - uWetness * (0.08 * worn + 0.11 * gutter);
       road *= max(0.54, 0.91 + 0.41 * grain - 0.1 * wheel + 0.09 * cover.g);
       road *= 0.82 + 0.18 * smoothstep(0.04, 0.33 + aa, abs(d - 2.26));
       // Grass continues under the tubes. Contact near each socket
