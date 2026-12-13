@@ -27,6 +27,79 @@ it("draws both sides of the dense mane before sparse tips without relying on mul
   map.dispose();
 });
 
+it("layers locks from the far side without flickering as a head-on camera sways", () => {
+  const material = new THREE.MeshPhysicalMaterial();
+  const mane = new HorseMane(47, material);
+  const camera = new THREE.PerspectiveCamera(), scene = new THREE.Scene();
+  for (const mesh of [mane.crest, mane.forelock]) {
+    const { geometry } = mesh, index = geometry.getIndex()!;
+    expect(mesh.renderOrder).toBeGreaterThan(0); // after the translucent ears
+    mesh.rotation.y = Math.PI / 2;
+    mesh.updateMatrixWorld();
+    function face(x: number, z: number) {
+      camera.position.set(x, 0, z).applyQuaternion(mesh.quaternion);
+      camera.updateMatrixWorld();
+      mesh.onBeforeRender({} as THREE.WebGLRenderer, scene, camera, geometry, material, new THREE.Group());
+    }
+    const original = index.array.slice();
+    const { position, hairRibbon } = geometry.attributes;
+    function checkLayers(side: number) {
+      let layer = -1, start = 0;
+      for (let i = 0; i <= index.count; i += 6) {
+        const next = i === index.count ? 2 : hairRibbon.getZ(index.getX(i));
+        if (next === layer) continue;
+        expect(next).toBe(layer + 1);
+        const dz = position.getZ(index.getX(i - 6)) - position.getZ(index.getX(start));
+        expect(dz * side).toBeGreaterThan(0);
+        layer = next;
+        start = i;
+      }
+    }
+    face(0, 6);
+    checkLayers(1);
+    face(0, -6);
+    checkLayers(-1);
+    const version = index.version;
+    face(6, 0.02);
+    face(6, -0.02);
+    expect(index.version).toBe(version);
+    face(0, 6);
+    expect(index.array.every((value, i) => value === original[i])).toBe(true);
+    geometry.dispose();
+  }
+  material.dispose();
+});
+
+it.each([47, 157])("recovers lock centres from both edges at rest and in the wind (seed %i)", seed => {
+  const material = new THREE.MeshPhysicalMaterial();
+  const mane = new HorseMane(seed, material);
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), p = new THREE.Vector3();
+  for (const mesh of [mane.crest, mane.forelock]) {
+    const { geometry, morphTargetInfluences: weights } = mesh;
+    const { hairRibbon, position } = geometry.attributes;
+    for (const swept of [false, true]) {
+      weights![0] = Number(swept);
+      if (mesh === mane.crest) weights![6] = Number(swept);
+      const span = geometry.getAttribute(swept ? "sweptSpan" : "lockSpan");
+      const along = geometry.getAttribute(swept ? "sweptTangent" : "lockTangent");
+      let error = 0, lengthError = 0;
+      for (let i = 0; i < position.count; i++) {
+        lengthError = Math.max(lengthError, Math.abs(p.fromBufferAttribute(along, i).length() - 1));
+        if (!hairRibbon.getX(i)) continue; // raised centre ridge
+        const scale = [0.04, 0.02, 0.004][hairRibbon.getZ(i) + 1];
+        const centre = hairRibbon.getX(i) < 0 ? a : b;
+        mesh.getVertexPosition(i, centre).addScaledVector(p.fromBufferAttribute(span, i), -scale * hairRibbon.getX(i));
+        if (centre === b) error = Math.max(error, a.distanceTo(b) / scale);
+      }
+      // Each component is quantized to the nearest signed byte.
+      expect(lengthError).toBeLessThan(0.008);
+      expect(error).toBeLessThan(Math.sqrt(3) / 127);
+    }
+    geometry.dispose();
+  }
+  material.dispose();
+});
+
 // The hair map runs from root (v = 1) to tip (v = 0).
 function sample(mesh: THREE.Mesh, v: number) {
   const uv = mesh.geometry.getAttribute("uv");
