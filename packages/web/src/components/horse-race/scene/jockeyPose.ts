@@ -235,10 +235,11 @@ export class JockeyArticulation {
     const elbowWidth = lerp(0.18, 0.216 + 0.068 * compression, ride) + 0.115 * rising
       + 0.022 * style * cycle * ride + press * (0.011 + 0.047 * take) - 0.014 * push;
     const neckCos = Math.cos(neckPitch), neckSin = Math.sin(neckPitch);
-    // The rear grip rests at the withers, which move with the trunk. In front,
-    // the extended grip follows a point on the crest that moves with the neck.
+    // Rest the underside of the curled fingers on the withers. The
+    // grip centre is one finger joint above that contact, even when the
+    // horse drops its head. Forward of it the grip follows the crest.
     const crestX = NECK_ROOT[0] + 0.396 * neckCos - 0.284 * neckSin;
-    const crestY = NECK_ROOT[1] + 0.396 * neckSin + 0.284 * neckCos;
+    const crestY = NECK_ROOT[1] + 0.396 * neckSin + 0.298 * neckCos;
     for (const limb of this.sides) {
       const s = limb.side;
       limb.hip.position.set(0, 0, s * 0.115).applyQuaternion(this.hips.quaternion).add(hip);
@@ -263,7 +264,7 @@ export class JockeyArticulation {
       // reins back to the lap only when settling down into a walk.
       limb.grip.position.set(
         lerp(0.51 + 0.169 * stand, lerp(0.70 + 0.016 * this.balance, crestX, send), ride) - 0.035 * press,
-        lerp(2.205 - 0.174 * stand, lerp(1.968, crestY, send), ride)
+        lerp(2.205 - 0.174 * stand, lerp(1.995, crestY, send), ride)
           + 0.08 * rising * (1 - stand) - s * 0.008 * lead + 0.066 * ready + draw,
         s * lerp(0.180 - 0.049 * stand, 0.123, ride) + 0.060 * lean);
       limb.grip.rotation.set(0.10 * lead, s * 0.10, -0.11 + 0.11 * reach - 0.06 * drive + 2.4 * draw);

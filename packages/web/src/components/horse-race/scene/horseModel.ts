@@ -280,7 +280,7 @@ export class HorseModel {
       lens: this.track(goggleMaterial(["#211a15", "#172629", "#311d0d", "#11141b"][(seed >>> 11) % 4], this.coatUniforms)),
     }, mesh, seed));
     this.coatUniforms.shade.bind(this.rider.sides);
-    this.reins = new Reins(leatherMat);
+    this.reins = new Reins(leatherMat, skin);
     this.body.add(this.reins.mesh);
     this.poseMountedRider();
     batchRigidMeshes(this.root, new Set([this.rider.torso, this.reins.mesh]));

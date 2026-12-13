@@ -1,5 +1,7 @@
 import * as THREE from "three";
-import { NECK_LENGTH, NECK_ROOT } from "../horseAnatomy";
+import { NECK_ANGLE, NECK_LENGTH, NECK_ROOT, neckShape } from "../horseAnatomy";
+import { addBuildTargets } from "../horseBuild";
+import { shapeRacehorse } from "../horseMuscles";
 import { Reins } from "../horseReins";
 
 function makeRig() {
@@ -72,4 +74,56 @@ it("carries the bridge inside both gloves and off the crest as the jockey sits u
   expect(mid.y).toBeLessThan((from.y + to.y) / 2 - 0.01);
   expect(mid.y).toBeGreaterThan(2.20);
   dispose();
+});
+
+it("clears the actual jugular ridge of a broad neck on both sides while keeping each grip fixed", () => {
+  const shape = neckShape().rotateZ(NECK_ANGLE).translate(...NECK_ROOT);
+  const count = shape.getAttribute("position").count;
+  shape.setAttribute("skinIndex", new THREE.Uint8BufferAttribute(count * 4, 4));
+  shape.setAttribute("skinWeight", new THREE.Float32BufferAttribute(count * 4, 4));
+  const material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
+  const skin = new THREE.SkinnedMesh(addBuildTargets(shapeRacehorse(shape)), material);
+  const neck = new THREE.Group(), head = new THREE.Group();
+  neck.position.set(...NECK_ROOT);
+  head.position.x = NECK_LENGTH;
+  neck.rotation.z = 0.55;
+  head.rotation.z = -1.30;
+  const hands = [new THREE.Vector3(0.77, 2, -0.12), new THREE.Vector3(0.77, 2, 0.12)] as const;
+  const reins = new Reins(material, skin);
+  // Sample the morphed surface independently with lateral rays. The skin
+  // above the shoulder turns rigidly about the root of the neck.
+  const surface = new THREE.Mesh(shape, material);
+  surface.rotation.z = neck.rotation.z - NECK_ANGLE;
+  surface.position.copy(neck.position).sub(neck.position.clone().applyQuaternion(surface.quaternion));
+  surface.updateMatrixWorld();
+  const p = reins.mesh.geometry.getAttribute("position");
+  const uv = reins.mesh.geometry.getAttribute("uv");
+  const ray = new THREE.Raycaster(), point = new THREE.Vector3();
+  const atWidth = (width: number) => {
+    for (const mesh of [skin, surface]) {
+      mesh.morphTargetInfluences![mesh.morphTargetDictionary!.volume] = width;
+      mesh.morphTargetInfluences![mesh.morphTargetDictionary!.frame] = -width;
+    }
+    reins.pose(neck, head, hands, { phase: 4.3, speed: 17 });
+    let clearance = Infinity, extent = 0, samples = 0;
+    for (let i = 0; i < p.count; i++) {
+      if (uv.getX(i) < 2.62 || uv.getX(i) > 3.08) continue;
+      point.fromBufferAttribute(p, i);
+      const side = Math.sign(point.z);
+      ray.ray.origin.set(point.x, point.y, side);
+      ray.ray.direction.set(0, 0, -side);
+      const hit = ray.intersectObject(surface, false)[0];
+      if (!hit) continue;
+      clearance = Math.min(clearance, side * (point.z - hit.point.z));
+      extent = Math.max(extent, Math.abs(point.z));
+      samples++;
+    }
+    expect(samples).toBeGreaterThan(50);
+    expect(clearance).toBeGreaterThan(0);
+    return extent;
+  };
+  expect(atWidth(0.94)).toBeGreaterThan(atWidth(-0.94) + 0.004);
+  shape.dispose();
+  material.dispose();
+  reins.mesh.geometry.dispose();
 });

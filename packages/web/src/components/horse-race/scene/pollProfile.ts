@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { NECK_ANGLE, NECK_LENGTH, NECK_ROOT } from "./horseAnatomy";
+import { projectNeck } from "./neckSurface";
 
 // A small elevation map of one side of the actual neck in the bind pose.
 // Store the skin normal in RGB and half-width in A. It is shared by every
@@ -13,61 +14,29 @@ const profiles = new WeakMap<THREE.BufferGeometry, THREE.DataTexture>();
 export function pollProfile(geometry: THREE.BufferGeometry) {
   const existing = profiles.get(geometry);
   if (existing) return existing;
-  const p = geometry.getAttribute("position"), n = geometry.getAttribute("normal");
-  const index = geometry.index;
+  const n = geometry.getAttribute("normal");
   const uv = geometry.getAttribute("neckProjection");
   const data = new Uint8Array(SIZE * SIZE * 8);
-  const step = SIZE / SPAN;
-  const project = (i: number, v: THREE.Vector2) => {
-    const x = p.getX(i) - NECK_ROOT[0], y = p.getY(i) - NECK_ROOT[1];
-    v.set((x * c + y * s - NECK_LENGTH) * step + SIZE - 0.5, (y * c - x * s) * step + SIZE / 2 - 0.5);
-  };
-  const a = new THREE.Vector2(), b = new THREE.Vector2(), d = new THREE.Vector2();
   const normal = new THREE.Vector3(), term = new THREE.Vector3();
-  const count = index?.count ?? p.count;
-  for (let i = 0; i < count; i += 3) {
-    const ia = index ? index.getX(i) : i;
-    const ib = index ? index.getX(i + 1) : i + 1, id = index ? index.getX(i + 2) : i + 2;
-    if (p.getZ(ia) <= 0 && p.getZ(ib) <= 0 && p.getZ(id) <= 0) continue;
-    project(ia, a);
-    project(ib, b);
-    project(id, d);
-    const x0 = Math.max(0, Math.ceil(Math.min(a.x, b.x, d.x)));
-    const x1 = Math.min(SIZE - 1, Math.floor(Math.max(a.x, b.x, d.x)));
-    const y0 = Math.max(0, Math.ceil(Math.min(a.y, b.y, d.y)));
-    const y1 = Math.min(SIZE - 1, Math.floor(Math.max(a.y, b.y, d.y)));
-    if (x0 > x1 || y0 > y1) continue;
-    b.sub(a);
-    d.sub(a);
-    const det = b.cross(d);
-    if (Math.abs(det) < 1e-6) continue;
-    for (let y = y0; y <= y1; ++y) {
-      for (let x = x0; x <= x1; ++x) {
-        const v = ((x - a.x) * d.y - (y - a.y) * d.x) / det;
-        const w = ((y - a.y) * b.x - (x - a.x) * b.y) / det;
-        const u = 1 - v - w;
-        if (u < -1e-6 || v < -1e-6 || w < -1e-6) continue;
-        const offset = (y * SIZE + x) * 4;
-        const z = u * p.getZ(ia) + v * p.getZ(ib) + w * p.getZ(id);
-        const depth = Math.round(Math.min(1, z / WIDTH) * 255);
-        if (depth <= data[offset + 3]) continue;
-        normal.fromBufferAttribute(n, ia).multiplyScalar(u)
-          .addScaledVector(term.fromBufferAttribute(n, ib), v)
-          .addScaledVector(term.fromBufferAttribute(n, id), w).normalize();
-        data[offset] = Math.round((normal.x * c + normal.y * s + 1) * 127.5);
-        data[offset + 1] = Math.round((normal.y * c - normal.x * s + 1) * 127.5);
-        data[offset + 2] = Math.round((normal.z + 1) * 127.5);
-        data[offset + 3] = depth;
-        // Store the corresponding UVs in the lower half of the same
-        // texture. This preserves the shape of the jugular groove.
-        const texel = offset + SIZE * SIZE * 4;
-        for (let k = 0; k < 3; ++k) {
-          data[texel + k] = Math.round(255 * (u * uv.getComponent(ia, k) + v * uv.getComponent(ib, k)
-            + w * uv.getComponent(id, k)));
-        }
-      }
+  projectNeck(geometry, SIZE, SPAN, NECK_LENGTH, (i, z, ia, ib, id, u, v, w) => {
+    const offset = i * 4;
+    const depth = Math.round(Math.min(1, z / WIDTH) * 255);
+    if (depth <= data[offset + 3]) return;
+    normal.fromBufferAttribute(n, ia).multiplyScalar(u)
+      .addScaledVector(term.fromBufferAttribute(n, ib), v)
+      .addScaledVector(term.fromBufferAttribute(n, id), w).normalize();
+    data[offset] = Math.round((normal.x * c + normal.y * s + 1) * 127.5);
+    data[offset + 1] = Math.round((normal.y * c - normal.x * s + 1) * 127.5);
+    data[offset + 2] = Math.round((normal.z + 1) * 127.5);
+    data[offset + 3] = depth;
+    // Store the corresponding UVs in the lower half of the same
+    // texture. This preserves the shape of the jugular groove.
+    const texel = offset + SIZE * SIZE * 4;
+    for (let k = 0; k < 3; ++k) {
+      data[texel + k] = Math.round(255 * (u * uv.getComponent(ia, k) + v * uv.getComponent(ib, k)
+        + w * uv.getComponent(id, k)));
     }
-  }
+  });
   // The first occupied texel in each column locates the underside of
   // this LOD. Store a short running average in the unused UV alpha row
   // to guide the fold under the jaw even as the head changes pitch.

@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { JockeyPoseInput } from "./jockeyPose";
+import { reinProfile } from "./neckSurface";
 
 export const BIT_RING = { x: 0.533, y: -0.081, z: 0.124, radius: 0.027 } as const;
 const REIN_ANCHOR = [BIT_RING.x - BIT_RING.radius * Math.SQRT1_2, BIT_RING.y - BIT_RING.radius * Math.SQRT1_2, BIT_RING.z];
@@ -13,9 +14,13 @@ const section = [
   [-0.91, -0.84, -0.58, -0.815], [-0.72, -1, -0.105, -0.9945], [0, -1.14, 0, -1],
   [0.72, -1, 0.105, -0.9945], [0.91, -0.84, 0.58, -0.815],
 ];
-const spans = 20;
-// Put the closest samples under the fingers and around the bit.
-const fraction = Array.from({ length: spans + 1 }, (_, i) => 0.5 * (1 - Math.cos(i * Math.PI / spans)));
+// Keep the dense samples at the bit and glove. Subdivide the leather
+// across the neck too: a long chord cuts back into the jugular ridge
+// even when both its ends rest comfortably on the surface.
+const fraction = Array.from({ length: 21 }, (_, i) => i)
+  .flatMap(i => i >= 4 && i < 11 ? [i, i + 1 / 3, i + 2 / 3] : [i])
+  .map(i => 0.5 * (1 - Math.cos(i * Math.PI / 20)));
+const spans = fraction.length - 1;
 // Ease the rubber out from beneath the curled fingers over the first few cm.
 const fingerCurve = fraction.map(t => 76 * t * Math.exp(-28 * t));
 const fold = Array.from({ length: 8 }, (_, i) => {
@@ -44,7 +49,7 @@ export class Reins {
   private readonly positions = new THREE.BufferAttribute(new Float32Array(2 * rows * n * 3), 3);
   private readonly normals = new THREE.BufferAttribute(new Float32Array(2 * rows * n * 3), 3);
 
-  constructor(material: THREE.Material) {
+  constructor(material: THREE.Material, private readonly skin?: THREE.SkinnedMesh) {
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", this.positions.setUsage(THREE.DynamicDrawUsage));
     g.setAttribute("normal", this.normals.setUsage(THREE.DynamicDrawUsage));
@@ -108,6 +113,9 @@ export class Reins {
     motion?: Pick<JockeyPoseInput, "phase" | "speed" | "runOut" | "turnLean">) {
     neck.updateMatrix(); head.updateMatrix();
     const m = neck.matrix.elements;
+    const contact = this.skin && reinProfile(this.skin.geometry);
+    const volume = this.skin ? this.skin.morphTargetInfluences![this.skin.morphTargetDictionary!.volume] : 0;
+    const frame = this.skin ? this.skin.morphTargetInfluences![this.skin.morphTargetDictionary!.frame] : 0;
     const { path, tangent, up, across, normal, centre } = this;
     const bit = path[spans];
     const running = smoothstep(motion?.speed ?? 0, 2, 15);
@@ -134,13 +142,17 @@ export class Reins {
         const p = path[row].lerpVectors(hand, bit, t);
         p.y -= 0.009 * fingerCurve[row] + slack * sag * (1 + 0.18 * give * running * Math.sin(phase - 5.3 * t));
 
-        // The line leaves the hand at the crest, rides over the neck's
-        // elliptical section, then clears it on the way to the mouth.
+        // The base of the neck blends into the moving shoulder. Use
+        // a broad envelope there, then follow the actual neck surface.
         const dx = p.x - m[12], dy = p.y - m[13];
         const along = dx * m[0] + dy * m[1];
-        const height = (dx * m[4] + dy * m[5] - 0.023) / Math.max(0.1, 0.373 - 0.246 * along);
-        // Allow for the raised splenius and jugular ridge of the race skin.
-        const clearance = (0.294 - 0.182 * along) * Math.sqrt(Math.max(0, 1 - height * height));
+        const above = dx * m[4] + dy * m[5];
+        const height = (above - 0.023) / Math.max(0.1, 0.373 - 0.246 * along);
+        const base = (0.294 - 0.182 * along) * Math.sqrt(Math.max(0, 1 - height * height));
+        const width = contact?.sample(along, above, volume, frame) ?? 0;
+        // Reserve the half-width of the twisted grip and clearance
+        // across the chord between consecutive strap sections.
+        const clearance = Math.max(base, width + 0.016);
         const bow = 0.011 * fingerCurve[row] + slack * sag * (0.28 + 0.13 * running * Math.sin(phase - t * 3.6));
         const gap = clearance - side * p.z - bow;
         p.z += side * (bow + 0.5 * (gap + Math.sqrt(gap * gap + 0.0001)) * smoothstep(t, 0, 0.076));
@@ -161,7 +173,7 @@ export class Reins {
           centre.copy(bit).addScaledVector(tangent, roll.forward).addScaledVector(across, side * roll.out);
           normal.copy(across).multiplyScalar(roll.cos).addScaledVector(tangent, side * roll.sin);
         }
-        this.writeSection(k * rows + row, 1 - smoothstep(row, spans / 2 - 1, spans / 2));
+        this.writeSection(k * rows + row, 1 - smoothstep(fraction[row] ?? 1, 0.42, 0.5));
       }
     }
     // Both reins pass through both hands. The overlapping bridge sits
