@@ -98,15 +98,10 @@ export function createRiderFace(map: THREE.Texture, portrait: number, { uGroom, 
     const face = "uniform vec4 uExpression; uniform vec3 uFeatures; centroid varying vec3 vSkull; centroid varying float vContact;\n";
     shader.vertexShader = face + "attribute float contact;\n" + shader.vertexShader.replace("#include <begin_vertex>", `
       #include <begin_vertex>
+      // Sample pigment in the resting skull frame. Three moves the jaw
+      // and cheek, including their normals, via the expression targets.
       vSkull = position;
       vContact = contact;
-      float jaw = smoothstep(0.048, 0.068, -position.y) * smoothstep(-0.032, 0.055, position.x);
-      transformed.xy -= uExpression.x * jaw * vec2(0.0035, 0.006);
-      // Pull the corners back and lift the cheek pad as the rider pushes.
-      vec2 cheekPad = (vec2(abs(position.z), position.y) - vec2(0.045, -0.033)) / vec2(0.021, 0.032);
-      float lift = uExpression.y * exp(-dot(cheekPad, cheekPad)) * smoothstep(0.018, 0.065, position.x);
-      transformed.xy += lift * vec2(-0.003, 0.0035);
-      transformed.z += sign(position.z) * lift * 0.002;
     `);
     shader.fragmentShader = NOISE3D_GLSL + RIDER_SPRAY + face + "uniform sampler2D uPortrait; uniform float uHalf;\n" + shader.fragmentShader.replace(
       "#include <color_fragment>", `
@@ -170,10 +165,11 @@ export function createRiderFace(map: THREE.Texture, portrait: number, { uGroom, 
         // Lower lip under tension and the shadow of the nose. Limit the
         // aperture to the front of the mouth, never to the side of the jaw.
         float width = 0.028 + uFeatures.x * 0.003 + uFeatures.z * 0.002 + 0.003 * uExpression.y;
-        float line = vSkull.y - mouthY + 1.8 * uExpression.y * vSkull.z * vSkull.z;
+        float line = vSkull.y - mouthY + 0.00075 * uExpression.x;
         vec2 lip = vec2(vSkull.z, line);
         float corner = smoothstep(0.058, 0.080, vSkull.x);
-        float opening = 0.0008 + 0.0051 * uExpression.x;
+        // The jaw morph already stretches this band on the exhale.
+        float opening = 0.0008 + 0.0026 * uExpression.x;
         float lips = length(lip / vec2(width, opening));
         float aperture = (1.0 - smoothstep(0.55, 1.21, lips)) * corner;
         float upper = (1.0 - smoothstep(0.001, 0.005, abs(lip.y - opening - 0.002 - 0.0015 * cos(350.0 * lip.x))))
@@ -181,11 +177,13 @@ export function createRiderFace(map: THREE.Texture, portrait: number, { uGroom, 
         diffuseColor.rgb *= mix(vec3(1.0), vec3(0.88, 0.66, 0.70), upper);
         float lower = (1.0 - smoothstep(0.001, 0.005, abs(lip.y + opening + 0.003)))
           * (1.0 - smoothstep(0.016, 0.030, abs(lip.x))) * corner;
-        float teeth = smoothstep(0.33, 0.79, uExpression.x) * smoothstep(-0.04, 0.59, line / opening);
-        diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.029, 0.009, 0.007), vec3(0.38, 0.278, 0.207), teeth), aperture);
+        float teeth = smoothstep(0.33, 0.79, uExpression.x) * smoothstep(-0.04, 0.59, line / opening)
+          * (1.0 - smoothstep(0.008, 0.022, abs(lip.x)));
+        diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.022, 0.005, 0.004), vec3(0.30, 0.225, 0.17), teeth), aperture);
         float tuck = corner * (1.0 - smoothstep(0.010, 0.025, abs(lip.x)))
           * (1.0 - smoothstep(0.001, 0.006, abs(lip.y + opening + 0.009)));
-        diffuseColor.rgb *= 1.0 + 0.24 * lower - 0.23 * tuck;
+        vec2 dimple = vec2(abs(lip.x) - width, lip.y + 0.002) / vec2(0.006,0.005);
+        diffuseColor.rgb *= 1.0 + 0.28 * lower - 0.28 * tuck - (0.21 + 0.29 * uExpression.y) * corner * exp(-dot(dimple,dimple));
         vec2 nare = (vec2(abs(vSkull.z), vSkull.y) - vec2(nostrilX, nostrilY)) / vec2(0.006, 0.0035);
         diffuseColor.rgb *= 1.0 - 0.72 * corner * exp(-dot(nare, nare));
         // Leave a narrow bright ridge on either side of the philtrum.
@@ -200,7 +198,13 @@ export function createRiderFace(map: THREE.Texture, portrait: number, { uGroom, 
           * (1.0 - 0.48 * jawline - 0.24 * temple);
         float blush = smoothstep(0.024, 0.067, abs(vSkull.z)) * (1.0 - smoothstep(0.01, 0.054, abs(vSkull.y + 0.014)));
         float flush = blush * (0.55 + 0.72 * uExpression.y);
-        diffuseColor.rgb *= mix(vec3(1.0), vec3(1.105, 0.915, 0.86), flush);
+        diffuseColor.rgb *= mix(vec3(1.0), vec3(1.15, 0.93, 0.87), flush);
+        vec2 hollow = (vSkull.xy - vec2(0.046, -0.042)) / vec2(0.029, 0.016);
+        hollow.y -= 0.57 * hollow.x;
+        vec2 malar = (vSkull.xy - vec2(0.048, -0.021)) / vec2(0.033, 0.013);
+        float cheek = smoothstep(0.028, 0.061, abs(vSkull.z));
+        diffuseColor.rgb *= 1.0 + cheek * (0.23 * exp(-dot(malar, malar))
+          - (0.14 + 0.19 * uExpression.y) * exp(-dot(hollow, hollow)));
         // The nasolabial fold deepens under strain, leaving a thin
         // highlight on the cheek side and a soft shadow on the lip side.
         float crease = abs(vSkull.z) + 0.32 * (vSkull.y + 0.019) - 0.025;
@@ -213,6 +217,12 @@ export function createRiderFace(map: THREE.Texture, portrait: number, { uGroom, 
         vec2 bridge = (vec2(vSkull.z, vSkull.y) - vec2(0.0,-0.015)) / vec2(0.018, 0.021);
         float sweat = max(corner * exp(-dot(bridge,bridge)), flush * visibleEye)
           * (0.54 + 0.39 * uExpression.y + 0.35 * variation) * (1.0 - vContact);
+        // Break up the moist upper edge of the cheek. Short whiskers
+        // remain darker than the surrounding skin even in diffuse light.
+        float shine = sweat * (0.24 + 0.49 * smoothstep(0.04, 0.32, grain + 0.51 * pores));
+        float beard = stubble * (1.0 - mouthZone) * (0.65 + 0.35 * uFeatures.x);
+        float whiskers = beard * (1.0 - smoothstep(-0.39, -0.11, skin.b)) * skinDetail;
+        diffuseColor.rgb *= 1.0 - 0.58 * whiskers;
         diffuseColor.rgb *= vec3(1.0) - vec3(0.59, 0.65, 0.68) * vContact;
         // Short temple hairs lie flush with the cheek rather than
         // clipping through it as the individual skull widths change.
@@ -229,7 +239,7 @@ export function createRiderFace(map: THREE.Texture, portrait: number, { uGroom, 
         }
       `).replace("#include <roughnessmap_fragment>", `
         #include <roughnessmap_fragment>
-        roughnessFactor = clamp(roughnessFactor - 0.31 * sweat - 0.23 * lower - 0.12 * pores + 0.12 * stubble, 0.34, 0.9);
+        roughnessFactor = clamp(roughnessFactor - 0.23 * sweat - 0.44 * shine - 0.23 * lower - 0.12 * pores + 0.12 * stubble, 0.31, 0.9);
       `).replace("#include <normal_fragment_maps>", `
         #include <normal_fragment_maps>
         vec3 dx = dFdx(-vViewPosition), dy = dFdy(-vViewPosition);
@@ -239,6 +249,13 @@ export function createRiderFace(map: THREE.Texture, portrait: number, { uGroom, 
           + 0.00053 * philtrum * (ridge - midline)
           - 0.0032 * fold * (1.0 - smoothstep(0.001, 0.005 + aaSkin, abs(crease)));
         normal = normalize(max(abs(det), 1e-12) * normal - sign(det) * (tx * dFdx(relief) + ty * dFdy(relief)));
+      `).replace("#include <opaque_fragment>", `
+        // The diffuse sky is also visible on a damp cheek in the
+        // shadow of the peak. Keep the highlight tied to its normal.
+        vec3 reflection = inverseTransformDirection(reflect(-normalize(vViewPosition), normal), viewMatrix);
+        float skylight = smoothstep(-0.12, 0.38, reflection.y);
+        outgoingLight += vec3(0.074, 0.091, 0.112) * skylight * (shine + 0.14 * lower) * (1.0 - aperture);
+        #include <opaque_fragment>
       `);
   };
   return mat;
@@ -330,11 +347,17 @@ export function polishedGlass(color: string, surface: "eye" | { goggle: RiderSpr
         // Light entering straight through the lens reveals more of the
         // rider. At grazing angles the reflected field dominates.
         float fresnel = 0.42 + 0.58 * edge;
-        diffuseColor.a = mix(0.38 + 0.68 * diffuseColor.a, 0.97, edge);
+        diffuseColor.a = mix(0.29 + 0.76 * diffuseColor.a, 0.97, edge);
         outgoingLight *= vec3(0.66, 0.71, 0.72);
         outgoingLight += vec3(0.050, 0.065, 0.079) * sky + vec3(0.032, 0.032, 0.028) * rail;
         float turf = smoothstep(-0.74, -0.24, ray.y) * (1.0 - smoothstep(-0.18, -0.086, ray.y));
         float canopy = 1.0 - smoothstep(0.012, 0.066, abs(ray.y - 0.18 - 0.022 * sin(6.0 * ray.z)));
+        // Broad breaks in the reflected sky separate the two curved
+        // lenses even when the race camera can no longer resolve the eyes.
+        float cloud = noise3(ray * 0.17).r;
+        float window = smoothstep(0.065, 0.30, ray.y + 0.21 * cloud)
+          * (1.0 - smoothstep(0.30, 0.69, ray.y));
+        outgoingLight += vec3(0.16, 0.24, 0.32) * window * (0.13 + cloud + 0.35 * edge);
         // A dark smoked lens, with near-vertical supports breaking up
         // the glints from the stand and the second, lower rail.
         float bay = 31.0 * ray.z + 16.0 * ray.x;
@@ -394,6 +417,13 @@ export function polishedGlass(color: string, surface: "eye" | { goggle: RiderSpr
       shader.vertexShader = lens + shader.vertexShader.replace("#include <begin_vertex>",
         "#include <begin_vertex>\n vLens = position;");
       shader.fragmentShader = RIDER_SPRAY + lens + shader.fragmentShader.replace("#include <opaque_fragment>", `
+        // The visor masks the sky directly below its edge. A slim
+        // crescent of light survives near the inside of each lens.
+        float bridge = abs(vLens.z) - 0.043;
+        float shade = smoothstep(0.558, 0.577, vLens.y + 3.7 * bridge * bridge);
+        float glimmer = smoothstep(0.529, 0.565, vLens.y) * (1.0 - shade);
+        outgoingLight *= 1.0 - 0.47 * shade;
+        outgoingLight += vec3(0.021, 0.041, 0.056) * glimmer * (0.44 + 0.56 * horizon);
         // Opaque deposits sit over the smoked lens and interrupt glints.
         // The upper edge is shielded by the peak of the helmet.
         if (uSpray > 0.0) {
