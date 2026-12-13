@@ -1,12 +1,22 @@
 import * as THREE from "three";
+import { faceShape } from "../jockeyFace";
 import { croppedHair, fitRiderContact, goggleStud, helmetCover, helmetElastic, poseRiderFace } from "../jockeyHeadgear";
 
 const racing = { phase: 3, speed: 16, effort: 1, bodyLift: 0, bodyPitch: 0, neckPitch: 0.9, raceElapsed: 1.7 };
 
+function skull(width = 0) {
+  const face = new THREE.Mesh(faceShape(new THREE.Vector3(width, -width, 0)), new THREE.MeshBasicMaterial());
+  face.position.set(0.429, 0.54, 0);
+  face.rotation.z = -0.12;
+  face.updateMatrixWorld();
+  return face;
+}
+
 it("tucks the cropped hair beneath the strap and into the nape without a gap down the middle", () => {
   const lengths: number[] = [];
+  const face = skull();
   for (const seed of [0, 126, 3303216448]) {
-    const hair = croppedHair(seed);
+    const hair = croppedHair(seed, face);
     const { position, normal, uv } = hair.attributes;
     const cols = hair.parameters.widthSegments + 1;
     let lowest = Infinity;
@@ -23,6 +33,33 @@ it("tucks the cropped hair beneath the strap and into the nape without a gap dow
     hair.dispose();
   }
   expect(lengths[0] - lengths[1]).toBeGreaterThan(0.012);
+  face.geometry.dispose();
+  face.material.dispose();
+});
+
+it.each([-1, 1])("tapers the last millimetres of hair into the fitted skull at jaw width %i", width => {
+  const face = skull(width);
+  const ray = new THREE.Raycaster(), point = new THREE.Vector3(), toward = new THREE.Vector3();
+  for (const seed of [0, 126]) {
+    const hair = croppedHair(seed, face);
+    const { widthSegments: columns, heightSegments: rows } = hair.parameters;
+    const height = (row: number, column: number) => {
+      point.fromBufferAttribute(hair.attributes.position, row * (columns + 1) + column);
+      toward.subVectors(face.position, point).setY(0).normalize();
+      ray.set(point.addScaledVector(toward, -0.035), toward);
+      return ray.intersectObject(face)[0].distance - 0.035;
+    };
+    for (const column of [columns / 4, columns / 2, columns * 3 / 4]) {
+      const body = height(rows / 2, column), tip = height(rows, column);
+      expect(body).toBeGreaterThan(0.003);
+      expect(body).toBeLessThan(0.016);
+      expect(tip).toBeGreaterThan(-0.007);
+      expect(tip).toBeLessThan(-0.001);
+    }
+    hair.dispose();
+  }
+  face.geometry.dispose();
+  face.material.dispose();
 });
 
 it("braces the jaw under load, independently of the slower breath and blink", () => {

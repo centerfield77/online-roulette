@@ -360,7 +360,9 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory, see
         // Soften the meeting of the two moving surfaces. The helmet
         // shades the back of the neck, the collar shelters its base.
         float occiput = smoothstep(0.028, 0.096, along) * (1.0 - smoothstep(-0.044, 0.009, forward));
-        vNeckShade *= (1.0 - 0.49 * occiput) * (0.64 + 0.36 * smoothstep(-0.008, 0.046, along));
+        float underEar = smoothstep(0.008, 0.057, along) * smoothstep(0.018, 0.057, abs(position.z));
+        vNeckShade *= (1.0 - 0.30 * occiput) * (1.0 - 0.22 * underEar)
+          * (0.57 + 0.43 * smoothstep(-0.008, 0.046, along));
       }
     `);
     shader.fragmentShader = NOISE3D_GLSL + surface + shader.fragmentShader.replace("#include <color_fragment>", `
@@ -377,20 +379,37 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory, see
       if (vHair.x > 0.5) {
         // The strands fan out under the elastic and lift at the nape.
         // Follow the cut's own UVs so the sides aren't stretched in profile.
-        float fringe = 1.0 - smoothstep(0.504, 0.569, vNape.y);
-        vec2 locks = noise3(vec3((vHair.x - 2.0) * 4.0, vHair.y * 0.064, 0.71)).rg;
-        float roots = 1.0 - smoothstep(0.06, 0.36, vHair.y + 0.17 * (locks.y - 0.5));
-        vec3 fibres = vec3(0.029, 0.021, 0.017) * (0.08 + 1.43 * locks.x + 1.36 * locks.y)
-          * (0.58 + 0.42 * fringe);
-        diffuseColor.rgb = mix(fibres, diffuse * 0.45, roots * roots);
+        float across = vHair.x - 2.0;
+        float detail = 1.0 - smoothstep(0.002, 0.012, fwidth(across));
+        vec2 locks = noise3(vec3(across * 1.42, vHair.y * 0.051, 0.71)).rg;
+        float grain = noise3(vec3(across * 6.7 + 0.076 * locks.x, vHair.y * 0.067, 0.38)).g - 0.5;
+        float strand = detail * grain;
+        float trim = smoothstep(0.16, 0.49, vHair.y + 0.38 * (locks.y - 0.5) + 0.40 * strand);
+        float shadow = 1.0 - 0.63 * smoothstep(0.529, 0.578, vNape.y);
+        vec3 fibres = vec3(0.027, 0.018, 0.014) * max(0.08, 0.35 + locks.x + 1.3 * locks.y + 1.4 * strand);
+        float scalp = smoothstep(0.10, 0.28, vHair.y);
+        float tone = 0.42 + 0.30 * smoothstep(0.477, 0.532, vNape.y);
+        diffuseColor.rgb = shadow * mix(diffuse * tone * (1.0 + 0.26 * pores), fibres, trim * scalp);
       }
     `);
   };
-  rig.nape.add(mesh(sweptForm([
+  const neck = sweptForm([
     [-0.025, -0.031, 0, 0.059, 0.061], [0.002, 0.001, 0, 0.061, 0.061],
-    [0.032, 0.051, 0, 0.060, 0.056], [0.057, 0.080, 0, 0.060, 0.063],
-    [0.081, 0.112, 0, 0.055, 0.058],
-  ], 32), mat.skin));
+    [0.018, 0.030, 0, 0.060, 0.060], [0.032, 0.051, 0, 0.061, 0.064],
+    [0.055, 0.080, 0, 0.063, 0.069], [0.081, 0.112, 0, 0.055, 0.058],
+  ], 32);
+  // Blend towards the rounded skull above the pivot. The top of the
+  // neck keeps that curvature while the chin turns independently.
+  const { position, normal } = neck.attributes;
+  const point = new THREE.Vector3(), target = new THREE.Vector3(), n = new THREE.Vector3();
+  for (let i = 0; i < position.count; i++) {
+    point.fromBufferAttribute(position, i);
+    const blend = THREE.MathUtils.smoothstep(0.58 * point.x + 0.815 * point.y, -0.012, 0.047);
+    target.set(point.x - 0.073, point.y - 0.099, point.z * 1.4).normalize();
+    n.fromBufferAttribute(normal, i).lerp(target, blend).normalize();
+    normal.setXYZ(i, n.x, n.y, n.z);
+  }
+  rig.nape.add(mesh(neck, mat.skin));
   function addShape(g: THREE.BufferGeometry, m: THREE.Material, position: Point) {
     const part = mesh(g, m); part.position.set(...position); head.add(part); return part;
   }
@@ -447,6 +466,16 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory, see
     addShape(helmetElastic(), mat.boot, helmetCenter),
     addShape(oval(0.016, 0.008, 0.015), mat.cap, [0.419, helmetCenter[1] + 0.139 * cap.scale.y, 0]),
     addShape(oval(0.124, 0.036, 0.113), mat.boot, [0.416, 0.590, 0])];
+  // The goggle keeper emerges under the cover and folds back behind
+  // the elastic. Keep both ends in the padding as the helmet tilts.
+  if ((seed >>> 7) % 109 >= 38) {
+    fittings.push(addShape(sweptForm([
+      [-0.126, -0.003, 0, 0.0016, 0.005], [-0.137, -0.006, 0, 0.0018, 0.006],
+      [-0.138, -0.018, 0, 0.0017, 0.006], [-0.133, -0.028, 0, 0.0018, 0.006],
+      [-0.119, -0.043, 0, 0.0019, 0.006], [-0.112, -0.046, 0, 0.002, 0.006],
+      [-0.103, -0.042, 0, 0.0018, 0.005], [-0.100, -0.032, 0, 0.0014, 0.005],
+    ], 10), mat.boot, helmetCenter));
+  }
   for (const side of [-1, 1]) {
     const edge: Point[] = [];
     for (let i = 0; i <= 20; i++) {
@@ -484,7 +513,7 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory, see
   const drop = features.z * 0.006, fit = features.x * 0.006;
   // Small cushioned return under the jaw where the two straps meet.
   addShape(oval(0.020, 0.012, 0.043), mat.boot, [0.452, 0.427 - drop, 0]).rotation.z = -0.31;
-  head.add(mesh(croppedHair(seed), mat.skin));
+  head.add(mesh(croppedHair(seed, face), mat.skin));
   for (const s of [-1, 1]) {
     const side = (x: number, y: number, z: number): Point => [x, y, s * z];
     const p = (points: Point[], radius: number, m: THREE.Material) => head.add(mesh(piping(points, radius), m));
@@ -714,13 +743,6 @@ export function wovenFabric(
           diffuseColor.rgb *= 0.62 * (1.0 - roll - 0.29 * button - 0.10 * (1.0 - shell));
           ridge += 0.82 * roll + 0.18 * cord;
         }
-        // The keeper folds over the goggle strap at the nape. Follow
-        // the rear panel instead of projecting stripes over the crown.
-        float rear = 3.14159265 - abs(radial);
-        float web = low * step(0.35, uGroom.y) * (1.0 - smoothstep(0.12, 0.16, vPanel.y))
-          * (1.0 - smoothstep(0.041, 0.055 + 0.17 * aa, rear)) * min(1.0, 0.31 / aa);
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.023, 0.021, 0.019) * (1.0 + 0.45 * twill.r), web);
-        ridge -= 0.32 * web;
         finish = 0.065 + shell * (-0.16 + 0.11 * cord + 0.09 * gathers - 0.06 * returnLip);
       #elif defined(WEAVE_SILK)
         // A white warp shows through saturated dyes. Keep the original

@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { FACE_SIDES } from "./jockeyFace";
 import type { JockeyPoseInput } from "./jockeyPose";
 
 /** Jaw opening, cheek tension, lid closure and gaze. The race clock can seek
@@ -82,27 +83,65 @@ export function fitRiderContact(face: THREE.Mesh, fittings: THREE.Mesh[]) {
  * into the neck and the roots under the elastic, without a join at the
  * back of the skull. The UV margin distinguishes hair from ear cartilage
  * in the common skin batch. */
-export function croppedHair(seed: number) {
-  const crop = new THREE.PlaneGeometry(1, 1, 66, 8);
+export function croppedHair(seed: number, face: THREE.Mesh) {
+  // The rigid back of the head has a different taper on each rider.
+  // Trace its two neighbouring meridians at each height, including the
+  // pitch of the skull. The tips can now sink just under the skin
+  // without a sawtooth where a second ellipsoid intersects the head.
+  face.updateMatrix();
+  const scalp = face.geometry.getAttribute("position").clone().applyMatrix4(face.matrix);
+  const surface = face.geometry.getAttribute("normal").clone().applyNormalMatrix(new THREE.Matrix3().getNormalMatrix(face.matrix));
+  const sample = (column: number, y: number, field: typeof scalp, out: THREE.Vector3) => {
+    let upper = (column + FACE_SIDES) % FACE_SIDES + FACE_SIDES;
+    while (upper + FACE_SIDES < scalp.count && scalp.getY(upper) < y) upper += FACE_SIDES;
+    const lower = upper - FACE_SIDES;
+    const f = (y - scalp.getY(lower)) / (scalp.getY(upper) - scalp.getY(lower));
+    out.set(THREE.MathUtils.lerp(field.getX(lower), field.getX(upper), f),
+      THREE.MathUtils.lerp(field.getY(lower), field.getY(upper), f),
+      THREE.MathUtils.lerp(field.getZ(lower), field.getZ(upper), f));
+  };
+  const crop = new THREE.PlaneGeometry(1, 1, 108, 10);
   const { position, uv } = crop.attributes;
+  const meridians = new Float32Array(position.count);
   const length = ((seed >>> 0) % 127) / 126;
   const curl = ((seed >>> 4) % 251) / 251 * Math.PI * 2;
+  const start = new THREE.Vector3(), end = new THREE.Vector3(), n = new THREE.Vector3();
+  const trace = (column: number, y: number, field: typeof scalp) => {
+    const left = Math.floor(column);
+    sample(left, y, field, start);
+    sample(left + 1, y, field, end);
+    return start.lerp(end, column - left);
+  };
   for (let i = 0; i < position.count; i++) {
     const u = uv.getX(i), t = 1 - uv.getY(i);
-    const a = (u - 0.5) * 2.78;
-    const ear = THREE.MathUtils.smoothstep(Math.abs(a), 0.68, 1.39);
-    const lock = Math.sin(19 * a + curl + t * 0.78) + 0.64 * Math.sin(37 * a + t * 2.4);
-    const sweep = a + 0.052 * Math.sin(curl + 2.1 * a) * t;
-    const edge = THREE.MathUtils.smoothstep(t, 0.65, 1);
-    const comb = Math.sin(Math.PI * t) * (0.005 + 0.005 * length + 0.0018 * lock);
-    const tip = 0.523 - 0.051 * length + (0.011 + 0.015 * length) * ear + 0.0053 * lock;
+    const a = (u - 0.5) * 2.68;
+    const ear = THREE.MathUtils.smoothstep(Math.abs(a), 0.60, 1.34);
+    const wave = Math.sin(curl + 3.2 * a);
+    const lock = Math.sin(21 * a + curl + 0.91 * wave + t) + 0.63 * Math.sin(47 * a + t * 1.6);
+    const curlBack = 0.42 * Math.sin(Math.PI * t) * (wave + 0.36 * Math.sin(curl + 9 * a));
+    const column = (u - 0.5) * 20 + 0.31 * wave * t + curlBack;
+    const edge = THREE.MathUtils.smoothstep(t, 0.53, 1);
+    const tip = 0.503 - 0.028 * length + (0.015 + 0.017 * length) * ear + 0.0056 * wave + 0.0027 * lock;
     const y = THREE.MathUtils.lerp(0.588 - 0.012 * ear, tip, t);
-    const x = 0.417 - (0.103 + comb - 0.043 * edge) * Math.cos(sweep);
-    const z = (0.087 + 0.58 * comb - 0.029 * edge - 0.012 * ear) * Math.sin(sweep);
-    position.setXYZ(i, x, y, z);
+    const point = trace(column, y, scalp);
+    const comb = Math.sin(Math.PI * t) * (0.0025 + 0.004 * length + 0.0014 * lock);
+    const roots = 0.012 * (1 - THREE.MathUtils.smoothstep(t, 0, 0.56));
+    const depth = (0.0049 + roots + comb) * (1 - 0.71 * ear) - 0.0076 * edge;
+    position.setXYZ(i, point.x - depth * Math.cos(a), y, point.z + depth * Math.sin(a));
+    meridians[i] = column;
     uv.setX(i, 2 + u);
   }
   crop.computeVertexNormals();
+  // The ends lie flat against the scalp. A normal computed across the
+  // submerged row would darken the entire hairline like a rigid rim.
+  const normal = crop.attributes.normal;
+  for (let i = 0; i < normal.count; i++) {
+    const trim = 1 - THREE.MathUtils.smoothstep(uv.getY(i), 0.18, 0.43);
+    if (!trim) continue;
+    const underlying = trace(meridians[i], position.getY(i), surface).normalize();
+    n.fromBufferAttribute(normal, i).lerp(underlying, trim).normalize();
+    normal.setXYZ(i, n.x, n.y, n.z);
+  }
   return crop;
 }
 

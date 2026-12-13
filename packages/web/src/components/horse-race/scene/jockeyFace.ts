@@ -1,6 +1,9 @@
 import * as THREE from "three";
 import { contour } from "./horseAnatomy";
 
+// The rear meridians are also used to fit the hair below the helmet.
+export const FACE_SIDES = 72;
+
 /** Front relief and pigment on a single face keep the mouth, nostrils and eye
  * sockets attached to the skull even when viewed from the other rail. */
 export function faceShape(features: THREE.Vector3) {
@@ -14,7 +17,7 @@ export function faceShape(features: THREE.Vector3) {
     [0.032, 0.106, -0.087, 0.09], [0.05, 0.106, -0.09, 0.086], [0.073, 0.089, -0.088, 0.082], [0.10, 0.071, -0.068, 0.066],
   // Concentrate the same number of meridians over the nose and lips.
   // The front of the skull is at pi before rotating into the rider frame.
-  ], 72, undefined, (_x, _top, _bottom, a) => a + 0.54 * Math.sin(a)).rotateZ(Math.PI / 2);
+  ], FACE_SIDES, undefined, (_x, _top, _bottom, a) => a + 0.54 * Math.sin(a)).rotateZ(Math.PI / 2);
   const pos = g.getAttribute("position"), colors: number[] = [];
   const breath = pos.clone(), effort = pos.clone();
   const color = new THREE.Color(), flesh = new THREE.Color("#c68f7e"), lips = new THREE.Color("#875149"), stubble = new THREE.Color("#997c73");
@@ -123,12 +126,24 @@ export function faceShape(features: THREE.Vector3) {
   g.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
   const poses = [breath, effort];
   g.morphAttributes.position = poses;
-  g.morphAttributes.normal = poses.map(p => {
-    g.setAttribute("position", p);
+  // Share the curvature of the neck where it enters the back of the skull.
+  // Its rotation centre is 11 mm behind and 17 mm below the face origin.
+  const p = new THREE.Vector3(), n = new THREE.Vector3();
+  const shade = (vertices: typeof pos) => {
+    g.setAttribute("position", vertices);
     g.computeVertexNormals();
-    return g.getAttribute("normal").clone();
-  });
-  g.setAttribute("position", pos);
-  g.computeVertexNormals();
+    const normals = g.getAttribute("normal");
+    for (let i = 0; i < vertices.count; i++) {
+      p.fromBufferAttribute(vertices, i);
+      const join = THREE.MathUtils.smoothstep(-0.58 * p.x - 0.815 * p.y, 0.044, 0.073);
+      if (!join) continue;
+      p.set(p.x + 0.011, p.y + 0.017, p.z * 1.4).normalize();
+      n.fromBufferAttribute(normals, i).lerp(p, join).normalize();
+      normals.setXYZ(i, n.x, n.y, n.z);
+    }
+    return normals;
+  };
+  g.morphAttributes.normal = poses.map(vertices => shade(vertices).clone());
+  shade(pos);
   return g;
 }
