@@ -74,6 +74,33 @@ it.each([true, false])("keeps portrait coordinates aligned with the nose and jaw
   expect(chin).toBeCloseTo(1.49, 2);
 });
 
+it.each(gestures)("anchors the %s haircut to the skull as the wearer leans forward", gesture => {
+  for (const detailed of [true, false]) {
+    const geometry = raceViewerShape(gesture,detailed);
+    const surface = geometry.getAttribute("surface");
+    const position = geometry.getAttribute("position");
+    const centres = new Set<number>();
+    let brow = -Infinity, side = 0, locks = 0;
+    for (let i = 0; i < position.count; i++) {
+      const part = surface.getW(i);
+      if (part === 3 && Math.abs(position.getY(i) - 1.596) < 0.001 && surface.getZ(i) > 0.99) {
+        brow = position.getZ(i);
+      } else if (part === 4 || part === 13) {
+        centres.add(surface.getY(i));
+        if (part === 13) locks++;
+      } else if (part === 0 && position.getY(i) > 1.51 && Math.abs(position.getX(i)) > 0.075) {
+        if (surface.getX(i) !== Math.sign(position.getX(i))) throw new Error("Mirrored ear");
+        side += surface.getX(i);
+      }
+    }
+    expect(centres.size).toBe(1);
+    expect(brow - [...centres][0]).toBeCloseTo(0.106,2);
+    expect(side).toBe(0);
+    expect(locks > 0).toBe(detailed);
+    geometry.dispose();
+  }
+});
+
 it.each(gestures)("lights the %s sleeves using the normals of the raised pose", gesture => {
   const geometry = raceViewerShape(gesture, true);
   const position = geometry.getAttribute("position");

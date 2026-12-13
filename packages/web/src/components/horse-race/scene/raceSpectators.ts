@@ -9,17 +9,17 @@ import { assignRaceLooks, gestures, sampleRaceViewer, type Gesture, type RaceVie
 import type { CrowdUniforms } from "./stands";
 import type { CourseUniforms } from "./surfaceCommon";
 
-// Eye centres and cheek radii on the 4 × 4 frontal portrait sheet.
-// Read skin only inside the jaw and temple. Hair, ears, hats and hands
-// belong to the articulated geometry and move independently.
+// Eye centre, cheek radius and lip centre on the 4 × 4 portrait sheet.
+// Open mouths sit lower on the smiling faces. Calibrate the hinge
+// separately to avoid moving the nose when a spectator calls out.
 const faces = [
-  [160, 140, 115], [475, 142, 111], [785, 142, 111], [1102, 138, 118],
-  [165, 453, 115], [474, 446, 115], [787, 452, 111], [1102, 436, 110],
-  [163, 764, 113], [475, 766, 110], [787, 756, 108], [1103, 761, 110],
-  [162, 1069, 114], [472, 1077, 111], [787, 1080, 111], [1103, 1075, 112],
+  [160, 140, 115, 244], [475, 142, 111, 248], [785, 142, 111, 250], [1102, 138, 118, 233],
+  [165, 453, 115, 560], [474, 446, 115, 549], [787, 452, 111, 553], [1102, 436, 110, 556],
+  [163, 764, 113, 866], [475, 766, 110, 877], [787, 756, 108, 878], [1103, 761, 110, 873],
+  [162, 1069, 114, 1182], [472, 1077, 111, 1181], [787, 1080, 111, 1194], [1103, 1075, 112, 1186],
 ] as const;
-const outerwear = [...coats, "#d1aa65", "#829990", "#638cb7", "#955c44", "#9b7886",
-  "#b4c5cf", "#cb7560", "#748774", "#d9d2bc", "#9f9f96", "#afc6c3"];
+const outerwear = [...coats, "#a27a42", "#52685f", "#3c536d", "#694b3e", "#735767",
+  "#657788", "#9e5944", "#4f5a51", "#a79c89", "#444446", "#75898b"];
 // Offsets to the shared shoe geometry. Keep both contact shadows anchored
 // to these same positions for the full duration of a pan.
 const spread = 0.128, stagger = 0.376;
@@ -32,7 +32,8 @@ const varying = /* glsl */ `
   varying vec4 vPortrait;
   varying vec4 vOutfit;
   centroid varying vec4 vCloth;
-  varying vec3 vMood;
+  varying vec4 vMood;
+  varying vec2 vLandmarks;
   varying vec4 vTraits;
   centroid varying vec3 vLight;
 `;
@@ -44,12 +45,12 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, unif
   material.onBeforeCompile = shader => {
     shader.uniforms.uPeople = { value: atlas };
     shader.uniforms.uPortraits = { value: portraits };
-    shader.uniforms.uFaces = { value: faces.map(([x, y, radius]) => new THREE.Vector3(x, y, radius)) };
+    shader.uniforms.uFaces = { value: faces.map(([x, y, radius, lip]) => new THREE.Vector4(x, y, radius, lip)) };
     shader.uniforms.uSunDir = uniforms.uSunDir;
     shader.uniforms.uCloudCover = uniforms.uCloudCover;
     Object.assign(shader.uniforms, noise3DUniform());
     shader.vertexShader = CROWD_LIGHT_VERTEX + varying + /* glsl */ `
-      uniform vec3 uFaces[16];
+      uniform vec4 uFaces[16];
       attribute vec4 surface;
       attribute vec3 lift;
       attribute vec4 outfit;
@@ -84,8 +85,8 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, unif
         if (jacket) tint = instanceColor;
         if (hair) {
           vec3 base = mix(vec3(0.012,0.009,0.011), vec3(0.148,0.063,0.029), pow(traits.y, 2.6));
-          float silver = grey ? 0.09 + 0.58 * traits.z : 0.0;
-          tint = mix(base, vec3(0.42,0.41,0.39), silver);
+          float silver = grey ? 0.11 + 0.46 * traits.z : 0.0;
+          tint = mix(base, vec3(0.33,0.32,0.30), silver);
         }
         if (face || part == 9.0 || part == 12.0 || (part == 0.0 && position.y > 1.51)) {
           tint = mix(vec3(0.84,0.72,0.68), vec3(1.12,1.15,1.19), traits.y);
@@ -109,8 +110,11 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, unif
           vColor.xyz = mix(leather, vec3(0.54,0.54,0.51), sneaker * (0.41 + 0.54*style.x));
         }
         vFace = vec4(surface.x, surface.y, surface.z, part);
-        vPortrait = vec4(uFaces[int(id)], id);
-        vMood = mood.xyz;
+        vPortrait = vec4(uFaces[int(id)].xyz, id);
+        float chin = (floor(id * 0.25) + 1.0) * 313.5 - 7.0;
+        float faceScale = (chin - vPortrait.y) / 1.04;
+        vLandmarks = vec2((uFaces[int(id)].w - vPortrait.y) / faceScale, faceScale);
+        vMood = vec4(mood.xyz, pose.x);
         vCloth = vec4(position, style.z);
         vOutfit = outfit;
       `)
@@ -200,62 +204,75 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, unif
           n.yz = swing * n.yz;
         }
         if (hair) {
-          float ends = 1.0 - smoothstep(1.47, 1.63, position.y);
-          float lengthBias = sin(style.y * 14.0 + position.z * 51.0 + 19.0 * position.x);
-          float crop = grey ? 0.64 + 0.36*traits.x : smoothstep(0.12,0.84,traits.x);
-          float drop = longHair ? 0.036 + 0.129 * traits.x + 0.024 * lengthBias : -0.013 - 0.061 * crop;
-          if (id == 8.0 || id == 1.0 || id == 11.0) drop *= 0.38;
-          if (id == 14.0 || id == 4.0) drop *= 1.18;
-          transformed.y -= (lock && !longHair ? -0.046 - 0.05 * crop : drop) * ends;
-          transformed.y += (1.0 - ends) * (style.x - 0.5) * 0.027 + position.x * (0.20 * style.y - 0.1);
-          float lockWave = sin(surface.x * 24.0 + surface.z * 11.0 + style.y * 19.0);
-          float parting = smoothstep(0.54,0.98,surface.z) * (1.0-smoothstep(1.62,1.7,position.y));
-          if (lock) {
-            parting = 0.0;
-            transformed.z += ends * (longHair ? 0.017 + 0.032 * lengthBias : 0.014);
-            transformed.x += ends * 0.011 * sin(58.0 * position.y + style.x * 15.0);
-            transformed.x += 0.005 * lengthBias;
-            lockWave *= 0.18;
-          }
-          transformed.y += lockWave * (0.006 + 0.009 * ends);
-          transformed.y += parting * (0.016 + 0.043 * traits.x - 0.037 * abs(surface.x - style.y + 0.5));
-          // Vary the height and direction of the fringe without opening
-          // a gap above the temples when the face rotates away.
-          float temple = smoothstep(0.19,0.81,abs(surface.x));
-          float fringe = smoothstep(0.33,0.87,surface.z) * (1.0-smoothstep(1.635,1.682,position.y));
-          transformed.y -= fringe * (0.012 + 0.022 * temple + 0.009 * sin(surface.x * 8.0 + traits.x * 6.28));
-          transformed.x *= (longHair ? 1.025 + ends * 0.084 : 0.96) + 0.066 * style.y + 0.026 * lockWave;
-          transformed.x += (style.y - 0.5) * smoothstep(1.64, 1.708, position.y) * 0.041;
-          transformed.z += ends * (longHair ? 0.023 : -0.022) + 0.005 * lockWave;
-          transformed.z -= parting * 0.013;
-          // The UV normals of a lock are radial around its own axis.
-          // Use the actual position in head space to keep stray locks
-          // out of the eyes and off the top rim of the glasses.
-          float brow = smoothstep(0.126,0.163,position.z)
-            * (1.0 - smoothstep(0.057,0.083,abs(transformed.x)));
-          transformed.y += brow * max(0.0,1.618 + 0.012 * traits.z - transformed.y);
-          // A tapered cut exposes the ears and follows the skull at the
-          // nape. Vary the temples independently of the parting above.
+          float headZ = surface.y;
           if (!longHair) {
-            float taper = smoothstep(0.039,0.093,abs(position.x)) * (1.0-smoothstep(1.57,1.66,position.y));
-            transformed.x *= 1.0 - taper * (0.098 + 0.082 * crop);
-            transformed.z += ends * (0.029 + 0.039 * crop) - taper * (0.009 + 0.012 * crop);
-            transformed.y += crop * (0.021 * taper + 0.014 * brow);
-            transformed.y -= crop * 0.018 * smoothstep(1.639,1.71,position.y);
+            // Follow an ellipsoid from nape to crown. The opening is
+            // high at the forehead, lower at the temples and tucked
+            // against the skin at the first ring to avoid a hard ledge.
+            float crop = grey ? 0.67 + 0.33 * traits.x : traits.x;
+            float wave = sin(surface.x * 8.9 + surface.z * 4.2 + style.y * 9.0);
+            float temple = smoothstep(0.05,0.49,surface.z) * (1.0 - smoothstep(0.49,0.96,surface.z));
+            float edge = mix(-0.58,0.33,smoothstep(-0.93,0.85,surface.z)) + 0.09 * crop + 0.046 * wave;
+            edge += temple * (0.115 * crop + 0.063 * style.y);
+            float t = clamp((position.y - 1.484) / 0.234,0.0,1.0);
+            float latitude = mix(edge,1.51,t);
+            float radius = cos(latitude) * (0.96 + 0.04 * smoothstep(0.0,0.19,t));
+            vec2 radial = surface.xz * radius;
+            float tuft = (0.006 - 0.004 * crop) * wave;
+            transformed.x = (0.105 + tuft) * radial.x + (style.y - 0.5) * 0.019 * t;
+            transformed.y = 1.587 + (0.122 - 0.013*crop + tuft) * sin(latitude);
+            transformed.z = headZ - 0.008 + (0.127 + tuft) * radial.y - min(0.0,radial.y) * 0.017*(1.0-t);
+            n = normalize(vec3(radial.x, sin(latitude), radial.y));
+            vColor.rgb = tint;
+            // Only the long cut has loose locks.
+            if (lock) transformed = vec3(0.0,1.59,headZ);
+            vCloth.w = 1.0;
+          } else {
+            vCloth.w = 0.0;
+            float ends = 1.0 - smoothstep(1.47,1.63,position.y);
+            float wave = sin(style.y * 14.0 + position.z * 51.0 + 19.0 * position.x);
+            float drop = 0.036 + 0.129 * traits.x + 0.024 * wave;
+            if (id == 8.0 || id == 1.0 || id == 11.0) drop *= 0.38;
+            if (id == 14.0 || id == 4.0) drop *= 1.18;
+            float front = smoothstep(0.046,0.103,position.z-headZ);
+            float parting = front * (1.0-smoothstep(1.62,1.7,position.y));
+            float crown = smoothstep(1.64,1.71,position.y);
+            float lift = 0.016 + 0.015 * traits.x - 0.16 * abs(position.x);
+            transformed.y += parting * lift - drop * ends - 0.006 * crown;
+            transformed.y += 0.014 * (traits.x - 0.5) + position.x * (0.20 * style.y - 0.1);
+            transformed.x *= 1.01 + ends * 0.084 + 0.045 * style.y;
+            transformed.x += (style.y - 0.5) * crown * 0.029;
+            transformed.z += 0.023 * ends - parting * 0.014;
+            if (lock) {
+              transformed.x += ends * 0.011 * sin(58.0 * position.y + style.x * 15.0);
+              transformed.x += 0.003 * wave;
+              transformed.z += ends * (0.013 + 0.028 * wave);
+              transformed.x *= 1.0 - 0.11 * crown;
+              transformed.y -= 0.007 * crown;
+            }
+            // Keep loose hair out of the eyes and off the glasses.
+            float brow = front * (1.0 - smoothstep(0.057,0.083,abs(transformed.x)));
+            transformed.y += brow * max(0.0,1.64 + 0.008 * traits.z - transformed.y);
           }
-          // Keep the hair inside the crown of a baseball cap.
+          vFace.xyz = vec3(transformed.x / 0.098, (1.595 - transformed.y) / 0.101,
+            (transformed.z - headZ) / 0.11);
           if (cap) {
-            float crown = smoothstep(1.603,1.662,position.y);
+            float crown = smoothstep(1.603,1.662,transformed.y);
             transformed.x *= 1.0 - 0.17 * crown;
-            transformed.z = mix(transformed.z, 0.114, 0.17 * crown);
+            transformed.z = mix(transformed.z,headZ,0.17*crown);
             transformed.y -= 0.023 * crown;
           }
         }
-        if (part == 0.0 && position.y > 1.51) {
+        if (part == 0.0 && position.y > 1.51 && abs(position.x) > 0.075) {
           // Match the ears to the skin of the same portrait. Keep the
           // helix beneath longer hair instead of poking through a lock.
-          transformed.x *= longHair ? 0.85 : 0.982;
+          transformed.x *= longHair ? 0.87 : 1.0;
           vColor.rgb *= 0.54 + 0.34 * abs(surface.x) + 0.12 * smoothstep(1.55,1.59, position.y);
+        }
+        if (part == 12.0) {
+          float neck = smoothstep(1.39,1.45,position.y);
+          transformed.x *= 1.0 + neck * (longHair ? 0.093 : 0.24);
+          transformed.z += neck * (0.008 * surface.z + 0.005);
         }
         if (face) {
           // The jaw opens about the ears. Keep the cheekbone at eye level.
@@ -351,9 +368,11 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, unif
       uniform sampler2D uPeople;
       uniform sampler2D uPortraits;
       vec4 samplePortrait(vec2 uv) {
-        float row = floor((vPortrait.w + 0.5) * 0.25);
-        float chin = (row + 1.0) * 313.5 - 7.0;
-        vec2 px = vPortrait.xy + uv * vec2(vPortrait.z, (chin - vPortrait.y) / 1.04);
+        vec2 px = vPortrait.xy + uv * vec2(vPortrait.z, vLandmarks.y);
+        // The upper edge of the hair is the top of the tile. Clamp
+        // there so the next portrait never bleeds onto the crown.
+        float top = floor((vPortrait.w + 0.5) * 0.25) * 313.5;
+        px.y = clamp(px.y, top + 5.0, top + 307.0);
         return texture2D(uPortraits, vec2(px.x/1254.0, 1.0-px.y/1254.0));
       }
     ` + shader.fragmentShader
@@ -368,20 +387,29 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, unif
           p.x *= 1.06 - 0.36 * smoothstep(0.41, 1.0, p.y);
           float id = floor(vPortrait.w + 0.5);
           bool smiling = id == 7.0 || id == 10.0 || id == 11.0 || id == 14.0;
-          float lip = smiling ? 0.663 : 0.648;
+          float lip = vLandmarks.x;
           float mouth = 1.0 - smoothstep(0.25, 0.47, abs(p.x));
-          float corner = vMood.z * abs(p.x) * (0.17 + 0.08 * p.x);
+          float corner = vMood.z * abs(p.x) * (0.115 + 0.08 * p.x);
           float opening = mouth * vMood.y;
           float line = p.y - lip + corner - 0.041 * opening;
-          p.y += (corner - 0.067 * opening * smoothstep(-0.02, 0.12, line))
-            * (1.0 - smoothstep(0.11, 0.32, abs(line))) * mouth;
           if (smiling) {
-            float jaw = 1.0 - smoothstep(0.13, 0.38, abs(line));
-            p.y += (0.39 - 0.48 * vMood.y) * (p.y - lip) * jaw * mouth;
+            // Compress the photographed mouth between shouts. Stretch
+            // only the soft tissue between the lips, nose and chin.
+            float radius = mix(0.078,0.177,vMood.y);
+            float extent = abs(line);
+            float stretch = min(extent / radius, max(0.0,(0.31 - extent) / (0.31 - radius)));
+            float shift = (0.176 - radius) * sign(line) * stretch;
+            p.y += mouth * (shift + (corner - 0.041 * opening) * (1.0-smoothstep(0.1,0.3,extent)));
+          } else {
+            p.y += (corner - 0.067 * opening * smoothstep(-0.02, 0.12, line))
+              * (1.0 - smoothstep(0.11, 0.32, abs(line))) * mouth;
           }
-          float eyelid = 1.0 - smoothstep(0.055, 0.125, abs(p.y));
-          float eye = 1.0 - smoothstep(0.12, 0.27, abs(abs(p.x) - 0.422));
-          float blink = vMood.x * eye * eyelid;
+          float iris = abs(p.x) - 47.5 / vPortrait.z;
+          float eyelid = 1.0 - smoothstep(0.053, 0.119, abs(p.y));
+          float eye = 1.0 - smoothstep(0.136, 0.246, abs(iris));
+          // The gaze follows the pan, but leave the corners of the
+          // eyes and eyebrows stationary.
+          p.x -= 0.021 * vMood.w * eye * eyelid;
           // Raised cheeks narrow the lower lid. Between calls the brow
           // settles independently from the blink.
           p.y += eye * (0.032 * vMood.z * smoothstep(-0.03,0.08,p.y) * eyelid
@@ -392,26 +420,31 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, unif
           float cheek = 1.0 - smoothstep(0.21, 0.69, vFace.z);
           // In a shouting portrait the lower lip can extend past 0.90.
           // Let the UV reach the chin rather than smearing lip colour down it.
-          vec2 uv = vec2(p.x * (1.0 - 0.29 * cheek), clamp(p.y,-0.72,1.017));
-          uv.y = mix(uv.y, 0.27, 0.88 * cheek);
+          vec2 uv = vec2(p.x * (1.0 - 0.056 * cheek), min(p.y,1.017));
+          uv.y -= 0.19 * smoothstep(0.21,0.54,-p.y);
+          uv.y = mix(uv.y, 0.22, 0.31 * cheek);
           vec4 photo = samplePortrait(uv);
-          // Replace only the iris with matching skin while the eyelid
-          // closes. Moving the entire UV would duplicate the lash line.
-          float crease = abs(vFace.y - 0.012 + 0.39 * pow(abs(abs(p.x)-0.422), 2.0));
-          vec3 skin = samplePortrait(vec2(uv.x * 0.92, 0.215 + uv.y * 0.19)).rgb;
-          float lash = 1.0 - smoothstep(0.003, 0.016, crease);
-          photo.rgb = mix(photo.rgb, skin * (0.92 - 0.48 * lash), blink);
+          // Sweep the lid over the iris instead of fading the pupil
+          // through a flat patch of skin. The lash follows a curved rim.
+          float lid = mix(-0.094,0.034,vMood.x) + (0.85 - 1.51 * vMood.x) * iris * iris;
+          float closed = p.y - lid;
+          float pixel = clamp(fwidth(closed),0.006,0.18);
+          float cover = 1.0 - smoothstep(-pixel,0.019 + pixel,closed);
+          float blink = smoothstep(0.0,0.26,vMood.x) * max(cover,smoothstep(0.74,1.0,vMood.x));
+          float lash = (1.0 - smoothstep(0.004,0.013 + pixel,abs(closed))) * min(1.0,0.016/pixel);
+          vec3 skin = samplePortrait(vec2(uv.x * 0.92, 0.208 + clamp(uv.y,-0.15,0.34) * 0.36)).rgb;
+          photo.rgb = mix(photo.rgb, skin * (0.79 - 0.61 * lash), blink * eye * eyelid);
           float chin = smoothstep(0.88,1.04,p.y);
           photo.rgb = mix(photo.rgb, skin, 0.79 * chin);
           photo.rgb *= 1.0 - 0.31 * cheek - 0.37 * chin;
-          float gap = opening * 0.057;
-          float inside = (1.0 - smoothstep(gap, gap+0.019, abs(line))) * smoothstep(0.08, 0.51, opening);
-          vec3 lips = mix(vec3(0.057,0.015,0.013), vec3(0.63,0.52,0.41), smoothstep(0.005,0.029,-line));
-          photo.rgb = mix(photo.rgb, lips, inside * (smiling ? 0.0 : 0.42));
+          float gap = opening * 0.065 * (1.0 - smoothstep(0.08,0.39,abs(p.x)));
+          float inside = (1.0 - smoothstep(gap, gap+0.014, abs(line))) * smoothstep(0.001, 0.024, gap);
+          vec3 lips = mix(vec3(0.039,0.012,0.014), vec3(0.35,0.26,0.20), smoothstep(0.015,0.035,-line));
+          photo.rgb = mix(photo.rgb, lips, inside * (smiling ? 0.0 : 0.75));
           // Shadows from the fringe and visor follow the brow. Keep the
           // portrait's catchlights behind a thin rim and reflections.
           float visor = (1.0 - smoothstep(-0.24,0.12,p.y)) * vTraits.w;
-          float roots = 1.0 - smoothstep(-0.55,-0.13,p.y - 0.19 * abs(p.x));
+          float roots = 1.0 - smoothstep(-0.56,-0.15,p.y - 0.19 * abs(p.x));
           photo.rgb *= mix(vec3(0.86,0.75,0.7),vec3(1.10,1.13,1.17),vTraits.y)
             * (1.0 - 0.32 * visor - 0.54 * roots);
           vec2 lens = vec2(abs(p.x)-0.419, p.y-0.019);
@@ -429,24 +462,48 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, unif
           float ink = (1.0 - smoothstep(max(0.0,stroke-aa),stroke+aa,rim)) * min(1.0,stroke/aa);
           photo.rgb = mix(photo.rgb,vec3(0.018,0.014,0.017),ink * glasses);
           float mask = smoothstep(-0.19,0.31,vFace.z) * (1.0 - smoothstep(0.81,1.17,p.y));
-          diffuseColor.rgb = mix(diffuseColor.rgb, photo.rgb * 1.04, photo.a * mask);
+          vec3 temple = mix(diffuseColor.rgb,vec3(0.056,0.039,0.03),smoothstep(1.562,1.614,vCloth.y));
+          diffuseColor.rgb = mix(temple, photo.rgb * 1.04, photo.a * mask);
         } else if (part == 4.0 || part == 13.0) {
-          vec3 strand = vCloth.xyz * vec3(22.0, 1.6, 14.0) + vTraits.xyz;
-          vec2 curl = noise3(vCloth.xyz * 7.1).rg;
-          strand.x += curl.x * 1.05;
-          float shine = 0.59 + 0.82 * noise3(strand).r;
-          shine *= 0.89 + 0.23 * smoothstep(1.58,1.69,vCloth.y);
-          diffuseColor.rgb *= shine * (0.48 + curl.y * 1.13);
-          diffuseColor.rgb *= 0.6 + 0.6 * smoothstep(1.5, 1.7, vCloth.y);
-          vec2 hair = vec2(vFace.x * 0.89, -0.60 - clamp((vCloth.y-1.618) * 2.1,0.0,0.114));
-          vec4 strands = samplePortrait(hair);
-          float dark = 1.0 - smoothstep(0.065,0.21,strands.r - strands.b);
-          diffuseColor.rgb = mix(diffuseColor.rgb, strands.rgb * shine, dark * strands.a * 0.23);
-          float comb = vCloth.x * 830.0 + vCloth.z * 392.0 + vTraits.x * (vCloth.y-1.65) * 365.0 + curl.y * 18.0;
-          float glint = smoothstep(0.67,0.96,cos(comb*0.47 + 3.0 * curl.y));
-          float strandsAA = 1.0-smoothstep(1.0,4.0,fwidth(comb));
-          diffuseColor.rgb *= 1.0 + 0.21 * sin(comb) * strandsAA;
-          diffuseColor.rgb += vec3(0.015,0.013,0.012) * glint * strandsAA * smoothstep(1.53,1.66,vCloth.y);
+          // Sweep out from an uneven parting at the crown. Use the
+          // same coordinates on the fringe, side locks and nape.
+          float parting = (vTraits.x - 0.5) * 0.53;
+          float side = smoothstep(-0.15,0.15,vFace.x-parting)*2.0-1.0;
+          float bend = smoothstep(-1.14,-0.31,vFace.y);
+          float sweep = vFace.x - 0.31 * side * bend;
+          float wave = sin(5.0 * vFace.y + 2.8*vFace.z + 7.7*vTraits.z);
+          vec2 coif = vec2(sweep, vFace.z) + vec2(0.028,0.039)*wave;
+          vec3 strand = vec3(coif * 2.31, vFace.y * 0.12) + vTraits.xyz;
+          vec2 fibres = noise3(strand).rg;
+          float shine = (0.34 + 0.67*fibres.x + 0.61*fibres.y)
+            * (0.68 + 0.45 * smoothstep(-0.37,0.77,-vFace.y));
+          // Pick up the natural variation around the real hairline.
+          // Reject any forehead pixels rather than tinting the fringe.
+          float front = smoothstep(0.26,0.86,vFace.z);
+          float sheetTop = (floor((vPortrait.w + 0.5) * 0.25) * 313.5 + 7.0 - vPortrait.y) / vLandmarks.y;
+          float crown = smoothstep(0.55,1.18,-vFace.y);
+          // Keep sampling along the individual strands, even above
+          // the cropped top of a portrait. A clamped row looks striped.
+          vec2 hair = vec2(mix(sweep,1.12*vFace.x,front)+0.041*wave,
+            sheetTop + 0.072*crown + 0.023*(1.0+wave));
+          hair.x = clamp(hair.x,-0.91,0.91);
+          vec3 strands = samplePortrait(hair).rgb;
+          float roots = 1.0 - smoothstep(0.052,0.15,strands.r - strands.b);
+          diffuseColor.rgb = mix(diffuseColor.rgb,strands,(0.29+0.38*front) * roots) * shine;
+          // Project the same texture on both sides of the hairline:
+          // the exposed wisps now come from the wearer's own forehead.
+          if (vCloth.w > 0.5) {
+            float y = vFace.y - 0.19 * smoothstep(0.21,0.54,-vFace.y);
+            y += 0.048 * (fibres.g - 0.5) + 0.022 * wave;
+            vec2 brow = vec2(clamp(1.13*vFace.x,-1.0,1.0),max(sheetTop,min(-0.27,y)));
+            vec3 hairline = samplePortrait(brow).rgb;
+            float fade = smoothstep(0.21,0.65,vFace.z) * (1.0 - smoothstep(0.49,0.64,-vFace.y));
+            float shade = 0.58 + 0.34 * smoothstep(0.35,0.59,-vFace.y);
+            diffuseColor.rgb = mix(diffuseColor.rgb, hairline * shade * (0.63 + 0.31*shine),fade);
+          }
+          float glint = smoothstep(0.53,0.92,fibres.g);
+          float band = 1.0 - smoothstep(0.06,0.39,abs(vFace.y+0.79+wave*0.12));
+          diffuseColor.rgb += vec3(0.036,0.043,0.057) * (glint+0.33*fibres.x) * band;
         } else if (part == 5.0 || part == 6.0 || part == 14.0) {
           vec2 knit = noise3(vCloth.xyz * vec3(3.1,16.2,3.9)).rg;
           if (part == 5.0) {
@@ -514,7 +571,9 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, unif
         } else if (part == 12.0) {
           float throat = 1.0 - smoothstep(0.008, 0.054, abs(vCloth.x));
           float underJaw = smoothstep(1.417,1.467,vCloth.y);
-          diffuseColor.rgb *= (0.59 + 0.28 * throat - 0.19 * underJaw);
+          vec3 complexion = samplePortrait(vec2(0.67+0.13*vFace.x,0.33-0.14*vFace.z)).rgb;
+          diffuseColor.rgb = mix(diffuseColor.rgb,complexion * 0.71,0.58)
+            * (0.77 + 0.21 * throat - 0.16 * underJaw);
         } else if (part == 9.0) {
           float skin = 0.92 + 0.16 * noise3(vCloth.xyz * 29.0).r;
           diffuseColor.rgb *= vec3(1.025,0.991,1.038) * skin;
@@ -539,14 +598,18 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, unif
           float crease = 0.5 + 0.5 * sin(79.0 * vCloth.y + 6.1*wrinkles + 1.7*vFace.x);
           diffuseColor.rgb *= (0.75 + 0.66 * wrinkles) * (1.0 - hem * 0.35 * crease);
           diffuseColor.rgb *= 1.0 - 0.39 * smoothstep(0.62,0.82,vCloth.y);
-        } else if (part == 0.0 && vCloth.y > 1.51) {
+        } else if (part == 0.0 && vCloth.y > 1.51 && abs(vCloth.x) > 0.075) {
           vec2 ear = vFace.zy;
           ear.x += 0.27 * ear.y;
           float shell = length(ear);
           float hollow = length((ear - vec2(0.09,-0.1)) * vec2(0.96,1.25));
           float edge = 1.0 - smoothstep(0.025,0.22,abs(shell-0.69));
-          diffuseColor.rgb *= 1.0 - 0.46 * edge - 0.74 * (1.0-smoothstep(0.13,0.44,hollow));
-          diffuseColor.rgb *= vec3(1.06,0.89,0.83);
+          vec2 atlasEar = vec2(vFace.x * (121.0 - 11.0 * ear.x) / vPortrait.z,
+            (35.0 - 39.0 * ear.y) / vLandmarks.y);
+          vec3 skin = samplePortrait(atlasEar).rgb;
+          float concha = 1.0-smoothstep(0.13,0.47,hollow);
+          diffuseColor.rgb = mix(diffuseColor.rgb,skin,0.76*smoothstep(0.03,0.15,skin.r - skin.b));
+          diffuseColor.rgb *= 1.0 - 0.19 * edge - 0.29 * concha;
         } else if (part == 0.0 && vCloth.y < 0.14) {
           float welt = 1.0 - smoothstep(0.023,0.036,vCloth.y);
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.135,0.132,0.123), welt);

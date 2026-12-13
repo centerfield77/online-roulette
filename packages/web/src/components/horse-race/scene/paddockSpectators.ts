@@ -378,9 +378,14 @@ export function spectatorGeometry(style: Outfit | "cheer" | "clap", detailed = f
   const chin: Ring[] = detailed ? [[0,1.488,head+0.048,0.028,0.03],
     [0,1.499,head+0.032,0.053,0.064], [0,1.516,head+0.019,0.068,0.082]] :
     [[0,1.491,head+0.034,0.043,0.052]];
-  form("#bd8a6a", 3, detailed ? 20 : 12, ...chin,
-    [0,1.524,head+0.012,0.071,0.087], [0,1.563,head+0.006,0.087,0.098],
-    [0,1.596,head,0.091,0.101], [0,1.638,head-0.004,0.088,0.101],
+  // Only the rail close-up resolves the philtrum, cheekbone and brow
+  // between the landmarks of the portrait.
+  const upperLip: Ring[] = atRail ? [[0,1.543,head+0.01,0.079,0.092]] : [];
+  const cheek: Ring[] = atRail ? [[0,1.579,head+0.004,0.09,0.099]] : [];
+  const brow: Ring[] = atRail ? [[0,1.613,head,0.091,0.104]] : [];
+  form("#bd8a6a", 3, atRail ? 28 : detailed ? 20 : 12, ...chin,
+    [0,1.524,head+0.012,0.071,0.087], ...upperLip, [0,1.563,head+0.006,0.087,0.098],
+    ...cheek, [0,1.596,head,0.091,0.101], ...brow, [0,1.638,head-0.004,0.088,0.101],
     [0,1.664,head-0.019,0.063,0.07]);
   for (const side of [-1, 1]) {
     form("#c18970", 0, detailed ? 8 : 5, [0.088*side,1.544,head-0.004,0.006,0.008,0.76],
@@ -396,7 +401,7 @@ export function spectatorGeometry(style: Outfit | "cheer" | "clap", detailed = f
   if (detailed) {
     // The crown narrows into the nape. Separate tapered locks break up
     // the silhouette over the temples and rest against the shoulders.
-    form("#ffffff", 4, 18, [0,1.484,head-0.108,0.044,0.019,0.34],
+    form("#ffffff", 4, atRail ? 26 : 18, [0,1.484,head-0.108,0.044,0.019,0.34],
       [0,1.517,head-0.082,0.083,0.057,0.55],
       [0,1.551,head-0.054,0.096,0.073,0.84], [0,1.605,head-0.025,0.097,0.087],
       [0,1.631,head-0.01,0.099,0.116], [0,1.652,head-0.006,0.098,0.117],
@@ -406,7 +411,7 @@ export function spectatorGeometry(style: Outfit | "cheer" | "clap", detailed = f
       for (let k = 0; k < 3; k++) {
         const z = head + 0.025 - k * 0.046;
         const w = side * (0.092 + 0.008 * Math.sin(k * 2.18));
-        sweep("#ffffff", 13, 4,
+        sweep("#ffffff", 13, atRail ? 6 : 4,
           [w*0.77,1.492+0.023*Math.cos(k*1.8+side),z-0.048,0.003,0.005,0.46],
           [w*0.99,1.531,z-0.017,0.013,0.017,0.63],
           [w*1.02,1.573,z+0.004,0.017,0.021,0.81],
@@ -415,7 +420,7 @@ export function spectatorGeometry(style: Outfit | "cheer" | "clap", detailed = f
           [w*0.18,1.704,z+0.043,0.011,0.018,0.92]);
       }
       // A few shorter locks cross the forehead with the parting.
-      sweep("#ffffff", 13, 4,
+      sweep("#ffffff", 13, atRail ? 6 : 4,
         [side*0.093,1.606,head+0.059,0.001,0.002,0.5],
         [side*0.082,1.626,head+0.078,0.007,0.008,0.66],
         [side*0.044,1.657,head+0.105,0.009,0.009],

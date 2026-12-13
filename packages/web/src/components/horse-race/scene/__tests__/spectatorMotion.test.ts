@@ -67,6 +67,15 @@ it("keeps an upset ticket gesture synchronized and alters expressions independen
   expect(still.expression[1]).toBeGreaterThan(sample("camera", 0.094, 260).expression[1]);
 });
 
+it("closes the lid faster than it opens and holds it shut across a frame", () => {
+  const lid = (time: number) => sample("clap", time, 260).expression[0];
+  expect(lid(0)).toBe(0);
+  expect(lid(0.072)).toBe(1);
+  expect(lid(0.106)).toBe(1);
+  expect(lid(0.14)).toBeGreaterThan(lid(0.04));
+  expect(lid(0.27)).toBe(0);
+});
+
 it.each(gestures)("keeps %s gestures bounded and repeatable across a replay seek", gesture => {
   const first = sample(gesture, 2, 251);
   let low = 1, high = 0;

@@ -11,15 +11,25 @@ export function raceViewerShape(gesture: Gesture, detailed: boolean) {
   const surface = geometry.getAttribute("surface");
   const lift = geometry.getAttribute("lift");
   // The head is farther forward on a photographer or newspaper reader.
-  // Use the crown of the ear as the local origin for its inner folds.
+  // Exclude the low-detail neck, which shares the same part number.
+  const isEar = (i: number) => surface.getW(i) === 0 && position.getY(i) > 1.51 && Math.abs(position.getX(i)) > 0.075;
   let ear = -Infinity;
   for (let i = 0; i < position.count; i++) {
-    if (surface.getW(i) === 0 && position.getY(i) > 1.51) ear = Math.max(ear, position.getZ(i));
+    if (isEar(i)) ear = Math.max(ear, position.getZ(i));
   }
   for (let i = 0; i < position.count; i++) {
-    if (surface.getW(i) === 0 && position.getY(i) > 1.51) {
+    // The head centre depends on the wearer's pose. Preserve the crown
+    // angle for the short cut and give the locks a shared head space.
+    if (surface.getW(i) === 4 || surface.getW(i) === 13) {
+      surface.setY(i, ear - 0.013);
+    }
+    if (isEar(i)) {
       surface.setY(i, (position.getY(i) - 1.573) / 0.028);
       surface.setZ(i, (position.getZ(i) - ear + 0.017) / 0.017);
+      // Unlike the radial normals, the portrait coordinates of the ear
+      // depend on which side of the head it sits on.
+      surface.setX(i, Math.sign(position.getX(i)));
+      position.setX(i, position.getX(i) * 0.957);
     }
     if (surface.getW(i) !== 3) continue;
     const side = Math.abs(surface.getX(i)), y = position.getY(i), front = surface.getZ(i);
@@ -29,10 +39,18 @@ export function raceViewerShape(gesture: Gesture, detailed: boolean) {
     const eye = face * THREE.MathUtils.smoothstep(side, 0, 0.28) * (1 - THREE.MathUtils.smoothstep(side, 0.59, 0.91))
       * Math.max(0, 1 - Math.abs(y - 1.596) / 0.027);
     const jaw = (1 - front) * (1 - THREE.MathUtils.smoothstep(y, 1.49, 1.56));
+    // Raise the mandibular angle under the ear, rounding the short
+    // transition into the chin. Fill the cheek below the eye socket.
+    const angle = (1 - THREE.MathUtils.smoothstep(front, 0, 0.85)) * side
+      * (1 - THREE.MathUtils.smoothstep(y, 1.50, 1.56));
+    const cheek = face * THREE.MathUtils.smoothstep(side, 0.13, 0.57)
+      * Math.max(0, 1 - Math.abs(y - 1.575) / 0.028);
     const lip = THREE.MathUtils.smoothstep(front, 0.65, 1) * Math.max(0, 1 - Math.abs(y - 1.524) / 0.019);
-    const height = y + 0.007 * jaw - 0.008 * tip;
+    const height = y + 0.007 * jaw + 0.007 * angle - 0.008 * tip;
+    position.setX(i, position.getX(i) * (1 - 0.038 * angle + 0.019 * cheek));
     position.setY(i, height);
-    position.setZ(i, position.getZ(i) + (detailed ? 0.009 : 0.002) * tip + 0.006 * lip - 0.005 * eye - 0.002 * jaw);
+    position.setZ(i, position.getZ(i) + (detailed ? 0.009 : 0.002) * tip + 0.006 * lip
+      - 0.005 * eye - 0.002 * jaw + 0.005 * cheek);
     surface.setY(i, (1.595 - height) / 0.101);
   }
   // The sleeve changes orientation as hands clap or reach overhead. Bake

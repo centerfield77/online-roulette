@@ -128,7 +128,9 @@ export function sampleRaceViewer(
     + (lens ? 0 : 0.101 * action) - (cheering ? 0.128 * toss : 0);
   const blinkPeriod = 2.47 + 2.89 * energy;
   const blinkTime = (time + phase) % blinkPeriod;
-  expression[slot] = 1 - ease(Math.abs(blinkTime - 0.094), 0.017, 0.093);
+  // The upper lid sweeps down quickly and reopens more slowly.
+  // Keep a short closed interval even when the frame rate drops.
+  expression[slot] = ease(blinkTime, 0, 0.071) * (1 - ease(blinkTime, 0.109, 0.225 + 0.031 * energy));
   // A smile lingers between calls. Quiet observers still blink, but
   // only a few call out as the horses draw level.
   const vocal = cheering ? 1.0 : 0.13 + 0.38 * energy;
