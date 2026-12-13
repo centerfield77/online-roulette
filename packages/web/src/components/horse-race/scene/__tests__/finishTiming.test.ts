@@ -22,12 +22,42 @@ it("keeps the timekeepers' rigs behind the flowers, leaving the sight line open 
     }
     const clock = hits(2.52, 3.54).find(h => h.object.children.length > 0)!.object;
     const hands = clock.children[0] as THREE.InstancedMesh;
+    // The centre pin, bezel and both blades sit in front of the printed
+    // face. Each blade clears the other even when their angles coincide.
+    const front = (offset: number) => hits(2.52, 3.54 + offset)
+      .find(hit => hit.object === clock)!.point.z - clock.position.z;
+    const dial = front(0.34);
+    const pin = front(0);
+    expect(front(0.615)).toBeGreaterThan(dial + 0.08);
+    const depths = [0, 1].map(index => {
+      const transform = new THREE.Matrix4();
+      hands.getMatrixAt(index, transform);
+      const depth = new THREE.Box3().setFromBufferAttribute(hands.geometry.attributes.position as THREE.BufferAttribute);
+      return depth.applyMatrix4(transform);
+    });
+    expect(depths[0].min.z).toBeGreaterThan(dial);
+    expect(depths[1].min.z).toBeGreaterThan(depths[0].max.z);
+    expect(depths[1].max.z).toBeLessThan(pin);
+    const shader = { uniforms: {}, vertexShader: "", fragmentShader: "" } as THREE.WebGLProgramParametersWithUniforms;
+    ((clock as THREE.Mesh).material as THREE.MeshStandardMaterial).onBeforeCompile(shader, {} as THREE.WebGLRenderer);
+    const shadows = shader.uniforms.uPointers.value as THREE.Vector4;
+    const verifyAlignment = () => {
+      for (const i of [0, 1]) {
+        const transform = new THREE.Matrix4();
+        hands.getMatrixAt(i, transform);
+        const axis = new THREE.Vector3().setFromMatrixColumn(transform, 1).normalize();
+        expect(shadows.getComponent(i * 2)).toBeCloseTo(axis.x, 6);
+        expect(shadows.getComponent(i * 2 + 1)).toBeCloseTo(axis.y, 6);
+      }
+    };
+    verifyAlignment();
     const pose = new THREE.Matrix4();
     hands.getMatrixAt(1, pose);
     const version = hands.instanceMatrix.version;
     timing.update(0.99);
     expect(hands.instanceMatrix.version).toBe(version);
     timing.update(60);
+    verifyAlignment();
     const minute = new THREE.Matrix4();
     hands.getMatrixAt(1, minute);
     expect(Math.acos(new THREE.Vector3().setFromMatrixColumn(pose, 1).normalize()

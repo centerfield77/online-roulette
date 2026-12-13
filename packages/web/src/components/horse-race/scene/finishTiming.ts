@@ -15,11 +15,22 @@ function timingFaces() {
     ctx.fill();
   };
   const casePaint = ctx.createLinearGradient(0, -192, 0, 192);
-  casePaint.addColorStop(0, "#c4c3b6");
-  casePaint.addColorStop(0.18, "#f5f1e9");
-  casePaint.addColorStop(0.74, "#b5b6a7");
-  casePaint.addColorStop(1, "#73796e");
+  casePaint.addColorStop(0, "#828880");
+  casePaint.addColorStop(0.22, "#c3c1b3");
+  casePaint.addColorStop(0.74, "#a7a696");
+  casePaint.addColorStop(1, "#848677");
   disc(188, casePaint);
+  // Quarter-turn fasteners, outside the lettering.
+  for (let i = 0; i < 8; i++) {
+    ctx.save();
+    ctx.translate(0, -179);
+    disc(3.5, "#52584f");
+    disc(2.6, "#d1cec2");
+    ctx.fillStyle = "#6c746d";
+    ctx.fillRect(-1.5, -0.6, 3, 1.2);
+    ctx.restore();
+    ctx.rotate(Math.PI / 4);
+  }
   ctx.fillStyle = "#9b2732";
   ctx.font = "bold 25px sans-serif";
   ctx.textAlign = "center";
@@ -33,10 +44,10 @@ function timingFaces() {
   disc(147, "#72786d");
   disc(142, "#172426");
   const dial = ctx.createLinearGradient(0, -138, 0, 138);
-  dial.addColorStop(0, "#627c82");
-  dial.addColorStop(0.12, "#a1aaa6");
-  dial.addColorStop(0.51, "#cecec4");
-  dial.addColorStop(1, "#929d90");
+  dial.addColorStop(0, "#708186");
+  dial.addColorStop(0.16, "#959d99");
+  dial.addColorStop(0.56, "#a7a79d");
+  dial.addColorStop(1, "#848d83");
   disc(137, dial);
   ctx.fillStyle = "#132630";
   for (let i = 0; i < 60; i++) {
@@ -62,16 +73,130 @@ function timingFaces() {
   return toSignTexture(canvas);
 }
 
-function housing(radius: number, depth: number, lens: boolean) {
-  const drum = new THREE.CylinderGeometry(radius, radius, depth, lens ? 16 : 48).rotateX(Math.PI / 2);
+function lensBarrel() {
+  const drum = new THREE.CylinderGeometry(0.119, 0.119, 0.119, 16).rotateX(Math.PI / 2);
   const { position, uv, normal } = drum.attributes;
-  const scale = (lens ? 64 : 192) / radius, y = lens ? 64 : 320;
+  const scale = 64 / 0.119;
   for (let i = 0; i < position.count; i++) {
     if (normal.getZ(i) > 0.99) {
-      uv.setXY(i, (192 + position.getX(i) * scale) / 384, (y + position.getY(i) * scale) / 512);
+      uv.setXY(i, (192 + position.getX(i) * scale) / 384, (64 + position.getY(i) * scale) / 512);
     } else uv.setXY(i, 0, 0);
   }
   return drum;
+}
+
+// Radii and depths of the folded outer case, chrome bead, rubber gasket,
+// recessed dial and centre pin. The pin rises through both moving hands.
+function clockCase() {
+  const profile = [
+    [0,-0.155], [0.781,-0.155], [0.803,-0.148], [0.812,-0.131],
+    [0.812,0.113], [0.805,0.126], [0.805,0.136], [0.811,0.144],
+    [0.812,0.174], [0.805,0.185], [0.795,0.191], [0.785,0.19],
+    [0.778,0.178], [0.77,0.175], [0.645,0.175], [0.63,0.184],
+    [0.624,0.194], [0.609,0.196], [0.596,0.187], [0.59,0.16],
+    [0.587,0.154], [0.584,0.105], [0.577,0.091], [0.568,0.086],
+    [0.074,0.086], [0.06,0.09], [0.057,0.103], [0.041,0.107],
+    [0.039,0.166], [0.048,0.17], [0.046,0.183], [0.038,0.189], [0,0.19],
+  ];
+  const drum = new THREE.LatheGeometry(profile.map(([r,z]) => new THREE.Vector2(r,z)), 64)
+    .rotateX(Math.PI / 2);
+  const { position, uv } = drum.attributes;
+  const scale = 192 / 0.812;
+  for (let i = 0; i < position.count; i++) {
+    if (position.getZ(i) < 0.07) uv.setXY(i, 0.015, 0.025);
+    else uv.setXY(i, (192 + position.getX(i) * scale) / 384, (320 + position.getY(i) * scale) / 512);
+  }
+  return drum;
+}
+
+const handsSpec = [
+  { length: 0.39, width: 0.060, depth: 0.125 },
+  { length: 0.57, width: 0.042, depth: 0.151 },
+];
+
+function pointer() {
+  const shape = new THREE.Shape();
+  shape.moveTo(-0.27,-0.48);
+  shape.lineTo(-0.44,-0.31);
+  shape.lineTo(-0.36,0.47);
+  shape.lineTo(0,0.49);
+  shape.lineTo(0.36,0.47);
+  shape.lineTo(0.44,-0.31);
+  shape.lineTo(0.27,-0.48);
+  shape.closePath();
+  return new THREE.ExtrudeGeometry(shape, {
+    depth: 0.8, bevelThickness: 0.10, bevelSize: 0.014, bevelSegments: 1,
+  }).translate(0,0,-0.4);
+}
+
+function dialFinish(map: THREE.Texture, direction: THREE.Vector4) {
+  const material = new THREE.MeshStandardMaterial({ map, roughness: 0.41, metalness: 0.19 });
+  material.onBeforeCompile = shader => {
+    shader.uniforms.uPointers = { value: direction };
+    shader.vertexShader = "varying vec3 vCase; varying vec3 vViewer;\n" + shader.vertexShader
+      .replace("#include <begin_vertex>", `
+        #include <begin_vertex>
+        vCase = position;
+        vViewer = -(modelViewMatrix * vec4(position, 1.0)).xyz * mat3(modelViewMatrix);
+      `);
+    shader.fragmentShader = `
+      varying vec3 vCase;
+      varying vec3 vViewer;
+      uniform vec4 uPointers;
+      // The scene's shadow map follows the runners. Project the pointers
+      // onto their own dial so the thin shadows don't swim as it moves.
+      float handShade(vec2 p, vec2 axis, float length, float width, float blur) {
+        float along = dot(p,axis) + 0.07;
+        float across = abs(dot(p,vec2(axis.y,-axis.x)));
+        float edge = max(max(-along,along-length),across-width*(0.46-0.085*along/length));
+        return 1.0-smoothstep(-blur,blur,edge);
+      }
+    ` + shader.fragmentShader
+      .replace("#include <roughnessmap_fragment>", `
+        #include <roughnessmap_fragment>
+        float radius = length(vCase.xy);
+        float lip = smoothstep(0.765,0.785,radius) + (1.0-smoothstep(0.012,0.028,abs(radius-0.615)));
+        float pin = (1.0-smoothstep(0.036,0.049,radius)) * step(0.16,vCase.z);
+        float chrome = max(pin,lip) * smoothstep(0.126,0.172,vCase.z);
+        diffuseColor.rgb = mix(diffuseColor.rgb,vec3(0.42,0.45,0.46),chrome);
+        roughnessFactor = mix(roughnessFactor,0.20,chrome);
+      `).replace("#include <metalnessmap_fragment>", `
+        #include <metalnessmap_fragment>
+        metalnessFactor = mix(metalnessFactor,0.81,chrome);
+      `).replace("#include <opaque_fragment>", `
+        float blur = 0.011 + 0.57 * length(fwidth(vCase.xy));
+        if (radius < 0.586 && vCase.z > 0.0) {
+          vec3 eye = normalize(vViewer);
+          // Recessed glass under the gasket. Its slight curvature bends
+          // the stand roof, reflected sky and lawn with the viewing angle.
+          vec3 ray = reflect(-eye,normalize(vec3(vCase.xy * 0.23,1.0)));
+          float pane = ray.y + 0.018*ray.x + 0.0019*sin(42.0*ray.x);
+          vec3 glazing = mix(vec3(0.088,0.14,0.087),vec3(0.045,0.065,0.092),
+            smoothstep(-0.20,-0.04,pane));
+          glazing += vec3(0.32,0.42,0.54)*smoothstep(0.095,0.18,pane);
+          glazing += vec3(0.38,0.42,0.45)*(1.0-smoothstep(0.0,0.038,abs(pane-0.093)));
+          float mullion = 0.66+0.34*smoothstep(0.62,0.99,cos(43.0*ray.x));
+          glazing += vec3(0.29,0.38,0.47)*mullion*(1.0-smoothstep(0.018,0.036,abs(pane-0.025)));
+          float recess = smoothstep(0.49,0.59,radius);
+          float shade = 0.0;
+          #if NUM_DIR_LIGHTS > 0
+            vec3 sun = inverseTransformDirection(directionalLights[0].direction,viewMatrix);
+            vec2 offset = vec2(-sun.x,sun.y) / max(0.01,-sun.z);
+            float h = handShade(vCase.xy+offset*${handsSpec[0].depth-0.086},uPointers.xy,
+              ${handsSpec[0].length},${handsSpec[0].width},blur);
+            float m = handShade(vCase.xy+offset*${handsSpec[1].depth-0.086},uPointers.zw,
+              ${handsSpec[1].length},${handsSpec[1].width},blur+0.004);
+            float rim = smoothstep(0.563,0.61,length(vCase.xy+offset*0.086));
+            shade = max(rim,max(h,m))*smoothstep(0.0,4.0,directionalLights[0].color.r)
+              * (1.0 - smoothstep(0.088,0.108,vCase.z));
+          #endif
+          outgoingLight *= (0.83-0.33*recess)*(1.0-0.53*shade);
+          outgoingLight += glazing * (0.145 + 0.36*pow(1.0-max(eye.z,0.0),3.0));
+        }
+        #include <opaque_fragment>
+      `);
+  };
+  return material;
 }
 
 // Detached from the permanent arch, so the equipment never intersects
@@ -93,7 +218,7 @@ export function createFinishTiming() {
   }
   const map = timingFaces();
   const enamel = new THREE.MeshStandardMaterial({ map, roughness: 0.35, metalness: 0.14 });
-  const barrel = housing(0.119, 0.119, true);
+  const barrel = lensBarrel();
   const rigs = [[-1.86, 3.45, 0.64], [mountX, 4.43, 1.09]];
   const lenses = new THREE.InstancedMesh(barrel, enamel, rigs.length);
   lenses.receiveShadow = true;
@@ -141,12 +266,15 @@ export function createFinishTiming() {
   equipment.castShadow = equipment.receiveShadow = true;
   group.add(equipment);
 
-  const drum = housing(0.812, 0.31, false);
-  const clock = new THREE.Mesh(drum, enamel);
+  const drum = clockCase();
+  const direction = new THREE.Vector4();
+  const finish = dialFinish(map, direction);
+  const clock = new THREE.Mesh(drum, finish);
   clock.position.set(mountX, 3.54, -1.32);
   clock.castShadow = clock.receiveShadow = true;
   group.add(clock);
-  const hands = new THREE.InstancedMesh(block, paint, 2);
+  const blade = pointer();
+  const hands = new THREE.InstancedMesh(blade, paint, handsSpec.length);
   hands.setColorAt(0, new THREE.Color("#171e25"));
   hands.setColorAt(1, new THREE.Color("#20262c"));
   hands.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0.18), 0.53);
@@ -157,18 +285,20 @@ export function createFinishTiming() {
     if (second === Math.floor(elapsed)) return;
     second = Math.floor(elapsed);
     const hour = 15 + 39 / 60 + second / 3600;
-    for (let i = 0; i < 2; i++) {
+    for (let i = 0; i < handsSpec.length; i++) {
       const a = -Math.PI * 2 * (i ? hour : hour / 12);
-      const length = i ? 0.57 : 0.39;
+      const { length, width, depth } = handsSpec[i];
       const pivot = length * 0.5 - 0.07;
-      hands.setMatrixAt(i, matrix.makeRotationZ(a).scale(size.set(i ? 0.036 : 0.055, length, 0.017))
-        .setPosition(-pivot * Math.sin(a), pivot * Math.cos(a), 0.17 + i * 0.018));
+      const x = -Math.sin(a), y = Math.cos(a);
+      direction.setComponent(2 * i, x).setComponent(2 * i + 1, y);
+      hands.setMatrixAt(i, matrix.makeRotationZ(a).scale(size.set(width, length, 0.017))
+        .setPosition(pivot * x, pivot * y, depth));
     }
     hands.instanceMatrix.needsUpdate = true;
   }
   update(0);
   return { group, update, dispose() {
     equipment.dispose(); hands.dispose(); lenses.dispose(); barrel.dispose(); drum.dispose(); block.dispose();
-    map.dispose(); enamel.dispose(); paint.dispose();
+    blade.dispose(); finish.dispose(); map.dispose(); enamel.dispose(); paint.dispose();
   } };
 }
