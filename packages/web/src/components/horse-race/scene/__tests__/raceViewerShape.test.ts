@@ -83,6 +83,26 @@ it.each(["cap","coat"] as const)("holds both faces of the %s phone throughout th
   }
 });
 
+it.each([true,false])("curves the visor around the brow and anchors the neck below it (detailed=%s)", detailed => {
+  const geometry = raceViewerShape("cap", detailed);
+  const {position, surface} = geometry.attributes;
+  const centre: number[] = [], edges: number[] = [], neck: number[] = [];
+  for (let i=0;i<position.count;i++) {
+    if (surface.getW(i) === 12) neck.push(position.getY(i));
+    if (surface.getW(i) !== 6 || surface.getY(i) !== -3) continue;
+    const x = Math.abs(position.getX(i));
+    if (x < 0.005) centre.push(position.getY(i));
+    if (x > 0.09) edges.push(position.getY(i));
+  }
+  expect(centre.length).toBeGreaterThan(0);
+  expect(edges.length).toBeGreaterThan(0);
+  const mean = (v: number[]) => v.reduce((a,b)=>a+b,0) / v.length;
+  expect(mean(centre)-mean(edges)).toBeGreaterThan(0.01);
+  expect(Math.min(...neck)).toBeLessThan(1.42);
+  expect(Math.max(...neck)).toBeGreaterThan(1.50);
+  geometry.dispose();
+});
+
 it.each([true,false])("keeps the shutter under the index finger and the lens inside the hood (detailed=%s)", detailed => {
   const geometry = raceViewerShape("camera", detailed);
   const position = geometry.getAttribute("position");

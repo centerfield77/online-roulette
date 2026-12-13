@@ -498,6 +498,9 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, supp
           // In a shouting portrait the lower lip can extend past 0.90.
           // Let the UV reach the chin rather than smearing lip colour down it.
           vec2 uv = vec2(p.x * (1.0 - 0.056 * cheek), min(p.y,1.017));
+          // Sample the cheek before the ear or background edge of the
+          // portrait. The actual ears are separate meshes on the skull.
+          uv.x *= 1.0 - 0.16 * smoothstep(0.62,1.0,abs(p.x)) * smoothstep(-0.22,0.18,p.y);
           uv.y -= 0.19 * smoothstep(0.21,0.54,-p.y);
           uv.y = mix(uv.y, 0.22, 0.31 * cheek);
           vec4 photo = samplePortrait(uv);
@@ -596,6 +599,20 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, supp
             vec2 stripe = (1.0-smoothstep(vec2(0.03),vec2(0.15),abs(fract(check)-0.5)))
               * (1.0-smoothstep(vec2(0.1),vec2(0.6),fwidth(check)));
             diffuseColor.rgb *= 1.0 - 0.31 * (stripe.x+stripe.y) * step(0.44,vTraits.x);
+          } else if (part == 6.0) {
+            // Brushed cotton, with a double row of stitching around the
+            // bill. Let the seams disappear in distant stand shots.
+            bool bill = vFace.y < -2.5;
+            float c = vFace.z / max(0.001,length(vFace.xz));
+            float panel = abs(c*(4.0*c*c-3.0));
+            float seam = bill ? abs(vFace.z-0.81) : min(panel,abs(vCloth.y-1.641)*42.0);
+            float width = clamp(fwidth(seam),0.015,0.62);
+            float fold = 1.0 - smoothstep(0.0,0.045 + width,seam);
+            float stitch = 1.0 - smoothstep(0.0,0.026 + width,abs(seam-0.096));
+            float yarn = bill ? vCloth.x : vCloth.y;
+            float thread = 0.7 + 0.3*cos(1478.0*yarn);
+            diffuseColor.rgb *= 1.0 + (0.46*thread*stitch - 0.48*fold)*min(1.0,0.061/width);
+            diffuseColor.rgb *= bill ? 0.67 - 0.37*vFace.x : 1.0;
           }
           diffuseColor.rgb *= 0.43 + 0.76 * knit.r + 0.31 * knit.g;
           diffuseColor.rgb *= 1.0 - 0.32 * smoothstep(1.42,1.49,vCloth.y) * (1.0 - smoothstep(1.5,1.58,vCloth.y));

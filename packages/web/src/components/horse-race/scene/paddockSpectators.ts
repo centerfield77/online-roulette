@@ -415,7 +415,11 @@ export function spectatorGeometry(style: Outfit | "cheer" | "clap", detailed = f
         [0.009,1.324,lean+0.16,0.035,0.016]);
     }
   } else {
-    form("#b28265", 0, 6, [0,1.403,lean,0.071,0.076,0.45], [0,1.55,lean+0.037,0.06,0.063,0.73]);
+    // Keep the base inside the collar while the jaw turns towards the field.
+    if (setting === "race") {
+      form("#bf8d71", 12, 8, [0,1.403,lean,0.061,0.06,0.45],
+        [0,1.46,lean+0.025,0.044,0.049,0.75], [0,1.521,lean+0.037,0.052,0.052,0.38]);
+    } else form("#b28265", 0, 6, [0,1.403,lean,0.071,0.076,0.45], [0,1.55,lean+0.037,0.06,0.063,0.73]);
     const collar = scarf ? 0.114 : 0.091;
     form(scarf ? "#b79577" : "#353944", 5, 8, [0,1.374,lean,collar,0.106,0.47],
       [-0.011,1.416,lean,collar+0.012,0.119], [0,scarf ? 1.462 : 1.447,lean,0.085,0.087]);
@@ -477,7 +481,29 @@ export function spectatorGeometry(style: Outfit | "cheer" | "clap", detailed = f
   } else form("#ffffff", 4, 10, [0,long ? 1.341 : 1.511,head-0.061,long ? 0.113 : 0.083,0.063,0.62],
     [0,1.581,head-0.046,0.099,0.073], [0,1.629,head-0.013,0.102,0.116],
     [0,1.677,head-0.006,0.094,0.106], [0,1.708,head-0.016,0.052,0.064,1.46]);
-  if (style === "cap" || style === "hood") {
+  if (style === "cap" && setting === "race") {
+    // Six fabric panels rise from the sweatband towards the button.
+    form("#ffffff", 6, atRail ? 30 : 18, [0,1.627,head,0.103,0.119,0.54],
+      [0,1.632,head,0.108,0.123,0.89], [0,1.638,head,0.107,0.124],
+      [0,1.671,head,0.104,0.12], [0,1.696,head-0.004,0.09,0.098],
+      [0,1.714,head-0.008,0.064,0.073], [0,1.724,head-0.01,0.032,0.04],
+      [0,1.727,head-0.011,0.007,0.007], [0,1.731,head-0.011,0.005,0.005]);
+    // The bill curves down at the temples and projects from the band.
+    // Sweep across its width to keep the underside and lip concentric.
+    const bill = positions.length;
+    const steps = atRail ? 16 : 10;
+    const sections = Array.from({length: steps + 1}, (_, i): Ring => {
+      const t = 2*i/steps - 1;
+      return [0,0.093*t,head+0.144-0.037*t*t,0.0038,0.054-0.029*t**6];
+    });
+    form("#ffffff", 6, 8, ...sections);
+    for (let i = bill; i < positions.length; i += 3) {
+      const x = positions[i+1], reach = positions[i+2] - head;
+      positions[i+1] = 1.637 - 0.019*(x/0.093)**2 - 0.14*(reach-0.106) - positions[i];
+      positions[i] = x;
+      surface[i/3*4+1] = -3;
+    }
+  } else if (style === "cap" || style === "hood") {
     form("#ffffff", 6, detailed ? 18 : 10, [0,1.63,head,0.108,0.125,0.6], [0,1.643,head,0.114,0.129],
       [0,1.691,head,0.106,0.114], [0,1.732,head,0.049,0.064]);
     if (style === "cap") form("#ffffff", 6, 6, [0,1.621,head+0.13,0.102,0.057], [0,1.635,head+0.13,0.102,0.057]);
