@@ -186,7 +186,12 @@ export function infieldMap(trees: readonly Planting[], sun: { x: number; y: numb
   const dx = -sun.x / sun.y, dz = -sun.z / sun.y;
   for (const { x, z, radius, height } of chaseShrubs) {
     mark(x, z, radius * 1.5, 1, 0.96, 0.49);
-    mark(x + dx * height * 0.65, z + dz * height * 0.65, radius * 1.36, 1, 0.66, 0.60);
+    // The older, spreading side of the crown casts a shorter shadow.
+    for (const side of [-1, 1]) {
+      const reach = side * Math.cos(z) * Math.sin(x * 1.61 + z);
+      const h = height * (0.73 - 0.17 * reach);
+      mark(x + dx * h + side * radius * 0.49, z + dz * h, radius * 1.03, 1, 0.66, 0.55);
+    }
   }
   for (let s = bankRail.from; s <= bankRail.to; s += chaseSegment) {
     const next = chaseRailAt(s + chaseSegment);

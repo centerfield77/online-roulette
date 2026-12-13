@@ -1,5 +1,26 @@
 import * as THREE from "three";
-import { clippedHedge, roundBrushFence } from "../hedgeProfile";
+import { clippedHedge, hedgeShade, roundBrushFence } from "../hedgeProfile";
+
+it.each([0, 0.48, 1.37])("projects a taller hedge farther from the sun after a half-turn at %f", angle => {
+  const sun = new THREE.Vector3(-0.53, 0.704, -0.47).normalize();
+  const project = (yaw: number, height: number) => {
+    const matrix = new THREE.Matrix4().makeRotationY(yaw).setPosition(77, 1, 42);
+    matrix.elements[5] = height;
+    const centers: THREE.Vector3[] = [];
+    hedgeShade(matrix, sun, (frame, p) => centers.push(p.clone().applyMatrix4(frame)));
+    expect(centers.shift()).toEqual(new THREE.Vector3(77, 1, 42));
+    return centers;
+  };
+  const low = project(angle, 1);
+  const high = project(angle + Math.PI, 2).reverse();
+  expect(low).toHaveLength(3);
+  low.forEach((p, i) => {
+    const offset = high[i].sub(p);
+    expect(offset.x).toBeGreaterThan(0);
+    expect(offset.z).toBeGreaterThan(0);
+    expect(offset.x / offset.z).toBeCloseTo(sun.x / sun.z);
+  });
+});
 
 it("keeps adjoining hedge sections and roots fixed while varying the upper foliage", () => {
   // A six-metre side sampled with the same section spacing as HedgeSegment.

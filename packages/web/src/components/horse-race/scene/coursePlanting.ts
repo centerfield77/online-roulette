@@ -24,8 +24,8 @@ export function seatPlanting(
 export function varyHedgeCrest(matrix: THREE.Matrix4, x: number) {
   const tall = matrix.elements[5] > 1.5;
   const crest = (s: number) => tall
-    ? 0.17 * Math.sin(s * 0.21) + 0.11 * Math.cos(s * 0.49) - 0.13
-    : 0.086 * Math.sin(s * 0.14) + 0.046 * Math.cos(s * 0.35);
+    ? 0.24 * Math.sin(s * 0.21) + 0.13 * Math.cos(s * 0.49) - 0.19
+    : 0.14 * Math.sin(s * 0.14) + 0.085 * Math.cos(s * 0.35);
   const left = crest(x - 3), right = crest(x + 3), embed = Math.abs(right - left) / 2;
   matrix.elements[1] += (right - left) / 6;
   matrix.elements[13] -= embed;
@@ -93,7 +93,9 @@ function hedgeSprays(source: THREE.BufferGeometry, jump: boolean, tall: boolean,
       const skirt = p.y < (tall ? 0.24 : 0.16);
       const phase = Math.atan2(-n.x, n.z) + (random() - 0.5) * (crown ? Math.PI : 1.56);
       const dx = Math.cos(phase), dz = Math.sin(phase);
-      const breadth = skirt ? (jump ? 1.51 : 1.40) : tall ? 1.14 : 1;
+      // The outer boundary is seen over the full width of the course.
+      // Spread the shoots along the face between the taller crowns.
+      const breadth = jump ? (skirt ? 1.51 : 1) : (tall || skirt ? 1.63 : 1.19);
       const width = (0.22 + random() * 0.29) * breadth * Math.min(1, sky);
       const height = width * (0.46 + random() * 0.41) * (tall ? 0.51 : 1);
       const lean = (random() - 0.5) * width * 0.85;
@@ -102,7 +104,7 @@ function hedgeSprays(source: THREE.BufferGeometry, jump: boolean, tall: boolean,
       const warmth = random();
       const randomLight = random();
       const flush = jump ? (crown ? 0.47 : 0.32) * (0.58 + randomLight * 0.76)
-        : (0.19 + 0.16 * Math.max(0, n.y)) * (0.81 + 0.35 * randomLight) * sky;
+        : (0.31 + 0.14 * Math.max(0, n.y)) * (0.74 + 0.49 * randomLight) * sky;
       // Keep low sprays in the same shade as the supporting foliage.
       const light = flush * (0.23 + 0.77 * THREE.MathUtils.smoothstep(p.y, 0, jump ? 1.55 : 1.34));
       const start = positions.length / 3;

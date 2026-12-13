@@ -64,19 +64,22 @@ export function createPondBank(
     const green = maturity > 0.45 ? 0x53612b : maturity < -0.53 ? 0x324d33 : 0x40572c;
     // A main stem and two or three spreading limbs. Keep the same lobes
     // through successive rings so the recesses read as gaps between limbs.
-    const lean = 0.23 * Math.sin(1.41 * x - z);
-    const reach = 0.12 + 0.10 * Math.cos(0.73 * x);
+    const lean = 0.27 * Math.sin(1.41 * x - z);
+    const reach = 0.13 + 0.16 * Math.cos(0.73 * x);
     for (let j = 0; j < skirt.length; j++) {
       const [up, width, light] = skirt[j];
       for (let i = 0; i < sides; i++) {
         const a = i * 2 * Math.PI / sides;
         const limb = 0.66 * Math.sin(3 * a + x + up) + 0.34 * Math.cos(2 * a - z);
         const shoot = Math.sin(7 * a + x + j * 1.35);
-        const r = radius * width * (1 + 0.17 * limb + 0.055 * shoot);
-        const lift = up + 0.04 * shoot + (0.04 + 0.065 * up) * limb;
+        // Fan the oldest branches over the ground and keep a younger
+        // upright tuft on the opposite shoulder of each crown.
+        const fan = Math.cos(a + z) * maturity;
+        const r = radius * width * (1 + 0.22 * limb + 0.07 * shoot + 0.15 * fan * (1 - up));
+        const lift = up + 0.055 * shoot + (0.04 + 0.11 * up) * limb - 0.12 * up * fan;
         vertex(x + r * Math.cos(a) * (1 + reach) + radius * lean * up,
           ground + h * lift, z + 0.92 * r * Math.sin(a),
-          green, light * (1 + 0.42 * limb + 0.19 * shoot));
+          green, light * (1 + 0.50 * limb + 0.22 * shoot - 0.12 * fan));
         const k = base + j * sides + i, l = base + j * sides + (i + 1) % sides;
         if (j + 1 < skirt.length) indices.push(k, k + sides, l, l, k + sides, l + sides);
         else indices.push(k, base + skirt.length * sides, l);
@@ -92,16 +95,16 @@ export function createPondBank(
         const k = 3 * (base + j * sides + i);
         const px = positions[k], py = positions[k + 1], pz = positions[k + 2];
         const a = 2 * Math.PI * i / sides + 0.43 * Math.sin(k * 2.31);
-        const spread = 0.11 + 0.058 * Math.sin(k * 2.31);
-        const rise = 0.073 + 0.061 * Math.cos(k * 1.87);
-        const out = j < 3 ? 0.18 : 0.095;
+        const spread = 0.13 + 0.066 * Math.sin(k * 2.31);
+        const rise = 0.084 + 0.074 * Math.cos(k * 1.87);
+        const out = j < 3 ? 0.21 : 0.115;
         const rx = Math.cos(a), rz = Math.sin(a);
         const first = positions.length / 3;
         const light = (0.86 + 0.38 * Math.cos(x + k)) * skirt[j][2];
         sprays.push(k / 3, first);
         vertex(px - rx*0.054, py - 0.072, pz - rz*0.054, green, 0.52);
         vertex(px + rx*0.035 + rz*spread, py, pz + rz*0.035 - rx*spread, green, light);
-        vertex(px + rx*out, py + rise, pz + rz*out, 0x798a37, light);
+        vertex(px + rx*out, py + rise, pz + rz*out, maturity > 0 ? 0x738531 : 0x617638, light);
         vertex(px + rx*0.021 - rz*spread, py + 0.04, pz + rz*0.021 + rx*spread, green, 0.88);
         indices.push(first, first+1, first+2, first, first+2, first+3);
       }

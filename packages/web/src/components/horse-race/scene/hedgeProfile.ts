@@ -22,7 +22,7 @@ export function clippedHedge(source: THREE.BufferGeometry, variant: number) {
     // Stagger the shoots on opposite faces so each low point does not
     // turn into a groove all the way across the top of the row.
     const reach = shoulder * Math.sin(3.2 * x + 4.1 * z + variant * 2.7);
-    const height = (crowns[variant][section] ?? 0) * 0.01 + 0.046 * reach;
+    const height = (crowns[variant][section] ?? 0) * 0.015 + 0.063 * reach;
     // The two bevel rings used to occupy just the top 23 cm of a
     // 1.60 m hedge. Drop the outer one into the flank to model another
     // tier of branches without adding triangles. The base, end sections
@@ -35,9 +35,9 @@ export function clippedHedge(source: THREE.BufferGeometry, variant: number) {
     const branch = edge * (0.65 * Math.sin(turn) + 0.35 * Math.cos(5.37 * x - turn * 0.24));
     const lower = flank ? branch : height * 5.4;
     if (y > 0) {
-      const drop = flank ? 0.52 - 0.13 * branch : bevel ? 0.14 : 0.01;
+      const drop = flank ? 0.52 - 0.14 * branch : bevel ? 0.16 : 0.01;
       const lift = flank ? 0.36 * height : height;
-      const spread = flank ? 0.035 + 0.074 * branch : bevel ? 0.054 + 0.32 * height : 0.022 * reach;
+      const spread = flank ? 0.027 + 0.117 * branch : bevel ? 0.039 + 0.40 * height : 0.048 * reach;
       // Branches lean out from the stem rather than straight up. Leave
       // the end rings aligned and keep every section in the same order.
       pos.setX(i, x + 0.15 * edge * Math.sin(turn + y * 2.3));
@@ -47,7 +47,7 @@ export function clippedHedge(source: THREE.BufferGeometry, variant: number) {
     // The underside of one tier is lit by the ground, the next catches
     // the sky. Don't continue each bright crown down as a vertical stripe.
     const exposure = y > 0 ? lower : -0.54;
-    const light = 1 + Math.min(0, exposure) * 0.43 + Math.max(0, exposure) * 0.26;
+    const light = 1 + Math.min(0, exposure) * 0.53 + Math.max(0, exposure) * 0.36;
     tint.setXYZ(i, light * (1 + exposure * 0.16), light, 0.34 + light * 0.66);
   }
   bush.setAttribute("color", tint);
@@ -55,6 +55,25 @@ export function clippedHedge(source: THREE.BufferGeometry, variant: number) {
   bush.computeBoundingBox();
   bush.computeBoundingSphere();
   return bush;
+}
+
+/** Project the shoulders of a clipped row onto the existing terrain pass.
+ * The local axes may be reversed on either side of a join. A world-space
+ * sun must still cast all three lobes towards the same side of the row. */
+export function hedgeShade(
+  matrix: THREE.Matrix4, sun: THREE.Vector3,
+  patch: (matrix: THREE.Matrix4, center: THREE.Vector3, length: number, width: number, strength: number, steps: number) => void
+) {
+  const e = matrix.elements;
+  const dx = -(sun.x * e[0] + sun.z * e[2]) / Math.max(0.15, sun.y);
+  const dz = -(sun.x * e[8] + sun.z * e[10]) / Math.max(0.15, sun.y);
+  patch(matrix, new THREE.Vector3(), 7.6, 2.58, 0.61, 3);
+  for (const x of [-2, 0, 2]) {
+    const age = Math.sin(1.42 * (e[12] + x * e[0]) + 0.83 * (e[14] + x * e[2]));
+    const h = (1.37 + 0.16 * age) * e[5];
+    const center = new THREE.Vector3(x + 0.62 * h * dx, 0, 0.62 * h * dz);
+    patch(matrix, center, 2.97 + h * Math.abs(dx), 1.91 + h * Math.abs(dz), 0.32 + 0.05 * age, 2);
+  }
 }
 
 /** Apply the same bend to the brush fence and its cutout leaves. Work in

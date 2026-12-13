@@ -9,6 +9,7 @@ import { createFlagDepthMaterial, createFlagMaterial, createFlagUniforms, type F
 import { createLeafTips } from "./paddockFlowers";
 import { centroidColors } from "./centroidColors";
 import { createInfieldBed, hedgeBatches, seatPlanting, shadePlanter, softenCanopy, varyHedgeCrest } from "./coursePlanting";
+import { hedgeShade } from "./hedgeProfile";
 import { createInfield } from "./infield";
 import { serviceSpurs } from "./infieldLayout";
 import { createGateCrew } from "./gateCrew";
@@ -224,6 +225,15 @@ const FOLIAGE = {
     float foot = smoothstep(0.01, 0.66, vExtraHeight + 0.36 * (leafBroad.r - 0.5) + 0.25 * (swell - 0.5));
     leafColor *= mix(vec3(0.42, 0.32, 0.29), vec3(1.0), foot);
     leafColor *= mix(vec3(0.55, 0.68, 0.81), vec3(1.53, 1.30, 1.05), swell);
+    #ifdef USE_COLOR
+      // The outer fans catch some skylight even when the old wood
+      // underneath is in shade. Keep that light separate from the
+      // broad colour of the crown so it doesn't repeat down the row.
+      float fan = smoothstep(0.16, 0.67, 0.44 * leafBroad.r + 0.26 * branch.r + 0.30 * branch.g);
+      float light = max(0.0, dot(vExtraNormal, uSunDir));
+      vec3 bud = mix(vec3(0.013, 0.029, 0.015), vec3(0.031, 0.046, 0.011), warmth);
+      leafColor += bud * fan * foot * (0.48 + 0.23 * light + 0.36 * young);
+    #endif
     leafColor *= (0.86 + 0.30 * openSky) * (1.0 - 0.21 * uWetness);
     // Preserve the vertex shading baked into the clipped hedge.
     diffuseColor.rgb *= leafColor;
@@ -361,7 +371,7 @@ function createCourseShadows() {
         patrolTowerShade(tower, sun, patch);
       }
     },
-    plantings(transforms: THREE.Matrix4[], node: ExtraNode) {
+    plantings(transforms: THREE.Matrix4[], node: ExtraNode, sun: THREE.Vector3) {
       const center = new THREE.Vector3();
       for (const matrix of transforms) {
         if (node === "SteepleHedge" || node === "SteepleFence") {
@@ -369,7 +379,7 @@ function createCourseShadows() {
           for (const z of [-2.74, 2.74]) {
             patch(matrix, new THREE.Vector3(0, 0, z), 3.2, 1.25, 0.42, 2);
           }
-        } else if (node === "HedgeSegment") patch(matrix, center, 8.1, 3.9, 0.68, 3);
+        } else if (node === "HedgeSegment") hedgeShade(matrix, sun, patch);
         else if (node === "FlowerBed") patch(matrix, center, 11.8, 5.5, 0.75, 4);
         else patch(matrix, center, 5.8, 4.7, 0.65, 3);
       }
@@ -711,7 +721,7 @@ export class CourseExtras {
       const node = this.models.nodes.get(name);
       if (!node) continue;
       if (name === "ShrubCluster" || name === "HedgeSegment" || name === "SteepleHedge" || name === "SteepleFence" || name === "FlowerBed") {
-        contact.plantings(matrices, name);
+        contact.plantings(matrices, name, this.uniforms.uSunDir.value);
       }
       const isCrew = name === "StaffPerson" || name === "FlagPerson";
       if (isCrew) {
