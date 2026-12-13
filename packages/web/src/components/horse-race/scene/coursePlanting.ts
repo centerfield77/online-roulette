@@ -41,10 +41,12 @@ export function seatHedge(matrix: THREE.Matrix4, ground: (x: number, z: number) 
   const crest = (end: number) => {
     const { x, z, opening, growth } = hedgeSite(matrix, end);
     const tip = 0.27 * (growth - 0.5) + 0.11 * (opening - 0.5);
-    // The outer screen changes height gradually over several cuts.
-    // Scaling whole sections at their centres left stairs at the joins.
-    return tall ? 1.3 * tip - 0.19 + 0.23 * Math.sin(0.022 * x + 0.014 * z)
-      + 0.11 * Math.cos(0.067 * x - 0.041 * z) : tip;
+    if (!tall) return tip;
+    // A longer cut follows the bank. Stretches of younger growth
+    // underneath the trees have not yet reached the shearing height.
+    const bank = 0.31 * Math.sin(0.022 * x + 0.014 * z) + 0.16 * Math.cos(0.067 * x - 0.041 * z);
+    const gap = 1 - THREE.MathUtils.smoothstep(0.56 * growth + 0.44 * opening, 0.22, 0.53);
+    return Math.max(-0.87, 1.6 * tip - 0.19 + bank - 0.42 * gap);
   };
   const left = crest(-3), right = crest(3), embed = Math.abs(right - left) / 2;
   e[1] += (right - left) / 6;

@@ -6,6 +6,20 @@ import { staggerHedgeJoints } from "../hedgeProfile";
 jest.mock("three/examples/jsm/utils/BufferGeometryUtils.js", () => ({}));
 jest.mock("../paddockFlowers", () => ({}));
 
+it("高い外周の生け垣は植え替えた場所で低くなっても高木用の葉の寸法を保つ", () => {
+  const heights: number[] = [];
+  for (let x = -200; x < 480; x += 6) {
+    const matrix = new THREE.Matrix4().makeScale(1, 2.1, 1).setPosition(x, 0, 251);
+    seatHedge(matrix, () => 0);
+    const crown = new THREE.Vector3(0, 1.6, 0).applyMatrix4(matrix);
+    // Crossing the cut-off in hedgeBatches would stretch the short sprays.
+    expect(matrix.elements[5]).toBeGreaterThan(1.5);
+    heights.push(crown.y);
+  }
+  expect(Math.min(...heights)).toBeGreaterThan(2.2);
+  expect(Math.max(...heights) - Math.min(...heights)).toBeGreaterThan(1);
+});
+
 it.each([1, 2.1])("勾配上で反転した生け垣の輪郭と日当たりが継ぎ目で連続する（高さ倍率 %s）", height => {
   const ground = (x: number, z: number) => 2.3 - x * 0.04 + z * 0.03;
   const row = Array.from({ length: 10 }, (_, i) =>

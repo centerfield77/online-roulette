@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { DIRT_HALF_WIDTH, NAKAYAMA_DIRT, NAKAYAMA_OUTER, nearestCoursePoint, tracksideOffset, type CoursePath } from "../../../utils/trackPath";
+import { COURSE_SECTIONS, DIRT_HALF_WIDTH, NAKAYAMA_DIRT, NAKAYAMA_INNER, NAKAYAMA_OUTER, nearestCoursePoint, tracksideOffset, type CoursePath } from "../../../utils/trackPath";
 import { patrolTowerShade } from "./sceneryShade";
 import { TRACK, COURSE_END, COURSE_START, FINISH_X, POND, STANDS, TRACK_HALF_WIDTH, sceneryGroundY, trackMatrix, VISION_BASE } from "./environment";
 import { createExtrasTextures } from "./extrasTextures";
@@ -70,6 +70,16 @@ const INFIELD = {
   hedgeZ: TRACK_HALF_WIDTH + 64,
 };
 const HEDGE_HALF_TURN = new THREE.Matrix4().makeScale(-1, 1, -1);
+const screenEnd = 1732;
+
+// Past the merge, the two surveys follow the same bend with different
+// lap distances. The taller outer screen already serves both courses
+// here, including its access gaps. Resume the low hedge on the run-in.
+const lapDifference = NAKAYAMA_OUTER.circumference - NAKAYAMA_INNER.circumference;
+const mergeStation = COURSE_SECTIONS.find(section => section.path === NAKAYAMA_OUTER)!.end - lapDifference;
+export function needsInnerHedge(station: number) {
+  return station < mergeStation || station >= screenEnd - lapDifference;
+}
 
 // Park just beyond the steep section, on the level shoulder by the hedge.
 // The rear loading ramp points away from the dirt course.
@@ -279,8 +289,11 @@ const FOLIAGE = {
       float layered = smoothstep(0.005, 0.034, leafSize);
       vec3 interior = mix(vec3(0.014, 0.034, 0.016), vec3(0.036, 0.067, 0.029),
         0.19 * swell + 0.31 * crown + 0.50 * openSky);
-      float overlap = (0.29 + 0.43 * layered) * (1.0 - 0.62 * openSky);
+      float overlap = (0.29 + 0.33 * layered) * (1.0 - 0.62 * openSky);
       leafColor = mix(leafColor, interior * (0.39 + 0.61 * foot), overlap);
+      // Keep the undercut of an older branch legible when the individual
+      // shoots disappear at long range. Break the glint along the shears.
+      leafColor *= 1.0 + layered * ((swell - 0.5) * 0.72 + fan * 0.34 - 0.37 * openSky);
     #endif
     leafColor *= (0.86 + 0.30 * openSky) * (1.0 - 0.21 * uWetness);
     // Preserve the vertex shading baked into the clipped hedge.
@@ -692,6 +705,7 @@ export class CourseExtras {
     for (const run of runs) {
       for (let x = run.from + segment / 2; x + segment / 2 <= run.to; x += segment) {
         if (run.z === INFIELD.hedgeZ && serviceSpurs.some(road => Math.abs(x - road) < 4 + segment / 2)) continue;
+        if (run.z === standSideZ && !needsInnerHedge(x)) continue;
         placements.push({ node: "HedgeSegment", x, z: run.z });
       }
     }
@@ -699,7 +713,7 @@ export class CourseExtras {
     // The outer loop branches away from the inner one. Follow its own
     // arc length so clipped hedges meet even on the outside of a bend.
     const verge = -23.7;
-    for (let s = 632; s < 1732;) {
+    for (let s = 632; s < screenEnd;) {
       const a = NAKAYAMA_OUTER.pointAt(s, verge);
       const b = NAKAYAMA_OUTER.pointAt(s + 1, verge);
       if (s % 158 > 9) {

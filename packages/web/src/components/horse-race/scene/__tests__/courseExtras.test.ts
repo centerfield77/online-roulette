@@ -1,6 +1,6 @@
 import { planBroadcast } from "../../../../utils/raceCamera";
 import { FINISH_S, NAKAYAMA_INNER, racePathFor } from "../../../../utils/trackPath";
-import { horseboxParking, maintenanceParking } from "../courseExtras";
+import { horseboxParking, maintenanceParking, needsInnerHedge } from "../courseExtras";
 import { serviceSpurs } from "../infieldLayout";
 
 // No texture or GLTF loader is needed to check the fixed parking sites.
@@ -11,6 +11,17 @@ jest.mock("../gateCrew", () => ({}));
 jest.mock("../horseTransport", () => ({}));
 jest.mock("../paddockFlowers", () => ({}));
 jest.mock("../coursePlanting", () => ({}));
+
+it("内外の芝が合流する3・4コーナーでは同じカーブに二重の生け垣を置かない", () => {
+  const station = (remaining: number) => NAKAYAMA_INNER.circumference + FINISH_S - remaining;
+  expect(needsInnerHedge(station(790))).toBe(true);
+  // Keep the openings in the tall screen unobstructed along the entire bend.
+  for (let remaining = 730; remaining >= 380; remaining -= 6) {
+    expect(needsInnerHedge(station(remaining))).toBe(false);
+  }
+  expect(needsInnerHedge(station(345))).toBe(true);
+  expect(needsInnerHedge(480)).toBe(true);
+});
 
 const vehicles = maintenanceParking.map(({ node, x, z }) => ({
   ...NAKAYAMA_INNER.pointAt(x, z),
