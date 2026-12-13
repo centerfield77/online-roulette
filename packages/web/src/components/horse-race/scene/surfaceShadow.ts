@@ -1,9 +1,12 @@
+import { RAIL_SHADOW_GLSL } from "./railShadow";
+
 // Split the shadow into a tight core at the feet and a broader component
 // cast by the body, rider and rails. Evaluate both on the same light-space
 // grid. A disc fixed in metres avoids a pulsing penumbra on camera cuts.
 const FILTER = /* glsl */ `
   #if defined(USE_SHADOWMAP) && defined(SHADOWMAP_TYPE_PCF_SOFT) && !defined(USE_REVERSED_DEPTH_BUFFER)
     uniform vec2 uShadowSpan;
+    ${RAIL_SHADOW_GLSL}
 
     // The difference in depth along the light ray gives the distance
     // from the ground to the occluder. Approximate the receiver by its
@@ -19,7 +22,14 @@ const FILTER = /* glsl */ `
       if (uShadowSpan.x <= 0.0) return getShadow(map, size, power, bias, radius, coord);
       vec3 p = coord.xyz / coord.w;
       p.z += bias;
-      if (any(lessThan(p, vec3(0.0))) || any(greaterThan(p, vec3(1.0)))) return 1.0;
+      // Crossfade in light space. Do not add the projected pipe to its
+      // own live shadow where the two representations overlap.
+      vec2 edge = min(p.xy, 1.0 - p.xy) * uShadowSpan.x;
+      float live = smoothstep(0.0, 1.6, min(edge.x, edge.y));
+      float overcast = smoothstep(0.20, 0.93, uCloudCover);
+      float indirect = 0.025 + 0.27 * overcast;
+      float farShade = live < 1.0 ? distantRailShade() * (1.0 - indirect) : 0.0;
+      if (live <= 0.0 || p.z < 0.0 || p.z > 1.0) return 1.0 - power * farShade;
       float slope = uShadowSpan.x * length(uSunDir.xz) / max(uSunDir.y, 0.1);
       vec2 f = fract(p.xy * size - 0.5);
       vec2 a = -f / size, b = (1.0 - f) / size;
@@ -29,7 +39,6 @@ const FILTER = /* glsl */ `
 
       // Four inner samples and two offset outer squares. Together with
       // the core this uses the same 16 depth reads as Three's soft PCF.
-      float overcast = smoothstep(0.20, 0.93, uCloudCover);
       float r = max(1.55 / size.x, mix(0.034, 0.104, overcast) / uShadowSpan.x);
       vec2 axis = vec2(0.391, 0.128) * r;
       float disc = 0.0;
@@ -42,19 +51,15 @@ const FILTER = /* glsl */ `
       // The hemisphere already supplies blue skylight in full shade.
       // Only let the broader, cloud-scattered sun wrap around a blocker.
       float penumbra = mix(core.y, disc / 12.0, mix(0.65, 0.88, overcast));
-      float indirect = 0.025 + 0.27 * overcast;
       float blocked = core.x - core.y + (1.0 - indirect) * penumbra;
-      // The light camera follows the pack. Fade at its boundary rather
-      // than slicing through a rail or a trailing runner during a pan.
-      vec2 edge = min(p.xy, 1.0 - p.xy) * uShadowSpan.x;
-      return 1.0 - power * min(1.0, blocked) * smoothstep(0.0, 1.6, min(edge.x, edge.y));
+      return 1.0 - power * mix(farShade, min(1.0, blocked), live);
     }
     #define getShadow courseShadow
   #endif
 `;
 
 // Only the sun casts a shadow on the course. Scope the substitution to
-// the light accumulation of the two ribbons and the instanced grass.
+// the light accumulation of the ribbons, their verges and the grass.
 export function surfaceShadow(fragment: string) {
   return fragment.replace("#include <shadowmap_pars_fragment>", "#include <shadowmap_pars_fragment>\n" + FILTER)
     .replace("#include <lights_fragment_begin>", "#include <lights_fragment_begin>\n#undef getShadow");

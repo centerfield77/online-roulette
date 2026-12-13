@@ -4,6 +4,7 @@ import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 import { SURFACE_GLSL, type CourseUniforms } from "./surfaceCommon";
 import { TURF_STRIPE_PERIOD } from "./trackRibbon";
 import { TURF_COVER_GLSL } from "./turfCover";
+import { surfaceShadow } from "./surfaceShadow";
 
 // 遠景のシェーダー（丘・コースの外側の地面）。
 // 共有の 3D テクスチャ（noise3）をワールド座標で大きく引いて、森と草地の塊・畑のような濃淡を作る。
@@ -132,7 +133,7 @@ export const createFarGroundMaterial = (
     shader.fragmentShader =
       "varying vec3 vLandWorld;\nuniform vec4 uPaddockFloor;\nuniform sampler2D uGroundPlan;\nuniform vec4 uPlanArea;\n" +
       NOISE3D_GLSL + SURFACE_GLSL + TURF_COVER_GLSL +
-      shader.fragmentShader.replace("#include <map_fragment>", GROUND_COLOR)
+      surfaceShadow(shader.fragmentShader).replace("#include <map_fragment>", GROUND_COLOR)
         .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
           roughnessFactor = mix(roughnessFactor, mix(0.84, 0.54, uWetness), grassMask);`)
         .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>

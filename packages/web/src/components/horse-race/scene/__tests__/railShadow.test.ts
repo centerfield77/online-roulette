@@ -1,0 +1,62 @@
+import * as THREE from "three";
+import { RailShadow } from "../railShadow";
+import { createCourseUniforms, type CourseUniforms } from "../surfaceCommon";
+
+// Bilinear read through the same two texture levels as the ground shader.
+function coverage(u: CourseUniforms, x: number, z: number) {
+  const area = u.uRailArea.value;
+  const a = x / 4 - area.x, b = z / 4 - area.y;
+  if (a < 0 || b < 0 || a >= area.z || b >= area.w) return 0;
+  const cells = u.uRailCells.value!.image;
+  const offset = 2 * (Math.floor(b) * cells.width + Math.floor(a));
+  const atlas = u.uRailAtlas.value!.image;
+  const tx = cells.data[offset] * 34 + (a % 1) * 32 + 0.5;
+  const ty = cells.data[offset + 1] * 34 + (b % 1) * 32 + 0.5;
+  const i = Math.floor(tx) + Math.floor(ty) * atlas.width;
+  const row = (p: number) => THREE.MathUtils.lerp(atlas.data[p], atlas.data[p + 1], tx % 1);
+  return THREE.MathUtils.lerp(row(i), row(i + atlas.width), ty % 1) / 255;
+}
+
+it("projects both rails down the hill, clips a shortened module and leaves the gap open", () => {
+  const u = createCourseUniforms(new THREE.Vector3(-1, 1, -1));
+  const shade = new RailShadow(u.uSunDir.value);
+  const start = new THREE.Matrix4().makeScale(0.5, 1, 1).setPosition(-2, 1, -1);
+  const end = new THREE.Matrix4().makeTranslation(4, 1, -1);
+  shade.add(false, [start, end], []);
+  const baked = shade.bind(u)!;
+  expect(coverage(u, 0.93, 1.045)).toBeGreaterThan(0.65);
+  expect(coverage(u, 0.93, 0.55)).toBeGreaterThan(0.30);
+  expect(coverage(u, 0.93, 0.81)).toBe(0);
+  expect(coverage(u, 2.20, 1.045)).toBe(0);
+  expect(coverage(u, 7, 1.045)).toBeGreaterThan(0.65);
+  baked.dispose();
+  expect(u.uRailArea.value.z).toBe(0);
+  expect(u.uRailCells.value).toBeNull();
+  expect(u.uRailAtlas.value).toBeNull();
+});
+
+it("keeps shadows continuous along and across cell seams, including negative coordinates", () => {
+  const u = createCourseUniforms(new THREE.Vector3(0, 1, 0));
+  const shade = new RailShadow(u.uSunDir.value);
+  shade.add(true, [new THREE.Matrix4().makeTranslation(-5, 0, -4)], []);
+  const baked = shade.bind(u)!;
+  for (const dx of [-0.5, -0.001, 0, 0.001, 0.5]) {
+    const value = coverage(u, -4 + dx, -4);
+    expect(value).toBeGreaterThan(0.47);
+    expect(value).toBeCloseTo(coverage(u, -4 + dx, -4.00001), 3);
+    expect(coverage(u, -4 + dx, -4.25)).toBe(0);
+  }
+  baked.dispose();
+});
+
+it("only shades a brace that survived clipping and tolerates an empty layout", () => {
+  const u = createCourseUniforms(new THREE.Vector3(0, 1, 0));
+  const shade = new RailShadow(u.uSunDir.value);
+  expect(shade.bind(u)).toBeUndefined();
+  const first = new THREE.Matrix4(), second = new THREE.Matrix4().makeTranslation(3, 0, 0);
+  shade.add(true, [first, second], [first]);
+  const baked = shade.bind(u)!;
+  expect(coverage(u, 0, -0.9)).toBeGreaterThan(0.15);
+  expect(coverage(u, 3, -0.9)).toBe(0);
+  baked.dispose();
+});

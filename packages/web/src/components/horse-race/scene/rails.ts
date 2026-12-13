@@ -4,6 +4,7 @@ import type { GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { createRailStay, railStayProfile, railStayTransforms } from "./railStays";
 import { takeNode } from "./models";
 import { createRailDetail } from "./railTextures";
+import { RailShadow } from "./railShadow";
 import { cullStaticBatch } from "./staticBatch";
 import { BUMP_GLSL, COURSE_UNIFORMS_GLSL, type CourseUniforms } from "./surfaceCommon";
 
@@ -376,6 +377,7 @@ export const createModelRails = (gltf: GLTF, uniforms: CourseUniforms, layout: R
   const detail = createRailDetail();
   const disposables: Array<{ dispose: () => void }> = [detail];
   const stay = createStayMaterials(uniforms, bladeAtlas);
+  const projection = new RailShadow(uniforms.uSunDir.value);
   disposables.push(stay.paint, stay.depth);
   const sides = [
     { node: "InnerRailSegment", matrices: layout.inner },
@@ -400,6 +402,7 @@ export const createModelRails = (gltf: GLTF, uniforms: CourseUniforms, layout: R
     disposables.push(stayGeometry);
     for (const matrices of sectors.values()) {
       const supports = railStayTransforms(inner, matrices, groundLevel);
+      projection.add(inner, matrices, supports);
       if (!supports.length) continue;
       const mesh = new THREE.InstancedMesh(stayGeometry, stay.paint, supports.length);
       mesh.customDepthMaterial = stay.depth;
@@ -457,5 +460,7 @@ export const createModelRails = (gltf: GLTF, uniforms: CourseUniforms, layout: R
       }
     }
   }
+  const shade = projection.bind(uniforms);
+  if (shade) disposables.push(shade);
   return { group, dispose: () => disposables.forEach((d) => d.dispose()) };
 };

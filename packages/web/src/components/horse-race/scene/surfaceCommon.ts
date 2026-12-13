@@ -17,6 +17,10 @@ export interface CourseUniforms {
   uCloudCover: { value: number };
   /** 平行光源のシャドウマップが覆う幅と奥行き（m） */
   uShadowSpan: { value: THREE.Vector2 };
+  /** 遠くのラチの影。コース上でラチがある区画だけに画像を割り当てる。 */
+  uRailArea: { value: THREE.Vector4 };
+  uRailCells: { value: THREE.DataTexture | null };
+  uRailAtlas: { value: THREE.DataTexture | null };
 }
 
 /** 天気ごとの空の色。馬場状態（水分）に合わせて快晴〜曇天の間で補間する */
@@ -37,6 +41,9 @@ export const createCourseUniforms = (sunDirection: THREE.Vector3): CourseUniform
   uSunDir: { value: sunDirection.clone().normalize() },
   uCloudCover: { value: CLEAR_SKY.cloudCover },
   uShadowSpan: { value: new THREE.Vector2() },
+  uRailArea: { value: new THREE.Vector4(0, 0, 0, 0) },
+  uRailCells: { value: null },
+  uRailAtlas: { value: null },
 });
 
 export const COURSE_UNIFORMS_GLSL = /* glsl */ `
