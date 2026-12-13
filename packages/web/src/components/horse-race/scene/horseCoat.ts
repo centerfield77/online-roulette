@@ -572,15 +572,13 @@ const COAT_COLOR = /* glsl */ `
       // coat receives less sky light and has a denser, cooler undercoat.
       float inner = (1.0 - smoothstep(0.074, 0.235, abs(vCoatPart.z)))
         * (1.0 - smoothstep(0.72, 1.19, vCoatPart.y));
-      float saddleEdge = (1.0 - smoothstep(0.36, 0.46, abs(vCoatPart.x + 0.204)))
-        * smoothstep(1.315, 1.44, vCoatPart.y);
       float pocket = ridge(vCoatPart.xy - vec2(0.414, 1.246), vec2(0.095, 0.159), 0.31);
       float sternum = ridge(vCoatPart.zy - vec2(0.0, 1.31), vec2(0.069, 0.236), 0.0)
         * smoothstep(0.76, 0.88, vCoatPart.x);
       float channel = ridge(vCoatPart.xy - vec2(-0.74, 1.37), vec2(0.067, 0.24), -0.30)
         + 0.76 * ridge(vCoatPart.xy - vec2(1.19 + 0.062 * (uGroom.y - 0.5), 1.87),
           vec2(0.054, 0.20), 0.78 + 0.20 * uGroom.x);
-      diffuseColor.rgb *= (1.0 - 0.36 * inner) * (1.0 - 0.38 * saddleEdge)
+      diffuseColor.rgb *= (1.0 - 0.36 * inner)
         * (1.0 - 0.19 * pocket - 0.16 * channel - 0.30 * sternum);
       // A tensioned girth follows the animated rib cage at every point. Rest
       // coordinates keep the stitching anchored even at full front-leg reach.
@@ -618,7 +616,7 @@ const COAT_COLOR = /* glsl */ `
       float lather = 1.0 - smoothstep(0.002, 0.014, abs(band - 0.042 + 0.010 * (coatCloud.g - 0.5)));
       lather *= nearSkin * sweatFilm * smoothstep(0.51, 0.76, coatGrain.g + 0.19 * fibres.r);
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.37, 0.30, 0.22), 0.60 * lather);
-      shine = (1.0 - max(girth, withers)) * (1.0 - 0.48 * saddleEdge - 0.36 * inner);
+      shine = (1.0 - max(girth, withers)) * (1.0 - 0.36 * inner);
       ${BANDAGE}
 
       // Pale dust gathers at the fetlocks. In wet going, heavier drops
@@ -1210,8 +1208,8 @@ export const createCoatMaterial = (uniforms: CoatUniforms, options: CoatOptions)
         .replace("#include <morphtarget_vertex>", "#include <morphtarget_vertex>\nvCoatPos = transformed;")
         .replace("#include <skinnormal_vertex>", WRAP_NORMAL + "\n#include <skinnormal_vertex>")
         .replace(
-          "#include <project_vertex>", "vOpenSky = coatProjection.w * coatSky(transformed, normalize(objectNormal), position);\nvReinGap = reinGap(transformed);\n#include <project_vertex>");
-      shader.fragmentShader = "uniform mat4 uRootInverse; uniform vec2 uSand; uniform sampler2D uCoatImage; varying float vOpenSky; varying vec3 vReinGap; centroid varying vec4 vCoatUV;\n"
+          "#include <project_vertex>", "vCoatSky = vec4(coatProjection.w * coatSky(transformed, normalize(objectNormal), position), hemGap(transformed));\nvReinGap = reinGap(transformed);\n#include <project_vertex>");
+      shader.fragmentShader = "uniform mat4 uRootInverse; uniform vec2 uSand; uniform sampler2D uCoatImage; varying vec4 vCoatSky; varying vec3 vReinGap; centroid varying vec4 vCoatUV;\n"
         + WRAP_GLSL + shader.fragmentShader;
       shader.uniforms.uSocks = { value: options.skin.socks };
       shader.uniforms.uWebbing = { value: options.skin.webbing };

@@ -90,6 +90,7 @@ export class HorseModel {
   readonly label: THREE.Sprite;
   private readonly cloth: THREE.CanvasTexture;
   private readonly hem: number[];
+  private readonly updateHemShade: () => void;
   private design = saddleclothFor("G1", "");
   private avatar?: HTMLImageElement;
   private readonly body = new THREE.Group();
@@ -271,6 +272,7 @@ export class HorseModel {
     fitSaddle(this.body, mesh, leatherMat, stirrupMat);
     const panel = mesh(numberCloth(), clothMat);
     this.hem = panel.morphTargetInfluences!;
+    this.updateHemShade = this.coatUniforms.shade.bindHem(panel);
     this.body.add(panel);
     this.body.add(this.jockey);
     this.rider = this.track(dressJockey(this.jockey, {
@@ -394,6 +396,7 @@ export class HorseModel {
     this.hem[0] = gallop;
     this.hem[1] = gallop * Math.sin(ripple);
     this.hem[2] = gallop * Math.cos(ripple);
+    this.updateHemShade();
     this.coatUniforms.uLid.value = horseBlink(gallopTime ?? this.idleTime, this.spec.seed);
     this.coatUniforms.uFlare.value = THREE.MathUtils.lerp(
       0.12 + 0.10 * Math.sin(this.idleTime * 2),

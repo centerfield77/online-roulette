@@ -13,6 +13,42 @@ jest.mock("three/examples/jsm/utils/BufferGeometryUtils.js", () => ({
 }));
 
 describe("race saddlecloth", () => {
+  it("samples both moving bindings from the free corner to the girth without a frame of lag", () => {
+    const panels = [-1, 1].map(boundPanel);
+    const joined = new THREE.BufferGeometry();
+    for (const name of ["position", "normal", "uv"]) {
+      const values = panels.flatMap(p => Array.from(p.attributes[name].array));
+      joined.setAttribute(name, new THREE.Float32BufferAttribute(values, name === "uv" ? 2 : 3));
+    }
+    const panel = new THREE.Mesh(looseHem(joined), new THREE.MeshBasicMaterial());
+    const shade = new CoatShade(), update = shade.bindHem(panel);
+    const edge = shade.uHem.value;
+    const rest = edge.map(p => p.clone());
+    for (const phase of [0.17, 2.71, 4.02]) {
+      panel.morphTargetInfluences!.splice(0, 3, 1, Math.sin(phase), Math.cos(phase));
+      update();
+      for (const start of [0, edge.length / 2]) {
+        const end = start + edge.length / 2 - 1;
+        expect(edge[start].x).toBeCloseTo(-0.512, 1);
+        expect(edge[start].y).toBeGreaterThan(rest[start].y);
+        expect(Math.abs(edge[start].z)).toBeGreaterThan(Math.abs(rest[start].z));
+        expect(edge[end]).toEqual(rest[end]);
+        for (let i = start; i <= end; i++) {
+          expect(Math.sign(edge[i].z)).toBe(start ? 1 : -1);
+          expect(edge[i].y).toBeGreaterThan(1.35);
+          expect(edge[i].y).toBeLessThan(1.48);
+          if (i > start) expect(edge[i].x - edge[i - 1].x).toBeCloseTo(0.055, 2);
+        }
+      }
+    }
+    panel.morphTargetInfluences!.fill(0);
+    update();
+    expect(edge).toEqual(rest);
+    panels.forEach(p => p.dispose());
+    joined.dispose();
+    panel.material.dispose();
+  });
+
   it("joins at the spine and keeps both rear bindings outside the croup", () => {
     const body = new THREE.Mesh(barrel(), new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
     const ray = new THREE.Raycaster();

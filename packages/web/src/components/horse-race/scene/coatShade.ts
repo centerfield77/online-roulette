@@ -1,6 +1,10 @@
-import { Vector3, type Matrix4 } from "three";
+import { Vector3, type Matrix4, type Mesh } from "three";
 import { SOLE_CENTER, SOLE_DEPTH } from "./hoofSupport";
 import type { JockeySide } from "./jockeyPose";
+
+// The printed panel has 26 regular columns, with extra loops at the
+// binding. Every other column resolves the travelling folds in the hem.
+const HEM_SAMPLES = 14;
 
 // The jockey's bones and the posed skin share the horse-body frame.
 // Retain references to the joint positions so a cut or a replay cannot
@@ -12,6 +16,30 @@ export class CoatShade {
   // Each row holds the knee/hock, fetlock and hoof. The skin and instanced
   // shoes both use these body-local matrices before banking on a turn.
   readonly uLegs = { value: Array.from({ length: 12 }, () => new Vector3()) };
+  readonly uHem = { value: Array.from({ length: 2 * HEM_SAMPLES }, () => new Vector3()) };
+
+  /** Follow the actual pleats, including their independent left/right phases.
+   * Read the lower stitches once per pose, never from a previous camera frame. */
+  bindHem(panel: Mesh) {
+    const { position, uv } = panel.geometry.attributes;
+    const stitches = new Uint16Array(this.uHem.value.length);
+    const closest = new Float32Array(stitches.length).fill(Infinity);
+    for (let i = 0; i < uv.count; i++) {
+      if (uv.getY(i) > 1e-5) continue;
+      const s = (HEM_SAMPLES - 1) * (position.getZ(i) < 0 ? 1 - uv.getX(i) : uv.getX(i));
+      const slot = (position.getZ(i) < 0 ? 0 : HEM_SAMPLES) + Math.round(s);
+      const error = Math.abs(s - Math.round(s));
+      if (error < closest[slot]) {
+        stitches[slot] = i;
+        closest[slot] = error;
+      }
+    }
+    const update = () => {
+      for (let i = 0; i < stitches.length; i++) panel.getVertexPosition(stitches[i], this.uHem.value[i]);
+    };
+    update();
+    return update;
+  }
 
   setCannon(index: number, joint: Matrix4, foot: Matrix4) {
     const points = this.uLegs.value;
@@ -38,8 +66,23 @@ export const COAT_SHADE_VERTEX = /* glsl */ `
   uniform vec3 uRider[12];
   uniform vec3 uLegs[12];
   uniform vec3 uReins[12];
-  varying float vOpenSky;
+  uniform vec3 uHem[${2 * HEM_SAMPLES}];
+  varying vec4 vCoatSky;
   varying vec3 vReinGap;
+
+  // Signed margins to the edge of the number cloth, then the clearance
+  // over the breathing rib cage. Keep distances linear across triangles.
+  vec3 hemGap(vec3 p) {
+    if (p.x < -0.82 || p.x > 0.51 || p.y < 1.08) return vec3(-0.33, -0.33, 0.05);
+    int first = p.z < 0.0 ? 0 : ${HEM_SAMPLES};
+    float rear = uHem[first].x, front = uHem[first + ${HEM_SAMPLES - 1}].x;
+    float x = p.x + 0.085 * max(0.0, p.y - 1.41);
+    float column = clamp((x - rear) / max(0.001, front - rear), 0.0, 1.0) * ${HEM_SAMPLES - 1}.0;
+    int i = first + min(${HEM_SAMPLES - 2}, int(column));
+    vec3 a = uHem[i], b = uHem[i + 1];
+    vec3 hem = mix(a, b, clamp((x - a.x) / max(0.001, b.x - a.x), 0.0, 1.0));
+    return vec3(min(x - rear, front - x), p.y - hem.y, abs(hem.z) - abs(p.z));
+  }
 
   // The 16 mm leather can be smaller than a shadow texel. Interpolate
   // the signed separation, not the occlusion: a rein often falls well
@@ -121,7 +164,15 @@ export const COAT_INDIRECT = /* glsl */ `
     vec3 footprint = fwidth(vReinGap);
     float r2 = dot(vReinGap, vReinGap) + 0.17 * dot(footprint, footprint);
     float leather = max(0.0, 0.00024 / (0.00024 + r2) - 0.004);
-    float localSky = vOpenSky * (1.0 - 0.79 * leather);
+    // Each edge cuts off a fraction of the hemisphere. The shadow
+    // widens as the corner lifts. Convolve with the pixel footprint
+    // so a narrow contact does not blink in a distant tracking shot.
+    vec2 margin = vCoatSky.yz;
+    vec2 pixel = fwidth(margin);
+    float gap = clamp(vCoatSky.w, 0.008, 0.098);
+    vec2 solid = 0.5 + 0.5 * margin * inversesqrt(margin * margin + gap * gap + 0.20 * pixel * pixel);
+    float skirt = solid.x * solid.y * smoothstep(1.13, 1.31, vCoatPart.y);
+    float localSky = vCoatSky.x * (1.0 - 0.79 * leather) * (1.0 - 0.91 * skirt);
     visibility *= localSky;
   #endif
   // The horizon at the track is greener than the sky over the course.
