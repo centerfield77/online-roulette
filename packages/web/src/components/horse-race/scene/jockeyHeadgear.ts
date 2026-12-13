@@ -169,10 +169,10 @@ export function helmetCover(seed = 0) {
     // The sides are steeper than a sphere. Round the back over the
     // nape and ease the cloth back under the elastic, including at the peak.
     const rise = Math.max(0, y) * (1 - y);
-    const radius = 1 + 0.198 * rise - 0.023 * (1 - rim)
-      + slack * (0.018 * lip - 0.031 * pucker) + seam;
+    const radius = 1 + 0.255 * rise - 0.023 * (1 - rim)
+      + slack * (0.016 * lip - 0.027 * pucker) + seam;
     p.setXYZ(i, x * radius * 0.132 - 0.026 * rise,
-      0.139 * y + 0.015 * x * (1 - 0.85 * crown) - 0.005 * z * z + 0.022 * rise
+      0.139 * y + 0.015 * x * (1 - 0.85 * crown) - 0.005 * z * z + 0.039 * rise
         + slack * (0.0018 * lip - 0.0022 * pucker),
       z * radius * (0.119 + 0.004 * rise));
   }
@@ -194,8 +194,11 @@ export function helmetCover(seed = 0) {
  * cover. A closed loop avoids a vertical join right above the peak. */
 export function helmetElastic() {
   const p: number[] = [], uv: number[] = [], index: number[] = [];
-  const section = [[-0.009, -0.001], [-0.008, 0.0035], [-0.006, 0.0042], [-0.004, 0.0035],
-    [0.004, 0.0035], [0.006, 0.0042], [0.008, 0.0035], [0.009, -0.001]];
+  // Roll the underside back into the padding. A vertical ring leaves
+  // daylight between the cover and the lining on a low rear view.
+  const section = [[-0.0045, -0.021], [-0.010, -0.013], [-0.009, -0.003], [-0.008, 0.001], [-0.007, 0.0035],
+    [-0.005, 0.004], [-0.003, 0.0035], [0.003, 0.0035], [0.005, 0.004],
+    [0.0065, 0.002], [0.007, -0.006]];
   const sides = 96;
   for (let i = 0; i < sides; i++) {
     const angle = i * Math.PI * 2 / sides, x = Math.cos(angle), z = Math.sin(angle);
@@ -203,7 +206,7 @@ export function helmetElastic() {
       const a = p.length / 3, b = (a + section.length) % (sides * section.length);
       p.push((0.132 + radius) * x, height + 0.013 * x - 0.005 * z * z, (0.119 + radius) * z);
       uv.push(i / sides, height / 0.018 + 0.5);
-      if (height < 0.009) index.push(a, a + 1, b, b, a + 1, b + 1);
+      if (a % section.length < section.length - 1) index.push(a, a + 1, b, b, a + 1, b + 1);
     }
   }
   const band = new THREE.BufferGeometry().setIndex(index);
@@ -211,6 +214,62 @@ export function helmetElastic() {
   band.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
   band.computeVertexNormals();
   return band;
+}
+
+type StrapCut = [x: number, y: number, z: number, halfWidth: number, halfDepth: number];
+
+/** Roll a flat strap around the head. The elastic stays upright even at
+ * the nape where the path runs directly across the rider. The narrower
+ * chin straps keep their width along the jaw as they turn underneath. */
+export function riderWebbing(cut: StrapCut[], elastic = false) {
+  const path = new THREE.CatmullRomCurve3(cut.map(([x, y, z]) => new THREE.Vector3(x, y, z)));
+  const section = [[1, 0, 0.45], [0.92, 0.87, 1.46], [0.73, 0.83, 0.36],
+    [0.57, 0.98, 1.12], [0, 1, 0.83]];
+  // Folded edges, a darker stitched channel and a gently crowned face.
+  const face = [...section, ...section.slice(1, -1).reverse().map(([x, y, c]) => [-x, y, c])];
+  const profile = [...face, ...face.map(([x, y, c]) => [-x, -y, c])];
+  const sides = profile.length;
+  const positions: number[] = [], colors: number[] = [], uv: number[] = [], indices: number[] = [];
+  const center = new THREE.Vector3(), tangent = new THREE.Vector3(), width = new THREE.Vector3();
+  const depth = new THREE.Vector3(), point = new THREE.Vector3();
+  const tint = new THREE.Color(elastic ? "#282729" : "#252226");
+  const rows = 3 * (cut.length - 1);
+  for (let row = 0; row <= rows; row++) {
+    path.getPoint(row / rows, center);
+    path.getTangent(row / rows, tangent);
+    width.set(elastic ? 0 : 1, elastic ? 1 : 0, 0).projectOnPlane(tangent).normalize();
+    depth.crossVectors(tangent, width);
+    const j = Math.min(Math.floor(row / 3), cut.length - 2);
+    const w = THREE.MathUtils.lerp(cut[j][3], cut[j + 1][3], row / 3 - j);
+    const d = THREE.MathUtils.lerp(cut[j][4], cut[j + 1][4], row / 3 - j);
+    for (let i = 0; i < sides; i++) {
+      const [u, v, shade] = profile[i];
+      point.copy(center).addScaledVector(width, w * u).addScaledVector(depth, d * v);
+      positions.push(point.x, point.y, point.z);
+      colors.push(tint.r * shade, tint.g * shade, tint.b * shade);
+      uv.push(row / rows, u);
+      if (row === rows) continue;
+      const a = row * sides + i, b = row * sides + (i + 1) % sides;
+      indices.push(a, b, a + sides, b, b + sides, a + sides);
+    }
+  }
+  const band = new THREE.BufferGeometry().setIndex(indices);
+  band.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  band.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+  band.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+  band.computeVertexNormals();
+  return band;
+}
+
+export function goggleBand() {
+  const half: StrapCut[] = [
+    [0.488, 0.563, 0.085, 0.014, 0.005], [0.465, 0.566, 0.099, 0.014, 0.005],
+    [0.426, 0.570, 0.102, 0.012, 0.003], [0.374, 0.572, 0.092, 0.011, 0.003],
+    [0.340, 0.575, 0.079, 0.010, 0.003], [0.324, 0.578, 0.064, 0.010, 0.003],
+    [0.313, 0.579, 0.039, 0.010, 0.003],
+  ];
+  const other = half.slice().reverse().map(([x, y, z, w, d]): StrapCut => [x, y, -z, w, d]);
+  return riderWebbing([...half, [0.310, 0.579, 0, 0.010, 0.003], ...other], true);
 }
 
 /** A recessed stud with a burnished rim. It shares the vertex-tinted

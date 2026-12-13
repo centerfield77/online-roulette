@@ -9,7 +9,9 @@ import { fitGloveCuff, racingGlove } from "./jockeyGlove";
 import { gloveLeather } from "./jockeyGloveLeather";
 import { shapeElbow } from "./jockeyElbow";
 import { shadeClothes } from "./jockeyShade";
-import { croppedHair, fitRiderContact, goggleStud, helmetCover, helmetElastic, poseRiderFace, racingGoggle } from "./jockeyHeadgear";
+import {
+  croppedHair, fitRiderContact, goggleBand, goggleStud, helmetCover, helmetElastic, poseRiderFace, racingGoggle, riderWebbing,
+} from "./jockeyHeadgear";
 import type { createRiderFace } from "./horsePortraits";
 import { BREECHES_SIDES, easeKnee, makeBreeches } from "./jockeyBreeches";
 import { cutJacket, fillJacket, gatherSleeve, sewSleeve, SLEEVE_SIDES } from "./jockeySilks";
@@ -510,6 +512,7 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory, see
   // Small cushioned return under the jaw where the two straps meet.
   addShape(oval(0.020, 0.012, 0.043), mat.boot, [0.452, 0.427 - drop, 0]).rotation.z = -0.31;
   head.add(mesh(croppedHair(seed, face), mat.skin));
+  head.add(mesh(goggleBand(), mat.shaft));
   for (const s of [-1, 1]) {
     const side = (x: number, y: number, z: number): Point => [x, y, s * z];
     const p = (points: Point[], radius: number, m: THREE.Material) => head.add(mesh(piping(points, radius), m));
@@ -528,29 +531,21 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory, see
       part.scale.copy(lens.scale);
     }
     addShape(goggleStud(0.0059), mat.shaft, side(0.473, 0.565, 0.100));
-    // A flat elastic wraps over the short hair at the nape, under the
-    // raised back of the shell. Keep the strap continuous past the ear.
-    head.add(mesh(sweptForm([
-      [0.488, 0.563, 0.085 * s, 0.014, 0.006], [0.465, 0.566, 0.099 * s, 0.014, 0.006],
-      [0.426, 0.570, 0.102 * s, 0.013, 0.004], [0.374, 0.572, 0.092 * s, 0.013, 0.004],
-      [0.340, 0.575, 0.079 * s, 0.012, 0.004], [0.324, 0.578, 0.064 * s, 0.011, 0.004],
-      [0.313, 0.579, 0.039 * s, 0.011, 0.004], [0.310, 0.579, 0, 0.011, 0.004],
-    ], 10), mat.boot));
     addShape(goggleStud(0.0038), mat.shaft, side(0.459, 0.566, 0.105));
     p([side(0.441, 0.557, 0.101), side(0.441, 0.568, 0.106), side(0.444, 0.581, 0.102)], 0.0022, mat.boot);
     // Wide webbing under tension lies flat along the jaw and turns under
     // the chin. Keep it clear of the earlobe on the way to the keeper.
-    const strap = mesh(sweptForm([
+    const strap = mesh(riderWebbing([
       [0.450, 0.576, 0.097 * s, 0.008, 0.003], [0.437, 0.544, 0.094 * s, 0.008, 0.003],
       [0.429, 0.511, (0.090 + 0.4 * fit) * s, 0.008, 0.003], [0.427, 0.478, (0.084 + fit) * s, 0.009, 0.003],
       [0.436, 0.454, (0.072 + fit) * s, 0.010, 0.004], [0.449, 0.435 - drop, (0.049 + fit) * s, 0.011, 0.005],
       [0.454, 0.427 - drop, 0, 0.012, 0.005],
-    ], 10), mat.boot);
+    ]), mat.shaft);
     // A short second strap stabilises the helmet behind the ear.
-    const rear = mesh(sweptForm([
-      [0.354, 0.587, 0.086 * s, 0.009, 0.004], [0.374, 0.522, 0.089 * s, 0.009, 0.004],
-      [0.400, 0.490, 0.084 * s, 0.009, 0.004], [0.427, 0.478, (0.083 + fit) * s, 0.009, 0.003],
-    ], 10), mat.boot);
+    const rear = mesh(riderWebbing([
+      [0.351, 0.587, 0.083 * s, 0.009, 0.003], [0.371, 0.522, 0.081 * s, 0.009, 0.003],
+      [0.400, 0.490, (0.079 + 0.54 * fit) * s, 0.009, 0.003], [0.427, 0.478, (0.083 + fit) * s, 0.009, 0.003],
+    ]), mat.shaft);
     head.add(strap, rear);
     if (s > 0) fitRiderContact(face, [gasket, strap, rear, ear]);
     addShape(oval(0.013, 0.010, 0.005), mat.boot, side(0.427, 0.478, 0.085 + fit)).rotation.z = -0.75;
@@ -636,11 +631,18 @@ export function wovenFabric(
     Object.assign(shader.uniforms, noise3DUniform(), { uGather: { value: relief }, uStrain: strain, uSand, uSpray, uGroom });
     const trousers = cut === "breeches";
     const panel = "centroid varying vec2 vPanel; centroid varying vec3 vClothPoint;\n"
+      + (cut === "cap" ? "varying vec3 vCrownAxis;\n" : "")
       + (cut === "silk" ? "centroid varying vec3 vSilkWarp;\n" : "")
       + (trousers ? "centroid varying float vHem; centroid varying vec4 vCuff, vBreech;\n" : "");
     shader.vertexShader = panel + (trousers ? "attribute float hemDistance; attribute vec4 cuffDistance, breechPattern;\n" : "")
       + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vPanel = uv; vClothPoint = position;'
         + (trousers ? ' vHem = hemDistance; vCuff = cuffDistance; vBreech = breechPattern;' : ''));
+    if (cut === "cap") {
+      shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', `
+        #include <begin_vertex>
+        vCrownAxis = modelViewMatrix[1].xyz;
+      `);
+    }
     if (cut === "silk") {
       shader.vertexShader = "attribute vec3 silkWarp;\n" + shader.vertexShader.replace('#include <skinnormal_vertex>', `
         #include <skinnormal_vertex>
@@ -715,10 +717,14 @@ export function wovenFabric(
         float drag = 92.0 * vPanel.y + 6.4 * join + 2.0 * sin(9.0 * radial + uGroom.z);
         float tensionLine = crown * (1.0 - smoothstep(0.11, 0.55, join))
           * (1.0 - smoothstep(0.8, 2.8, fwidth(drag))) * sin(drag);
-        float low = shell * (1.0 - smoothstep(0.095, 0.36, vPanel.y));
-        float pucker = 31.0 * radial + 1.21 * sin(11.0 * radial + 5.8 * vPanel.y + uGroom.y) + 8.4 * vPanel.y;
+        // A few areas pull harder against the band, with quieter spans
+        // between them. Carry the change in grain into the highlight.
+        float tensionArc = 0.5 + 0.5 * cos(5.0 * radial - 6.28 * uGroom.y + 3.9 * vPanel.y);
+        float low = shell * (1.0 - smoothstep(0.095, 0.26 + 0.15 * tensionArc, vPanel.y));
+        float pucker = 27.0 * radial + 1.49 * sin(11.0 * radial + 5.8 * vPanel.y + uGroom.y)
+          + 8.4 * vPanel.y + 1.6 * tensionArc;
         float rolledCap = low * (1.0 - smoothstep(0.9, 2.7, fwidth(pucker)));
-        float gathers = pow(0.5 + 0.5 * sin(pucker), 4.0) * rolledCap;
+        float gathers = pow(0.5 + 0.5 * sin(pucker), 4.0) * rolledCap * (0.35 + 0.90 * tensionArc);
         float returnLip = pow(0.5 + 0.5 * sin(pucker - 1.7), 3.0) * rolledCap;
         diffuseColor.rgb *= 1.0 - 0.24 * cord - 0.13 * (1.0 - shell) - 0.26 * gathers
           + 0.14 * returnLip - 0.12 * thread - 0.35 * puncture + 0.073 * tensionLine;
@@ -737,12 +743,12 @@ export function wovenFabric(
         if (vPanel.x < -0.5) {
           // A soft roll of fabric overhangs the elastic. The recess
           // under the covered button occludes only the very top.
-          float roll = low * (0.14 + 0.31 * (1.0 - smoothstep(0.06, 0.17, vPanel.y)));
+          float roll = low * (0.13 + 0.33 * (1.0 - smoothstep(0.06, 0.17, vPanel.y)));
           float button = shell * smoothstep(0.88, 0.97, vPanel.y);
           diffuseColor.rgb *= 0.62 * (1.0 - roll - 0.29 * button - 0.10 * (1.0 - shell));
           ridge += 0.82 * roll + 0.18 * cord;
         }
-        finish = 0.065 + shell * (-0.16 + 0.11 * cord + 0.09 * gathers - 0.06 * returnLip);
+        finish = 0.065 + shell * (-0.22 + 0.11 * cord + 0.09 * gathers - 0.06 * returnLip);
       #elif defined(WEAVE_SILK)
         // A white warp shows through saturated dyes. Keep the original
         // colours while leaving headroom for the sun on a tight shoulder.
@@ -1095,8 +1101,17 @@ export function wovenFabric(
         // neutral silks and the shared bridle material unchanged.
         float value = max(diffuse.r, max(diffuse.g, diffuse.b));
         float chroma = value - min(diffuse.r, min(diffuse.g, diffuse.b));
-        float lit = max(outgoingLight.r, max(outgoingLight.g, outgoingLight.b));
         float cover = (1.0 - step(-0.5, vPanel.x)) * smoothstep(0.035, 0.40, chroma);
+        // As the head tips, the pale warp reflects the sky in a broad
+        // lobe along the side panels. Spread it near the button where
+        // the six warps converge and the cloth is pulled in all directions.
+        vec3 sky = normalize(mat3(viewMatrix) * vec3(0.28, 0.86, -0.32) + normalize(vViewPosition));
+        vec3 warp = vCrownAxis - normal * dot(vCrownAxis, normal);
+        float alignment = dot(warp, sky) * inversesqrt(max(0.12, dot(warp, warp)));
+        float sheen = pow(max(0.0, dot(sky, normal)), 6.0) * exp(-10.0 * alignment * alignment);
+        outgoingLight += (0.026 + 0.24 * diffuseColor.rgb) * sheen * shell * (1.0 - 0.45 * uSpray)
+          * max(0.0, 1.0 - 0.68 * cord + 0.34 * returnLip - 0.56 * gathers);
+        float lit = max(outgoingLight.r, max(outgoingLight.g, outgoingLight.b));
         vec3 dye = diffuse / max(0.001, value);
         outgoingLight *= mix(vec3(1.0), 0.29 + 0.41 * dye, cover * smoothstep(0.16, 1.24, lit));
       #endif

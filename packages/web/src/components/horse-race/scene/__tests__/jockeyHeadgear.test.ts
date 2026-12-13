@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { faceShape } from "../jockeyFace";
-import { croppedHair, fitRiderContact, goggleStud, helmetCover, helmetElastic, poseRiderFace } from "../jockeyHeadgear";
+import { croppedHair, fitRiderContact, goggleBand, goggleStud, helmetCover, helmetElastic, poseRiderFace } from "../jockeyHeadgear";
 
 const racing = { phase: 3, speed: 16, effort: 1, bodyLift: 0, bodyPitch: 0, neckPitch: 0.9, raceElapsed: 1.7 };
 
@@ -230,6 +230,45 @@ it("keeps the woven band joined across the peak and facing outwards", () => {
     front++;
   }
   expect(front).toBeGreaterThan(1);
+  band.dispose();
+});
+
+it("turns the bottom of the helmet band into the padding all around the head", () => {
+  const band = helmetElastic();
+  const { position, uv } = band.attributes;
+  let extent = 0;
+  for (let i = 0; i < position.count; i++) {
+    // Both surfaces share the same tilt about the brow. Measure in the
+    // unpitched helmet frame against the ellipsoid beneath the cover.
+    if (i > 0 && uv.getX(i) === uv.getX(i - 1)) continue;
+    const x = (position.getX(i) + 0.004) / 0.124;
+    const y = (position.getY(i) + 0.003) / 0.036;
+    const z = position.getZ(i) / 0.113;
+    extent = Math.max(extent, Math.hypot(x, y, z));
+  }
+  expect(extent).toBeGreaterThan(0.90);
+  expect(extent).toBeLessThan(1);
+  band.dispose();
+});
+
+it("keeps the goggle band upright through a continuous bend at the nape", () => {
+  const band = goggleBand();
+  const { position, normal, uv, color } = band.attributes;
+  expect(color.count).toBe(position.count);
+  const back = new THREE.Box3(), n = new THREE.Vector3();
+  let behind = 0;
+  for (let i = 0; i < position.count; i++) {
+    if (Math.abs(position.getZ(i)) > 1e-6) continue;
+    back.expandByPoint(new THREE.Vector3().fromBufferAttribute(position, i));
+    if (Math.abs(uv.getY(i)) > 0.01) continue;
+    n.fromBufferAttribute(normal, i);
+    expect(Math.abs(n.x)).toBeGreaterThan(0.97);
+    behind++;
+  }
+  const span = back.getSize(new THREE.Vector3());
+  expect(behind).toBe(2);
+  expect(span.y).toBeCloseTo(0.020, 4);
+  expect(span.x).toBeCloseTo(0.006, 4);
   band.dispose();
 });
 
