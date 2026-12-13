@@ -1,11 +1,20 @@
 import { Group, Vector3 } from "three";
 import { gallopCadence, gallopElevation, gallopPhase, gallopPitch } from "../horseGait";
-import { articulateHoof, GallopContacts, GallopLeg, gallopRoll, gallopStance, poseThigh } from "../horseGallop";
+import { articulateHoof, GallopContacts, gallopContactTime, GallopLeg, gallopRoll, gallopStance, poseThigh } from "../horseGallop";
 import { SOLE_CENTER, SOLE_DEPTH, supportHoof, TOE } from "../hoofSupport";
 
 const speed = 17;
 const cadence = gallopCadence(speed / 16, 211);
 const tau = Math.PI * 2;
+
+it("入線後も減速中は蹄の接地を追い、常歩に移った時点で足場を引き継がない", () => {
+  expect(gallopContactTime(0, 0, 0)).toBe(0);
+  expect(gallopContactTime(69.98, 69.98, 17)).toBe(69.98);
+  expect(gallopContactTime(undefined, 70, 17)).toBe(70);
+  expect(gallopContactTime(undefined, 75, 6)).toBe(75);
+  expect(gallopContactTime(undefined, 76, 3)).toBe(-1);
+  expect(gallopContactTime(undefined, undefined, 17)).toBe(-1);
+});
 
 it.each([8, 17, 21])("folds the leading forefoot higher and later in swing at %d m/s", velocity => {
   const gait = new GallopLeg(), rate = gallopCadence(velocity / 16, 211);

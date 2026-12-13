@@ -19,7 +19,7 @@ import { blinkerCups, raceGear } from "./raceGear";
 import { HorseTail } from "./horseTail";
 import type { LegPose, UpperBodyPose } from "./limbMotion";
 import { SOLE_CENTER, SOLE_DEPTH, supportHoof } from "./hoofSupport";
-import { articulateHoof, GallopContacts, GallopLeg, gallopRoll, poseThigh } from "./horseGallop";
+import { articulateHoof, GallopContacts, gallopContactTime, GallopLeg, gallopRoll, poseThigh, WALK_MAX_SPEED } from "./horseGallop";
 import { gallopCadence, gallopEarTurn, gallopElevation, gallopPhase, gallopPitch, HorseWalk, GallopCarriage, poseEar, RACE_NECK, RACE_FACE } from "./horseGait";
 import { createNameLabelTexture, createSilkBadge, createSilkTexture, racingColours } from "./textures";
 import { saddleclothFor, type Saddlecloth } from "./saddlecloth";
@@ -61,9 +61,6 @@ interface Leg {
 // Project the leading lip onto the track at the mean gallop pose. The
 // muzzle is a rounded profile, with the foremost point above its centre.
 export const HORSE_NOSE_REACH = noseProjection(0, RACE_NECK, RACE_FACE - RACE_NECK);
-
-/** これより遅いと並足で歩く（ワールド単位/秒） */
-const WALK_MAX_SPEED = 4;
 
 // From the closed stall stance through compression, push-off, flight and the
 // first forefoot contact. Distances are relative to each shoulder/hip (metres).
@@ -365,10 +362,10 @@ export class HorseModel {
    * @param effort 追い込み具合 0..1（騎手のアクション）
    * @param raceElapsed 発走からの秒数。ゲート待機中は負、パドックと入線後は未指定
    * @param distance ゲートからの走行距離。リプレイでも同じ時刻・位置で同じ脚が接地する
-   * @param expressionTime 入線後も連続する発走からの秒数。騎手の呼吸とまばたきに使う
+   * @param courseTime 入線後も連続する発走からの秒数。蹄の接地と騎手の呼吸・まばたきに使う
    */
   update(dt: number, speed: number, effort = 0, raceElapsed?: number, turnLean = 0, runOut = 0,
-    distance?: number, expressionTime?: number) {
+    distance?: number, courseTime?: number) {
     if (distance === undefined) {
       this.coatUniforms.uSand.value.set(0, 0);
       this.coatUniforms.uSpray.value = 0;
@@ -385,7 +382,7 @@ export class HorseModel {
     const frame = this.riderFrame;
     frame.effort = newRacePose ? effort : THREE.MathUtils.damp(frame.effort, effort, 8, dt);
     frame.runOut = runOut;
-    this.poseHorse(dt, speed, gallopTime, newRacePose, distance);
+    this.poseHorse(dt, speed, gallopTime, newRacePose, distance, courseTime);
     // The rider absorbs stride motion, not the horse's standing height.
     frame.bodyLift = this.body.position.y;
     adjustWithers(this.body, this.legs, this.withers, this.localUp);
@@ -409,7 +406,7 @@ export class HorseModel {
     frame.bodyPitch = this.body.rotation.z;
     frame.neckPitch = this.neck.rotation.z;
     frame.raceElapsed = raceElapsed;
-    frame.expressionTime = expressionTime;
+    frame.expressionTime = courseTime;
     frame.turnLean = turnLean;
     if (this.jockey.visible) this.poseMountedRider();
   }
@@ -420,11 +417,12 @@ export class HorseModel {
     this.reins.pose(this.neck, this.head, this.rider.hands, this.riderFrame);
   }
 
-  private poseHorse(dt: number, speed: number, raceElapsed: number | undefined, newRacePose: boolean, distance?: number) {
+  private poseHorse(dt: number, speed: number, raceElapsed: number | undefined, newRacePose: boolean,
+    distance?: number, courseTime?: number) {
     this.hoofStrikes = 0;
     this.hoofLandings = 0;
     const previousRaceTime = this.lastRaceTime;
-    this.lastRaceTime = raceElapsed ?? -1;
+    this.lastRaceTime = gallopContactTime(raceElapsed, distance !== undefined ? courseTime : undefined, speed);
     if (newRacePose) {
       this.phase = (this.spec.seed % 11) * 0.019;
     }
@@ -491,7 +489,8 @@ export class HorseModel {
       this.body.position.x = THREE.MathUtils.lerp(this.body.position.x, HORSE_NOSE_REACH - reach, this.finishAlignment);
     }
     const gait = this.gallop;
-    const track = !newRacePose && previousRaceTime >= 0 && startTime - previousRaceTime <= 0.12;
+    const track = previousRaceTime >= 0 && this.lastRaceTime >= previousRaceTime &&
+      this.lastRaceTime - previousRaceTime <= 0.12;
     this.contacts.advance(this.root.position, this.root.rotation.y, track ? Math.max(0.1, speed) * dt : 0, launch > 0);
     for (const [index, leg] of this.legs.entries()) {
       const cycle = p / (Math.PI * 2) - leg.offset;

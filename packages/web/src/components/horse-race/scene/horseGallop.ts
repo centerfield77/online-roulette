@@ -1,6 +1,14 @@
 import { MathUtils, Vector3, type Group } from "three";
 import { SOLE_DEPTH, TOE } from "./hoofSupport";
 
+export const WALK_MAX_SPEED = 4;
+
+// The rider stops driving at the post. The feet keep their footholds until
+// the horse drops to a walk, when HorseWalk takes over contact tracking.
+export function gallopContactTime(raceTime: number | undefined, courseTime: number | undefined, speed: number) {
+  return raceTime ?? (speed >= WALK_MAX_SPEED ? courseTime : undefined) ?? -1;
+}
+
 // High-speed Thoroughbreds at 17 m/s spend about 19% (fore) and 21%
 // (hind) of the stride in stance. https://sicb.org/abstracts/kinematics-of-high-speed-locomotion-in-the-horse/
 export function gallopStance(front: boolean, speed: number) {
