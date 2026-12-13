@@ -427,7 +427,20 @@ export class LensFlarePass extends Pass {
 }
 
 // ----- モーションブラーと被写界深度 -----
+// The spiral and shutter strata are constant for the entire pass. Only
+// the rotation of the pupil and the sub-stratum time vary per pixel.
+function aperturePattern(samples: number) {
+  const pattern = new Float32Array(samples * 4);
+  for (let i = 0; i < samples; i++) {
+    const radius = Math.sqrt((i + 0.5) / samples);
+    pattern.set([radius * Math.cos(i * 2.39996), radius * Math.sin(i * 2.39996),
+      radius, ((i * 7) % samples + 0.06) / samples], i * 4);
+  }
+  return pattern;
+}
+
 const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
+  uniform vec4 uAperture[${samples}];
   uniform sampler2D tColor;
   uniform highp sampler2D tDepth;
   uniform mat4 uProjectionInverse;
@@ -589,22 +602,21 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
     float weightSum = mix(1.0, 0.14, smoothstep(0.65, 3.2, footprint));
     vec3 sum = center * weightSum;
     for (int i = 0; i < ${samples}; i++) {
-      float fi = float(i);
+      vec4 stratum = uAperture[i];
       // Decouple pupil radius from shutter time: a growing spiral along a
       // pan smears one side of the highlight and leaves the other sharp.
-      float along = (mod(fi * 7.0, ${samples}.0) + 0.06 + 0.88 * noise) / ${samples}.0 - 0.5;
-      float angle = fi * 2.39996;
-      float radius = sqrt((fi + 0.5) / ${samples}.0) * coc;
-      vec2 offset = velocity * along + pupil * vec2(cos(angle), sin(angle)) * radius / vec2(uAspect, 1.0);
+      float along = stratum.w + noise * (0.88 / ${samples}.0) - 0.5;
+      float radius = stratum.z * coc;
+      vec2 offset = velocity * along + pupil * stratum.xy * coc / vec2(uAspect, 1.0);
       vec2 sampleUv = clamp(vUv + offset, vec2(0.001), vec2(0.999));
       float sampleDepth = texture2D(tDepth, sampleUv).x;
       vec4 tap = texture2D(tColor, sampleUv);
       // 手前にあるピントの合ったもの（馬など）が、奥のぼけた背景へにじみ出さないようにする
       float weight = 1.0;
-      if (sampleDepth < depth) {
+      float dz = 2.0 * (sampleDepth - depth) * uProjectionInverse[2][3] * uFocusDistance * uFocusDistance;
+      if (dz > 0.4) {
         // Also reject sharp foreground edges when the background is panning
         // inside the focus plane. Ignore sub-metre changes along the track.
-        float dz = 2.0 * (sampleDepth - depth) * uProjectionInverse[2][3] * uFocusDistance * uFocusDistance;
         float occlusion = smoothstep(0.4, 1.6, dz);
         float sampleCoc = cocAt(sampleDepth);
         float blur = max(max(radius, abs(along) * motion), 0.00001);
@@ -669,6 +681,7 @@ export class CinematicBlurPass extends Pass {
       depthTest: false,
       depthWrite: false,
       uniforms: {
+        uAperture: { value: aperturePattern(samples) },
         tHistory: { value: null },
         uHasHistory: { value: false },
         tColor: { value: null },
