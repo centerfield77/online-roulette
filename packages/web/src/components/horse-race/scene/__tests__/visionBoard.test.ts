@@ -1,6 +1,7 @@
 import type { VisionInfo, VisionState } from "../turfVision";
 import { BOARD_HEIGHT, BOARD_WIDTH, drawVisionBoard, finishFrameScale, photoTags, VIDEO_WIDTH, visionRows } from "../visionBoard";
-import { boardFrame, VISION_HEIGHT, VISION_VIDEO_WIDTH, VISION_WIDTH } from "../visionDimensions";
+import { BOARD_CAMERA, boardFrame, VISION_HEIGHT, VISION_VIDEO_WIDTH, VISION_WIDTH } from "../visionDimensions";
+import { PerspectiveCamera, Vector3 } from "three";
 import { numeralRun } from "../visionNumerals";
 
 const info: VisionInfo = {
@@ -101,18 +102,33 @@ it("keeps the image undistorted on the physical screen in landscape and portrait
   }
 });
 
-it("keeps the complete finish photograph until confirmation and tracks both edges of the results while zooming", () => {
-  expect(VISION_VIDEO_WIDTH / VISION_WIDTH).toBeCloseTo(VIDEO_WIDTH / BOARD_WIDTH);
-  const aspect = 390 / 844;
-  const full = boardFrame(aspect, 390, 2, 0);
-  expect(full.shift).toBe(0);
-  expect(full.height * aspect).toBeGreaterThan(VISION_WIDTH);
-  for (let i = 0; i <= 30; i++) {
-    const { shift, height } = boardFrame(aspect, 390, 2 + i / 10, i / 10);
-    expect(shift + height * aspect / 2).toBeGreaterThan(VISION_WIDTH / 2);
-    expect(shift - height * aspect / 2).toBeLessThan(VISION_VIDEO_WIDTH - VISION_WIDTH / 2);
-  }
-  expect(boardFrame(aspect, 390, 5, 3).height).toBeLessThan(full.height * 0.65);
-  expect(boardFrame(16 / 9, 1200, 5, 3).shift).toBe(0);
-  expect(boardFrame(4, 1600, 5, 3).height).toBeGreaterThan(VISION_HEIGHT);
-});
+it.each([[390, 844], [580, 306], [1280, 720], [1920, 480]])(
+  "keeps the finish photo until confirmation and both edges of the results during the oblique zoom at %i×%i",
+  (width, pixelsHigh) => {
+    expect(VISION_VIDEO_WIDTH / VISION_WIDTH).toBeCloseTo(VIDEO_WIDTH / BOARD_WIDTH);
+    const aspect = width / pixelsHigh;
+    const depth = 92.5;
+    const camera = new PerspectiveCamera(25, aspect);
+    camera.position.set(-BOARD_CAMERA.right, BOARD_CAMERA.y, -depth);
+    const full = boardFrame(aspect, width, 2, 0, depth);
+    for (let i = 0; i <= 30; i++) {
+      const { shift, height } = boardFrame(aspect, width, 2 + i / 10, i / 10, depth);
+      const target = new Vector3(-shift, BOARD_CAMERA.aimY, 0);
+      camera.lookAt(target);
+      camera.fov = 360 / Math.PI * Math.atan2(height / 2, camera.position.distanceTo(target));
+      camera.updateProjectionMatrix();
+      camera.updateMatrixWorld();
+      const left = VISION_WIDTH / 2 - (i > 0 && width < 620 ? VISION_VIDEO_WIDTH : 0);
+      for (const x of [-VISION_WIDTH / 2, left]) {
+        for (const y of [2.55, 2.55 + VISION_HEIGHT]) {
+          const ndc = new Vector3(x, y, 0).project(camera);
+          expect(Math.abs(ndc.x)).toBeLessThan(0.97);
+          expect(Math.abs(ndc.y)).toBeLessThan(0.97);
+        }
+      }
+    }
+    const end = boardFrame(aspect, width, 5, 3, depth);
+    if (width < 620) expect(end.height).toBeLessThan(full.height * 0.70);
+    else expect(end.shift).toBe(full.shift);
+  },
+);

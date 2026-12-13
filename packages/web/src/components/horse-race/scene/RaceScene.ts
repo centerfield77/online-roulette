@@ -38,7 +38,7 @@ import { createRustyMetalMaterial } from "./rust";
 import { CLEAR_SKY, OVERCAST_SKY, overcastAmount } from "./surfaceCommon";
 import { loadGateModel, releaseGateDetail, StartingGate, type GateModel } from "./startingGate";
 import { createSignTexture } from "./textures";
-import { VISION_CENTER_Y, boardFrame } from "./visionDimensions";
+import { BOARD_CAMERA, VISION_CENTER_Y, boardFrame } from "./visionDimensions";
 import type { Saddlecloth } from "./saddlecloth";
 import type { VisionInfo } from "./turfVision";
 import type { NewsSegment } from "../../../utils/raceNews";
@@ -2101,11 +2101,13 @@ export class RaceScene {
       }
       case "board": {
         // スタンド前の固定カメラから、確定までの間にゆっくり寄る。超横長でも庇と脚を残す。
-        this.desiredPos.set(BOARD_CENTER.x + 5.6, 4.45, -13);
+        this.desiredPos.set(BOARD_CENTER.x - BOARD_CAMERA.right, BOARD_CAMERA.y, BOARD_CAMERA.z);
         this.desiredLook.copy(BOARD_CENTER);
-        this.desiredLook.y -= 0.55;
+        this.desiredLook.y = BOARD_CAMERA.aimY;
         const elapsed = this.completed ? this.time - this.boardShotUntil + BOARD_HOLD_AFTER_CONFIRM_SECONDS : 0;
-        const { shift, height } = boardFrame(this.camera.aspect, this.container.clientWidth, t, elapsed);
+        const { shift, height } = boardFrame(
+          this.camera.aspect, this.container.clientWidth, t, elapsed, BOARD_CENTER.z - this.desiredPos.z,
+        );
         this.desiredLook.x -= shift;
         const distance = this.desiredPos.distanceTo(this.desiredLook);
         this.broadcastFov = THREE.MathUtils.radToDeg(2 * Math.atan2(height / 2, distance));
