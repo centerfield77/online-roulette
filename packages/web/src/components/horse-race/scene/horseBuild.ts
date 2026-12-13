@@ -1,5 +1,6 @@
 import { BufferAttribute, type BufferGeometry, type Group, MathUtils, Vector3 } from "three";
 import { baseHorseWeight } from "../../../utils/paddock";
+import { NECK_ANGLE, NECK_ROOT } from "./horseAnatomy";
 
 // The weigh-in describes the same horse throughout the parade and the
 // race. Frame and height persist between races. Only condition follows
@@ -19,6 +20,14 @@ export function horseBuild(seed: number, weight: number) {
 // At a walk use the same slow breath that opens the nostrils.
 export function ribExpansion(phase: number, time: number, gallop: number) {
   return MathUtils.lerp(0.33 * Math.sin(time * 2), Math.cos(phase - 0.16), gallop);
+}
+
+// The ventral outline draws up as the poll reaches forward. Follow the
+// actual nod, including individual carriage, without a second stride clock.
+export function neckReach(gallop: number, pitch: number) {
+  // Even a brisk walk can blend in a little gallop (up to 0.064).
+  const running = MathUtils.smoothstep(gallop, 0.07, 1);
+  return running * (0.40 + 0.60 * MathUtils.smoothstep(0.78 - pitch, 0, 0.44));
 }
 
 // Raise the trunk with the seat, bit and rider. Keep the four solved leg
@@ -61,37 +70,54 @@ const breath: Patch[] = [
   [0.246, 1.145, 0.358, 0.312, 0.003, -0.004, 0.022],
 ];
 
+// In the neck's bind frame, lift the underside between the breast and
+// throat latch. Taper beneath the jugular so the crest, rein contact and
+// skin over the poll keep their existing fit to the mane and the jaw.
+const reach: Patch[] = [
+  [0.375, -0.264, 0.382, 0.238, 0, 0.054, -0.106],
+  [0.570, -0.214, 0.245, 0.179, 0, 0.022, -0.060],
+  // Keep the paired muscles either side of the windpipe rounding
+  // out beneath the jugular groove as the centre draws upwards.
+  [0.385, -0.146, 0.366, 0.090, 0, 0, 0.050],
+];
+
 /** Bake once per shared LOD. The same relative targets drive the shadow,
  * reflection and colour passes. Retain the smooth normals of the authored
  * skin by applying the first-order inverse transpose of each deformation. */
 export function addBuildTargets(skin: BufferGeometry) {
   const p = skin.getAttribute("position"), n = skin.getAttribute("normal");
   const normal = new Vector3(), delta = new Vector3(), tilt = new Vector3();
-  for (const [name, patches] of [["volume", volume], ["frame", frame], ["breath", breath]] as const) {
+  for (const [name, patches] of [["volume", volume], ["frame", frame], ["breath", breath], ["neckReach", reach]] as const) {
+    const neck = name === "neckReach";
+    const c = neck ? Math.cos(NECK_ANGLE) : 1, s = neck ? Math.sin(NECK_ANGLE) : 0;
+    const floor = neck ? 1.40 : 0.76;
     const move = new BufferAttribute(new Float32Array(3 * p.count), 3);
     const turn = new BufferAttribute(new Float32Array(3 * p.count), 3);
     move.name = turn.name = name;
     for (let i = 0; i < p.count; i++) {
       const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
-      if (y < 0.76) continue;
-      const taper = MathUtils.clamp((y - 0.76) / 0.18, 0, 1);
+      if (y < floor) continue;
+      const along = neck ? (x - NECK_ROOT[0]) * c + (y - NECK_ROOT[1]) * s : x;
+      const height = neck ? (y - NECK_ROOT[1]) * c - (x - NECK_ROOT[0]) * s : y;
+      const taper = MathUtils.clamp((y - floor) / 0.18, 0, 1);
       const support = taper * taper * (3 - 2 * taper);
       const gradient = 6 * taper * (1 - taper) / 0.18;
       normal.fromBufferAttribute(n, i);
       delta.set(0, 0, 0);
       tilt.copy(normal);
-      for (const [cx, cy, rx, ry, dx, dy, width] of patches) {
-        const u = (x - cx) / rx, v = (y - cy) / ry;
+      for (const [cx, cy, rx, ry, forward, up, width] of patches) {
+        const u = (along - cx) / rx, v = (height - cy) / ry;
         const t = 1 - u * u - v * v;
         if (t <= 0) continue;
         const falloff = support * t * t * t, dz = z * width;
+        const dx = c * forward - s * up, dy = s * forward + c * up;
         delta.x += falloff * dx;
         delta.y += falloff * dy;
         delta.z += falloff * dz;
         const projection = normal.x * dx + normal.y * dy + normal.z * dz;
         const slope = 6 * t * t * support * projection;
-        tilt.x += slope * u / rx;
-        tilt.y += slope * v / ry - t * t * t * gradient * projection;
+        tilt.x += slope * (c * u / rx - s * v / ry);
+        tilt.y += slope * (s * u / rx + c * v / ry) - t * t * t * gradient * projection;
         tilt.z -= falloff * width * normal.z;
       }
       if (delta.lengthSq() === 0) continue;

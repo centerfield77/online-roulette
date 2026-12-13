@@ -1,6 +1,7 @@
 import { BufferGeometry, Float32BufferAttribute, Group, Mesh, Vector3 } from "three";
 import { baseHorseWeight, horseWeight } from "../../../../utils/paddock";
-import { addBuildTargets, adjustWithers, horseBuild, ribExpansion } from "../horseBuild";
+import { NECK_ANGLE, NECK_ROOT } from "../horseAnatomy";
+import { addBuildTargets, adjustWithers, horseBuild, neckReach, ribExpansion } from "../horseBuild";
 
 it("keeps the same frame between races while using the current weigh-in for volume", () => {
   const seeds = Array.from({ length: 150 }, (_, seed) => seed);
@@ -64,6 +65,37 @@ it("shares the rest skin, shapes both flanks symmetrically and leaves the saddle
     expect(move.getZ(1)).toBeCloseTo(-move.getZ(2), 7);
     for (let i = 6; i < p.count; i++) expect(new Vector3().fromBufferAttribute(move, i).length()).toBe(0);
   }
+  g.dispose();
+});
+
+it("首を伸ばすと喉の下だけが締まり、常歩・胸革・手綱・顎の位置は変わらない", () => {
+  const c = Math.cos(NECK_ANGLE), s = Math.sin(NECK_ANGLE);
+  const along = new Vector3(c, s, 0), up = new Vector3(-s, c, 0);
+  const at = (a: number, h: number, z: number) =>
+    new Vector3(...NECK_ROOT).addScaledVector(along, a).addScaledVector(up, h).setZ(z);
+  const points = [
+    at(0.4, -0.262, -0.12), at(0.4, -0.262, 0.12), at(0.54, -0.245, 0),
+    at(0.13, -0.42, 0.11), at(0.36, 0.03, -0.17), at(0.89, -0.21, 0.06),
+    at(0.385, -0.146, 0.15),
+  ];
+  const g = new BufferGeometry().setFromPoints(points)
+    .setAttribute("normal", new Float32BufferAttribute(points.flatMap(() => [s, -c, 0]), 3));
+  g.morphAttributes.position = [];
+  g.morphAttributes.normal = [];
+  const index = new Mesh(addBuildTargets(g)).morphTargetDictionary!.neckReach;
+  const move = (i: number) => new Vector3().fromBufferAttribute(g.morphAttributes.position![index], i);
+  expect(neckReach(0.064, 0.38)).toBe(0);
+  expect(neckReach(1, 0.30)).toBeGreaterThan(neckReach(1, 0.69));
+  expect(move(0).dot(up)).toBeGreaterThan(0.035);
+  expect(move(0).dot(up)).toBeLessThan(0.060);
+  expect(move(0).dot(along)).toBeCloseTo(0, 6);
+  expect(move(0).z).toBeGreaterThan(0.006);
+  expect(move(0).z).toBeCloseTo(-move(1).z, 7);
+  expect(Math.abs(move(6).z)).toBeLessThan(0.003);
+  const tilt = new Vector3().fromBufferAttribute(g.morphAttributes.normal![index], 2);
+  expect(tilt.length()).toBeGreaterThan(0.01);
+  expect(tilt.sub(up).length()).toBeCloseTo(1, 6);
+  for (const i of [3, 4, 5]) expect(move(i).length()).toBe(0);
   g.dispose();
 });
 

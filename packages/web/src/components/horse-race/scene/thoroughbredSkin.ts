@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { fitCoatUV } from "./coatProjection";
-import { addBuildTargets } from "./horseBuild";
+import { addBuildTargets, neckReach } from "./horseBuild";
 import {
   gatherHamstring, glideShoulder, glideThigh, muscleTension,
   refineLimbJoints, rollLimbJoint, rollUpperLeg, shapeRacehorse,
@@ -217,6 +217,7 @@ export function fitSkin(body: THREE.Group, neck: THREE.Group, legs: {
     },
     poseJoints(gallop: number, breath: number) {
       skin.morphTargetInfluences![targets.breath] = breath;
+      skin.morphTargetInfluences![targets.neckReach] = neckReach(gallop, neck.rotation.z);
       for (let i = 0; i < caps.length; i++) {
         const { upper, lower, load, foot, shoulder } = legs[i];
         if (LIMBS[i].front) skin.morphTargetInfluences![2 + i] = glideShoulder(bones[14 + i], upper.rotation.z, gallop);

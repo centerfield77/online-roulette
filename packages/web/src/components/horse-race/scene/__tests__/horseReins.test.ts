@@ -128,10 +128,11 @@ it("clears the actual jugular ridge of a broad neck on both sides while keeping 
   const p = reins.mesh.geometry.getAttribute("position");
   const uv = reins.mesh.geometry.getAttribute("uv");
   const ray = new THREE.Raycaster(), point = new THREE.Vector3();
-  const atWidth = (width: number) => {
+  const atWidth = (width: number, reach = 0) => {
     for (const mesh of [skin, surface]) {
       mesh.morphTargetInfluences![mesh.morphTargetDictionary!.volume] = width;
       mesh.morphTargetInfluences![mesh.morphTargetDictionary!.frame] = -width;
+      mesh.morphTargetInfluences![mesh.morphTargetDictionary!.neckReach] = reach;
     }
     reins.pose(neck, head, hands, { phase: 4.3, speed: 17 });
     const shadow = shade.uReins.value;
@@ -176,7 +177,9 @@ it("clears the actual jugular ridge of a broad neck on both sides while keeping 
     surface.rotation.set(0, yaw, neck.rotation.z - NECK_ANGLE);
     surface.position.copy(neck.position).sub(neck.position.clone().applyQuaternion(surface.quaternion));
     surface.updateMatrixWorld();
-    expect(atWidth(0.94)).toBeGreaterThan(atWidth(-0.94) + 0.004);
+    const broad = atWidth(0.94);
+    expect(broad).toBeGreaterThan(atWidth(-0.94) + 0.004);
+    expect(atWidth(0.94, 1)).toBeCloseTo(broad, 6);
   }
   shape.dispose();
   material.dispose();
