@@ -349,6 +349,33 @@ it("blends the loaded hock into the tendon on the lower shaft", () => {
   skin.dispose();
 });
 
+it.each([-1, 1])("separates the working triceps from the deltoid and rounds the breast on side %i", side => {
+  const points = [
+    0.50, 1.30, 0.39,  0.60, 1.30, 0.39,  0.70, 1.30, 0.39,
+    0.98, 1.24, 0,     0.98, 1.24, 0.135, 0.98, 1.24, 0.24,
+  ];
+  const p = new THREE.Float32BufferAttribute(points, 3);
+  const n = new THREE.Float32BufferAttribute(points.length, 3);
+  for (let i = 0; i < p.count; i++) {
+    p.setZ(i, side * p.getZ(i));
+    if (i < 3) n.setZ(i, side);
+    else n.setX(i, 1);
+  }
+  const skin = new THREE.BufferGeometry().setAttribute("position", p).setAttribute("normal", n)
+    .setAttribute("skinIndex", new THREE.Uint8BufferAttribute(p.count * 4, 4))
+    .setAttribute("skinWeight", new THREE.Float32BufferAttribute(p.count * 4, 4));
+  shapeRacehorse(skin);
+  const load = skin.morphAttributes.position![side < 0 ? 2 : 3];
+  for (const i of [0, 2]) expect(side * (p.getZ(i) - p.getZ(1))).toBeGreaterThan(0.02);
+  // Under load the triceps broadens more than the front of the arm.
+  expect(side * (load.getZ(0) - load.getZ(2))).toBeGreaterThan(0.01);
+  expect(side * (load.getZ(2) - load.getZ(1))).toBeGreaterThan(0);
+  expect(p.getX(4) - p.getX(3)).toBeGreaterThan(0.04);
+  expect(p.getX(4) - p.getX(5)).toBeGreaterThan(0.036);
+  expect(n.getZ(3)).toBeCloseTo(0, 6);
+  skin.dispose();
+});
+
 it("joins the forearm to the paired pectorals and hands off the elbow to the shoulder", () => {
   const skin = new THREE.BufferGeometry();
   const positions = new THREE.Float32BufferAttribute([

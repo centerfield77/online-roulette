@@ -25,10 +25,15 @@ const contours: Relief[] = [
   [-0.343, 1.226, 0.033, 0.087, -0.44, -0.008],
   [-0.334, 1.160, 0.109, 0.049, -0.73, 0.012],
   // Blade of the scapula and the triangular triceps behind the shoulder.
-  [0.605, 1.610, 0.106, 0.229, -0.60, 0.031],
-  [0.503, 1.502, 0.047, 0.183, -0.43, -0.014],
-  [0.503, 1.327, 0.099, 0.175, 0.30, 0.031],
-  [0.681, 1.290, 0.097, 0.182, 0.53, 0.021],
+  [0.605, 1.610, 0.092, 0.212, -0.60, 0.034],
+  [0.503, 1.502, 0.060, 0.167, -0.43, -0.019],
+  [0.495, 1.307, 0.094, 0.180, 0.35, 0.032],
+  // The deltoid crosses the blade towards the upper arm. A diagonal
+  // valley separates it from the triceps and narrows into the elbow.
+  [0.599, 1.300, 0.060, 0.159, -0.32, -0.031],
+  [0.686, 1.325, 0.086, 0.152, -0.31, 0.024],
+  [0.633, 1.103, 0.140, 0.066, 0.68, -0.013],
+  [0.743, 1.233, 0.066, 0.145, 0.59, 0.013],
   [0.742, 1.593, 0.065, 0.217, -0.56, -0.015],
   [0.833, 1.361, 0.080, 0.138, -0.32, 0.019],
   [0.672, 0.999, 0.061, 0.174, 0.24, 0.028],
@@ -55,8 +60,8 @@ const contours: Relief[] = [
 const forequarter: Relief[] = [
   [0.51, 1.29, 0.097, 0.173, 0.43, 0.026],
   [0.422, 1.272, 0.058, 0.169, 0.34, -0.013],
-  [0.594, 1.223, 0.048, 0.158, -0.28, -0.011],
-  [0.717, 1.279, 0.105, 0.204, 0.50, 0.018],
+  [0.612, 1.250, 0.059, 0.170, -0.32, -0.012],
+  [0.734, 1.235, 0.081, 0.160, 0.59, 0.019],
   [0.66, 1.035, 0.090, 0.117, -0.27, 0.012],
   // Carry the load into the same side of the neck. The crest and poll
   // stay still as the base widens just above the working shoulder.
@@ -551,13 +556,21 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
     if (x > 0.73 && y < 1.88) {
       const front = THREE.MathUtils.clamp((x - 0.73) / 0.19, 0, 1);
       const fade = front * front * (3 - 2 * front);
-      const h = (y - 1.265) / 0.184;
-      const side = (Math.abs(z) - 0.15 + 0.285 * (y - 1.265)) / 0.102;
-      const pec = 0.032 * Math.exp(-side * side - h * h);
-      const groove = -0.019 * Math.exp(-((z / 0.064) ** 2) - h * h);
-      const lift = pec + groove;
-      const dy = -2 * (h * lift / 0.184 + 0.285 * side * pec / 0.102);
-      const dz = -2 * (Math.sign(z) * side * pec / 0.102 + z * groove / (0.064 ** 2));
+      const h = (y - 1.237) / 0.170;
+      // Splay the fibres towards the inside of the forearms. Recess
+      // their outer edge so the shoulder point rolls over the chest.
+      // Round the transition across the sternum so the opposing
+      // slopes meet with a common tangent even at the lowest LOD.
+      const radius = Math.sqrt(z * z + 0.022 ** 2);
+      const lateral = radius - 0.135 + 0.335 * (y - 1.237);
+      const side = lateral / 0.089, edge = (lateral - 0.104) / 0.054;
+      const pec = 0.044 * Math.exp(-side * side - h * h);
+      const crease = -0.015 * Math.exp(-edge * edge - h * h);
+      const groove = -0.022 * Math.exp(-((z / 0.064) ** 2) - h * h);
+      const lift = pec + groove + crease;
+      const slope = side * pec / 0.089 + edge * crease / 0.054;
+      const dy = -2 * (h * lift / 0.170 + 0.335 * slope);
+      const dz = -2 * (z / radius * slope + z * groove / (0.064 ** 2));
       p.setX(i, p.getX(i) + fade * lift);
       const nx = n.getX(i) / (1 + 6 * front * (1 - front) * lift / 0.19);
       normal.set(nx, n.getY(i) - nx * fade * dy, n.getZ(i) - nx * fade * dz).normalize();
