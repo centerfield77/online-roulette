@@ -23,6 +23,7 @@ import type { LegPose, UpperBodyPose } from "./limbMotion";
 import { SOLE_CENTER, SOLE_DEPTH, supportHoof } from "./hoofSupport";
 import { articulateHoof, GallopContacts, gallopContactTime, GallopLeg, gallopRoll, hockBend, poseThigh, WALK_MAX_SPEED } from "./horseGallop";
 import { gallopCadence, gallopEarTurn, gallopElevation, gallopPhase, gallopPitch, HorseWalk, GallopCarriage, poseEar, RACE_NECK, RACE_FACE } from "./horseGait";
+import { StallAttention } from "./stallAttention";
 import { createNameLabelTexture, createSilkBadge, createSilkTexture, racingColours } from "./textures";
 import { saddleclothFor, type Saddlecloth } from "./saddlecloth";
 import { createZekkenTexture, printZekken } from "./paddockTextures";
@@ -129,6 +130,7 @@ export class HorseModel {
   private lastRaceTime = -1;
   private readonly gallop = new GallopLeg();
   private readonly carriage: GallopCarriage;
+  private readonly stall: StallAttention;
   private readonly contacts = new GallopContacts();
   private bank = 0;
   private readonly launchTarget = new THREE.Vector3();
@@ -146,6 +148,7 @@ export class HorseModel {
     this.phase = (seed % 628) / 100;
     this.walking = new HorseWalk(seed);
     this.carriage = new GallopCarriage(seed);
+    this.stall = new StallAttention(seed);
 
     const portraits = this.track(acquirePortraits());
     const socks = (seed >>> 4) % 4;
@@ -394,6 +397,15 @@ export class HorseModel {
     frame.effort = newRacePose ? effort : THREE.MathUtils.damp(frame.effort, effort, 8, dt);
     frame.runOut = runOut;
     this.poseHorse(dt, speed, gallopTime, newRacePose, distance, courseTime);
+    const attention = this.stall.pose(dt, raceElapsed);
+    if (attention) {
+      // Match the base poll angle on both sides of the gate opening.
+      if (gallopTime === undefined) {
+        this.neck.rotation.z = 0.94;
+        this.head.rotation.z = -1.62;
+      }
+      attention.orient(this.neck, this.head);
+    }
     // The rider absorbs stride motion, not the horse's standing height.
     frame.bodyLift = this.body.position.y;
     adjustWithers(this.body, this.legs, this.withers, this.localUp);
@@ -406,13 +418,14 @@ export class HorseModel {
     this.hem[1] = gallop * Math.sin(ripple);
     this.hem[2] = gallop * Math.cos(ripple);
     this.updateHemShade();
-    const expressionTime = courseTime ?? gallopTime ?? this.idleTime;
+    const expressionTime = courseTime ?? attention?.time ?? gallopTime ?? this.idleTime;
     this.coatUniforms.uLid.value = horseBlink(expressionTime, this.spec.seed, gallop);
     this.coatUniforms.uJaw.value = jawRelease(this.spec.seed, expressionTime, this.phase, gallop, effort);
-    this.coatUniforms.uFlare.value = nostrilFlare(this.spec.seed, expressionTime, this.phase, gallop, effort);
+    const flare = nostrilFlare(this.spec.seed, expressionTime, this.phase, gallop, effort);
+    this.coatUniforms.uFlare.value = attention ? attention.flare(flare) : flare;
     this.muzzle.morphTargetInfluences![0] = this.coatUniforms.uFlare.value;
     this.muzzle.morphTargetInfluences![1] = this.coatUniforms.uJaw.value;
-    if (!this.walking.active) this.poseEars(gallop);
+    if (!this.walking.active) this.poseEars(gallop, attention);
     this.mane.update(dt, speed, this.phase, this.idleTime, newRacePose);
     frame.phase = this.phase;
     frame.speed = speed;
@@ -551,14 +564,14 @@ export class HorseModel {
     this.hoofLandings = this.contacts.landings;
   }
 
-  private poseEars(gallop = 0) {
+  private poseEars(gallop = 0, attention?: StallAttention) {
     const ear = this.earPose;
     const straight = THREE.MathUtils.smootherstep(this.phase / (2 * Math.PI) - this.homeStraight.changeAt, 2, 15);
     for (let i = 0; i < 2; i++) {
       const side = i === 0 ? -1 : 1;
       const turn = this.walking.active ? this.walking.ears[i] :
         gallop * gallopEarTurn(this.phase, this.spec.seed, side, this.riderFrame.effort, this.riderFrame.runOut ?? 0, straight);
-      poseEar(ear, this.spec.seed, side, turn, gallop);
+      poseEar(ear, this.spec.seed, side, attention ? attention.ear(side, turn) : turn, attention?.tension(gallop) ?? gallop);
       this.ears.setMatrixAt(i, ear.matrix);
     }
     this.ears.instanceMatrix.needsUpdate = true;
