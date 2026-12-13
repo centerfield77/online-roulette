@@ -77,10 +77,10 @@ function hermite(t: number, dt: number, a: number, b: number, va: number, vb: nu
 // Horan et al. measured heel lift to 90° of rotation at 1,000 fps.
 // Approximate the limb and speed trends around 40 km/h, holding the
 // endpoints outside the measured speed range. https://doi.org/10.3390/ani11092588
-function breakover(front: boolean, leading: boolean, speed: number, cadence: number,
+function breakover(front: boolean, lead: number, speed: number, cadence: number,
   cycle: number, stance: number, recovery: SwingKey) {
   const pace = MathUtils.clamp(speed * 3.6, 24, 56) - 40;
-  const ms = (front ? 30 : 28.5) - (leading ? 1.5 : 0) - pace * (front ? 0.28 : 0.38);
+  const ms = (front ? 30 : 28.5) - 1.5 * lead - pace * (front ? 0.28 : 0.38);
   // Toe-off occurs partway through the turn. Keep angular velocity
   // continuous both there and as the hoof starts to fold under the body.
   const duration = ms * 0.001 * cadence;
@@ -106,15 +106,17 @@ export class GallopLeg {
   load = 0;
   swing = 0;
 
-  sample(front: boolean, leading: boolean, cycle: number, speed: number, cadence: number, grade: number) {
+  sample(front: boolean, leading: boolean | number, cycle: number, speed: number, cadence: number, grade: number) {
+    // The reach and knee fold exchange roles continuously in free swing.
+    const lead = Number(leading);
     const stance = gallopStance(front, speed);
     const half = speed * stance / (2 * cadence);
     const effort = MathUtils.smoothstep(speed, 3, 15);
-    const bias = ((leading ? 0.055 : -0.055) + (front ? 0.04 : -0.024)) * effort;
+    const bias = ((2 * lead - 1) * 0.055 + (front ? 0.04 : -0.024)) * effort;
     const t = this.swing = Math.max(0, (cycle - stance) / (1 - stance));
     const keys = front ? fore : hind;
     let x: number, lift: number;
-    let pitch = t < keys[1][0] ? breakover(front, leading, speed, cadence, cycle, stance, keys[1]) : 0;
+    let pitch = t < keys[1][0] ? breakover(front, lead, speed, cadence, cycle, stance, keys[1]) : 0;
     if (cycle <= stance) {
       const contact = cycle / stance;
       // Under load the cannon continues rotating over the planted toe.
@@ -145,7 +147,7 @@ export class GallopLeg {
       // https://doi.org/10.1111/evj.12160
       const gather = MathUtils.smoothstep(t, 0.08, 0.39) * (1 - MathUtils.smoothstep(t, 0.50, 1));
       const delay = 0.062 * (2 * MathUtils.smoothstep(t, 0.2, 0.71) - 1);
-      const fold = leading ? 0.11 - delay : 0.21 + delay;
+      const fold = MathUtils.lerp(0.21 + delay, 0.11 - delay, lead);
       lift *= 1 - gather * (fold + 0.16 * (1 - effort));
       // Two distinct extension peaks: at reach, then under load. The
       // two-link solve needs a small positive angle to stay on one side
@@ -176,7 +178,7 @@ export class GallopLeg {
     // cannon needs more rotation to settle over the toe on this rig.
     // Leading forelimb angle during support: Butcher & Ashley-Ross, Fig. 2.
     // https://doi.org/10.1016/S0021-9290(01)00223-8
-    const compression = front && leading ? 0.85 : 0.80;
+    const compression = front ? 0.80 + 0.05 * lead : 0.80;
     this.flexion = this.load * compression * (0.6 + 0.4 * effort);
     return stance;
   }

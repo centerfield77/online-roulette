@@ -17,6 +17,7 @@ import { coatDampness, createCoatMaterial, createCoatUniforms, horseBlink, racin
 import { acquireHorseFur } from "./horseFur";
 import { blinkerCups, raceGear } from "./raceGear";
 import { HorseTail } from "./horseTail";
+import { footCycle, HomeStraight } from "./gallopLead";
 import type { LegPose, UpperBodyPose } from "./limbMotion";
 import { SOLE_CENTER, SOLE_DEPTH, supportHoof } from "./hoofSupport";
 import { articulateHoof, GallopContacts, gallopContactTime, GallopLeg, gallopRoll, poseThigh, WALK_MAX_SPEED } from "./horseGallop";
@@ -53,7 +54,6 @@ interface Leg {
   lower: THREE.Group;
   foot: THREE.Group;
   shoe: THREE.Object3D;
-  offset: number;
   front: boolean;
   load: number;
 }
@@ -121,6 +121,7 @@ export class HorseModel {
   groundGrade = 0;
   /** Weight of the timing plane constraint as the horse passes the post. */
   finishAlignment = 0;
+  readonly homeStraight = new HomeStraight();
   private readonly support = { ankleY: 0, pitch: 0 };
   private phase: number;
   private lastRaceTime = -1;
@@ -249,7 +250,7 @@ export class HorseModel {
     // barrel. A bound computed from the first standing pose would clip.
     this.hooves.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.46, 0), 2.28);
     this.body.add(this.hooves);
-    LIMBS.forEach(({ x, z, offset, front }) => {
+    LIMBS.forEach(({ x, z, front }) => {
       const upper = new THREE.Group(), lower = new THREE.Group(), foot = new THREE.Group();
       upper.position.set(x, HIP_HEIGHT, z);
       const shoulder = new THREE.Group();
@@ -260,7 +261,7 @@ export class HorseModel {
       lower.add(foot);
       upper.add(lower);
       this.body.add(upper, shoulder);
-      this.legs.push({ hipX: x, hipZ: z, upper, lower, foot, shoulder, shoe, offset, front, load: 0 });
+      this.legs.push({ hipX: x, hipZ: z, upper, lower, foot, shoulder, shoe, front, load: 0 });
     });
 
     this.skinDetail = this.track(fitSkin(this.body, this.neck, this.legs, bodyMat));
@@ -461,17 +462,26 @@ export class HorseModel {
       return;
     }
 
-    const oldPhase = this.phase;
-    const cadence = gallopCadence(Math.max(0, speed) / 16, this.spec.seed);
-    this.phase = distance !== undefined && raceElapsed !== undefined
-      ? gallopPhase(raceElapsed, distance, this.spec.seed)
-      : this.phase + dt * Math.PI * 2 * cadence;
+    const tau = Math.PI * 2;
+    const previous = this.phase / tau;
+    let cadence = gallopCadence(Math.max(0, speed) / 16, this.spec.seed);
+    if (distance !== undefined && this.lastRaceTime >= 0) {
+      const base = gallopPhase(this.lastRaceTime, distance, this.spec.seed);
+      this.phase = this.homeStraight.phase(base);
+      cadence *= this.homeStraight.rate(base);
+    } else {
+      this.phase += dt * tau * cadence;
+    }
     const p = this.phase;
+    const stride = p / tau;
+    const foreLead = this.homeStraight.leftLead(stride, true);
+    const hindLead = this.homeStraight.leftLead(stride, false);
+    const previousHind = this.homeStraight.leftLead(previous, false);
     const compression = Math.exp(-(((startTime - 0.145) / 0.105) ** 2));
     const thrust = Math.exp(-(((startTime - 0.37) / 0.135) ** 2));
     const landing = Math.exp(-(((startTime - 0.63) / 0.105) ** 2));
     this.body.position.y = gallopElevation(p, s);
-    this.body.rotation.x += gallopRoll(p) * (1 - launch) * THREE.MathUtils.smoothstep(s, 0.25, 1);
+    this.body.rotation.x += gallopRoll(p) * (1 - foreLead - hindLead) * (1 - launch) * THREE.MathUtils.smoothstep(s, 0.25, 1);
     this.body.rotation.z = gallopPitch(p, s);
     this.body.position.y = THREE.MathUtils.lerp(this.body.position.y, -0.18 * compression + 0.08 * thrust - 0.12 * landing, launch);
     this.body.rotation.z = THREE.MathUtils.lerp(this.body.rotation.z, 0.035 * compression + 0.13 * thrust - 0.089 * landing, launch);
@@ -502,9 +512,11 @@ export class HorseModel {
       this.lastRaceTime - previousRaceTime <= 0.12;
     this.contacts.advance(this.root.position, this.root.rotation.y, track ? Math.max(0.1, speed) * dt : 0, launch > 0);
     for (const [index, leg] of this.legs.entries()) {
-      const cycle = p / (Math.PI * 2) - leg.offset;
+      const left = leg.front ? foreLead : hindLead;
+      const lead = leg.hipZ < 0 ? left : 1 - left;
+      const cycle = footCycle(stride, leg.front, lead);
       const wrapped = cycle - Math.floor(cycle);
-      const stance = gait.sample(leg.front, index % 2 === 1, wrapped, speed, cadence, this.groundGrade);
+      const stance = gait.sample(leg.front, lead, wrapped, speed, cadence, this.groundGrade);
       if (launch > 0) {
         const delay = (index % 2) * 0.048;
         launchPose(leg.front ? FORE_LAUNCH : HIND_LAUNCH, startTime - delay, this.launchTarget);
@@ -512,8 +524,9 @@ export class HorseModel {
         const toeOff = 0.382 + delay;
         if (!newRacePose && !leg.front && previousRaceTime < toeOff && startTime >= toeOff) this.hoofStrikes |= 1 << index;
       }
-      if (!newRacePose && !leg.front && startTime > 0.82 && Math.floor(cycle - stance) > Math.floor(oldPhase / (2 * Math.PI) - leg.offset - stance)) {
-        this.hoofStrikes |= 1 << index;
+      if (!newRacePose && !leg.front && startTime > 0.82) {
+        const before = footCycle(previous, false, leg.hipZ < 0 ? previousHind : 1 - previousHind);
+        if (Math.floor(cycle - stance) > Math.floor(before - stance)) this.hoofStrikes |= 1 << index;
       }
       // During gathered suspension, hind feet pass just outside the
       // returning forefeet. Re-centre both before their next footfall.

@@ -16,8 +16,8 @@ export const HIP_HEIGHT = 1.265;
 export const UPPER_LENGTH = 0.64;
 export const CANNON_LENGTH = 0.485;
 export const LIMBS = [
-  { x: -0.64, z: -0.23, offset: 0, front: false }, { x: -0.64, z: 0.23, offset: 0.15, front: false },
-  { x: 0.62, z: -0.225, offset: 0.34, front: true }, { x: 0.62, z: 0.225, offset: 0.49, front: true },
+  { x: -0.64, z: -0.23, front: false }, { x: -0.64, z: 0.23, front: false },
+  { x: 0.62, z: -0.225, front: true }, { x: 0.62, z: 0.225, front: true },
 ];
 
 /** Sample the contoured cross sections (including their asymmetric muscles)

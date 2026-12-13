@@ -8,7 +8,7 @@ import { liveResolution } from "../../../utils/raceResolution";
 import { RaceField } from "../../../utils/raceField";
 import { DirtSpray } from "./dirtSpray";
 import { receiveStandShadow, standShadeMargin, SUN_DIRECTION } from "./standCanopy";
-import { racePathFor, runningPathFor, raceSurfaceAt, dirtMetresRun, NAKAYAMA_DIRT, type CoursePath, TURF_HALF_WIDTH, DIRT_HALF_WIDTH } from "../../../utils/trackPath";
+import { racePathFor, runningPathFor, raceSurfaceAt, dirtMetresRun, NAKAYAMA_DIRT, NAKAYAMA_INNER, type CoursePath, TURF_HALF_WIDTH, DIRT_HALF_WIDTH } from "../../../utils/trackPath";
 import type { TrackGoing, TrackSurface } from "../../../utils/raceCourse";
 import {
   createEnvironment,
@@ -746,6 +746,19 @@ export class RaceScene {
     const field = new RaceField(race, this.horses.map(h => runningStyleFor(h.spec.name)),
       this.distanceMeters, this.winnerSeconds, this.lanes, this.halfWidth);
     this.racingLine = field;
+    // Locate the last turn for each runner, even if a replay opens past
+    // the turn or a long race crosses the straight more than once.
+    const exit = (this.surface === "dirt" ? NAKAYAMA_DIRT : NAKAYAMA_INNER).straightStart;
+    this.horses.forEach((horse, i) => {
+      let low = 0, high = this.winnerSeconds + 15;
+      for (let j = 0; j < 20; j++) {
+        const mid = (low + high) / 2;
+        const x = this.rootXAt(this.startX + field.distanceAt(i, mid), i);
+        if (x < exit) low = mid;
+        else high = mid;
+      }
+      horse.homeStraight.plan(horse.spec.seed, field.strideTimeAt(i, high), exit - this.startX);
+    });
     this.spray = this.surface === "dirt" ? new DirtSpray(this.horses.length, this.winnerSeconds,
       (i, t) => {
         // Compare all runners in a common frame, even when an outside
