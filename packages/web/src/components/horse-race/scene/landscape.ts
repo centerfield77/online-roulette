@@ -65,7 +65,9 @@ const GROUND_COLOR = /* glsl */ `
       TurfCover field = cutTurf(map, p.xz);
       vec2 cover = field.patchiness;
       vec2 patchiness = field.growth;
-      grassHeight = field.height;
+      // Carry the larger crowns through the cut along the rail. The
+      // fine colour streaks are leaves, not deep grooves in the soil.
+      grassHeight = 0.33 * field.height + 0.006 * field.crown + 0.004 * field.rootDensity;
       vec2 plan = texture2D(uGroundPlan, (p.xz - uPlanArea.xy) / uPlanArea.zw).rg;
       // Nearby boughs block the wet lawn's view of the sky. In a
       // low tracking shot a uniform reflection washes out their contact
@@ -159,7 +161,7 @@ export const createFarGroundMaterial = (
           if (uPaddockFloor.z == 0.0) {
             vec3 up = normalize(cross(dFdx(vLandWorld), dFdy(vLandWorld)));
             float detail = 1.0 - smoothstep(0.085, 0.30, length(fwidth(vLandWorld.xz)));
-            grassNormal = normalize(mix(up, bumpNormal(vLandWorld, up, grassHeight), detail));
+            grassNormal = normalize(mix(up, bumpNormal(vLandWorld, up, grassHeight), detail * 0.66));
             normal = normalize(mix(normal, mat3(viewMatrix) * grassNormal, grassMask));
           }`)
         .replace("#include <opaque_fragment>", `

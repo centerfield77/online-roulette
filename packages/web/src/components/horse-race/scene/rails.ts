@@ -123,12 +123,18 @@ function createStayMaterials(uniforms: CourseUniforms, atlas: THREE.Texture) {
           float tuft = floor(8.0 * fract(age + 0.61803 * verge));
           vec2 cell = vec2(mod(tuft, 2.0), floor(tuft * 0.5));
           vVerge.xyz = vec3((cell + uv) * vec2(0.5, 0.25), 1.0);
-          float growth = 0.54 + 0.34 * age + 0.38 * fract(age * 5.34 + verge * 0.271);
-          transformed.y *= growth / max(0.25, instanceMatrix[1].y);
+          // Keep the roots below the socket on the crossfall. Let the
+          // ends lean away from the post by different amounts on each
+          // side, in both the colour pass and its matching depth pass.
+          float seed = fract(age * 5.34 + verge * 0.271);
+          float growth = 0.61 + 0.19 * age + 0.58 * seed;
+          transformed.x += 0.052 * (fract(seed * 7.37) - 0.5) * uv.y;
+          transformed.z += 0.024 * (fract(seed * 3.14) - 0.5) * uv.y;
+          transformed.y *= mix(0.68, growth, uv.y) / max(0.25, instanceMatrix[1].y);
         }
         #ifdef USE_COLOR
         if (verge > 0.5) {
-          vColor.rgb *= (0.73 + 0.24 * age) * (1.0 - 0.32 * uWetness);
+          vColor.rgb *= (0.77 + 0.24 * age) * (1.0 - 0.32 * uWetness);
         } else {
           vColor.rgb *= 0.38 + 0.62 * smoothstep(-0.03, 0.10, position.y);
           vColor.rgb *= (0.78 + 0.5 * age) * (1.0 - 0.15 * uWetness);
@@ -146,7 +152,11 @@ function createStayMaterials(uniforms: CourseUniforms, atlas: THREE.Texture) {
           diffuseColor.rgb *= (0.51 + 0.85 * fibre.r) * mix(vec3(1.0), vec3(1.43, 1.04, 0.75), fibre.g);
         }`)
       .replace("#include <opaque_fragment>", `
-        if (vVerge.z < 0.5) {
+        if (vVerge.z > 0.5) {
+          // Leaves share a draw with painted steel, but not its bright
+          // grazing reflection under a low sun.
+          outgoingLight -= totalSpecular * 0.83;
+        } else {
           // Confine the damp discolouration to the foot, not the
           // full length between the two rings of the diagonal.
           float clean = smoothstep(0.045, 0.21 + 0.12 * vVerge.w, vVerge.x);

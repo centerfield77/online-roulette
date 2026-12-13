@@ -96,6 +96,34 @@ it("keeps transparent gutters around each tuft and tapers the tips", () => {
   map.dispose();
 });
 
+it("望遠で草の房が8画素に縮んでも両端の葉が中央より短く見える", () => {
+  const atlas = createBladeAtlas();
+  const { data, width, height } = atlas.image;
+  const w = width / 2, h = height / 4;
+  try {
+    for (let tile = 0; tile < 8; tile++) {
+      const start = (tile % 2) * w + Math.floor(tile / 2) * h * width;
+      const profile = Array.from({ length: 8 }, (_, column) => {
+        for (let row = 7; row >= 0; row--) {
+          let coverage = 0;
+          for (let y = row * h / 8; y < (row + 1) * h / 8; y++) {
+            for (let x = column * w / 8; x < (column + 1) * w / 8; x++) {
+              coverage += data[4 * (start + y * width + x) + 3] / 255;
+            }
+          }
+          if (coverage > 0.11 * w * h / 64) return row;
+        }
+        return -1;
+      });
+      const crest = Math.max(...profile.slice(1, -1));
+      expect(crest).toBeGreaterThanOrEqual(5);
+      expect(Math.max(profile[0], profile[7])).toBeLessThan(crest);
+    }
+  } finally {
+    atlas.dispose();
+  }
+});
+
 it("tiles grains with opposite slopes on either side of raised sand, including across the seam", () => {
   const map = createSandRelief();
   const { data, width, height } = map.image;

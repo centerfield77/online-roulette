@@ -109,14 +109,24 @@ export function createBladeAtlas() {
   const width = SIZE / 2, height = SIZE / 4;
   for (let tuft = 0; tuft < 8; tuft++) {
     const start = (tuft % 2) * width + (tuft >> 1) * height * SIZE;
-    const set = (random() - 0.5) * 0.19;
-    // Neighbouring blades fan from a common root rather than emerging
-    // at evenly distributed points along a straight cut edge.
-    const roots = Array.from({ length: 8 }, (_, i) => (0.085 + i * 0.11 + random() * 0.06) * width);
+    const set = (random() - 0.5) * 0.33;
+    // Several blades sprout from each root. Stagger the long and short
+    // shoots in groups, leaving a broken outline even after mip filtering.
+    const peak = 0.36 + random() * 0.28;
+    const roots = Array.from({ length: 8 }, (_, i) => {
+      const x = 0.095 + i * 0.106 + random() * 0.068;
+      const edge = THREE.MathUtils.smoothstep(Math.abs(x - peak), 0.14, 0.52);
+      return {
+        x: x * width,
+        crown: 0.76 + 0.23 * random() - 0.41 * edge,
+        lean: 0.39 * (x - peak) + 0.30 * (random() - 0.5),
+      };
+    });
     for (let blade = 0; blade < 46; blade++) {
-      const x0 = roots[blade % roots.length] + (random() - 0.5) * 11;
-      const length = (0.35 + random() * 0.62) * height;
-      const spread = (random() - 0.5) * 0.58;
+      const root = roots[blade % roots.length];
+      const x0 = root.x + (random() - 0.5) * 13;
+      const length = root.crown * (blade < roots.length ? 0.98 : 0.37 + random() * 0.59) * height;
+      const spread = root.lean + (random() - 0.5) * 0.46;
       const bow = (random() - 0.5) * length * 0.22;
       const curve = (set + random() * 0.54 - 0.27) * length;
       // Fine young tips lean out of the shorter cut blades. Blunt stems
@@ -134,7 +144,10 @@ export function createBladeAtlas() {
         const center = x0 + y * spread + curve * t * t + bow * (4 * t * (1 - t)) + curl * 0.34 * length;
         const r = halfWidth * (1 - (0.96 - cut) * t * t) * (1 - 0.72 * Math.abs(curl));
         for (let x = Math.max(4, Math.floor(center - r)); x <= Math.min(width - 5, center + r); x++) {
-          const a = Math.min(1, r - Math.abs(x - center) + 0.5, length - y + (x - center) * cut);
+          // Avoid a vertical cut in the middle of a leaf at the edge of
+          // the atlas tile. Keep the outermost texels clear between mips.
+          const margin = Math.min(x - 4, width - 5 - x) / 15;
+          const a = Math.min(1, r - Math.abs(x - center) + 0.5, length - y + (x - center) * cut, margin);
           if (a <= 0) continue;
           const i = 4 * (start + y * SIZE + x);
           const ridge = (x - center) / r;

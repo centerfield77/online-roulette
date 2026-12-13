@@ -98,20 +98,24 @@ export function createRailStay(inner: boolean) {
   // Distance along the brace for the contact shadow under the collar.
   // A dark vertex colour here would shade the entire one-metre tube.
   for (let i = 0; i < 8; i++) uv[(shaft + 8 + i) * 2] = 1;
-  const stem = new THREE.Color("#354122"), tip = new THREE.Color("#899554");
+  const stem = new THREE.Color("#304021"), tip = new THREE.Color("#788944");
   for (const centre of [toe, heel]) {
     for (let i = 0; i < 5; i++) {
-      const a = i * Math.PI * 0.4 + centre * 2.4;
+      // Shoots emerge from pockets beside the socket. A narrow root
+      // widens into a lopsided fan, with open ground between the pockets.
+      const a = i * Math.PI * 0.4 + centre * 2.4 + 0.25 * Math.sin(4.1 * i - centre);
       const dx = Math.cos(a), dz = Math.sin(a);
-      const radius = 0.068 + 0.011 * Math.cos(4 * a);
-      const width = 0.068 + 0.009 * Math.sin(3 * a);
-      const rise = 0.084 + 0.013 * Math.sin(2 * a);
+      const radius = 0.069 + 0.016 * Math.cos(4 * a);
+      const width = 0.066 + 0.012 * Math.sin(3 * a);
+      const rise = 0.081 + 0.018 * Math.sin(2 * a);
       const p = position.length / 3;
       for (const t of [0, 1]) {
-        const r = radius + t * 0.018;
+        const r = radius + t * (0.020 + 0.011 * Math.sin(5 * a));
         const tint = t ? tip : stem;
         for (const side of [-1, 1]) {
-          position.push(r * dx - side * width * dz, t ? rise : -0.041, centre + r * dz + side * width * dx);
+          const span = side * width * (t ? 1 : 0.57) + t * 0.016 * Math.cos(4 * a);
+          const top = rise + side * 0.018 * Math.cos(2.8 * a);
+          position.push(r * dx - span * dz, t ? top : -0.041, centre + r * dz + span * dx);
           color.push(tint.r, tint.g, tint.b);
           uv.push((side + 1) / 2, t);
         }

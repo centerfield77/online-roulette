@@ -98,8 +98,15 @@ it.each([true, false])("uses full two-sided tuft UVs within the existing brace t
   }
   expect(tiles.size).toBe(10);
   expect(triangles).toBe(40);
-  for (const corners of tiles.values()) {
+  const position = mesh.getAttribute("position");
+  for (const [tile, corners] of tiles) {
     expect(corners).toEqual(new Set(["0,0", "1,0", "0,1", "1,1"]));
+    const first = verge.array.indexOf(tile);
+    const corner = (offset: number) => new THREE.Vector3().fromBufferAttribute(position, first + offset);
+    const base = corner(0).distanceTo(corner(1));
+    const tips = corner(2).distanceTo(corner(3));
+    expect(tips).toBeGreaterThan(base);
+    expect(Math.abs(corner(2).y - corner(3).y)).toBeGreaterThan(0.002);
   }
   mesh.dispose();
 });

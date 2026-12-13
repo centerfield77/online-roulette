@@ -166,11 +166,12 @@ const TURF_COLOR = /* glsl */ `
   float skylight = 1.0 - 0.73*uCloudCover;
   // The hollows between clumps are wider than the individual stalks.
   // Retain this relief when a low angle averages several stalks together.
-  float tuftDetail = healthy * closeDetail * (0.86 + 0.14 * stems);
+  float tuftDetail = healthy * (closeDetail * (0.86 + 0.14 * stems)
+    + 0.43 * fibreDetail * (1.0 - closeDetail));
   float crest = max(0.0, tuft.x - overhang.x);
   // Diffuse skylight still reaches the deepest gaps between the stems.
-  base *= max(0.33, 1.0 + tuftDetail * (0.36*raised + 0.29*(tuft.z-0.5)
-    + (0.64*crest - 0.87*shade)*skylight - 0.058));
+  base *= max(0.33, 1.0 + tuftDetail * (0.58*raised + 0.32*(tuft.z-0.5)
+    + (0.76*crest - 1.06*shade)*skylight - 0.058));
   // Flattened leaves form ribbons along the running line. The two
   // frequencies share a sample: resolve the blades up close and carry
   // the broader, uneven streaks through a telephoto pan.
@@ -324,7 +325,7 @@ const BLADE_VERTEX = /* glsl */ `
   float fromCenter = abs(root.x - uCenter) / (uPeriod * 0.5);
   // 帯の端へ向かって背を低くして、芝が生えている範囲の境目を見せない
   // Ease into the shorter under-rail cut over a metre of grass.
-  float margin = 1.0 - smoothstep(0.855 + 0.064 * aBlade.w, 1.0, abs(aBlade.y));
+  float margin = 1.0 - smoothstep(0.855 + 0.064 * aBlade.w + 0.024 * uFullTurf, 1.0, abs(aBlade.y));
   float endOfGrass = uTurfEnd - root.y * ${DIRT_ENTRY_SKEW};
   float coverage = margin * (1.0 - smoothstep(0.35, 1.0, fromCenter)) * (1.0 - step(endOfGrass, root.x));
   vec2 forward;
@@ -371,9 +372,10 @@ const BLADE_VERTEX = /* glsl */ `
   float occlusion = texture2D(uLeafShadow, contactUv).r;
   float pressed = smoothstep(0.49, 0.79, occlusion);
   float lengthAtRest = uBladeHeight * (0.46 + 0.70 * aBlade.z) * coverage * (0.71 + 0.60 * clump - 0.38 * worn);
-  // Keep the original upper envelope and contact plane. Clusters of
-  // shorter stems reveal the shadows between the longer ones.
-  lengthAtRest *= 1.0 + 0.73*rise;
+  // Vary which end is taller and let the central shoots rise above the
+  // cropped edges. Keep the dirt chute, height cap and contact plane.
+  float taper = position.x * (fract(aBlade.z * 23.79) - 0.5);
+  lengthAtRest *= 1.0 + 0.73*rise + (0.09 + 0.92 * taper) * uFullTurf;
   lengthAtRest *= 1.0 - min(0.94, 0.77 * strikes.r + 1.43 * strikes.g);
   lengthAtRest = min(lengthAtRest, 1.52*uBladeHeight*coverage);
   float height = lengthAtRest * (1.0 - 0.83 * pressed);
@@ -419,6 +421,11 @@ const BLADE_VERTEX = /* glsl */ `
   // resolve its individual faces. Keep the hoof shadow in both bands.
   vBladeMean = (0.91 + 0.21 * clump - 0.22 * worn + 0.21 * rise
     - uFullTurf * (0.085 + 0.12 * clump)) * fieldLight;
+  // At long focal lengths the leaf edges merge well before the tuft
+  // itself. Retain its shaded base and the shoulder facing the sky,
+  // without carrying single-blade glints through the mip chain.
+  float rootLight = (t - 0.32) * (0.74 + 0.23 * openSky);
+  vBladeMean *= 1.0 + uFullTurf * (rootLight + 0.41 * rise + 0.29 * edge * openSky);
   float compression = 1.0 - min(0.78, 0.31 * strikes.r + 0.94 * strikes.g
     + 0.25 * worn * smoothstep(0.07, 0.44, strikes.r + 0.26 * strikes.g));
   vBladeShade *= compression;
