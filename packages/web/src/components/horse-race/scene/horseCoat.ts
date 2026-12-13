@@ -141,9 +141,9 @@ const COAT_VERTEX = /* glsl */ `
   #ifdef COAT_MUZZLE
     transformed += jawMotion(position, uFlare) + pollShift;
   #endif
-  #ifdef COAT_HORSE_SPACE
+  #if defined(COAT_HORSE_SPACE) && !defined(COAT_SKIN)
     vCoatPos = (uRootInverse * modelMatrix * vec4(transformed, 1.0)).xyz;
-  #else
+  #elif !defined(COAT_SKIN)
     vCoatPos = position;
   #endif
   vec3 coatWorldNormal = inverseTransformDirection(transformedNormal, viewMatrix);
@@ -199,8 +199,19 @@ const COAT_RELIEF = /* glsl */ `
   uniform sampler2D uNeckImage;
   varying vec3 vNeckUV;
   float neckGrain(vec3 p) {
+    // Round the change of direction at the base of the neck. A hard
+    // corner gives two different tangents on either side of a single hair.
+    float bend = p.x - 0.69;
     return p.y - 0.15 * p.x + 0.56 * p.z - 0.046 * sin(6.8 * p.x + 0.68 * p.y)
-      - 0.092 * sin(3.5 * p.x - 1.6 * p.y) - 0.87 * max(0.0, p.x - 0.69);
+      - 0.092 * sin(3.5 * p.x - 1.6 * p.y) - 0.435 * (bend + sqrt(bend * bend + 0.0081));
+  }
+  // Reconstruct a row of hair on the deformed surface. In profile
+  // the row can collapse to a point, and it reverses on the far side
+  // of the body. Keep the skinned tangent for the sign and fallback.
+  vec3 followHair(vec3 direction, vec3 row, float weight) {
+    row *= inversesqrt(max(1e-18, dot(row, row)));
+    float alignment = dot(row, direction);
+    return mix(direction, row * sign(alignment), weight * smoothstep(0.08, 0.47, abs(alignment)));
   }
   void neckDetail(float weight, inout float relief, inout float bump) {
     vec2 uv = vNeckUV.xy + (uGroom.zx - 0.5) * vec2(0.073, 0.092) * vNeckUV.z;
@@ -328,7 +339,12 @@ const COAT_RELIEF = /* glsl */ `
 const COAT_COLOR = /* glsl */ `
   // Unposed coordinates prevent hairs sliding at full reach. Wrap over
   // the top of the neck, sweep back on the flank, then turn down the legs.
-  vec3 pelt = vCoatPos;
+  #ifdef COAT_SKIN
+    vec3 pelt = vCoatPart;
+  #else
+    vec3 pelt = vCoatPos;
+  #endif
+  float pixelSpan = length(fwidth(vCoatPart));
   float along = pelt.x + 0.26 * pelt.y + 0.31 * pelt.z;
   float across = pelt.y - 0.15 * pelt.x + 0.56 * pelt.z;
   #ifdef COAT_SKIN
@@ -348,7 +364,7 @@ const COAT_COLOR = /* glsl */ `
   #else
     across -= 0.018 * sin(16.0 * pelt.x - pelt.y);
   #endif
-  vec4 coatCloud = noise3(vCoatPos * vec3(0.84, 0.97, 1.07) + uGroom);
+  vec4 coatCloud = noise3(pelt * vec3(0.84, 0.97, 1.07) + uGroom);
   vec4 coatGrain = noise3(vec3(along * 2.1, across * 6.8, pelt.z * 4.2) + uGroom.zxy);
   vec2 fibreUV = vec2(along, across) * vec2(3.8, 4.7) + 0.065 * coatCloud.rg + uGroom.xy;
   // Gather the guard hairs into longer locks over the fine undercoat.
@@ -356,31 +372,34 @@ const COAT_COLOR = /* glsl */ `
   // under the poll so that both layers continue across the moving joint.
   const vec2 lockScale = vec2(0.36, 0.57);
   #ifdef COAT_SKIN
-    vec2 guard = texture2D(uHorseFur, fibreUV * lockScale + uGroom.yz).rg - 0.5;
+    vec4 guard = texture2D(uHorseFur, fibreUV * lockScale + uGroom.yz) - 0.5;
   #else
-    vec2 guard = texture2D(uHorseFur, fibreUV * vec2(0.68, 1.35) + uGroom.yz).rg - 0.5;
+    vec4 guard = texture2D(uHorseFur, fibreUV * vec2(0.68, 1.35) + uGroom.yz) - 0.5;
   #endif
-  vec2 fibres = mix(texture2D(uHorseFur, fibreUV).rg - 0.5, guard, 0.44);
+  vec2 fibres = mix(texture2D(uHorseFur, fibreUV).rg - 0.5, guard.rg, 0.44);
   #ifdef COAT_SKIN
     // A standing coat turns almost a right angle between rib and
     // forearm. Blending their coordinates pinches whole locks into
     // whorls when the elbow opens. Blend sampled hairs instead.
-    float pixelSpan = length(fwidth(vCoatPart));
     float nearSkin = 1.0 - smoothstep(0.018, 0.054, pixelSpan);
     float armCoat = nearSkin * smoothstep(0.24, 0.41, pelt.x) * (1.0 - smoothstep(0.79, 1.01, pelt.x))
       * smoothstep(0.46, 0.74, pelt.y) * (1.0 - smoothstep(1.23, 1.51, pelt.y));
-    float elbowRise = max(0.0, pelt.y - 0.94);
-    float row = -limbX + 0.10 * pelt.y + 0.69 * elbowRise * elbowRise + 0.13 * pelt.z;
-    vec2 armUV = vec2(pelt.y + 0.15 * limbX + 0.18 * pelt.z, row) * vec2(4.8, 5.4) + uGroom.xy;
+    // The elbow corrective relaxes the folded triangles before skinning.
+    // Sample the rows on that relaxed patch, keeping the underlying
+    // pigment on the bind pose so spots cannot swim across the hide.
+    vec3 arm = vCoatPos;
+    float elbowRise = max(0.0, arm.y - 0.94);
+    float row = 0.62 - arm.x + 0.10 * arm.y + 0.69 * elbowRise * elbowRise + 0.13 * arm.z;
+    vec2 armUV = vec2(arm.y + 0.15 * (arm.x - 0.62) + 0.18 * arm.z, row) * vec2(4.8, 5.4) + uGroom.xy;
     vec2 armDx = dFdx(armUV), armDy = dFdy(armUV);
     if (armCoat > 0.001) {
       // Short straight growth runs along the radius and fans out
       // over the triceps. Keep the larger colour variations in place.
       vec2 roots = textureGrad(uHorseFur, armUV, armDx, armDy).rg - 0.5;
-      vec2 tips = textureGrad(uHorseFur, armUV * lockScale + uGroom.yz, armDx * lockScale, armDy * lockScale).rg - 0.5;
-      coatGrain.rg = mix(coatGrain.rg, 0.5 + 0.52 * (coatCloud.rg - 0.5) + 0.43 * tips, armCoat);
+      vec4 tips = textureGrad(uHorseFur, armUV * lockScale + uGroom.yz, armDx * lockScale, armDy * lockScale) - 0.5;
+      coatGrain.rg = mix(coatGrain.rg, 0.5 + 0.52 * (coatCloud.rg - 0.5) + 0.43 * tips.rg, armCoat);
       guard = mix(guard, tips, armCoat);
-      fibres = mix(fibres, mix(roots, tips, 0.44), armCoat);
+      fibres = mix(fibres, mix(roots, tips.rg, 0.44), armCoat);
     }
   #endif
   #ifdef COAT_MUZZLE
@@ -391,8 +410,8 @@ const COAT_COLOR = /* glsl */ `
     vec4 rootsAtPoll = noise3(vPoll.xyz * vec3(0.84, 0.97, 1.07) + uGroom);
     vec4 grainAtPoll = noise3(vec3(comb * vec2(2.1, 6.8), vPoll.z * 4.2) + uGroom.zxy);
     vec2 uvAtPoll = comb * vec2(3.8, 4.7) + 0.065 * rootsAtPoll.rg + uGroom.xy;
-    vec2 under = texture2D(uHorseFur, uvAtPoll * lockScale + uGroom.yz).rg - 0.5;
-    vec2 pollHair = mix(texture2D(uHorseFur, uvAtPoll).rg - 0.5, under, 0.44);
+    vec4 under = texture2D(uHorseFur, uvAtPoll * lockScale + uGroom.yz) - 0.5;
+    vec2 pollHair = mix(texture2D(uHorseFur, uvAtPoll).rg - 0.5, under.rg, 0.44);
     coatCloud = mix(coatCloud, rootsAtPoll, join);
     coatGrain = mix(coatGrain, grainAtPoll, join);
     guard = mix(guard, under, join);
@@ -418,7 +437,7 @@ const COAT_COLOR = /* glsl */ `
     // 毛並み・腹側の陰・汗はこの後に掛けるので、斑も同じように陰る
     if (uAccent > 0.0) {
       diffuseColor.rgb = mix(diffuseColor.rgb, uAccentB, 0.75 * uAccent);
-      float spots = noise3(vCoatPos * 0.8 + 0.53).r;
+      float spots = noise3(pelt * 0.8 + 0.53).r;
       diffuseColor.rgb = mix(diffuseColor.rgb, uAccentA, smoothstep(0.55, 0.65, spots) * 0.85 * uAccent);
     }
     // Let hemisphere light and the shadowed sky model the underside.
@@ -923,7 +942,7 @@ const COAT_ROUGHNESS = /* glsl */ `
     float shortCoat = vPoll.w;
   #endif
   #if defined(COAT_SKIN) || defined(COAT_MUZZLE)
-    float wetTips = smoothstep(0.41, 0.73, coatGrain.r + 0.52 * fibres.g) * sweatFilm;
+    float wetTips = smoothstep(0.41, 0.73, coatGrain.r + 0.52 * fibres.g + 0.94 * guard.a) * sweatFilm;
     roughnessFactor += shortCoat * shine * (0.077 + 0.127 * sweatFilm - 0.117 * wetTips);
   #endif
   roughnessFactor += napSpread * (0.102 - 0.042 * sweatFilm);
@@ -945,15 +964,26 @@ const COAT_LIGHT = /* glsl */ `
       peltNormal = normalize(normal - transverse * (dot(normal, transverse) * napSpread * 0.62));
     #endif
     vec3 combed = vHairFlow;
+    #if defined(COAT_SKIN) || defined(COAT_MUZZLE)
+      // Use the same cross-grain coordinate that locates the strands.
+      // Exclude the tiny UV jitter between clumps from the broad glint.
+      vec3 rowTangent = ex * dFdy(across) - ey * dFdx(across);
+      float fit = 1.0 - smoothstep(0.019, 0.078, pixelSpan);
+      #ifdef COAT_MUZZLE
+        vec3 crestTangent = ex * dFdy(comb.y) - ey * dFdx(comb.y);
+        // Orient the two tangents separately before crossing the poll.
+        combed = mix(followHair(combed, rowTangent, 0.67 * fit),
+          followHair(combed, crestTangent, 0.82 * fit), join);
+      #else
+        combed = followHair(combed, rowTangent, 0.82 * fit * (1.0 - armCoat));
+      #endif
+    #endif
     #ifdef COAT_SKIN
       // Use the actual deformed row tangent. A weighted average of
       // bone rotations misses the shear between the blade and elbow.
       if (armCoat > 0.001) {
         vec3 alongRow = ex * armDy.y - ey * armDx.y;
-        alongRow *= inversesqrt(max(1e-18, dot(alongRow, alongRow)));
-        float alignment = dot(alongRow, combed);
-        float follow = smoothstep(0.04, 0.34, abs(alignment)) * armCoat;
-        combed = mix(combed, alongRow * sign(alignment), follow);
+        combed = followHair(combed, alongRow, armCoat);
       }
     #endif
     vec3 projected = combed - peltNormal * dot(combed, peltNormal);
@@ -961,19 +991,22 @@ const COAT_LIGHT = /* glsl */ `
     vec3 sunDir = directionalLights[0].direction;
     vec3 viewDir = normalize(vViewPosition);
     vec3 halfDir = normalize(sunDir + viewDir);
-    float span = length(fwidth(vCoatPart));
-    float resolved = 1.0 - smoothstep(0.002, 0.024, span);
+    float resolved = 1.0 - smoothstep(0.002, 0.024, pixelSpan);
     // The long outer hairs split into locks as they get damp. Integrate
     // over their tilt distribution once the lens no longer resolves them.
-    float fine = 1.0 - smoothstep(0.0009, 0.0065, span);
+    float fine = 1.0 - smoothstep(0.0009, 0.0065, pixelSpan);
     float clump = (coatCloud.g - 0.5) + fine * (0.35 * (coatGrain.r - 0.5) + 0.45 * guard.r);
     float lay = 0.042 + 0.085 * uGroom.x + 0.19 * (coatCloud.r - 0.5)
       + (0.18 + 0.17 * sweatFilm) * clump * resolved;
+    // Each lock is a low ridge. Its two slopes reflect opposite sides
+    // of the sky. A damp lock holds its shape and catches a narrower glint.
+    float ridgeTilt = guard.b * (0.088 + 0.22 * sweatFilm) * resolved;
+    vec3 crossFlow = cross(peltNormal, flow);
     float pitch = dot(flow, halfDir) - lay;
     // The solar reflection is an ellipse on the local tangent plane.
     // Constrain it in both directions so the hot spot turns with the
     // shoulder rather than stretching into a stripe around the barrel.
-    float crossPitch = dot(cross(peltNormal, flow), halfDir);
+    float crossPitch = dot(crossFlow, halfDir) - ridgeTilt;
     float gloss = 41.0 + 23.0 * uGroom.z + (19.0 + 45.0 * sweatFilm) * resolved;
     // Spread the solar lobe along both axes. Its peak falls in inverse
     // proportion to its area so broad highlights retain the coat colour.
@@ -1008,6 +1041,7 @@ const COAT_LIGHT = /* glsl */ `
     float key = dot(reflectedLight.directDiffuse, vec3(1.0)) / max(0.001, dot(diffuseColor.rgb, vec3(1.0)));
     float lit = smoothstep(0.01, 0.17, key);
     float dark = 1.0 - smoothstep(0.034, 0.24, dot(diffuseColor.rgb, vec3(0.3, 0.6, 0.1)));
+    vec3 scattered = vec3(0.0);
     // Broad bounce from the track on the shaded side of brown and dark
     // coats. Retain the existing occlusion between limbs and neighbours.
     float fill = (0.005 + 0.010 * dark) * (0.62 + 0.43 * broad) * (1.0 - 0.72 * lit);
@@ -1017,13 +1051,19 @@ const COAT_LIGHT = /* glsl */ `
       // The surface of the guard hairs reflects the sky, while light
       // scattered below it takes on the colour of the coat. Steer the
       // reflection with the local tangent, including its skinned rotation.
-      vec3 fibreNormal = normalize(peltNormal + flow * (lay - 0.31 * tilt));
+      vec3 fibreNormal = normalize(peltNormal + flow * (lay - 0.31 * tilt) + crossFlow * ridgeTilt);
       vec3 light = vec3(0.31, 0.36, 0.42);
       #ifdef ENVMAP_TYPE_CUBE_UV
         float blur = 0.32 + 0.18 * (1.0 - resolved) - 0.075 * sweatFilm + 0.16 * napSpread;
         light = min(getIBLRadiance(viewDir, fibreNormal, blur), vec3(2.5));
       #endif
       vec3 tint = sqrt(max(vec3(0.0), diffuseColor.rgb));
+      // The broad, pigmented return under the outer reflection follows
+      // the opposite side of the hair axis. As locks mat, less light
+      // diffuses back out and more of the direct glint survives.
+      float innerPitch = pitch + 1.66 * lay;
+      float secondary = exp2(-15.0 * (innerPitch * innerPitch + 0.55 * crossPitch * crossPitch) / spread);
+      secondary *= facing * facing * smoothstep(0.02, 0.63, dot(normal, sunDir)) / spread;
       // A lock contains many fibres with different inclinations.
       // Average the chroma of the sky over them without flattening
       // the reflected clouds, especially on chestnuts in open shade.
@@ -1042,7 +1082,9 @@ const COAT_LIGHT = /* glsl */ `
       light *= mix(vec3(1.0), vec3(0.69) + 0.88 * tint, napSpread);
       vec3 undercoat = (0.20 + tint) * (0.004 + 0.011 * broad) * (1.0 - lit * 0.55);
       vec3 fibresLit = ((0.015 - 0.005 * napSpread) * upper + guardLight) * light + undercoat;
-      ambient = mix(ambient, fibresLit, exposure * (0.50 + 0.43 * shortCoat));
+      float cover = exposure * (0.50 + 0.43 * shortCoat);
+      ambient = mix(ambient, fibresLit, cover);
+      scattered = (0.005 + 0.076 * tint) * (secondary * cover * (1.0 - 0.49 * sweatFilm));
       // At a grazing angle the tips pick up diffuse skylight even
       // when the underlying skin reflects the darker horizon.
       float skyWrap = smoothstep(0.10, 0.85, vCoatUp) * grazing;
@@ -1078,15 +1120,22 @@ const COAT_LIGHT = /* glsl */ `
           float breast = smoothstep(0.20, 0.55, vCoatPart.x) * smoothstep(0.68, 1.17, vCoatPart.y);
           vec3 fieldLight = (vec3(0.12) + 3.30 * tint) * (0.021 * scatter)
             + (vec3(0.54, 0.57, 0.62) + 1.56 * tint) * (0.029 * glint * glint * (0.50 + 0.50 * scatter));
-          ambient += bodyShade * fieldLight * (0.31 + 0.76 * breast);
+          // At the edge of the grandstand's shadow, the open half of
+          // the sky is still visible in the rounded shoulder and flank.
+          float fieldReturn = smoothstep(-0.17, 0.77, dot(fibreNormal, fieldSky));
+          fieldLight += (vec3(0.09,0.105,0.127) + 1.63 * tint)
+            * (0.078 * fieldReturn * fieldReturn) * (0.56 + 0.67 * local);
+          ambient += bodyShade * fieldLight * (0.39 + 0.68 * breast);
         }
         ambient *= localSky;
         float fetlock = 1.0 - smoothstep(0.11, 0.24, vCoatPart.y);
         sunSheen *= 1.0 - 0.42 * fetlock;
         ambient *= 1.0 - 0.40 * fetlock;
+        scattered *= localSky * (1.0 - 0.40 * fetlock);
       #endif
     #endif
-    vec3 lustre = directionalLights[0].color * sunSheen * lit + ambient * vPackSky;
+    vec3 lustre = directionalLights[0].color * ((vec3(sunSheen) + scattered * vPackSky) * lit)
+      + ambient * vPackSky;
     #if defined(COAT_SKIN) || defined(COAT_MUZZLE)
       // A damp patch resolves into light and dark locks instead of a
       // continuous white line along the shoulder.
@@ -1117,7 +1166,8 @@ const COAT_NORMAL = /* glsl */ `
   vec3 ex = dFdx(-vViewPosition), ey = dFdy(-vViewPosition);
   vec3 by = cross(normal, ex), bx = cross(ey, normal);
   float det = dot(ex, bx);
-  float hairHeight = (0.00013 * coatGrain.r + 0.00005 * hair + 0.00009 * fibres.r) * shine + raisedEdge;
+  float hairHeight = (0.00013 * coatGrain.r + 0.00005 * hair + 0.00009 * fibres.r
+    + (0.00013 + 0.00028 * sweatFilm) * guard.a) * shine + raisedEdge;
   vec2 slope = vec2(dFdx(hairHeight), dFdy(hairHeight)) + leatherSlope;
   normal = normalize(max(abs(det), 1e-12) * normal - sign(det) * (slope.x * bx + slope.y * by));
 `;
@@ -1157,6 +1207,7 @@ export const createCoatMaterial = (uniforms: CoatUniforms, options: CoatOptions)
       shader.uniforms.uWrap = { value: new THREE.Vector2(+options.gear.fore, +options.gear.hind) };
       shader.vertexShader = "attribute vec4 coatProjection; attribute vec4 neckProjection;\n"
         + coatVarying + COAT_SHADE_VERTEX + shader.vertexShader
+        .replace("#include <morphtarget_vertex>", "#include <morphtarget_vertex>\nvCoatPos = transformed;")
         .replace("#include <skinnormal_vertex>", WRAP_NORMAL + "\n#include <skinnormal_vertex>")
         .replace(
           "#include <project_vertex>", "vOpenSky = coatProjection.w * coatSky(transformed, normalize(objectNormal), position);\nvReinGap = reinGap(transformed);\n#include <project_vertex>");

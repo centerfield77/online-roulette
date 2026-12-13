@@ -30,6 +30,11 @@ it("前腕の毛と艶が同じ方向を向き、遠景では前腕専用の読�
   const shader = { ...THREE.ShaderLib.physical, uniforms: {} } as Parameters<typeof material.onBeforeCompile>[0];
   material.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
   const source = shader.fragmentShader;
+  const elbow = shader.vertexShader.indexOf("vCoatPos = transformed;");
+  expect(elbow).toBeGreaterThan(shader.vertexShader.indexOf("#include <morphtarget_vertex>"));
+  expect(elbow).toBeLessThan(shader.vertexShader.indexOf("#include <skinning_vertex>"));
+  expect(source).toContain("vec3 arm = vCoatPos;");
+  expect(source).toContain("noise3(pelt * 0.8");
   // Derivatives must be available before the non-uniform coverage branch.
   const gradient = source.indexOf("armDx = dFdx(armUV)");
   const mask = source.indexOf("if (armCoat >");
@@ -126,6 +131,32 @@ it("keeps individual grain and dapple placement across replays without duplicati
   expect(other.uHorseFur.value).toBe(bay.uHorseFur.value);
   expect(other.uGroom.value).not.toEqual(bay.uGroom.value);
   expect(replay.uGroom.value).toEqual(bay.uGroom.value);
+  fur.dispose();
+});
+
+it("keeps the locks long along the hair and averages their reflected slopes to neutral in wide shots", () => {
+  const fur = acquireHorseFur();
+  const { data, width, height } = fur.texture.image;
+  expect(fur.texture.format).toBe(THREE.RGBAFormat);
+  const count = width * height;
+  let along = 0, across = 0, slope = 0, volume = 0, aligned = 0;
+  for (let i = 0; i < count; i++) {
+    const h = data[4*i+3], b = data[4*i+2] - 128;
+    const row = i - i % width;
+    const next = data[4 * (row + (i+1) % width) + 3];
+    const above = data[4 * ((i + width) % count) + 3];
+    const below = data[4 * ((i + count - width) % count) + 3];
+    along += Math.abs(next - h);
+    across += Math.abs(above - h);
+    slope += b;
+    volume += h - 128;
+    aligned += b * (above - below);
+  }
+  expect(along).toBeGreaterThan(count);
+  expect(across).toBeGreaterThan(3 * along);
+  expect(aligned / count).toBeGreaterThan(1000);
+  expect(Math.abs(slope / count)).toBeLessThan(1);
+  expect(Math.abs(volume / count)).toBeLessThan(2);
   fur.dispose();
 });
 
