@@ -24,11 +24,78 @@ const stations = [
   [1.150,1524, 2.30,  11, 1.73, 251],
 ];
 
+/** Approximate the light lost in the folds between adjacent muscles.
+ * Each occupied cell supplies one surface sample, independent of how
+ * densely that part of the model was triangulated. Convex surfaces see
+ * no neighbours above their tangent plane and stay fully exposed. Bake
+ * once per shared skin, before the shoulder and elbow start moving. */
+function coatExposure(geometry: THREE.BufferGeometry) {
+  const p = geometry.getAttribute("position"), n = geometry.getAttribute("normal");
+  const open = new Float32Array(p.count).fill(1);
+  if (!n || !p.count) return open;
+  const cell = 0.085;
+  const radius2 = (2 * cell) ** 2;
+  // Use the rest pose alone. Morph targets span full gallop poses.
+  const bounds = new THREE.Box3(), vertex = new THREE.Vector3();
+  for (let i = 0; i < p.count; i++) bounds.expandByPoint(vertex.fromBufferAttribute(p, i));
+  const span = bounds.getSize(new THREE.Vector3());
+  const width = Math.ceil(span.x / cell) + 5, height = Math.ceil(span.y / cell) + 5;
+  const layer = width * height;
+  const centres = new Float32Array(4 * layer * (Math.ceil(span.z / cell) + 5));
+  const offset = (x: number, y: number, z: number) => 4 * (
+    Math.floor((x - bounds.min.x) / cell) + 2
+    + (Math.floor((y - bounds.min.y) / cell) + 2) * width
+    + (Math.floor((z - bounds.min.z) / cell) + 2) * layer);
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    const k = offset(x, y, z);
+    centres[k] += x;
+    centres[k + 1] += y;
+    centres[k + 2] += z;
+    centres[k + 3]++;
+  }
+  for (let k = 0; k < centres.length; k += 4) {
+    const count = centres[k + 3];
+    if (!count) continue;
+    centres[k] /= count;
+    centres[k + 1] /= count;
+    centres[k + 2] /= count;
+  }
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    // The animated leg bones and the poll already cast their own shade.
+    if (y <= 0.84 || y >= 2.29) continue;
+    const nx = n.getX(i), ny = n.getY(i), nz = n.getZ(i);
+    const origin = offset(x, y, z);
+    let covered = 0, total = 0;
+    for (let dz = -2; dz <= 2; ++dz) for (let dy = -2; dy <= 2; ++dy) {
+      const line = origin + 4 * (dz * layer + dy * width);
+      for (let k = line - 8; k <= line + 8; k += 4) {
+        if (!centres[k + 3]) continue;
+        const a = centres[k] - x, b = centres[k + 1] - y, c = centres[k + 2] - z;
+        const distance2 = a * a + b * b + c * c;
+        if (distance2 >= radius2) continue;
+        const weight = 1 - distance2 / radius2;
+        // Project the neighbour onto the local hemisphere and ignore
+        // tiny offsets from averaging a curved surface.
+        const rise = Math.max(0, a * nx + b * ny + c * nz - 0.0015);
+        covered += weight * rise / Math.sqrt(distance2 + 0.00024);
+        total += weight;
+      }
+    }
+    const body = THREE.MathUtils.smoothstep(y, 0.84, 1.13) * (1 - THREE.MathUtils.smoothstep(y, 2.10, 2.29));
+    open[i] = 1 - body * Math.min(0.61, 1.8 * covered / Math.max(1, total));
+  }
+  return open;
+}
+
 /** Preserve the same landmarks as the skin switches LOD or folds under
- * the shoulder. The third coordinate fades around the jaw, belly and legs. */
+ * the shoulder. The third coordinate fades around the jaw, belly and legs.
+ * The fourth stores local exposure without consuming another attribute. */
 export function fitCoatUV(geometry: THREE.BufferGeometry) {
   const p = geometry.getAttribute("position");
-  const projection = new THREE.Float32BufferAttribute(new Float32Array(p.count * 3), 3);
+  const projection = new THREE.Float32BufferAttribute(new Float32Array(p.count * 4), 4);
+  const exposure = coatExposure(geometry);
   const neck = new THREE.Float32BufferAttribute(new Float32Array(p.count * 3), 3);
   const c = Math.cos(NECK_ANGLE), s = Math.sin(NECK_ANGLE);
   const { clamp, lerp, smoothstep } = THREE.MathUtils;
@@ -67,7 +134,7 @@ export function fitCoatUV(geometry: THREE.BufferGeometry) {
     const blend = smoothstep(along, -0.076, 0.25) * (1 - smoothstep(along, 0.76, 0.98))
       * smoothstep(Math.abs(p.getZ(i)), 0.013, 0.114);
     neck.setXYZ(i, u, lerp(throat, crest, level), blend);
-    projection.setXYZ(i, lerp(a[1], b[1], t) / 1536, 1 - v / 1024, weight * (1 - blend));
+    projection.setXYZW(i, lerp(a[1], b[1], t) / 1536, 1 - v / 1024, weight * (1 - blend), exposure[i]);
   }
   geometry.setAttribute("coatProjection", projection);
   geometry.setAttribute("neckProjection", neck);

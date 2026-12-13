@@ -134,7 +134,7 @@ const COAT_VERTEX = /* glsl */ `
   #include <begin_vertex>
   vCoatPart = position;
   #ifdef COAT_SKIN
-    vCoatUV = coatProjection;
+    vCoatUV = coatProjection.xyz;
     vNeckUV = neckProjection;
     transformed.xz += normal.xz * (0.006 * smoothstep(-0.014, 0.017, bandageEdge(position)));
     // Expand the exposed last ribs a little on inhalation. The girth and
@@ -203,13 +203,16 @@ const COAT_RELIEF = /* glsl */ `
     if (weight * vNeckUV.z < 0.001) return;
     vec3 value = vec3(0.37, 0.49, 0.14);
     vec3 n = textureGrad(uNeckImage, uv, dx, dy).rgb;
-    float base = dot(value, textureLod(uNeckImage, uv, 4.4).rgb);
+    vec3 low = textureLod(uNeckImage, uv, 4.4).rgb;
+    float base = dot(value, low);
     float fine = clamp((dot(value, n) - base) / (base + 0.024), -0.39, 0.4);
     fine *= 1.0 - smoothstep(0.010, 0.031, length(abs(dx) + abs(dy)));
-    float mask = weight * vNeckUV.z * smoothstep(0.012, 0.055, n.r - n.b);
+    // Do not differentiate the colour key at hair resolution. Tiny
+    // pigment changes would punch pits into the whole muscle underneath.
+    float mask = weight * vNeckUV.z * smoothstep(0.012, 0.055, low.r - low.b);
     float muscle = clamp((base - 0.126) * 3.88, -0.33, 0.27);
     relief += mask * (0.79 * fine + 0.77 * muscle);
-    bump += (0.00028 * fine + 0.0026 * muscle) * mask;
+    bump += (0.00013 * fine + 0.0036 * muscle) * mask;
   }
   float ridge(vec2 p, vec2 radii, float slope) {
     p.x -= slope * p.y;
@@ -289,10 +292,15 @@ const COAT_COLOR = /* glsl */ `
   vec4 coatCloud = noise3(vCoatPos * vec3(0.84, 0.97, 1.07) + uGroom);
   vec4 coatGrain = noise3(vec3(along * 2.1, across * 6.8, pelt.z * 4.2) + uGroom.zxy);
   vec2 fibreUV = vec2(along, across) * vec2(3.8, 4.7) + 0.065 * coatCloud.rg + uGroom.xy;
-  // Average two different strand lengths along the same comb lines.
-  // The longer guard hairs shade the finer undercoat without a repeating
-  // crosshatch when the telephoto camera fills the frame with the neck.
-  vec2 guard = texture2D(uHorseFur, fibreUV * vec2(0.68, 1.35) + uGroom.yz).rg - 0.5;
+  // Gather the guard hairs into longer locks over the fine undercoat.
+  // Preserve the shorter growth on the face and use the neck scale again
+  // under the poll so that both layers continue across the moving joint.
+  const vec2 lockScale = vec2(0.36, 0.57);
+  #ifdef COAT_SKIN
+    vec2 guard = texture2D(uHorseFur, fibreUV * lockScale + uGroom.yz).rg - 0.5;
+  #else
+    vec2 guard = texture2D(uHorseFur, fibreUV * vec2(0.68, 1.35) + uGroom.yz).rg - 0.5;
+  #endif
   vec2 fibres = mix(texture2D(uHorseFur, fibreUV).rg - 0.5, guard, 0.44);
   #ifdef COAT_MUZZLE
     // Crossfade two fixed sets of fibres. Interpolating coordinates
@@ -302,7 +310,7 @@ const COAT_COLOR = /* glsl */ `
     vec4 rootsAtPoll = noise3(vPoll.xyz * vec3(0.84, 0.97, 1.07) + uGroom);
     vec4 grainAtPoll = noise3(vec3(comb * vec2(2.1, 6.8), vPoll.z * 4.2) + uGroom.zxy);
     vec2 uvAtPoll = comb * vec2(3.8, 4.7) + 0.065 * rootsAtPoll.rg + uGroom.xy;
-    vec2 under = texture2D(uHorseFur, uvAtPoll * vec2(0.68, 1.35) + uGroom.yz).rg - 0.5;
+    vec2 under = texture2D(uHorseFur, uvAtPoll * lockScale + uGroom.yz).rg - 0.5;
     vec2 pollHair = mix(texture2D(uHorseFur, uvAtPoll).rg - 0.5, under, 0.44);
     coatCloud = mix(coatCloud, rootsAtPoll, join);
     coatGrain = mix(coatGrain, grainAtPoll, join);
@@ -354,7 +362,7 @@ const COAT_COLOR = /* glsl */ `
         float pale = 1.0 - smoothstep(0.13, 0.55, radius);
         float edge = smoothstep(0.29, 0.62, radius) * smoothstep(0.28, 0.70, cells.r);
         float clusters = smoothstep(0.19, 0.62, 0.58 * cells.a + 0.42 * coatCloud.r);
-        float islands = (0.46 * pale - 0.41 * edge) * (0.22 + 0.78 * quarters)
+        float islands = (0.35 * pale - 0.32 * edge) * (0.22 + 0.78 * quarters)
           * (1.0 - 0.70 * whitened) * clusters;
         float silver = smoothstep(0.51, 1.48 - 0.23 * whitened, pelt.y
           + 0.11 * (cells.r - 0.47) + 0.085 * (coatCloud.g - 0.5));
@@ -403,13 +411,13 @@ const COAT_COLOR = /* glsl */ `
       // chroma key at the same scale as the height it modulates.
       float reliefMask = smoothstep(0.92, 1.29, vCoatPart.y) * vCoatUV.z
         * smoothstep(0.012, 0.055, lowPass.r - lowPass.b);
-      raisedEdge += (0.00038 * textureBand + 0.0058 * volume) * reliefMask;
+      raisedEdge += (0.00020 * textureBand + 0.0058 * volume) * reliefMask;
       // The photographic relief should give us hair detail without
       // stamping the same dark neck crease into the entire field.
       neckDetail(1.0, coatRelief, raisedEdge);
       // Dark creases occlude skylight. Avoid baking the light streaks
       // on the source shoulder and rump into every runner's pigment.
-      diffuseColor.rgb *= 1.0 + 0.71 * min(coatRelief, 0.0) + 0.38 * max(coatRelief, 0.0);
+      diffuseColor.rgb *= 1.0 + 0.80 * min(coatRelief, 0.0) + 0.33 * max(coatRelief, 0.0);
       // The saddle and mane occlude the short hair beneath them.
       float withers = smoothstep(1.68, 1.83, vCoatPart.y) * (1.0 - smoothstep(0.29, 0.51, abs(vCoatPart.x + 0.10)));
       float crest = smoothstep(0.79, 1.24, vCoatPart.x) * (1.0 - smoothstep(0.02, 0.20, abs(vCoatPart.z)));
@@ -748,6 +756,17 @@ const COAT_ROUGHNESS = /* glsl */ `
   roughnessFactor += (0.052 * (uGroom.y - 0.5) - 0.032 * coatRelief) * shine;
   roughnessFactor += (coatCloud.r - 0.5) * 0.11 + (hair - 0.5) * 0.14;
   roughnessFactor = clamp(roughnessFactor - shine * (0.047 + 0.027 * max(vCoatUp, 0.0) + 0.177 * sweatFilm), 0.39, 0.84);
+  // Sweat darkens the undercoat before it gathers on exposed guard hairs.
+  // Keep a broad reflection underneath the much narrower strand highlights.
+  #ifdef COAT_SKIN
+    float shortCoat = smoothstep(0.86, 1.31, vCoatPart.y);
+  #elif defined(COAT_MUZZLE)
+    float shortCoat = vPoll.w;
+  #endif
+  #if defined(COAT_SKIN) || defined(COAT_MUZZLE)
+    float wetTips = smoothstep(0.41, 0.73, coatGrain.r + 0.52 * fibres.g) * sweatFilm;
+    roughnessFactor += shortCoat * shine * (0.077 + 0.127 * sweatFilm - 0.117 * wetTips);
+  #endif
   roughnessFactor = mix(roughnessFactor, 0.30, fitting);
   roughnessFactor = mix(roughnessFactor, 0.81, fabric);
 `;
@@ -802,11 +821,13 @@ const COAT_LIGHT = /* glsl */ `
       // The coat reflects a wider patch of sky across the grain than
       // along it. Follow the skinned tangent over the crest and quarters,
       // breaking the horizon into narrower runs on damp, combed hair.
-      float width = 0.32 + 0.21 * abs(dot(flow, viewMatrix[1].xyz)) - 0.095 * sweatFilm;
-      float layHeight = reflection - 0.32 + 0.16 * coatRelief + 0.14 * (coatCloud.g - 0.5);
+      float width = 0.32 + 0.21 * abs(dot(flow, viewMatrix[1].xyz)) - 0.095 * sweatFilm
+        + 0.12 * shortCoat;
+      float layHeight = reflection - 0.32 + 0.16 * coatRelief + 0.14 * (coatCloud.g - 0.5)
+        + shortCoat * (0.33 * (coatCloud.r - 0.5) + 0.22 * fibres.g);
       float streak = exp2(-layHeight * layHeight / (width * width));
       #ifdef COAT_SKIN
-        float surface = smoothstep(0.86, 1.31, vCoatPart.y);
+        float surface = shortCoat;
       #elif defined(COAT_MUZZLE)
         // Carry the crest highlight over the joint, fading it before
         // the eye so a nod never lights up the bridge of the nose.
@@ -825,12 +846,18 @@ const COAT_LIGHT = /* glsl */ `
       float tips = exp2(-split * split / (0.19 * width * width));
       float resolved = 1.0 - smoothstep(0.012, 0.055, length(fwidth(vCoatPart)));
       float shortHair = mix(streak, tips * 1.71, alignment * 0.52 * resolved);
-      ambient += vec3(0.81, 0.91, 1.0) * shortHair * lustrous * (0.033 + 0.027 * grazing);
+      ambient += vec3(0.81, 0.91, 1.0) * shortHair * lustrous * (0.033 + 0.027 * grazing)
+        * (1.0 - 0.39 * shortCoat);
       #ifdef COAT_SKIN
         ambient *= vOpenSky;
       #endif
     #endif
     vec3 lustre = directionalLights[0].color * sunSheen * lit + ambient * vPackSky;
+    #if defined(COAT_SKIN) || defined(COAT_MUZZLE)
+      // A damp patch resolves into light and dark locks instead of a
+      // continuous white line along the shoulder.
+      lustre *= 1.0 - shortCoat * (0.16 + 0.33 * sweatFilm - 0.52 * wetTips);
+    #endif
     float wetStreak = smoothstep(0.32, 0.84, 0.50 * coatGrain.r + 0.50 * hair);
     outgoingLight += lustre * shine * (1.0 + coatRelief * 0.67) * (0.33 + 0.34 * coatCloud.r + hair * 0.96 + 0.46 * fibres.r)
       * (0.83 + (0.34 + 0.80 * wetStreak) * sweatFilm);
@@ -863,8 +890,8 @@ const COAT_NORMAL = /* glsl */ `
 
 export const createCoatMaterial = (uniforms: CoatUniforms, options: CoatOptions) => {
   const material = new THREE.MeshPhysicalMaterial({
-    specularIntensity: 0.39,
-    sheen: 0.37,
+    specularIntensity: 0.31,
+    sheen: 0.29,
     sheenRoughness: 0.65,
     sheenColor: new THREE.Color(options.color).lerp(new THREE.Color("#bba995"), 0.47),
     color: options.color,
@@ -894,11 +921,11 @@ export const createCoatMaterial = (uniforms: CoatUniforms, options: CoatOptions)
       shader.uniforms.uCoatImage = { value: options.skin.coat };
       const coatVarying = WRAP_GLSL + "varying vec3 vCoatUV; varying vec3 vNeckUV;\n";
       shader.uniforms.uWrap = { value: new THREE.Vector2(+options.gear.fore, +options.gear.hind) };
-      shader.vertexShader = "uniform float uFlare; attribute vec3 coatProjection; attribute vec3 neckProjection;\n"
+      shader.vertexShader = "uniform float uFlare; attribute vec4 coatProjection; attribute vec3 neckProjection;\n"
         + coatVarying + COAT_SHADE_VERTEX + shader.vertexShader
         .replace("#include <skinnormal_vertex>", WRAP_NORMAL + "\n#include <skinnormal_vertex>")
         .replace(
-          "#include <project_vertex>", "vOpenSky = coatSky(transformed, normalize(objectNormal), position);\n#include <project_vertex>");
+          "#include <project_vertex>", "vOpenSky = coatProjection.w * coatSky(transformed, normalize(objectNormal), position);\n#include <project_vertex>");
       shader.fragmentShader = "uniform vec2 uSand; uniform sampler2D uCoatImage; varying float vOpenSky; varying vec3 vCoatUV;\n"
         + WRAP_GLSL + shader.fragmentShader;
       shader.uniforms.uSocks = { value: options.skin.socks };

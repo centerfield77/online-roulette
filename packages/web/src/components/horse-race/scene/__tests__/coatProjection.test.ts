@@ -29,6 +29,26 @@ it("attaches bounded coordinates without moving vertices or changing saddle UVs"
   mesh.dispose();
 });
 
+it("shades a recessed shoulder on both sides without darkening the exposed muscle or moving legs", () => {
+  const exposure = (side: number, shoulder: number, lip: number) => {
+    const geometry = new THREE.BufferGeometry();
+    const points = [[0, 0], [-0.09, 0], [0.09, 0], [0, -0.09], [0, 0.09]];
+    geometry.setAttribute("position", new THREE.Float32BufferAttribute(points.flatMap(([x, y], i) =>
+      [0.62 + x, shoulder + y, side * (0.25 + (i ? lip : 0))]), 3));
+    geometry.setAttribute("normal", new THREE.Float32BufferAttribute(points.flatMap(() => [0, 0, side]), 3));
+    const projection = fitCoatUV(geometry).getAttribute("coatProjection");
+    geometry.dispose();
+    return projection.getW(0);
+  };
+  const pocket = exposure(1, 1.46, 0.028);
+  expect(pocket).toBeLessThan(0.85);
+  expect(pocket).toBeGreaterThan(0.4);
+  expect(exposure(-1, 1.46, 0.028)).toBeCloseTo(pocket);
+  expect(exposure(1, 1.46, -0.028)).toBe(1);
+  expect(exposure(1, 1.46, 0)).toBe(1);
+  expect(exposure(1, 0.55, 0.028)).toBe(1);
+});
+
 it("blends the shoulder into the throat without double exposing the two plates", () => {
   const mesh = new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute([
     0.12, 1.42, 0.32, 0.78, 1.58, 0.24, 1.07, 1.91, 0.18, 1.07, 1.91, -0.18,

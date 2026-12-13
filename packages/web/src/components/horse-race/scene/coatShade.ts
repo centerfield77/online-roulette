@@ -97,7 +97,17 @@ export const COAT_INDIRECT = /* glsl */ `
   #ifdef COAT_SKIN
     visibility *= vOpenSky;
   #endif
-  reflectedLight.indirectDiffuse *= mix(vec3(0.058,0.046,0.027), vec3(1.0), visibility);
+  // The horizon at the track is greener than the sky over the course.
+  // Only downward-facing hairs pick up the reflected ground colour,
+  // strongest underneath the chest and in the crook of the neck.
+  vec3 bounce = vec3(0.058, 0.046, 0.027);
+  #if defined(COAT_SKIN) || defined(COAT_MUZZLE)
+    vec3 ground = mix(vec3(1.015, 1.0, 0.87), vec3(1.11, 0.94, 0.80), uSand.x);
+    float underside = 1.0 - smoothstep(-0.56, 0.41, vCoatUp);
+    reflectedLight.indirectDiffuse *= mix(vec3(1.0), ground, underside * shortCoat);
+    bounce += ground * 0.16 * underside * shortCoat;
+  #endif
+  reflectedLight.indirectDiffuse *= mix(bounce, vec3(1.0), visibility);
   reflectedLight.indirectSpecular *= visibility;
   #ifdef USE_SHEEN
     sheenSpecularIndirect *= visibility;
