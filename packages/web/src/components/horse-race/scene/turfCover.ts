@@ -61,6 +61,7 @@ export const MOWING_GLSL = TURF_PATCH_COORD_GLSL + /* glsl */ `
 `;
 
 export const CUT_PIGMENT_GLSL = /* glsl */ `
+  uniform mat4 projectionMatrix;
   // At a shallow angle each line of sight crosses several leaves.
   // Their waxy surfaces scatter the sky reflection and the green
   // fibres absorb some of the light transmitted through them. A thin
@@ -97,9 +98,16 @@ export const CUT_PIGMENT_GLSL = /* glsl */ `
     vec3 straw = vec3(0.56, 0.23, -0.32);
     // Between several unresolved blades some of the sky light comes
     // from the surrounding canopy. Keep the deeper gaps and prints.
-    float distant = smoothstep(9.0, 42.0, distance(cameraPosition, world));
+    // A zoom restores the separation of neighbouring leaves even when
+    // the stand camera hasn't moved. Estimate the ground span of the
+    // frame in the direction of view rather than using range alone.
+    float fieldHeight = 2.0 / (gl_FragCoord.w * projectionMatrix[1][1]);
+    float span = fieldHeight / max(0.12, eye.y);
+    float distant = smoothstep(6.0, 39.0, span);
     float unresolved = distant * (1.0 - flattened) * smoothstep(0.0, 0.067, skyDiffuse.g);
-    vec3 leafLight = mix(skyDiffuse, vec3(0.055, 0.095, 0.059), unresolved * 0.34);
+    // In open shade the reflected light of neighbouring clumps fills
+    // narrow hollows. The exposed root mat remains dark under the shoe.
+    vec3 leafLight = mix(skyDiffuse, vec3(0.055, 0.095, 0.059), unresolved * 0.64);
     vec3 sky = leafLight * vec3(0.34, 0.0, 0.035) + uSkyHorizon * (0.18 * leafLight.g + 0.003 * through);
     sky += leafLight - skyDiffuse;
     filtered += mix(skyDiffuse * straw, sky, clearShade) * scatter;
