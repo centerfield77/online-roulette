@@ -12,6 +12,31 @@ it("keeps the expression tied to the rider and replay time, including the final 
   expect(poseRiderFace(out, 597, racing)).toEqual(drive);
 });
 
+it("keeps breathing and blinking continuous across the line as the gallop clock disengages", () => {
+  const out = new THREE.Vector4();
+  for (let i = 0; i < 240; i++) {
+    const time = 69 + i / 60;
+    const before = poseRiderFace(out, 597, { ...racing, raceElapsed: time }).clone();
+    poseRiderFace(out, 597, { ...racing, raceElapsed: undefined, expressionTime: time });
+    expect(out).toEqual(before);
+  }
+});
+
+it("releases the jaw and breathes deeper while slowing on the run-out", () => {
+  const out = new THREE.Vector4();
+  let low = 1, high = 0;
+  for (let i = 0; i < 150; i++) {
+    poseRiderFace(out, 13, { ...racing, speed: 7, effort: 0, raceElapsed: undefined,
+      expressionTime: 73 + i / 60, runOut: 1 });
+    low = Math.min(low, out.x);
+    high = Math.max(high, out.x);
+    expect(out.y).toBeLessThan(0.1);
+  }
+  expect(low).toBeGreaterThan(0.3);
+  expect(high - low).toBeGreaterThan(0.4);
+  expect(high).toBeLessThanOrEqual(1);
+});
+
 it("blinks briefly and continues to breathe without requiring a change in the stride", () => {
   const out = new THREE.Vector4();
   let closed = 0, parting = 0, narrow = 1;

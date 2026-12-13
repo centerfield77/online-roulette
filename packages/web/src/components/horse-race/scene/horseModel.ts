@@ -348,8 +348,10 @@ export class HorseModel {
    * @param effort 追い込み具合 0..1（騎手のアクション）
    * @param raceElapsed 発走からの秒数。ゲート待機中は負、パドックと入線後は未指定
    * @param distance ゲートからの走行距離。リプレイでも同じ時刻・位置で同じ脚が接地する
+   * @param expressionTime 入線後も連続する発走からの秒数。騎手の呼吸とまばたきに使う
    */
-  update(dt: number, speed: number, effort = 0, raceElapsed?: number, turnLean = 0, runOut = 0, distance?: number) {
+  update(dt: number, speed: number, effort = 0, raceElapsed?: number, turnLean = 0, runOut = 0,
+    distance?: number, expressionTime?: number) {
     if (distance === undefined) {
       this.coatUniforms.uSand.value.set(0, 0);
       this.coatUniforms.uSpray.value = 0;
@@ -387,6 +389,7 @@ export class HorseModel {
     frame.bodyPitch = this.body.rotation.z;
     frame.neckPitch = this.neck.rotation.z;
     frame.raceElapsed = raceElapsed;
+    frame.expressionTime = expressionTime;
     frame.turnLean = turnLean;
     if (this.jockey.visible) this.poseMountedRider();
   }

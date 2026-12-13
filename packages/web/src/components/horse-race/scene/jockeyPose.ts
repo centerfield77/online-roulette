@@ -13,6 +13,8 @@ export interface JockeyPoseInput {
   bodyPitch: number;
   neckPitch: number;
   raceElapsed?: number;
+  /** Keeps the breathing cycle going after the gallop clock stops at the wire. */
+  expressionTime?: number;
   runOut?: number;
   /** Positive radians lean into a turn toward the horse's local +Z. */
   turnLean?: number;

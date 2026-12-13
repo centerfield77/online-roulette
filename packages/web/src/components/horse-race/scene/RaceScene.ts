@@ -1487,7 +1487,8 @@ export class RaceScene {
       horse.setKickback(dirtMetresRun(this.surface, this.path, this.startX, x, z), GOING_WETNESS[this.going],
         this.spray?.at(i, elapsed) ?? 0);
       horse.finishAlignment = 1 - THREE.MathUtils.smootherstep(Math.abs(raw - FINISH_X), 0.48, 7.5);
-      horse.update(Math.min(dt, 0.12), this.speeds[i], effort, raw > FINISH_X ? undefined : elapsed, turnLean, runOut, x - this.startX);
+      horse.update(Math.min(dt, 0.12), this.speeds[i], effort, raw > FINISH_X ? undefined : elapsed,
+        turnLean, runOut, x - this.startX, elapsed);
       if (horse.hoofStrikes && this.speeds[i] > 1.5) {
         // 接地影と同じ蹄底を使う。歩幅と進路が変わっても足跡と砂煙の起点を合わせる。
         const dirX = Math.cos(horse.root.rotation.y), dirZ = -Math.sin(horse.root.rotation.y);

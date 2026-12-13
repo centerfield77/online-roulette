@@ -10,13 +10,20 @@ export function poseRiderFace(out: THREE.Vector4, seed: number, input: JockeyPos
   const push = drive * clamp(effort, 0, 1) * (1 - runOut);
   const offset = (seed >>> 11) % 193 / 193;
   const habit = (seed >>> 3) % 103 / 102;
-  const time = raceElapsed ?? phase * 0.077;
+  const time = raceElapsed ?? input.expressionTime ?? phase * 0.077;
   // A longer exhale on the drive, followed by a shorter intake. Some
   // riders clench their jaw, others breathe through parted lips.
   const cycle = time * (3.57 + 1.46 * offset) + 6.28 * habit;
   const exhale = smoothstep(Math.sin(cycle + 0.32 * Math.sin(cycle)), -0.81, 0.98);
-  const opening = drive * (0.22 + 0.57 * habit) * exhale + push * (0.08 + 0.13 * habit);
-  const strain = drive * (0.13 + 0.13 * (1 - habit)) + push * (0.58 + 0.14 * Math.sin(phase));
+  // Ease the jaw open on the run-out. A rider who ran with clenched
+  // teeth still needs air as the horse slows below galloping speed.
+  const recover = smoothstep(runOut, 0, 0.65);
+  const pant = smoothstep(speed, 0.6, 7) * (0.32 + 0.17 * habit + 0.51 * exhale);
+  const racing = drive * (0.045 + 0.16 * habit + (0.32 + 0.29 * habit) * exhale)
+    + push * (0.10 + 0.085 * habit);
+  const opening = THREE.MathUtils.lerp(racing, pant, recover);
+  const strain = (1 - 0.61 * recover) * drive * (0.12 + 0.13 * (1 - habit) + 0.06 * (1 - exhale))
+    + push * (0.57 + 0.12 * Math.sin(phase));
   // Fast upper-lid descent, slower return. The eyes lead the head
   // slightly into the bend.
   const period = 3.8 + habit * 2.24;
