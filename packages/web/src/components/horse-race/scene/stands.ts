@@ -1,5 +1,4 @@
 import * as THREE from "three";
-import { createSceneryShade } from "./sceneryShade";
 import { CROWD_LIGHT_VERTEX } from "./crowdLight";
 import { spectatorCount, standingCount, wardrobe } from "./standWardrobe";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
@@ -190,20 +189,6 @@ export function createCrowdVariants(separatePoses = false) {
     },
     attribute: () => new THREE.InstancedBufferAttribute(new Float32Array(values), 4),
   };
-}
-
-/** A single batch of soft contact shadows under the standing spectators. */
-export function addCrowdShadows(people: THREE.InstancedMesh, first: number) {
-  const shadows = createSceneryShade(people.count - first, 0.49);
-  shadows.geometry.scale(1.38, 1, 1.26);
-  const matrix = new THREE.Matrix4();
-  for (let i = first; i < people.count; i++) {
-    people.getMatrixAt(i, matrix);
-    matrix.elements[13] -= matrix.elements[5] - 0.006;
-    shadows.setMatrixAt(i - first, matrix);
-  }
-  people.add(shadows);
-  people.addEventListener("dispose", () => shadows.dispose());
 }
 
 export interface CrowdUniforms {
@@ -402,7 +387,10 @@ export const createCrowdMaterial = (uniforms: LitCrowd) => {
           float shoulders = smoothstep(0.33,0.73,height) * (1.0 - head);
           float tilt = 0.041*sway + 0.077*urge*call - 0.42*leanOut;
           p.xz += right * (0.047 * scan * head + position.x * shoulders * 0.076);
-          p.y += (height - uv.y) * 1.56 * length(world[1].xyz) + head * tilt * (uv.x - 0.5);
+          // A few rows of transparent pixels precede the sole in both
+          // atlases. Let the tread trim that margin at the ankle.
+          p.y += (height - uv.y) * 1.56 * length(world[1].xyz) + head * tilt * (uv.x - 0.5)
+            - 0.009 * (1.0 - smoothstep(0.0,0.16,height));
           vExposure *= 0.76 + 0.24*smoothstep(0.46,1.0,height);
         #else
           vec2 turn = facing + across * scan;

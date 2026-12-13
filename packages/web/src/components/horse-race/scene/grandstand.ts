@@ -1,13 +1,13 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import {
-  addCrowdShadows, createCrowdVariants, createSpectatorGeometry, createCrowdMaterial,
+  createCrowdVariants, createSpectatorGeometry, createCrowdMaterial,
   createFacadeMaterial, createRoofMaterial, createSeatMaterial, STEPS_PER_ROW,
 } from "./stands";
 import { pavilionSpectators } from "./pavilionSpectators";
 import { cullStaticBatch } from "./staticBatch";
 import { createRaceViewers } from "./raceSpectators";
-import { bakeCrowdLight } from "./crowdLight";
+import { addCrowdShadows, bakeCrowdLight } from "./crowdLight";
 import { receiveStandShadow, ROOF, STANDS, standShadeMargin } from "./standCanopy";
 import { apronSpot, gestures, type RaceViewer } from "./spectatorMotion";
 import { createConcreteMaterial } from "./props";

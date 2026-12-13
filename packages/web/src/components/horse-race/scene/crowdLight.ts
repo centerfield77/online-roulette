@@ -1,4 +1,28 @@
 import * as THREE from "three";
+import { createSceneryShade } from "./sceneryShade";
+import { standingCount } from "./standWardrobe";
+
+/** Share one draw between the open apron and the narrower seating treads. */
+export function addCrowdShadows(people: THREE.InstancedMesh, apronStart: number) {
+  const shadows = createSceneryShade(people.count, 0.49);
+  const variant = people.geometry.getAttribute("aVariant");
+  const apron = new THREE.Vector3(1.38, 1, 1.26);
+  const step = new THREE.Vector3(0.82, 1, 0.56);
+  const matrix = new THREE.Matrix4();
+  let count = 0;
+  for (let i = 0; i < people.count; i++) {
+    // The lap-only portraits have no feet and cannot stand up.
+    if (variant.getX(i) >= standingCount) continue;
+    people.getMatrixAt(i, matrix);
+    // A seated pose lowers the hips, never the floor under the shoes.
+    matrix.elements[13] += variant.getW(i) - matrix.elements[5] + 0.006;
+    matrix.scale(i < apronStart ? step : apron);
+    shadows.setMatrixAt(count++, matrix);
+  }
+  shadows.count = count;
+  people.add(shadows);
+  people.addEventListener("dispose", () => shadows.dispose());
+}
 
 type Viewer = { x: number; z: number; floor: number; height: number };
 

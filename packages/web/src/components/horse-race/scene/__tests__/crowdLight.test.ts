@@ -1,11 +1,35 @@
 import * as THREE from "three";
-import { bakeCrowdLight } from "../crowdLight";
+import { addCrowdShadows, bakeCrowdLight } from "../crowdLight";
+import { standingCount } from "../standWardrobe";
 
 function seats(...centres: number[][]) {
   const mesh = new THREE.InstancedMesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial(), centres.length);
   centres.forEach(([x,y,z], i) => mesh.setMatrixAt(i, new THREE.Matrix4().makeTranslation(x,y,z)));
   return mesh;
 }
+
+it("keeps shoe shadows on each tread as seated fans rise, omitting lap-only portraits", () => {
+  const people = seats([0,1.52,0], [1,1.16,0], [2,1.16,0], [3,1,1]);
+  people.geometry.setAttribute("aVariant", new THREE.InstancedBufferAttribute(new Float32Array([
+    1,1,0,0, 2,1,1,0.36, standingCount,1,0,0, 3,1,0,0,
+  ]), 4));
+  addCrowdShadows(people, 3);
+  const shadows = people.children[0] as THREE.InstancedMesh;
+  const matrix = new THREE.Matrix4();
+  expect(shadows.count).toBe(3);
+  for (const i of [0, 1]) {
+    shadows.getMatrixAt(i, matrix);
+    expect(matrix.elements[13]).toBeCloseTo(0.526);
+    expect(matrix.elements[10]).toBeLessThan(1.02);
+  }
+  shadows.getMatrixAt(2, matrix);
+  expect(matrix.elements[12]).toBe(3);
+  expect(matrix.elements[13]).toBeCloseTo(0.006);
+  expect(matrix.elements[10]).toBeGreaterThan(1);
+  const dispose = jest.spyOn(shadows,"dispose");
+  people.dispose();
+  expect(dispose).toHaveBeenCalledTimes(1);
+});
 
 it("casts from the raised seats onto the standing row and shades the side facing a neighbour", () => {
   const near = seats([2.2, 0, 0], [2.2, 0, 8]);
