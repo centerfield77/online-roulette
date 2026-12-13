@@ -15,7 +15,7 @@ const BACK = new THREE.Vector3(-1, 0, 0);
 function makeSwitch(seed: number) {
   const positions: number[] = [], uvs: number[] = [], colors: number[] = [];
   const fibres: number[] = [];
-  const flutterSin: number[] = [], flutterCos: number[] = [];
+  const flutterSin: number[] = [], flutterCos: number[] = [], draft: number[] = [];
   const joints: number[] = [], weights: number[] = [], indices: number[] = [];
   const seedAngle = (seed % 617) * 0.01;
   function bind(along: number) {
@@ -40,9 +40,13 @@ function makeSwitch(seed: number) {
       const width = radius * (outer ? 1 : 0.70) * (1 + (outer ? 0.078 : 0.030) * wave);
       const angle = phi + 0.11 * Math.sin(3.6 * t + seedAngle) * t;
       positions.push(-along * LENGTH, Math.cos(angle) * width * 0.82, Math.sin(angle) * width);
-      // A few neighbouring locks share their motion. Toward the cut ends,
-      // the translucent guard hairs can lag independently of the dense core.
-      const fringe = outer ? THREE.MathUtils.smoothstep(t, 0.54, 1) ** 2 : 0;
+      // Reduce the stroke as the shell tapers so the two sides of the
+      // switch don't fold through one another at the tips.
+      const fringe = outer ? THREE.MathUtils.smoothstep(t, 0.33, 1) ** 2 * Math.min(1, radius / 0.068) : 0;
+      // Separate a few ridges along the outer layer as air reaches the
+      // switch. Keep the underside continuous where the tail is attached.
+      const ridge = outer ? THREE.MathUtils.smoothstep(t, 0.17, 0.62) * (1 - 0.68 * tip) * wave : 0;
+      draft.push(0, 0.022 * ridge * Math.cos(angle), 0.016 * ridge * Math.sin(angle));
       const lag = 1.28 * Math.sin(3 * phi + seedAngle) + 0.27 * Math.sin(5 * phi + 1.2 * t);
       flutterSin.push(0.009 * fringe * Math.sin(lag), 0.057 * fringe * Math.cos(lag), 0.030 * fringe * Math.sin(lag + 0.45));
       flutterCos.push(-0.009 * fringe * Math.cos(lag), 0.057 * fringe * Math.sin(lag), -0.030 * fringe * Math.cos(lag + 0.45));
@@ -76,6 +80,10 @@ function makeSwitch(seed: number) {
         - 0.013 * THREE.MathUtils.smoothstep(t, 0.55, 1);
       const shade = (1.07 + 0.39 * Math.cos(phase * 4)) * (0.79 + 0.33 * spread);
       const sway = 0.006 * spread * Math.sin(phase);
+      // At speed the guard hairs grow out over the sloping croup above
+      // the dock. Their short, curved roots remain embedded in the skin.
+      const crest = Math.max(0, Math.cos(a));
+      const shoulder = crest * (1 - THREE.MathUtils.smoothstep(t, 0.10, 0.70));
       for (const edge of [-1, 1]) {
         const w = edge * width * (1 - 0.96 * t * t);
         const arch = 0.012 * (1 - spread);
@@ -84,6 +92,7 @@ function makeSwitch(seed: number) {
         uvs.push(tex + (edge + 1) * 0.008, 0.98 - 0.82 * t);
         fibres.push(127 * edge, 127);
         colors.push(shade, shade * 0.986, shade * 0.978);
+        draft.push(0.052 * shoulder, (0.015 + 0.013 * spread) * shoulder, 0.015 * spread * Math.sin(a));
         flutterSin.push(0, sway * Math.cos(a), 0);
         flutterCos.push(0, 0, sway * Math.sin(a));
         bind(along);
@@ -118,8 +127,12 @@ function makeSwitch(seed: number) {
         const radius = 0.039 + 0.063 * Math.sin(Math.PI * t) + 0.045 * loose * tip + 0.016 * split;
         const a = angle + 0.22 * Math.sin(3.6 * t + phase) + 0.16 * split;
         const lift = 0.020 * Math.sin(7.2 * t + phase) * t + 0.019 * split;
-        const sway = 0.072 * tip * (0.48 + 0.52 * loose);
-        const flutter = phase - t * 2.8 + 0.22 * split;
+        // A lock clears the dense switch before its tip catches air.
+        // Fine filaments trail their parent and share its exact root.
+        const release = THREE.MathUtils.smoothstep(t, 0.06 + 0.18 * loose, 0.78);
+        const fan = release * (0.022 + 0.067 * loose * loose) * (1 - 0.36 * tip);
+        const sway = (0.072 * tip + 0.034 * release * (1 - tip)) * (0.48 + 0.52 * loose);
+        const flutter = phase - (2.68 + 1.24 * loose) * t - (fine ? 0.36 * release : 0) + 0.22 * split;
         for (const edge of [-1, 1]) {
           const w = edge * spread * (fine ? 0.24 : 0.87) * (1 - 0.95 * tip);
           const b = a + 0.78 * Math.sin(phase + 3.2 * t) + 0.9 * split;
@@ -128,6 +141,7 @@ function makeSwitch(seed: number) {
           uvs.push(tex + (edge + 1) * (fine ? 0.005 : 0.016), 1 - t);
           fibres.push(127 * edge, fine ? 127 : 64);
           colors.push(shade, shade * 0.974, shade * 0.953);
+          draft.push(0, fan * Math.cos(a), 0.78 * fan * Math.sin(a));
           flutterSin.push(0, sway * Math.cos(flutter) - 0.030 * tip, 0.58 * sway * Math.sin(flutter));
           flutterCos.push(0, sway * Math.sin(flutter), -0.58 * sway * Math.cos(flutter));
           bind(along);
@@ -147,7 +161,7 @@ function makeSwitch(seed: number) {
   geometry.setAttribute("skinIndex", new THREE.Uint16BufferAttribute(joints, 4));
   geometry.setAttribute("skinWeight", new THREE.Float32BufferAttribute(weights, 4));
   geometry.morphTargetsRelative = true;
-  geometry.morphAttributes.position = [new THREE.Float32BufferAttribute(flutterSin, 3), new THREE.Float32BufferAttribute(flutterCos, 3)];
+  geometry.morphAttributes.position = [flutterSin, flutterCos, draft].map(shape => new THREE.Float32BufferAttribute(shape, 3));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
   // Average the normal on the UV seam without joining the different UVs.
@@ -255,7 +269,9 @@ export class HorseTail {
     this.mesh.bind(new THREE.Skeleton(this.bones));
     this.mesh.name = "Horse tail";
     this.mesh.castShadow = this.mesh.receiveShadow = true;
-    this.mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(-0.55, -0.53, 0), 0.94);
+    // Cover both the hanging tips and the high, windblown locks at
+    // full stretch, so the last hairs don't pop out at the frame edge.
+    this.mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(-0.64, -0.45, 0), 1.07);
     // Embed the first part of the dock under the croup in every gait.
     this.mesh.position.set(-0.925, 1.635, 0);
     this.update(0, 0, 0, 0);
@@ -329,18 +345,21 @@ export class HorseTail {
     const fringe = this.mesh.morphTargetInfluences!;
     fringe[0] = gallop * Math.sin(fringePhase);
     fringe[1] = gallop * Math.cos(fringePhase);
+    fringe[2] = gallop * air;
     let currentHeave = heave;
     this.previous.identity();
     for (let i = 0; i < JOINTS; i++) {
       const t = i / (JOINTS - 1);
-      // The short dock points rearward. Hair below it hangs close to the
-      // hocks at a walk and streams out under the relative wind at a gallop.
       const fall = 1 - Math.exp(-t * 8);
       const walkPitch = 0.35 + 1.22 * fall;
       const arch = Math.exp(-(((t - 0.46) / 0.32) ** 2));
       const freeEnd = THREE.MathUtils.smoothstep(t, 0.68, 1);
-      const runPitch = 0.34 + 0.27 * fall - 0.35 * arch - 0.25 * t - 0.12 * freeEnd
+      // At speed the short dock follows the descending croup while
+      // the rest streams back. Wind alone leaves the walk unchanged.
+      const dock = gallop * (1 - THREE.MathUtils.smoothstep(t, 0, 0.36));
+      const trailing = 0.34 + 0.27 * fall - (0.35 + 0.04 * gallop) * arch - 0.25 * t - 0.12 * freeEnd
         + 0.075 * Math.sin(this.offset + t * 4.5);
+      const runPitch = THREE.MathUtils.lerp(trailing, 0.67 + 0.045 * Math.sin(this.offset), dock);
       const walk = 0.016 * (1 - gallop) * t * Math.sin(phase - 4.2 * t + this.offset);
       const aim = THREE.MathUtils.lerp(walkPitch, runPitch, air) + walk;
       const sway = t * (side + (1 - gallop) * (0.055 * Math.sin(phase * 0.5 - 2.8 * t) + 0.22 * swish));
@@ -357,7 +376,9 @@ export class HorseTail {
       // angular oscillations. Take its slope across this fixed-length segment.
       // A rising croup thus lifts the dock first while the switch still trails.
       const nextT = (i + 1) / (JOINTS - 1);
-      const lag = travelTime * nextT * (0.70 + 0.30 * nextT);
+      // Near the dock the wave follows the pelvis closely. Keep the
+      // original transit time at the end of the freely swinging hair.
+      const lag = travelTime * nextT * (0.34 + 0.66 * nextT);
       const nextHeave = this.delayedHeave(lag);
       const slope = THREE.MathUtils.clamp((currentHeave - nextHeave) * excitation * (1 + 0.47 * freeEnd) * (JOINTS - 1) / LENGTH, -0.64, 0.64);
       currentHeave = nextHeave;

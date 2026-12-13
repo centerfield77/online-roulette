@@ -120,6 +120,51 @@ it("keeps the dock inside the rump and lets the switch hang at a walk and stream
   expect(tip().x).toBeLessThan(-0.8);
 });
 
+it("全力走の一完歩を通じて尾根は腰の傾斜に沿い、途中から毛束が横に広がってなびく", () => {
+  const map = new THREE.Texture();
+  const tail = new HorseTail(3303216448, "#342822", map);
+  const { mesh } = tail;
+  const { fibre, uv } = mesh.geometry.attributes;
+  const locks: number[] = [];
+  const ends: number[] = [];
+  for (let i = 0; i < fibre.count; i++) {
+    // Sample the broad locks halfway down each strip, ignoring the core and flyaways.
+    if (fibre.getX(i) < 0 && fibre.getY(i) > 0 && fibre.getY(i) < 1 && uv.getY(i) === 0.5) locks.push(i);
+    if (fibre.getY(i) > 0 && uv.getY(i) === 0) ends.push(i);
+  }
+  expect(locks.length).toBeGreaterThan(0);
+  expect(ends.length).toBeGreaterThan(0);
+  const point = new THREE.Vector3();
+  const tipsInView = () => ends.every(i => mesh.boundingSphere!.containsPoint(mesh.getVertexPosition(i, point)));
+  const spread = () => {
+    const centres = locks.map(i => (mesh.getVertexPosition(i, point).z + mesh.getVertexPosition(i + 1, point).z) / 2);
+    return Math.max(...centres) - Math.min(...centres);
+  };
+  tail.update(0, 1.5, 0, 0, true);
+  mesh.updateMatrixWorld(true);
+  expect(tipsInView()).toBe(true);
+  const walking = spread();
+  const angles: number[] = [], widths: number[] = [];
+  for (let i = 0; i < 24; i++) {
+    tail.update(0, 17, 2 * Math.PI * i / 24, 10, true);
+    mesh.updateMatrixWorld(true);
+    expect(tipsInView()).toBe(true);
+    const joints = mesh.skeleton.bones.map(bone => bone.getWorldPosition(new THREE.Vector3()));
+    const pitch = (a: number, b: number) => Math.atan2(joints[a].y - joints[b].y, joints[a].x - joints[b].x);
+    const dock = pitch(0, 2);
+    expect(dock).toBeGreaterThan(Math.PI / 8);
+    expect(dock).toBeLessThan(Math.PI / 3);
+    angles.push(pitch(4, 8));
+    widths.push(spread());
+  }
+  expect(Math.min(...angles)).toBeLessThan(0);
+  expect(Math.max(...angles)).toBeGreaterThan(0.2);
+  expect(Math.min(...widths)).toBeGreaterThan(walking + 0.025);
+  tail.dispose();
+  mesh.geometry.dispose();
+  map.dispose();
+});
+
 it.each([0.98, 1.02])("直線で歩調が変わっても、リプレイの最初のコマで尻尾に伝わる腰の動きが一致する（%s倍）", rate => {
   const seed = 3303216448;
   const speed = 18, fraction = speed / 16;
