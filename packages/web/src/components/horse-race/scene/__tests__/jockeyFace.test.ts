@@ -141,6 +141,24 @@ it.each([-1, 0, 1])("moves the jaw and cheeks independently on rider profile %i"
   mesh.material.dispose();
 });
 
+it.each([-1, 0, 1])("rounds the nose from the bridge to the columella, profile %i", profile => {
+  const face = faceShape(new THREE.Vector3(profile, profile, profile));
+  const p = face.getAttribute("position"), uv = face.getAttribute("uv");
+  const ridge: THREE.Vector2[] = [];
+  for (let i = 0; i < p.count; i++) {
+    if (p.getX(i) > 0.06 && Math.abs(uv.getY(i)) < 0.001 && uv.getX(i) >= -0.029 && uv.getX(i) < -0.006) {
+      ridge.push(new THREE.Vector2(p.getX(i), p.getY(i)));
+    }
+  }
+  const tangents = ridge.slice(1).map((v, i) => v.clone().sub(ridge[i]).normalize());
+  // Crossing from below the tip to the bridge, distribute the change
+  // of direction across the arc instead of leaving a sharp apex.
+  expect(tangents[0].x).toBeGreaterThan(0.4);
+  expect(tangents[tangents.length - 1].x).toBeLessThan(-0.25);
+  for (let i = 1; i < tangents.length; i++) expect(tangents[i].dot(tangents[i - 1])).toBeGreaterThan(0.96);
+  face.dispose();
+});
+
 it("keeps the lip and nostril landmarks attached to the sculpt across different facial proportions", () => {
   const narrow = faceShape(new THREE.Vector3(-1,-1,-1));
   const wide = faceShape(new THREE.Vector3(1,1,1));

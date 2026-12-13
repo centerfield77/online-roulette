@@ -17,7 +17,13 @@ export function faceShape(features: THREE.Vector3) {
     [0.032, 0.106, -0.087, 0.09], [0.05, 0.106, -0.09, 0.086], [0.073, 0.089, -0.088, 0.082], [0.10, 0.071, -0.068, 0.066],
   // Concentrate the same number of meridians over the nose and lips.
   // The front of the skull is at pi before rotating into the rider frame.
-  ], FACE_SIDES, undefined, (_x, _top, _bottom, a) => a + 0.54 * Math.sin(a)).rotateZ(Math.PI / 2);
+  ], FACE_SIDES, undefined, (_x, _top, _bottom, a) => a + 0.54 * Math.sin(a), false,
+  sections => sections.flatMap(([y], i) => {
+    if (i === sections.length - 1) return [i];
+    // Resolve the turn under the tip and the raised lip of each nostril.
+    const steps = y >= -0.033 && y < -0.009 ? 6 : 3;
+    return Array.from({ length: steps }, (_, j) => i + j / steps);
+  })).rotateZ(Math.PI / 2);
   const pos = g.getAttribute("position"), colors: number[] = [];
   const breath = pos.clone(), effort = pos.clone();
   // Keep the original section coordinates for pigment. Width, chin height
@@ -32,9 +38,10 @@ export function faceShape(features: THREE.Vector3) {
     landmarks.setXY(i, y, pos.getZ(i));
     const front = THREE.MathUtils.smoothstep(x, 0.02, 0.083);
     const side = Math.sign(pos.getZ(i));
-    const noseTip = feature(y, z, -0.015 - 0.003 * projection, 0, 0.012, 0.013 + boneWidth * 0.002);
-    const bridge = feature(y, z, 0.009, 0, 0.031, 0.013 + 0.003 * boneWidth);
-    const wing = feature(y, z, -0.018, 0.017 + 0.002 * boneWidth, 0.009, 0.007);
+    const tipY = -0.016 - 0.0024 * projection;
+    const noseTip = feature(y, z, tipY, 0, 0.0135, 0.0122 + boneWidth * 0.0016);
+    const bridge = feature(y, z, 0.006, 0, 0.032, 0.013 + 0.002 * boneWidth);
+    const wing = feature(y, z, -0.018, 0.017 + 0.002 * boneWidth, 0.010, 0.0078);
     const socket = feature(y, z, 0.026, 0.045, 0.014, 0.021), cheek = feature(y, z, -0.01, 0.056, 0.026, 0.023);
     // The two peaks of the bow frame a shallower central dip. Keep the
     // lower lip full in the middle, narrowing at the tucked corners.
@@ -60,12 +67,12 @@ export function faceShape(features: THREE.Vector3) {
     const hollow = feature(y, z, -0.040, 0.061, 0.024, 0.024);
     // The rounded tip and the wings are separated by an oblique groove.
     // Leave the nasal spine below the tip visible in profile.
-    const columella = feature(y, z, -0.025 - 0.002 * projection, 0, 0.005, 0.0055);
-    const dome = feature(y, z, -0.015 - 0.003 * projection, 0.006, 0.008, 0.007);
+    const columella = feature(y, z, -0.026 - 0.002 * projection, 0, 0.0064, 0.0055);
+    const dome = feature(y, z, tipY - 0.001, 0.0056, 0.0086, 0.0066);
     const sulcus = feature(y, z - 0.27 * (y + 0.018), -0.019, 0.025 + 0.002 * boneWidth, 0.009, 0.004);
-    const nose = (0.0148 + 0.0036 * projection) * noseTip + (0.013 + 0.002 * projection) * bridge
-      + (0.010 + 0.0015 * boneWidth) * wing + 0.0044 * columella - 0.0044 * nostril - 0.0009 * philtrum
-      + 0.0019 * dome - 0.0021 * sulcus;
+    const nose = (0.0114 + 0.0031 * projection) * noseTip + (0.0141 + 0.002 * projection) * bridge
+      + (0.0087 + 0.0012 * boneWidth) * wing + 0.0024 * columella - 0.0036 * nostril - 0.0009 * philtrum
+      + 0.0029 * dome - 0.0015 * sulcus;
     const maxilla = feature(y, z, -0.043, 0, 0.020, 0.025);
     const midFace = (0.0053 + 0.0034 * mouthSet) * maxilla - 0.009 * socket
       + (0.009 + 0.0032 * boneWidth) * cheek - (0.00145 - 0.0005 * mouthSet) * smileLine
