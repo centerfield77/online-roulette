@@ -164,9 +164,9 @@ const DETAIL_VERTEX = /* glsl */ `
     // exposure through a joint in either direction, including the skirt.
     vec2 site = mix(hedgeSites.xy, hedgeSites.zw, 0.5 + position.x / 6.0);
     float tip = smoothstep(0.04, 1.52, position.y);
-    vec3 newLeaf = mix(vec3(0.60, 0.81, 1.06), vec3(1.29, 1.11, 0.71), site.y);
+    vec3 newLeaf = mix(vec3(0.74, 0.89, 1.06), vec3(1.13, 1.04, 0.89), site.y);
     vColor.rgb *= mix(vec3(0.64, 0.70, 0.75), newLeaf, tip)
-      * mix(0.57, 1.41, site.x);
+      * mix(0.76, 1.17, site.x);
   #endif
   // The boundary hedges are taller than their original planting modules.
   mat3 basis = mat3(extraModel);
@@ -268,11 +268,22 @@ const FOLIAGE = {
       float light = max(0.0, dot(vExtraNormal, uSunDir));
       vec3 bud = mix(vec3(0.013, 0.029, 0.015), vec3(0.031, 0.046, 0.011), warmth);
       leafColor += bud * fan * foot * (0.48 + 0.23 * light + 0.36 * young);
+      // On the clipped face the second row of leaves shades the gaps
+      // in the first. At telephoto scale these rows read as a continuous
+      // deep green band. Let the exposed top retain its pale shoots.
+      float layered = smoothstep(0.005, 0.034, leafSize);
+      vec3 interior = mix(vec3(0.014, 0.034, 0.016), vec3(0.036, 0.067, 0.029),
+        0.19 * swell + 0.31 * crown + 0.50 * openSky);
+      float overlap = (0.29 + 0.43 * layered) * (1.0 - 0.62 * openSky);
+      leafColor = mix(leafColor, interior * (0.39 + 0.61 * foot), overlap);
     #endif
     leafColor *= (0.86 + 0.30 * openSky) * (1.0 - 0.21 * uWetness);
     // Preserve the vertex shading baked into the clipped hedge.
     diffuseColor.rgb *= leafColor;
     float detailHeight = leafDepth * 0.010 + foliage.g * 0.007 + leafBroad.r * 0.012;
+    #ifdef USE_COLOR
+      detailHeight *= 0.94 - 0.49 * layered;
+    #endif
     float detailPeriod = 1.1;
   `,
   roughness: /* glsl */ `
