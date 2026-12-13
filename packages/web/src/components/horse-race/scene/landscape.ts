@@ -60,6 +60,7 @@ const GROUND_COLOR = /* glsl */ `
   float grassHeight = 0.0;
   float grassMask = 0.0;
   float lawnSky = 1.0;
+  float laneFilm = 0.0;
   {
     vec3 p = vLandWorld;
     if (all(lessThan(abs(p.xz - uPaddockFloor.xy), uPaddockFloor.zw))) discard;
@@ -108,6 +109,14 @@ const GROUND_COLOR = /* glsl */ `
       road *= 0.95 + 0.12 * patchiness.g - uWetness * (0.08 * worn + (0.11 + 0.29 * damp) * gutter);
       road *= max(0.54, 0.91 + 0.41 * grain - 0.1 * wheel + 0.09 * cover.g);
       road *= 0.82 + 0.18 * smoothstep(0.04, 0.33 + aa, abs(d - 2.26));
+      // Water stays in tyre depressions and against the kerb. The
+      // raised centre drains first. Keep reflections off the verge
+      // and attenuate them beneath the board, hedges and vehicles.
+      float pool = smoothstep(0.46, 0.78, 0.60 * damp + 0.40 * patchiness.r - 0.24 * grain);
+      float rut = wheel * (0.29 + 0.48 * damp);
+      float channel = gutter * (0.41 + 0.53 * damp);
+      laneFilm = smoothstep(0.24, 1.0, uWetness) * (1.0 - verge) * (1.0 - 0.92 * plan.g)
+        * min(1.0, 0.09 + max(rut, channel) + 0.43 * pool * (1.0 - edging));
       // Grass continues under the tubes. Contact near each socket
       // darkens the mown margin. The rest recovers unevenly between
       // posts, leaving isolated traces of exposed soil.
@@ -182,7 +191,7 @@ export const createFarGroundMaterial = (
       NOISE3D_GLSL + SURFACE_GLSL + SAND_VERGE_GLSL + TURF_COVER_GLSL +
       surfaceShadow(shader.fragmentShader).replace("#include <map_fragment>", GROUND_COLOR)
         .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
-          roughnessFactor = mix(roughnessFactor, mix(0.84, 0.54 + 0.20 * (1.0 - lawnSky), uWetness), grassMask);`)
+          roughnessFactor = mix(roughnessFactor - 0.57 * laneFilm, mix(0.84, 0.54 + 0.20 * (1.0 - lawnSky), uWetness), grassMask);`)
         .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
           vec3 grassNormal = vec3(0.0, 1.0, 0.0);
           if (uPaddockFloor.z == 0.0) {
@@ -199,8 +208,10 @@ export const createFarGroundMaterial = (
         .replace("#include <opaque_fragment>", `
           outgoingLight = mix(outgoingLight,
             canopyLight(outgoingLight, totalSpecular, reflectedLight.indirectDiffuse, vLandWorld, 0.0), grassMask);
-          if (uWetness > 0.0 && grassMask > 0.0) {
-            outgoingLight = wetReflection(outgoingLight, vLandWorld, grassNormal, uWetness * 0.13 * grassMask * lawnSky);
+          if (uWetness > 0.0 && grassMask + laneFilm > 0.0) {
+            vec3 wetUp = normalize(mix(grassNormal, vec3(0.0, 1.0, 0.0), 0.87 * laneFilm));
+            float gloss = uWetness * 0.13 * grassMask * lawnSky + 0.32 * laneFilm;
+            outgoingLight = wetReflection(outgoingLight, vLandWorld, wetUp, gloss);
           }
           #include <opaque_fragment>`);
   };
