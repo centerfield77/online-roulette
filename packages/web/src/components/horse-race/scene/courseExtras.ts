@@ -10,7 +10,7 @@ import { createFlowerBed, createLeafTips } from "./paddockFlowers";
 import { centroidColors } from "./centroidColors";
 import { hedgeBatches, seatHedge, seatPlanting, shadePlanter, softenCanopy } from "./coursePlanting";
 import { planterFringe, planterJoints, planterShade, visionPlanting } from "./visionBeds";
-import { hedgeShade, staggerHedgeJoints } from "./hedgeProfile";
+import { hedgeShade, jumpShade, staggerHedgeJoints } from "./hedgeProfile";
 import { createInfield } from "./infield";
 import { PATROL_TOWER_X, serviceSpurs } from "./infieldLayout";
 import { createGateCrew } from "./gateCrew";
@@ -448,10 +448,7 @@ function createCourseShadows() {
       const center = new THREE.Vector3();
       for (const matrix of transforms) {
         if (node === "SteepleHedge" || node === "SteepleFence") {
-          patch(matrix, center, 3.5, 8.8, 0.78, 5);
-          for (const z of [-2.74, 2.74]) {
-            patch(matrix, new THREE.Vector3(0, 0, z), 3.2, 1.25, 0.42, 2);
-          }
+          jumpShade(matrix, sun, node === "SteepleFence", patch);
         } else if (node === "HedgeSegment") hedgeShade(matrix, sun, hedgePatch);
         else if (node === "FlowerBed") planterShade(matrix, sun, sceneryGroundY, positions, patches, indices);
         else patch(matrix, center, 5.8, 4.7, 0.65, 3);

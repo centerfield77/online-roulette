@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { NAKAYAMA_INNER, TURF_HALF_WIDTH } from "../../../../utils/trackPath";
-import { clippedHedge, hedgeShade, roundBrushFence, staggerHedgeJoints } from "../hedgeProfile";
+import { clippedHedge, hedgeShade, jumpShade, roundBrushFence, staggerHedgeJoints } from "../hedgeProfile";
 
 it("changes the spacing along a hedge without splitting joins or moving either edge of a service gate", () => {
   const yaw = 0.65;
@@ -66,6 +66,25 @@ it.each([0, 0.48, 1.37])("projects a taller hedge farther from the sun after a h
     expect(offset.z).toBeGreaterThan(0);
     expect(offset.x / offset.z).toBeCloseTo(sun.x / sun.z);
   });
+});
+
+it.each([0, 1.48, Math.PI])("grounds each jump rail and projects the brush away from the sun at %f", yaw => {
+  const sun = new THREE.Vector3(-0.53, 0.45, -0.47).normalize();
+  const matrix = new THREE.Matrix4().makeRotationY(yaw).setPosition(12, 0, 7);
+  for (const bamboo of [false, true]) {
+    const anchors: THREE.Vector3[] = [];
+    jumpShade(matrix, sun, bamboo, (frame, center) => {
+      expect(frame.determinant()).toBeGreaterThan(0);
+      anchors.push(center.clone().applyMatrix4(frame));
+    });
+    const scale = (bamboo ? 1.8 : 1.9) / (2 * sun.y);
+    expect(anchors.some(p => Math.hypot(p.x - 12 + sun.x * scale, p.z - 7 + sun.z * scale) < 1e-5)).toBe(true);
+    const span = bamboo ? 0.64 : 0.96;
+    for (const x of [-span, span]) for (const z of [-2.84, 2.84]) {
+      const foot = new THREE.Vector3(x, 0, z).applyMatrix4(matrix);
+      expect(anchors.some(p => p.distanceTo(foot) < 1e-6)).toBe(true);
+    }
+  }
 });
 
 it("keeps adjoining hedge sections and roots fixed while varying the upper foliage", () => {

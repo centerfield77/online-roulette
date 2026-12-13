@@ -100,13 +100,36 @@ export function clippedHedge(source: THREE.BufferGeometry, variant: number) {
   return bush;
 }
 
+type ShadePatch = (matrix: THREE.Matrix4, center: THREE.Vector3, length: number, width: number, strength: number, steps: number) => void;
+
+/** The six-metre jumps run across the course. Shear the shadow of the
+ * upright brush onto the ground and seat the four ends of its white rails. */
+export function jumpShade(matrix: THREE.Matrix4, sun: THREE.Vector3, bamboo: boolean, patch: ShadePatch) {
+  const e = matrix.elements;
+  const half = bamboo ? 0.64 : 0.96;
+  const center = new THREE.Vector3();
+  patch(matrix, center, 2.7 + half, 8.8, 0.76, 5);
+  const height = (bamboo ? 1.8 : 1.9) * e[5] / Math.max(0.15, sun.y);
+  const x = -sun.x * height, z = -sun.z * height;
+  // Keep the projected face winding upwards, even when the sun moves
+  // to the other side of the obstacle on the opposite bend.
+  const side = x * e[0] + z * e[2] < 0 ? -1 : 1;
+  const projected = matrix.clone();
+  projected.elements[0] = side * x + 1.7 * half * e[0];
+  projected.elements[2] = side * z + 1.7 * half * e[2];
+  projected.elements[12] += x * 0.5;
+  projected.elements[14] += z * 0.5;
+  patch(projected, center, 1.22, 8.2, bamboo ? 0.51 : 0.61, 6);
+  for (const offset of [-2.84, 2.84]) {
+    patch(matrix, new THREE.Vector3(0, 0, offset), 3.2, 1.25, 0.42, 2);
+    for (const rail of [-half, half]) patch(matrix, new THREE.Vector3(rail, 0, offset), 0.83, 0.88, 0.73, 2);
+  }
+}
+
 /** Project the shoulders of a clipped row onto the existing terrain pass.
  * The local axes may be reversed on either side of a join. A world-space
  * sun must still cast all three lobes towards the same side of the row. */
-export function hedgeShade(
-  matrix: THREE.Matrix4, sun: THREE.Vector3,
-  patch: (matrix: THREE.Matrix4, center: THREE.Vector3, length: number, width: number, strength: number, steps: number) => void
-) {
+export function hedgeShade(matrix: THREE.Matrix4, sun: THREE.Vector3, patch: ShadePatch) {
   const e = matrix.elements;
   const dx = -(sun.x * e[0] + sun.z * e[2]) / (Math.max(0.15, sun.y) * (e[0] ** 2 + e[2] ** 2));
   const dz = -(sun.x * e[8] + sun.z * e[10]) / Math.max(0.15, sun.y);
