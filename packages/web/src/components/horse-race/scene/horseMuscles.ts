@@ -117,9 +117,13 @@ export function rollUpperLeg(bone: THREE.Bone, length: number, front: boolean, s
   // The radius starts opening before the folded cannon clears the
   // chest. Don't pull its skin back through the flexor tendons.
   const fold = front ? smoothstep(-bend, 1.61, 2.20) * smoothstep(sweep, 0.42, 0.94) : 0;
+  // While the hoof is sweeping back towards the belly the elbow still
+  // trails the breast. Let the radius tip forward about the fixed carpus,
+  // releasing the extra roll as the blade starts to slide forward.
+  const tuck = front ? smoothstep(-bend, 0.48, 1.60) * (1 - smoothstep(sweep, 0.04, 0.88)) : 0;
   const roll = gallop * (front
     ? 0.235 * smoothstep(sweep, 0.32, 1.19) + 0.078 * smoothstep(sweep, 0.89, 1.24)
-      - 0.093 * fold - 0.096 * smoothstep(-sweep, 0.05, 0.36)
+      - 0.093 * fold - 0.096 * smoothstep(-sweep, 0.05, 0.36) + 0.228 * tuck
     : 0.147 * smoothstep(sweep, 0.09, 0.54) - 0.116 * smoothstep(-sweep, 0.08, 0.73) + 0.079 * recovery);
   bone.rotation.z = roll;
   // T(0,-length) R(roll) T(0,length) keeps the joint centre fixed.
@@ -418,6 +422,16 @@ const reachFore: Fibre[] = [
   [0.636, 1.136, 0.333, 0.137, 0.212, 0.166, 0.16, 0.010, 0.008, 0.020],
   [0.668, 0.978, 0.302, 0.091, 0.166, 0.140, 0.18, 0.011, 0.001, 0.018],
   [0.597, 0.997, 0.313, 0.059, 0.181, 0.133, -0.07, 0.004, 0.003, -0.017],
+  [0.554, 0.900, 0.227, 0.099, 0.192, 0.127, -0.17, -0.021, 0.005, 0.005],
+  [0.691, 0.893, 0.224, 0.092, 0.190, 0.114, 0.13, 0.010, 0.002, 0.005],
+];
+const foldFore: Fibre[] = [
+  // The flexor mass hangs behind the radius, broad at the elbow and
+  // running out above the small accessory bone behind the carpus.
+  [0.524, 0.919, 0.226, 0.114, 0.212, 0.143, -0.25, -0.019, 0.008, 0.004],
+  [0.679, 0.864, 0.230, 0.086, 0.170, 0.115, 0.14, 0.015, 0.004, 0.010],
+  [0.626, 0.877, 0.307, 0.048, 0.161, 0.093, 0.10, 0.002, 0, -0.010],
+  [0.550, 0.977, 0.312, 0.119, 0.180, 0.093, -0.31, -0.006, 0.016, 0.015],
 ];
 
 /** Add longitudinal displacement to the same targets as the existing
@@ -457,12 +471,13 @@ function sculptContractions(geometry: THREE.BufferGeometry, offsets: THREE.Buffe
   };
   for (let i = 0; i < position.count; i++) {
     const x = position.getX(i), y = position.getY(i), z = position.getZ(i);
-    if (y < (x < 0 ? 0.63 : 0.81) || y > 1.74 || Math.abs(z) < 0.03 || Math.abs(x) < 0.26) continue;
+    if (y < (x < 0 ? 0.63 : 0.69) || y > 1.74 || Math.abs(z) < 0.03 || Math.abs(x) < 0.26) continue;
     const side = z > 0 ? 1 : 0;
     if (x < 0) apply(i, side, driveHip);
     else {
       apply(i, side + 2, braceChest);
       apply(i, side + 4, reachFore);
+      if (y < 1.16) apply(i, side + 6, foldFore);
     }
   }
 }

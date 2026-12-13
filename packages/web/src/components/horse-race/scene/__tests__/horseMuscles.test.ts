@@ -232,6 +232,50 @@ it.each([true, false])("slides the elbow or stifle around a fixed hinge and rele
   expect(bone.matrix.equals(new THREE.Matrix4())).toBe(true);
 });
 
+it("lets the elbow trail a recovering knee without shifting the wrist or the planted leg", () => {
+  const forearm = new THREE.Bone();
+  const elbow = new THREE.Vector3(0, -0.30, 0), wrist = new THREE.Vector3(0, -0.64, 0);
+  const sample = (sweep: number, bend: number, gallop = 1) => {
+    rollUpperLeg(forearm, 0.64, true, sweep, gallop, bend);
+    expect(forearm.localToWorld(wrist.clone()).distanceTo(wrist)).toBeLessThan(1e-8);
+    return forearm.localToWorld(elbow.clone());
+  };
+  const stance = sample(-0.16, -0.14);
+  expect(sample(-0.16, -0.46).distanceTo(stance)).toBeLessThan(1e-8);
+  expect(sample(-0.16, -1.57).x).toBeLessThan(stance.x - 0.05);
+  expect(sample(-0.16, -1.57, 0).distanceTo(elbow)).toBeLessThan(1e-8);
+  expect(sample(1.14, -1.57).distanceTo(sample(1.14, -0.14))).toBeLessThan(1e-8);
+});
+
+it.each([-1, 1])("retains the flexor and extensor bellies from elbow to wrist on side %i", side => {
+  const points: number[] = [], normals: number[] = [];
+  for (const [x, y] of [[0.554, 0.865], [0.684, 0.865], [0.561, 0.625], [0.62, 1.31], [0.62, 0.055]]) {
+    points.push(x, y, side * 0.225);
+    normals.push(x < 0.62 ? -1 : 1, 0, 0);
+  }
+  const p = new THREE.Float32BufferAttribute(points, 3);
+  const n = new THREE.Float32BufferAttribute(normals, 3);
+  const skin = new THREE.BufferGeometry().setAttribute("position", p).setAttribute("normal", n)
+    .setAttribute("skinIndex", new THREE.Uint8BufferAttribute(p.count * 4, 4))
+    .setAttribute("skinWeight", new THREE.Float32BufferAttribute(p.count * 4, 4));
+  shapeRacehorse(skin);
+  const reach = side < 0 ? 4 : 5, fold = reach + 2;
+  for (const target of [reach, fold]) {
+    const move = skin.morphAttributes.position![target], turn = skin.morphAttributes.normal![target];
+    expect(move.getX(0)).toBeLessThan(-0.008);
+    expect(move.getX(1)).toBeGreaterThan(0.007);
+    for (const i of [0, 1]) {
+      expect(skin.morphAttributes.position![target - side].getX(i)).toBe(0);
+      const normal = new THREE.Vector3().fromBufferAttribute(n, i).add(new THREE.Vector3().fromBufferAttribute(turn, i));
+      expect(normal.length()).toBeCloseTo(1, 6);
+    }
+    expect(move.getX(4)).toBe(0);
+  }
+  expect(skin.morphAttributes.position![fold].getX(3)).toBe(0);
+  expect(skin.morphAttributes.position![reach].getX(2)).toBe(0);
+  skin.dispose();
+});
+
 it.each([-1, 1])("rounds the folded carpus without moving the shoe or opposite leg on side %i", side => {
   const points: number[] = [];
   const sample = (x: number, y: number, z = 0.225) => points.push(x, y, side * z);
