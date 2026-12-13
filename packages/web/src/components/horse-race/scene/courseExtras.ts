@@ -3,7 +3,8 @@ import { PATROL_TOWER_X } from "./courseProps";
 import { DIRT_HALF_WIDTH, NAKAYAMA_DIRT, NAKAYAMA_OUTER, nearestCoursePoint, tracksideOffset, type CoursePath } from "../../../utils/trackPath";
 import { patrolTowerShade } from "./sceneryShade";
 import { TRACK, COURSE_END, COURSE_START, FINISH_X, POND, STANDS, TRACK_HALF_WIDTH, sceneryGroundY, trackMatrix, VISION_BASE } from "./environment";
-import { createExtrasTextures, mapAmbulanceGlass } from "./extrasTextures";
+import { createExtrasTextures } from "./extrasTextures";
+import { ambulanceContacts, courseAmbulance, seatAmbulance } from "./courseAmbulance";
 import type { ClothFlags } from "./clothFlag";
 import { createFlagDepthMaterial, createFlagMaterial, createFlagUniforms, type FlagUniforms } from "./flag";
 import { createLeafTips } from "./paddockFlowers";
@@ -96,9 +97,9 @@ export const loadCourseExtraModels = async (): Promise<CourseExtraModels> => {
   const gltf = await loadModel("course-extras.glb");
   const nodes = new Map<ExtraNode, ModelNode>();
   for (const name of NODE_NAMES) {
-    // The procedural horsebox already has canvas-oriented livery UVs.
-    if (name === "HorseAmbulance") {
-      nodes.set(name, horseTransport());
+    // Both procedural vehicles already have canvas-oriented livery UVs.
+    if (name === "HorseAmbulance" || name === "Ambulance") {
+      nodes.set(name, name === "Ambulance" ? courseAmbulance() : horseTransport());
       continue;
     }
     const node = takeNode(gltf, name);
@@ -110,7 +111,6 @@ export const loadCourseExtraModels = async (): Promise<CourseExtraModels> => {
         flat.dispose();
       }
       if (name === "FlowerBed" && part.materialName === "Concrete") shadePlanter(part.geometry);
-      if (name === "Ambulance" && part.materialName === "Glass") mapAmbulanceGlass(part.geometry);
       // 側面の塗装の面は、glTF の UV（画像の上が v = 0）を Canvas のテクスチャ（下が v = 0）に合わせて縦に反転しておく
       const uv = part.geometry.getAttribute("uv") as THREE.BufferAttribute | undefined;
       const isLivery = part.materialName.startsWith("Livery");
@@ -401,9 +401,21 @@ function createCourseShadows() {
         else patch(matrix, center, 5.8, 4.7, 0.65, 3);
       }
     },
-    vehicles(tires: THREE.BufferGeometry, transforms: THREE.Matrix4[]) {
+    vehicles(tires: THREE.BufferGeometry, transforms: THREE.Matrix4[], ambulance: boolean) {
       const bounds = tires.boundingBox!;
       const size = bounds.getSize(new THREE.Vector3()), center = bounds.getCenter(new THREE.Vector3());
+      if (ambulance) {
+        // Place the contact directly under the compressed tread. Taking the
+        // first vertex of a flattened tire shifts the shadow off the axle.
+        for (const matrix of transforms) {
+          patch(matrix, center, 7.92, 3.67, 0.56, 4);
+          for (const wheel of ambulanceContacts) {
+            patch(matrix, wheel, 1.17, 0.87, 0.46, 1);
+            patch(matrix, wheel, 0.53, 0.49, 0.74, 1);
+          }
+        }
+        return;
+      }
       // The lowest tire vertices identify the tread contacts, including tandem axles.
       const wheels: THREE.Vector3[] = [];
       const vertices = tires.getAttribute("position");
@@ -713,6 +725,7 @@ export class CourseExtras {
     if (placement.node === "ShrubCluster") seatPlanting(matrix, 1.9, 1.45, sceneryGroundY);
     if (placement.node === "SteepleHedge" || placement.node === "SteepleFence") seatPlanting(matrix, 1, 3, sceneryGroundY);
     if (placement.node === "HorseAmbulance") seatHorseTransport(matrix, sceneryGroundY);
+    if (placement.node === "Ambulance") seatAmbulance(matrix, sceneryGroundY);
     return matrix;
   }
 
@@ -760,7 +773,7 @@ export class CourseExtras {
       }
       for (const part of node.parts) {
         if (isCrew && part.materialName !== "Wood") continue;
-        if (part.materialName === "Tire") contact.vehicles(part.geometry, matrices);
+        if (part.materialName === "Tire") contact.vehicles(part.geometry, matrices, name === "Ambulance");
         if (name === "FlowerBed" && (part.materialName === "Flower" || part.materialName === "Foliage")) continue;
         if (part.materialName === "Foliage" && (name === "HedgeSegment" || name === "SteepleHedge")) {
           const batches = hedgeBatches(
@@ -862,7 +875,8 @@ export class CourseExtras {
     const vehicle = this.models.nodes.get(node)?.parts.some(p => p.materialName === "Tire");
     const isHorseAmbulance = node === "HorseAmbulance";
     const ambulanceGlass = node === "Ambulance" && name === "Glass";
-    const specific = name.startsWith("Livery") || isHorseAmbulance || ambulanceGlass || node === "HedgeSegment"
+    const coach = isHorseAmbulance || node === "Ambulance";
+    const specific = name.startsWith("Livery") || coach || node === "HedgeSegment"
       || (node === "FlowerBed" && name === "Concrete");
     const key = specific ? `${node}:${name}` : vehicle ? `vehicle:${name}` : name;
     const cached = this.materials.get(key);
@@ -902,7 +916,7 @@ export class CourseExtras {
         break;
       case "Tire":
         material = new THREE.MeshStandardMaterial({
-          color: isHorseAmbulance ? "#ffffff" : "#1c1c1e", vertexColors: isHorseAmbulance, roughness: 0.92,
+          color: coach ? "#ffffff" : "#1c1c1e", vertexColors: coach, roughness: 0.92,
         });
         break;
       case "Dark":

@@ -55,7 +55,7 @@ const VOXELS_3D = SIZE_3D ** 3;
 const AMBULANCE_WIDTH = 1024;
 const AMBULANCE_HEIGHT = 256;
 // The body outline used by vehicles() in tools/blender/course_extras.py.
-const VAN = { nose: 3.38, tail: -3.35, sill: 0.77, roof: 3.24 };
+export const VAN = { nose: 3.38, tail: -3.35, sill: 0.77, roof: 3.24 };
 
 const HORSE_AMBULANCE_WIDTH = 1024;
 const HORSE_AMBULANCE_HEIGHT = 512;
@@ -465,11 +465,13 @@ export function mapAmbulanceGlass(geometry: THREE.BufferGeometry) {
   for (let i = 0; i < pos.count; i++) {
     const z = pos.getZ(i);
     let x = pos.getX(i), y = pos.getY(i);
-    // Windscreen extends to |z|=1.16. The inner bevel of the side pane
-    // reaches 1.2805, behind the painted panel at 1.325.
+    // Both end panes stop inside the pillars. The tapered side glass
+    // remains outside |z|=1.22 all the way to the roof.
     if (Math.abs(z) < 1.22) {
       if (x > 0) {
-        x = 1.86 + 0.51 * z;
+        // The side-view silhouette of the headrest cannot be projected
+        // onto the tilted windscreen. Sample the open part of the cabin.
+        x = 2.025 + 0.285 * z;
         y = 2.18 + 0.69 * (y - 1.91);
       } else {
         x = -1.45 + 1.04 * z;
@@ -511,15 +513,7 @@ function ambulancePanels(ctx: CanvasRenderingContext2D, frontLeft: boolean) {
   ctx.lineTo(2.96, 0.89);
   ctx.closePath();
   seam(0.024);
-  for (const axle of [-2.08, 2.12]) {
-    ctx.beginPath();
-    ctx.arc(axle, 0.65, 0.745, 0, Math.PI);
-    ctx.fillStyle = "#21252a";
-    ctx.fill();
-    seam(0.046, "#949b9d");
-  }
-  ctx.fillStyle = "#272e33";
-  ctx.fillRect(0.52, 1.95, 0.29, 0.071);
+
   ctx.fillStyle = "#f7b658";
   ctx.fillRect(2.99, 1.57, 0.24, 0.111);
 
@@ -618,6 +612,11 @@ const createAmbulanceLivery = (frontSide: "left" | "right" = "left"): THREE.Canv
   const emblemU = frontSide === "left" ? 0.43 : 0.57;
   const emblemX = AMBULANCE_WIDTH * emblemU;
   const emblemY = AMBULANCE_HEIGHT * (1.0 - 0.72);
+  // Art pixels are taller than they are wide on the long side panel.
+  ctx.save();
+  ctx.translate(emblemX, emblemY);
+  ctx.scale(1, AMBULANCE_HEIGHT * (VAN.nose - VAN.tail) / (AMBULANCE_WIDTH * (VAN.roof - VAN.sill)));
+  ctx.translate(-emblemX, -emblemY);
   const emblemRadius = 28; // 直径は v で 0.22 前後（高さ 256 * 0.22 / 2 ≒ 28px）
 
   // 外側赤円
@@ -645,11 +644,13 @@ const createAmbulanceLivery = (frontSide: "left" | "right" = "left"): THREE.Canv
   ctx.closePath();
   ctx.fill();
 
+  ctx.restore();
+
   // 5. 赤い文字「救急車」: 前後の車輪の間・赤い帯の下 (left: u = 0.49, right: u = 0.51, v = 0.2)
-  // 文字の高さは v で 0.2 前後（約 50px）
+  // 下側のパネルは裾にかけて伸びるため、文字の高さを少し抑える。
   const textU = frontSide === "left" ? 0.49 : 0.51;
   ctx.fillStyle = "#d32020";
-  ctx.font = "900 50px 'Noto Sans JP', 'Hiragino Kaku Gothic ProN', sans-serif";
+  ctx.font = "700 35px 'Noto Sans JP', 'Hiragino Kaku Gothic ProN', sans-serif";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillText("救急車", AMBULANCE_WIDTH * textU, AMBULANCE_HEIGHT * (1.0 - 0.20));
