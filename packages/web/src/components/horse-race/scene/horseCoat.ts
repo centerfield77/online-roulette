@@ -255,12 +255,22 @@ const COAT_RELIEF = /* glsl */ `
       // Fade continuously between cannon and shoulder to avoid a bright seam.
       float tendon = 0.0;
       if (p.y < 1.0) {
-        // Tendons follow the cannon bone, with a softer rounded knot at
-        // the fetlock. All measurements use the unposed limb frame.
+        // The groove fades out where the suspensory branches diverge
+        // towards the two sesamoids on the back of the fetlock.
         vec2 cannon = p - vec2(p.x > 0.0 ? 0.62 : -0.64, 0.35);
-        tendon = 0.0034 * ridge(cannon + vec2(0.039, 0.0), vec2(0.013, 0.16), -0.046)
-          - 0.0024 * ridge(cannon + vec2(0.021, 0.0), vec2(0.010, 0.18), -0.045)
-          + 0.0036 * ridge(cannon + vec2(0.008, 0.21), vec2(0.040, 0.036), 0.1);
+        tendon = 0.0028 * ridge(cannon + vec2(0.039, 0.0), vec2(0.015, 0.16), -0.046)
+          - 0.0021 * ridge(cannon + vec2(0.021, 0.0), vec2(0.012, 0.14), -0.045);
+        if (p.y < 0.37) {
+          vec2 fetlock = cannon + vec2(0.0, 0.21);
+          float side = abs(abs(rest.z) - (p.x > 0.0 ? 0.225 : 0.23));
+          // Smaller branches cross the side of the pastern diagonally
+          // and merge into the extensor at the front, above the hoof.
+          float branch = ridge(fetlock + vec2(0.032, -0.05), vec2(0.016, 0.064), 0.21);
+          float slip = ridge(fetlock + vec2(0.004, 0.021), vec2(0.022, 0.031), -1.48);
+          float joint = ridge(fetlock - vec2(0.012, 0.009), vec2(0.026, 0.032), -0.14);
+          tendon += (0.0037 * branch + 0.0023 * slip + 0.0037 * joint)
+            * smoothstep(0.011, 0.035, side) * (1.0 - smoothstep(0.005, 0.019, footprint));
+        }
       }
       if (p.y <= 0.84) return tendon;
       vec2 shoulder = p - vec2(0.57, 1.48);
@@ -907,7 +917,8 @@ const COAT_ROUGHNESS = /* glsl */ `
   // Keep a broad reflection underneath the much narrower strand highlights.
   #ifdef COAT_SKIN
     float shortCoat = smoothstep(0.86, 1.31, vCoatPart.y);
-    roughnessFactor += 0.103 * (1.0 - smoothstep(0.135, 0.27, vCoatPart.y));
+    float fetlockHair = 1.0 - smoothstep(0.135, 0.27, vCoatPart.y);
+    roughnessFactor += 0.103 * fetlockHair;
   #elif defined(COAT_MUZZLE)
     float shortCoat = vPoll.w;
   #endif
@@ -967,6 +978,11 @@ const COAT_LIGHT = /* glsl */ `
     // Spread the solar lobe along both axes. Its peak falls in inverse
     // proportion to its area so broad highlights retain the coat colour.
     float spread = 1.0 + 1.90 * napSpread;
+    #ifdef COAT_SKIN
+      // Coarser hairs fan out below the cannon. Broaden their glint
+      // as the joint rolls over the hoof, less so when matted by mud.
+      spread += 1.85 * fetlockHair * (1.0 - 0.5 * sweatFilm);
+    #endif
     float strand = exp2(-gloss * (pitch * pitch + 0.35 * crossPitch * crossPitch) / spread) / spread;
     strand *= smoothstep(0.025, 0.32, dot(projected, projected));
     float grazing = pow(1.0 - clamp(dot(normal, viewDir), 0.0, 1.0), 2.5);
@@ -1040,7 +1056,13 @@ const COAT_LIGHT = /* glsl */ `
         float facingTrack = 1.0 - smoothstep(-0.57, 0.21, vCoatUp);
         ambient += (vec3(0.43, 0.39, 0.32) + tint) * underArm * dark
           * (0.008 + 0.021 * facingTrack) * (1.0 - 0.86 * lit);
-        #ifndef COAT_DAPPLE
+        float bodyShade = dark * (1.0 - lit) * (1.0 - fabric)
+          * smoothstep(0.10, 0.28, vCoatPart.y) * (1.0 - smoothstep(1.49, 1.83, vCoatPart.y));
+        #ifdef COAT_DAPPLE
+          // Grey horses retain the same dark pigment on the cannon.
+          bodyShade *= 1.0 - smoothstep(0.48, 0.74, vCoatPart.y);
+        #endif
+        if (bodyShade > 0.0) {
           // In the shadow of the stand the open infield is still bright.
           // The short hair picks up that broad patch of sky as a muscle
           // rolls into it. Keep the underside, feet and tack in shade.
@@ -1050,8 +1072,6 @@ const COAT_LIGHT = /* glsl */ `
           float tiltToField = dot(normal, halfway) * inversesqrt(max(0.01, dot(halfway, halfway)));
           float scatter = smoothstep(-0.50, 0.82, fieldFacing);
           float glint = smoothstep(0.44, 0.97, tiltToField);
-          float bodyShade = dark * (1.0 - lit) * (1.0 - fabric)
-            * smoothstep(0.10, 0.28, vCoatPart.y) * (1.0 - smoothstep(1.49, 1.83, vCoatPart.y));
           // The forward-facing breast sees the open sky. The flank and
           // finer leg hairs pick up a weaker reflection. Keep the brown
           // of the underlying coat in the scattered light.
@@ -1059,7 +1079,7 @@ const COAT_LIGHT = /* glsl */ `
           vec3 fieldLight = (vec3(0.12) + 3.30 * tint) * (0.021 * scatter)
             + (vec3(0.54, 0.57, 0.62) + 1.56 * tint) * (0.029 * glint * glint * (0.50 + 0.50 * scatter));
           ambient += bodyShade * fieldLight * (0.31 + 0.76 * breast);
-        #endif
+        }
         ambient *= localSky;
         float fetlock = 1.0 - smoothstep(0.11, 0.24, vCoatPart.y);
         sunSheen *= 1.0 - 0.42 * fetlock;

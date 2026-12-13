@@ -1,6 +1,25 @@
-import { MathUtils, Vector3 } from "three";
-import { hoof } from "../horseHoof";
+import { Color, MathUtils, ShaderLib, Vector2, Vector3, type WebGLRenderer } from "three";
+import { racingCoat } from "../horseCoat";
+import { hoof, hoofMaterial } from "../horseHoof";
 import { HEEL, SOLE_DEPTH, TOE } from "../hoofSupport";
+
+it("uses a grey's dark lower-leg pigment at the coronet, independently of white stockings", () => {
+  const pigment = (seed: number, socks: number) => {
+    const material = hoofMaterial(socks, { value: new Vector2() }, { value: 0 }, seed);
+    const shader = { ...ShaderLib.standard, uniforms: {} } as Parameters<typeof material.onBeforeCompile>[0];
+    material.onBeforeCompile(shader, {} as WebGLRenderer);
+    expect(shader.uniforms.uSocks.value).toBe(socks);
+    material.dispose();
+    return shader.uniforms.uHair.value as Color;
+  };
+  for (const seed of [4, 3303216448]) {
+    const hair = pigment(seed, 0), body = new Color(racingCoat(seed).body);
+    expect(hair.g / body.g).toBeGreaterThan(0.15);
+    expect(hair.g / body.g).toBeLessThan(0.30);
+    expect(pigment(seed, 2)).toEqual(hair);
+  }
+  expect(pigment(1, 0)).toEqual(new Color(racingCoat(1).body));
+});
 
 it("tapers the toe toward the coronet and supports both branches of the plate under the heel", () => {
   const geometry = hoof();

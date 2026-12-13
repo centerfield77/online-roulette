@@ -190,7 +190,7 @@ export function refineLimbJoints(geometry: THREE.BufferGeometry) {
   const pairs: number[] = [], triangles: number[] = [];
   const split = (a: number, b: number) => {
     const y = (p.getY(a) + p.getY(b)) / 2;
-    const ankle = Math.abs(y - 0.145) <= 0.055;
+    const ankle = y >= 0.078 && y <= 0.217;
     if (!ankle && Math.abs(y - 0.625) > 0.115) return -1;
     if (Math.abs(p.getY(a) - p.getY(b)) < 0.012 && (ankle || Math.abs(p.getX(a) - p.getX(b)) < 0.023)) return -1;
     const key = Math.min(a, b) * p.count + Math.max(a, b);
@@ -390,6 +390,30 @@ const hockProfile: Fibre[] = [
   [-0.642, 0.644, 0.281, 0.056, 0.060, 0.066, -0.26, 0.003, 0.006, 0.008],
   [-0.602, 0.581, 0.237, 0.067, 0.068, 0.095, 0.20, -0.009, 0.005, 0],
 ];
+// Relative to each cannon's centreline. Both sides of a single leg
+// carry a suspensory branch which runs back to a proximal sesamoid.
+// Below it the narrower pastern inclines towards the front of the hoof.
+// https://open.lib.umn.edu/largeanimalsurgery/chapter/tendon-anatomy/
+const fetlockProfile: Fibre[] = [
+  // Continue the flat dorsal face down across the rounded joint.
+  [0.056, 0.136, 0, 0.052, 0.082, 0.093, -0.24, -0.011, 0, 0],
+  // A pair of low pads behind the joint, with a hollow above them.
+  [-0.060, 0.134, 0, 0.046, 0.045, 0.078, 0.14, -0.006, 0.001, 0],
+  [-0.043, 0.142, 0.041, 0.036, 0.047, 0.040, 0.23, -0.002, 0, 0.006],
+  [-0.020, 0.183, 0.043, 0.026, 0.068, 0.031, 0.14, 0, 0, -0.005],
+  // The flexor turns under the sesamoids. Pull the pastern in on
+  // either side, ending above the point where the shoe takes over.
+  [-0.044, 0.087, 0, 0.044, 0.033, 0.081, -0.61, 0.010, 0, 0],
+  [0.074, 0.087, 0, 0.046, 0.037, 0.085, -0.64, -0.005, 0, 0],
+  [0.013, 0.088, 0.045, 0.075, 0.037, 0.044, -0.56, 0, 0, -0.0045],
+];
+const braceFetlock: Fibre[] = [
+  // Tension straightens the flexor as it turns around the back of
+  // the fetlock. Its branches stand proud of the flat cannon above.
+  [-0.054, 0.209, 0, 0.039, 0.115, 0.065, 0.04, -0.006, 0, 0],
+  [-0.037, 0.199, 0.034, 0.029, 0.090, 0.033, 0.14, -0.001, 0, 0.0045],
+  [-0.013, 0.113, 0.047, 0.046, 0.042, 0.033, -1.33, 0, 0, 0.003],
+];
 const braceChest: Fibre[] = [
   // The descending pectoral rolls forward beside the sternum while
   // the triceps draws up behind the point of the shoulder.
@@ -472,9 +496,9 @@ function contractFibre(point: THREE.Vector3, normal: THREE.Vector3, profile: Fib
 function sculptContractions(geometry: THREE.BufferGeometry, offsets: THREE.BufferAttribute[], turns: THREE.BufferAttribute[]) {
   const { position, normal } = geometry.attributes;
   const point = new THREE.Vector3(), direction = new THREE.Vector3();
-  const apply = (i: number, target: number, profile: Fibre[]) => {
+  const apply = (i: number, target: number, profile: Fibre[], centreX = 0, centreZ = 0) => {
     const offset = offsets[target], tilt = turns[target];
-    const x = position.getX(i), y = position.getY(i), z = position.getZ(i);
+    const x = position.getX(i) - centreX, y = position.getY(i), z = position.getZ(i) - centreZ;
     point.set(x + offset.getX(i), y + offset.getY(i), z + offset.getZ(i));
     direction.set(normal.getX(i) + tilt.getX(i), normal.getY(i) + tilt.getY(i), normal.getZ(i) + tilt.getZ(i));
     if (!contractFibre(point, direction, profile)) return;
@@ -484,8 +508,12 @@ function sculptContractions(geometry: THREE.BufferGeometry, offsets: THREE.Buffe
   };
   for (let i = 0; i < position.count; i++) {
     const x = position.getX(i), y = position.getY(i), z = position.getZ(i);
-    if (y < (x < 0 ? 0.63 : 0.69) || y > (x < 0 ? 1.74 : 1.86) || Math.abs(z) < 0.03 || Math.abs(x) < 0.26) continue;
     const side = z > 0 ? 1 : 0;
+    if (y > 0.07 && y < 0.324) {
+      const fore = x > 0;
+      apply(i, side + (fore ? 2 : 0), braceFetlock, fore ? 0.62 : -0.64, Math.sign(z) * (fore ? 0.225 : 0.23));
+    }
+    if (y < (x < 0 ? 0.63 : 0.69) || y > (x < 0 ? 1.74 : 1.86) || Math.abs(z) < 0.03 || Math.abs(x) < 0.26) continue;
     if (x < 0) apply(i, side, driveHip);
     else {
       apply(i, side + 2, braceChest);
@@ -501,7 +529,7 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
   const p = geometry.getAttribute("position"), n = geometry.getAttribute("normal");
   const indices = geometry.getAttribute("skinIndex"), weights = geometry.getAttribute("skinWeight");
   const normal = new THREE.Vector3();
-  const hock = new THREE.Vector3();
+  const jointPoint = new THREE.Vector3();
   // Four load targets, two elbow extensions and two carpal flexions.
   const target = () => Array.from({ length: 8 }, () => new THREE.Float32BufferAttribute(p.count * 3, 3));
   const bulge = target(), turn = target();
@@ -663,10 +691,16 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
       const nz = n.getZ(i) / breadth;
       const nx = (n.getX(i) - nz * crossSlope) / (length + 6 * rear * (1 - rear) * depth / 0.063);
       normal.set(nx, n.getY(i) - nx * slopeX - nz * slopeZ, nz).normalize();
-      if (!fore && y > 0.51) {
-        hock.fromBufferAttribute(p, i);
-        if (contractFibre(hock, normal, hockProfile)) {
-          p.setXYZ(i, hock.x, hock.y, hock.z);
+      if (y < 0.251) {
+        jointPoint.set(p.getX(i) - centreX, y, p.getZ(i) - centreZ);
+        if (contractFibre(jointPoint, normal, fetlockProfile)) {
+          p.setXYZ(i, jointPoint.x + centreX, jointPoint.y, jointPoint.z + centreZ);
+          normal.normalize();
+        }
+      } else if (!fore && y > 0.51) {
+        jointPoint.fromBufferAttribute(p, i);
+        if (contractFibre(jointPoint, normal, hockProfile)) {
+          p.setXYZ(i, jointPoint.x, jointPoint.y, jointPoint.z);
           normal.normalize();
         }
       }

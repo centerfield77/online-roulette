@@ -413,6 +413,45 @@ it.each([-1, 1])("tensions the calcaneal tendon above the hock and keeps the bon
   skin.dispose();
 });
 
+it.each([0, 1, 2, 3])("narrows the pastern below the sesamoids and braces both sides of leg %i", leg => {
+  const x = leg < 2 ? -0.64 : 0.62, z = (leg < 2 ? 0.23 : 0.225) * (leg % 2 ? 1 : -1);
+  const points = [
+    x, 0.14, z, x + 0.041, 0.053, z, // ankle and coronet pivots
+    x - 0.065, 0.134, z, x + 0.056, 0.136, z,
+    x - 0.041, 0.087, z, x - 0.042, 0.209, z,
+  ];
+  const delta = 0.0002;
+  for (const side of [-1, 1]) {
+    points.push(x - 0.043, 0.142, z + side * 0.041, x + 0.013, 0.088, z + side * 0.045);
+    for (const [u, v] of [[0, 0], [-delta, 0], [delta, 0], [0, -delta], [0, delta]]) {
+      points.push(x - 0.031 + u, 0.191 + v, z + side * 0.034);
+    }
+  }
+  const p = new THREE.Float32BufferAttribute(points, 3), n = new THREE.Float32BufferAttribute(points.length, 3);
+  for (let i = 0; i < p.count; ++i) n.setZ(i, p.getZ(i) < z ? -1 : 1);
+  const skin = new THREE.BufferGeometry().setAttribute("position", p).setAttribute("normal", n)
+    .setAttribute("skinIndex", new THREE.Uint8BufferAttribute(p.count * 4, 4))
+    .setAttribute("skinWeight", new THREE.Float32BufferAttribute(p.count * 4, 4));
+  shapeRacehorse(skin);
+  const load = skin.morphAttributes.position![leg], turn = skin.morphAttributes.normal![leg];
+  const loaded = (i: number) => new THREE.Vector3().fromBufferAttribute(p, i).add(new THREE.Vector3().fromBufferAttribute(load, i));
+  expect(p.getX(2)).toBeLessThan(x - 0.068);
+  expect(p.getX(3)).toBeLessThan(x + 0.050);
+  expect(p.getX(4)).toBeGreaterThan(x - 0.034);
+  expect(load.getX(5)).toBeLessThan(-0.004);
+  for (const i of [0, 1, 3]) expect(new THREE.Vector3().fromBufferAttribute(load, i).length()).toBe(0);
+  for (const i of [8, 15]) {
+    const side = i === 8 ? -1 : 1;
+    expect(side * (p.getZ(i - 2) - p.getZ(i - 1))).toBeGreaterThan(0.004);
+    expect(side * load.getZ(i)).toBeGreaterThan(0.003);
+    // Check the moving highlight against the actual loaded surface.
+    const expected = loaded(i + 2).sub(loaded(i + 1)).cross(loaded(i + 4).sub(loaded(i + 3))).normalize().multiplyScalar(side);
+    const actual = new THREE.Vector3().fromBufferAttribute(n, i).add(new THREE.Vector3().fromBufferAttribute(turn, i));
+    expect(actual.distanceTo(expected)).toBeLessThan(0.001);
+  }
+  skin.dispose();
+});
+
 it.each([true, false])("rolls each fetlock above the fixed shoe and tensions only the flexor (packed = %s)", packed => {
   const points: number[] = [];
   for (const x of [-0.64, 0.62]) {

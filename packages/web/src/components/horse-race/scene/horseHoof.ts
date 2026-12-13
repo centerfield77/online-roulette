@@ -116,6 +116,12 @@ export function hoofMaterial(socks: number, sand: { value: THREE.Vector2 }, swea
   const coat = racingCoat(seed);
   const hair = new THREE.Color(coat.body);
   if (coat.darkPoints) hair.multiply(new THREE.Color(0.24, 0.29, 0.34));
+  if (coat.dapple) {
+    // Match the darker roots on a grey's pastern. A true stocking is
+    // applied separately per hoof, over this base pigment.
+    const whitened = THREE.MathUtils.smoothstep(hair.g, 0.24, 0.54);
+    hair.multiply(new THREE.Color(0.77, 0.86, 0.95)).multiplyScalar(0.21 + 0.10 * whitened);
+  }
   const varying = "centroid varying vec4 vHoof; varying float vStocking, vPigment;\n";
   material.onBeforeCompile = shader => {
     centroidColors(shader);
