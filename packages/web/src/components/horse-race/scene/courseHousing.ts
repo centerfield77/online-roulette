@@ -19,11 +19,18 @@ function streetAtlas() {
     rect("#373636", x - 2, y - 2, w + 4, h + 5);
     const glass = c.createLinearGradient(x, y, x + 2, y + h);
     glass.addColorStop(0, "#1d2831");
-    glass.addColorStop(0.27, seed % 2 ? "#52606a" : "#38454d");
-    glass.addColorStop(0.65, seed % 3 ? "#717e83" : "#414441");
+    glass.addColorStop(0.27, seed % 2 ? "#8194a0" : "#526776");
+    glass.addColorStop(0.5, seed % 3 ? "#536162" : "#374344");
     glass.addColorStop(1, "#242829");
     c.fillStyle = glass;
     c.fillRect(x, y, w, h);
+    // The sliding lights sit in separate tracks. Reflections of the
+    // treeline are offset in each pane, even in light from an overcast sky.
+    for (let u = 0; u < w - 1; u += 2) {
+      const top = 0.49 + 0.07 * Math.sin(u * 0.29 + seed) + (u < w / 2 ? 0.06 : -0.04);
+      rect("#10201d7c", x + u, y + h * top, 2, h * (1 - top));
+    }
+    rect(seed % 2 ? "#10131659" : "#bac2bc42", x + w / 2, y, w / 2, h);
     if (seed % 5 !== 0) {
       const drawn = Math.floor(w * (0.15 + 0.19 * (seed % 4)));
       rect("rgba(220,213,193,.64)", x, y, drawn, h);
@@ -33,7 +40,10 @@ function streetAtlas() {
       rect("#89857e", x, y, w, h);
       for (let v = 3; v < h; v += 4) rect("#686868", x, y + v, w, 2);
     }
-    for (const u of [0, w / 2 - 1, w - 2]) rect(metal, x + u, y, 2, h);
+    for (const u of [0, w / 2 - 1, w - 2]) {
+      rect("#191a1cb0", x + u + 2, y, 2, h);
+      rect(metal, x + u, y, 2, h);
+    }
     rect("#1a1e24a5", x - 2, y, w + 5, 6);
     rect(metal, x - 6, y - 5, w + 12, 4);
     rect(metal, x - 3, y + h, w + 6, 2);
@@ -92,6 +102,16 @@ function streetAtlas() {
           rect(weathering() < 0.46 ? "#ffffff22" : "#191c2417", x, v + 2, Math.min(pitch, 256 - x), 5);
         }
       }
+    } else if (id === 29 || id === 30) {
+      // Balcony fascias with a perforated lower screen or smoked glazing.
+      const opaque = id === 29;
+      rect(opaque ? "#bab8af" : "#a5b4b8", 0, 0, 256, 128);
+      for (let u = 0; u < 256; u += opaque ? 7 : 51) {
+        rect(opaque ? "#413f3c" : "#727a7c", u, 0, opaque ? 4 : 5, 128);
+        rect("#f1f1eeb0", u + 4, 0, 1, 128);
+      }
+      rect("#11182294", 0, 0, 256, 14);
+      rect("#1a191d59", 0, 106, 256, 22);
     } else {
       rect("#cfcac0", 0, 0, 256, 128);
       for (let v = 6; v < 128; v += 10) rect("#89877f", 0, v, 256, 2);
@@ -109,9 +129,9 @@ type Point = [x: number, y: number, z: number];
 
 // Use one static mesh for the whole street. The gables, eaves and balcony
 // returns share the wall atlas and need no per-frame updates.
-export function createCourseHousing() {
+export function courseHousingGeometry() {
   const positions: number[] = [], colors: number[] = [], uv: number[] = [], triangles: number[] = [];
-  const roofColors = ["#555f6d", "#66696a", "#7b6058", "#555857", "#687685"];
+  const roofColors = ["#504f49", "#654e46", "#767873", "#4d5a68", "#5d5d5c", "#4d585b", "#7b6058"];
   const render = ["#e0d7c8", "#d7cec5", "#ad998a", "#c7c6be", "#e6ddcf", "#a39c96"];
   const drain = new THREE.Color("#686465"), ledge = new THREE.Color("#cac8bd");
   let state = 1067;
@@ -119,7 +139,8 @@ export function createCourseHousing() {
   for (const { x, z, angle, width, depth, rise, height, shade } of boundaryHouses()) {
     const cos = Math.cos(angle), sin = Math.sin(angle);
     const paint = new THREE.Color(render[Math.floor(random() * render.length)]);
-    const slate = new THREE.Color(roofColors[Math.floor(shade * roofColors.length)]);
+    // Roof colour is independent of the glass screen and awning style.
+    const slate = new THREE.Color(roofColors[Math.floor((shade + width * 0.35) * roofColors.length) % roofColors.length]);
     const soffit = slate.clone().multiplyScalar(0.34);
     const w = width / 2, d = depth / 2;
     function panel(tile: number, color: THREE.Color, a: Point, b: Point, c: Point, e?: Point, taper = 0) {
@@ -138,9 +159,9 @@ export function createCourseHousing() {
         triangles.push(base, base + 2, base + 3);
       }
     }
-    function box(u: number, y: number, v: number, dx: number, dy: number, dz: number, color: THREE.Color) {
+    function box(u: number, y: number, v: number, dx: number, dy: number, dz: number, color: THREE.Color, faceTile = 31) {
       const l = u - dx/2, r = u + dx/2, b = y - dy/2, t = y + dy/2, f = v + dz/2, k = v - dz/2;
-      panel(31,color,[l,b,f],[r,b,f],[r,t,f],[l,t,f]);
+      panel(faceTile,faceTile === 31 ? color : ledge,[l,b,f],[r,b,f],[r,t,f],[l,t,f]);
       panel(31,color,[r,b,k],[l,b,k],[l,t,k],[r,t,k]);
       panel(31,color,[r,b,f],[r,b,k],[r,t,k],[r,t,f]);
       panel(31,color,[l,b,k],[l,b,f],[l,t,f],[l,t,k]);
@@ -149,61 +170,97 @@ export function createCourseHousing() {
     }
     const floors = height > 7.65 ? 3 : 2;
     const storey = height / floors;
+    const deck = height - storey;
+    // Where the top storey steps back the terrace occupies the exposed
+    // lower roof, rather than hanging a balcony from the recessed wall.
+    const setback = floors === 3 || (shade < 0.3 && width > 7.2) ? 1.2 + 0.7 * shade : 0;
+    const front = d - setback;
+    const inset = 0.055 + 0.12 * shade;
     for (let i = 0; i < floors; i++) {
-      const y = i * storey, t = y + storey;
-      const facade = i === 0 ? paint.clone().multiplyScalar(0.69) : paint;
+      const y = i * storey, t = y + storey, top = i === floors - 1;
+      const face = top ? front : d;
+      const facade = paint.clone().multiplyScalar(i === 0 ? 0.61 : top ? 1.0 : 0.85);
       const end = () => 8 + Math.floor(random() * 16);
-      panel(Math.floor(random() * 8),facade,[-w,y,d],[w,y,d],[w,t,d],[-w,t,d]);
-      panel(end(),facade,[w,y,-d],[-w,y,-d],[-w,t,-d],[w,t,-d]);
-      panel(end(),facade,[w,y,d],[w,y,-d],[w,t,-d],[w,t,d]);
-      panel(end(),facade,[-w,y,-d],[-w,y,d],[-w,t,d],[-w,t,-d]);
+      const siding = top && setback ? facade.clone().lerp(slate, 0.34) : facade;
+      const door = Math.floor(random() * 8);
+      // Keep the reveal in shadow behind the balcony. Concrete piers
+      // project enough to retain a dark return at oblique angles.
+      const recess = top ? inset : 0;
+      panel(door,top ? facade.clone().multiplyScalar(0.72) : facade,
+        [-w,y,face-recess],[w,y,face-recess],[w,t,face-recess],[-w,t,face-recess]);
+      panel(end(),siding,[w,y,-d],[-w,y,-d],[-w,t,-d],[w,t,-d]);
+      panel(end(),siding,[w,y,face],[w,y,-d],[w,t,-d],[w,t,face]);
+      panel(end(),siding,[-w,y,-d],[-w,y,face],[-w,t,face],[-w,t,-d]);
     }
     box(0,-0.16,0,width+0.19,1.12,depth+0.19,drain);
-    const a = w + 0.52, b = d + 0.64, peak = height + rise;
+    for (const sign of [-1,1]) {
+      box(sign*(w-0.14),deck/2,d+0.07,0.092,deck,0.091,drain);
+      box(sign*(w-0.12),height-storey/2,front-inset/2,0.24,storey,inset+0.08,paint);
+    }
+    const flat = height > 8.7 && rise < 1.74;
+    const across = depth > width * 1.24 && rise < 2.28;
+    const span = w + 0.46, run = d + 0.54 - setback / 2, center = -setback / 2;
+    const peak = height + (flat ? 0.23 : rise);
     const hip = random() < 0.57;
+    const a = across ? run : span, b = across ? span : run;
     const ridge = hip ? Math.max(0.62, b - a * (0.51 + 0.33 * random())) : b;
     const tile = 24 + Math.floor(random() * 4);
-    // Keep the tile courses horizontal on clipped hips, including at
-    // the junction with the smaller triangular end slopes.
-    for (const sign of [-1,1]) {
-      panel(tile,slate,[a*sign,height,b*sign],[a*sign,height,-b*sign],
-        [0,peak,-ridge*sign],[0,peak,ridge*sign],(b-ridge)/(2*b));
-      panel(hip ? tile : 28,hip ? slate : paint,[-a*sign,height,b*sign],[a*sign,height,b*sign],[0,peak,ridge*sign]);
-      // Raised hip caps or a painted bargeboard along the two rake edges.
-      for (const edge of [-1,1]) {
-        const u = a * edge, v = b * sign, end = ridge * sign;
-        const top = peak + 0.065, low = height + 0.065;
-        const deep = hip ? 0.24 : 0.028;
-        const outer: Point = [u, low, v], inner: Point = [0, top, end];
-        const eave: Point = [u, low-0.15, v+deep*sign], apex: Point = [0, top-0.15, end+deep*sign];
-        const trim = hip ? slate : ledge;
-        if (edge === sign) panel(31, trim, outer, inner, apex, eave);
-        else panel(31, trim, eave, apex, inner, outer);
-      }
-      box(sign*(w-0.14),height/2,d+0.07,0.092,height,0.091,drain);
+    // Turn the ridge independently of the house. Rotate the eaves, trim
+    // and hip caps together and keep them within the clear plot radius.
+    function roof(u: number, y: number, v: number): Point {
+      return across ? [v, y, center - u] : [u, y, center + v];
     }
-    box(0,height-0.105,0,a*2,0.24,b*2,soffit);
-    box(0,peak,0,0.24,0.18,2*ridge+0.10,slate);
-    box(0,height-storey,0,width+0.18,0.13,depth+0.18,drain);
+    if (flat) {
+      box(0,height+0.03,center,width+0.22,0.37,depth-setback+0.2,paint);
+      box(0,peak,center,width+0.28,0.08,depth-setback+0.26,drain);
+      box(-w*0.48,peak+0.47,center-0.9,1.9,0.91,1.1,ledge);
+    } else {
+      for (const sign of [-1,1]) {
+        panel(tile,slate,roof(a*sign,height,b*sign),roof(a*sign,height,-b*sign),
+          roof(0,peak,-ridge*sign),roof(0,peak,ridge*sign),(b-ridge)/(2*b));
+        panel(hip ? tile : 28,hip ? slate : paint,roof(-a*sign,height,b*sign),
+          roof(a*sign,height,b*sign),roof(0,peak,ridge*sign));
+        for (const edge of [-1,1]) {
+          const u = a * edge, v = b * sign, end = ridge * sign;
+          const top = peak + 0.065, low = height + 0.065;
+          const deep = hip ? 0.082 : 0.028;
+          const outer = roof(u,low,v), inner = roof(0,top,end);
+          const eave = roof(u,low-0.15,v+deep*sign), apex = roof(0,top-0.15,end+deep*sign);
+          const trim = hip ? slate : ledge;
+          if (edge === sign) panel(31, trim, outer, inner, apex, eave);
+          else panel(31, trim, eave, apex, inner, outer);
+        }
+      }
+      box(0,peak,center,across ? 2*ridge+0.1 : 0.24,0.18,across ? 0.24 : 2*ridge+0.1,slate);
+    }
+    box(0,height-0.105,center,span*2,0.24,run*2,soffit);
+    box(0,deck,0,width+0.18,0.13,depth+0.18,drain);
     if (shade < 0.37) {
       // Rooftop television aerials break the line of the ridges.
-      box(0,peak+0.75,0,0.057,1.54,0.057,drain);
-      box(0,peak+1.38,0,1.32,0.048,0.054,drain);
-      for (const u of [-0.55,0,0.55]) box(u,peak+1.42,0,0.046,0.045,0.59-u*0.26,drain);
+      box(0,peak+0.75,center,0.057,1.54,0.057,drain);
+      box(0,peak+1.38,center,1.32,0.048,0.054,drain);
+      for (const u of [-0.55,0,0.55]) box(u,peak+1.42,center,0.046,0.045,0.59-u*0.26,drain);
     }
-    // Balcony follows the sliding doors. Place the gutter, projecting
-    // sill and handrail at different depths so their silhouettes separate.
-    const balcony = width * (0.41 + 0.23 * random()), u = -0.38 * width + balcony / 2, y = height - storey;
+    const balcony = width * (0.41 + 0.23 * random());
+    const u = setback ? 0 : -0.38 * width + balcony / 2;
     const screen = random() < 0.47 ? paint : drain;
-    box(u,y,d+0.44,balcony,0.18,0.93,ledge);
-    box(u,y+0.47,d+0.85,balcony,0.89,0.12,screen);
-    box(u,y+1.06,d+0.85,balcony+0.06,0.066,0.11,soffit);
+    const edge = setback ? w : balcony / 2;
+    const projection = setback || 0.85;
+    const rail = front + projection, mid = front + projection/2;
+    box(u,deck,mid,2*edge,0.18,projection+0.08,ledge);
+    box(u,deck+0.44,rail,2*edge,0.75,0.11,screen,shade > 0.42 ? 29 : 30);
+    box(u,deck+1.06,rail,2*edge+0.06,0.066,0.11,soffit);
     for (const sign of [-1,1]) {
-      box(u+sign*(balcony/2-0.06),y+0.54,d+0.44,0.12,1.04,0.87,screen);
+      box(u+sign*(edge-0.06),deck+0.54,mid,0.12,1.04,projection,screen);
+    }
+    // The slender posts are only visible above the fascia.
+    for (let p = u-edge+1.5; p < u+edge-0.25; p += 1.5) {
+      panel(31,drain,[p,deck+0.80,rail],[p+0.06,deck+0.80,rail],
+        [p+0.06,deck+1.04,rail],[p,deck+1.04,rail]);
     }
     if (random() < 0.66) {
-      box(w*0.45,height-0.67,d+0.31,width*0.34,0.09,0.67,drain);
-      box(w*0.45,height-0.75,d+0.19,width*0.33,0.11,0.4,soffit);
+      box(w*0.45,height-0.67,front+0.24,width*0.34,0.09,0.67,drain);
+      box(w*0.45,height-0.75,front+0.12,width*0.33,0.11,0.4,soffit);
     }
   }
   const geometry = new THREE.BufferGeometry();
@@ -212,6 +269,11 @@ export function createCourseHousing() {
   geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
   geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
   geometry.computeVertexNormals();
+  return geometry;
+}
+
+export function createCourseHousing() {
+  const geometry = courseHousingGeometry();
   const map = streetAtlas();
   const material = new THREE.MeshStandardMaterial({ map, roughness: 0.87, vertexColors: true });
   return { mesh: new THREE.Mesh(geometry, material), dispose() { geometry.dispose(); material.dispose(); map.dispose(); } };

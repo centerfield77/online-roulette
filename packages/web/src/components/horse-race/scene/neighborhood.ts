@@ -6,18 +6,21 @@ import { createCourseHousing } from "./courseHousing";
 function createFacade() {
   const canvas = document.createElement("canvas");
   canvas.width = 256;
-  canvas.height = 128;
+  canvas.height = 512;
   const ctx = canvas.getContext("2d")!;
   const wall = ctx.createLinearGradient(0, 0, 0, 128);
   wall.addColorStop(0, "#655e59");
   wall.addColorStop(0.19, "#b8b2a8");
   wall.addColorStop(0.87, "#d6cebe");
   wall.addColorStop(1, "#938f80");
-  ctx.fillStyle = wall;
-  ctx.fillRect(0, 0, 256, 128);
-  for (let bay = 0; bay < 4; bay++) {
-    const left = bay * 64;
-    const inset = [5, 11, 9, 14][bay];
+  // Keep the columns aligned but vary curtains, blinds and balcony
+  // shadows between flats, even when the lens can't resolve the railings.
+  for (let bay = 0; bay < 16; bay++) {
+    const column = bay % 4, left = column * 64;
+    ctx.setTransform(1, 0, 0, 1, 0, Math.floor(bay / 4) * 128);
+    ctx.fillStyle = wall;
+    ctx.fillRect(left, 0, 64, 128);
+    const inset = [5, 11, 9, 14][column];
     ctx.fillStyle = "#655e56";
     ctx.fillRect(left + inset - 2, 12, 68 - 2*inset, 86);
     const glass = ctx.createLinearGradient(0, 16, 0, 92);
@@ -27,19 +30,27 @@ function createFacade() {
     glass.addColorStop(1, "#24303a");
     ctx.fillStyle = glass;
     ctx.fillRect(left + inset, 16, 64 - 2*inset, 80);
-    ctx.fillStyle = ["#948872", "#787f80", "#474a41", "#aea793"][bay];
-    ctx.fillRect(left + inset + 1, 19, 6 + bay * 3, 69);
+    const drawn = ((bay * 7) % 11) / 11;
+    ctx.fillStyle = ["#c4baab", "#64676b", "#68645a", "#a19e8b", "#ddd4c4"][bay % 5];
+    ctx.fillRect(left + inset + 1, 19, (62 - 2*inset) * drawn, 69);
+    if (bay % 5 === 1) {
+      ctx.fillStyle = "#818383";
+      ctx.fillRect(left + inset, 16, 64 - 2*inset, 34 + bay * 2);
+    }
     ctx.fillStyle = "#b9bab1";
     ctx.fillRect(left + 33, 16, 2, 80);
     ctx.fillStyle = "#494f50";
     ctx.fillRect(left, 71, 64, 3);
     for (let k = 3; k < 64; k += 7) ctx.fillRect(left + k, 73, 2, 29);
-    ctx.fillStyle = bay === 3 ? "#bbb5aa" : "#8f9590";
+    ctx.fillStyle = column === 3 ? "#bbb5aa" : "#8f9590";
     ctx.fillRect(left, 87, 64, 20);
     ctx.fillStyle = "#dfded1";
     ctx.fillRect(left, 106, 64, 6);
     ctx.fillStyle = "#595952";
     ctx.fillRect(left, 112, 64, 9);
+    ctx.fillStyle = "#181c2292";
+    ctx.fillRect(left, 0, 64, 31);
+    ctx.fillRect(left, 31, 8, 75);
   }
   const map = new THREE.CanvasTexture(canvas);
   map.colorSpace = THREE.SRGBColorSpace;
@@ -60,8 +71,8 @@ export function createNeighborhood() {
       float width = abs(normal.z) > 0.5 ? size.x : size.z;
       // Always end at a full storey and vary the spacing of the balconies.
       float block = fract(instanceMatrix[3].x * 0.7253 + instanceMatrix[3].z * 0.4124);
-      vMapUv *= vec2(floor(width / (2.36 + block) + 0.5) * 0.25, floor(size.y / 3.0 + 0.5));
-      vMapUv.x += floor(block * 4.0) * 0.25;
+      vMapUv *= floor(vec2(width / (2.36 + block), size.y / 3.0) + 0.5) * 0.25;
+      vMapUv += floor(vec2(block, fract(block * 9.3)) * 4.0) * 0.25;
     `,
     );
   };
@@ -83,9 +94,11 @@ export function createNeighborhood() {
   const housing = createCourseHousing();
   const walls = new THREE.InstancedMesh(box, facade, distantCount);
   const roofs = new THREE.InstancedMesh(roofShape, roofMaterial, distantCount);
-  const penthouses = new THREE.InstancedMesh(box, roofMaterial, 3 * distantCount);
+  // Three rooftop pieces plus at most six projecting floor slabs.
+  const penthouses = new THREE.InstancedMesh(box, roofMaterial, 9 * distantCount);
   const transform = new THREE.Object3D();
   const roofColors = ["#585e60", "#666f72", "#7c716b", "#626865", "#6c7782"];
+  const slab = new THREE.Color("#9e9f97");
   let roofCount = 0;
   let penthouseCount = 0;
   for (let i = 0; i < distantCount; i++) {
@@ -109,6 +122,13 @@ export function createNeighborhood() {
     );
     if (apartment) {
       const yaw = transform.rotation.y;
+      for (let level = 3; level < height; level += 3) {
+        transform.position.set(x, level - 0.12, z);
+        transform.scale.set(width + 0.28, 0.25, depth + 1.08);
+        transform.updateMatrix();
+        penthouses.setMatrixAt(penthouseCount, transform.matrix);
+        penthouses.setColorAt(penthouseCount++, slab);
+      }
       transform.position.set(x + Math.cos(yaw)*width*0.18, height + 1.1, z - Math.sin(yaw)*width*0.18);
       transform.scale.set(width * 0.26, 2.2, depth * 0.38);
       transform.updateMatrix();
