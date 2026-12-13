@@ -12,6 +12,7 @@ import { createFlagCloth } from "./flagTextures";
 import { loadModel, takeNode, type ModelNode } from "./models";
 import { createRustyMetalMaterial } from "./rust";
 import { createTrackCamera } from "./trackCamera";
+import { fitCameraParasol } from "./cameraParasol";
 
 // コース上の標識・備品（ゴール板・パトロールタワー・発走委員の台と旗・中継カメラ台）。
 // Blender で作った public/models/course-props.glb のノードを、シーン側のマテリアルに差し替えて並べる。
@@ -98,13 +99,15 @@ export const loadCoursePropModels = async (): Promise<CoursePropModels> => {
     geometry.computeBoundingBox();
     geometry.computeBoundingSphere();
   }
+  const cameraPlatform = node("CameraPlatform");
+  fitCameraParasol(cameraPlatform);
   return {
     furlongPole: node("FurlongPole"),
     finishPost: node("FinishPost"),
     patrolTower,
     starterStand: node("StarterStand"),
     starterFlag: node("StarterFlag"),
-    cameraPlatform: node("CameraPlatform"),
+    cameraPlatform,
     flagAttachment,
   };
 };
@@ -204,8 +207,10 @@ export class CourseProps {
           detail: this.flagCloth.detail,
         });
         break;
+      case "CameraCanopy":
+        material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.94, side: THREE.DoubleSide });
+        break;
       default:
-        // パラソルの布など。Blender 側の色をそのまま使う
         material = new THREE.MeshStandardMaterial({ color, roughness: 0.7 });
     }
     this.materials.set(name, this.track(material));
