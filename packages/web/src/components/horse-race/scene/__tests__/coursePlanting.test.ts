@@ -20,6 +20,33 @@ it("高い外周の生け垣は植え替えた場所で低くなっても高木�
   expect(Math.max(...heights) - Math.min(...heights)).toBeGreaterThan(1);
 });
 
+it("高い生け垣でも刈り込み面を越える枝先は小さく、葉先だけが上に出る", () => {
+  const top = new THREE.PlaneGeometry(6, 0.54, 20).rotateX(-Math.PI / 2).translate(0, 1.6, 0);
+  const body = new THREE.MeshStandardMaterial(), leaves = new THREE.MeshStandardMaterial();
+  let seed = 42;
+  const random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
+  const batches = hedgeBatches(top, [new THREE.Matrix4().makeScale(1, 2.1, 1)], body, leaves, false, random);
+  const { position, uv } = batches.find(mesh => mesh.material === leaves)!.geometry.attributes;
+  const widths: number[] = [];
+  for (let i = 1; i < uv.count; i++) {
+    // Each plant has two tips on the upper edge of the evergreen tile.
+    if (uv.getY(i) < 0.48 || uv.getY(i - 1) < 0.48) continue;
+    const width = Math.hypot(position.getX(i) - position.getX(i - 1), position.getZ(i) - position.getZ(i - 1));
+    widths.push(width);
+    expect(position.getY(i) - position.getY(i - 2)).toBeGreaterThan(0);
+  }
+  expect(widths.length).toBeGreaterThan(5);
+  expect(Math.max(...widths)).toBeLessThan(0.37);
+  expect(Math.max(...widths) - Math.min(...widths)).toBeGreaterThan(0.08);
+  for (const mesh of batches) {
+    mesh.dispose();
+    mesh.geometry.dispose();
+  }
+  top.dispose();
+  leaves.dispose();
+  body.dispose();
+});
+
 it.each([1, 2.1])("勾配上で反転した生け垣の輪郭と日当たりが継ぎ目で連続する（高さ倍率 %s）", height => {
   const ground = (x: number, z: number) => 2.3 - x * 0.04 + z * 0.03;
   const row = Array.from({ length: 10 }, (_, i) =>

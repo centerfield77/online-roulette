@@ -191,7 +191,7 @@ const DETAIL_VERTEX = /* glsl */ `
 
 /**
  * 生垣・低木の葉（foliage: R 葉の塊の明暗 G 新芽 B 茂みの奥行き A 枯れ葉）。
- * 大小 2 つの大きさで引いて、遠目の茂みの塊と近くの葉の粒を重ねる
+ * 株、枝、小枝、葉の大きさで引き分け、遠目のまとまりと近くの葉の粒を重ねる
  */
 const FOLIAGE = {
   color: /* glsl */ `
@@ -201,18 +201,19 @@ const FOLIAGE = {
     vec3 row = vExtraWorld;
     row.xz = mat2(0.87, 0.49, -0.49, 0.87) * row.xz;
     #ifdef USE_COLOR
-      // The green channel contains individual leaf colours. Average
-      // neighbouring texels before using it over a metre-wide branch.
-      vec4 canopy = textureLod(uDetail, row / vec3(47.3, 28.4, 41.0), 2.45);
-      vec4 branch = texture(uDetail, row / vec3(9.2, 4.6, 9.2) + 0.18);
+      // A stamp in this 64³ volume is ~5 voxels wide. Use the full
+      // detail for side shoots (12 cm) and leaves (4–6 cm) only.
+      // Average clusters before shading the branches and the crown.
+      vec4 canopy = textureLod(uDetail, row / vec3(29.3, 18.4, 28.1), 2.45);
+      vec4 branch = textureLod(uDetail, row / vec3(6.71, 3.22, 6.71) + 0.18, 2.18);
+      vec4 leafBroad = texture(uDetail, vExtraWorld / vec3(1.62, 1.08, 1.62) + 0.037 * canopy.brg);
+      vec4 leafFine = texture(uDetail, row / vec3(0.73, 0.49, 0.73) + 0.042 * branch.rgb);
     #else
       vec4 canopy = texture(uDetail, row / vec3(47.3, 28.4, 41.0));
       vec4 branch = texture(uDetail, row / 13.9 + 0.18);
+      vec4 leafBroad = texture(uDetail, vExtraWorld / vec3(4.6, 2.45, 4.6) + 0.048 * canopy.brg);
+      vec4 leafFine = texture(uDetail, row / vec3(1.24, 0.77, 1.24) + 0.060 * branch.rgb);
     #endif
-    // Shoots spread out from the branches in horizontal fans. Limit the
-    // distortion to less than one leaf so their edges stay readable.
-    vec4 leafBroad = texture(uDetail, vExtraWorld / vec3(4.6, 2.45, 4.6) + 0.048 * canopy.brg);
-    vec4 leafFine = texture(uDetail, row / vec3(1.24, 0.77, 1.24) + 0.060 * branch.rgb);
     float leafClump = mix(leafBroad.r, leafFine.r, 0.55);
     float leafDepth = mix(leafBroad.b, leafFine.b, 0.65);
     float crown = smoothstep(0.04, 1.65, vExtraHeight);
@@ -258,8 +259,8 @@ const FOLIAGE = {
     #ifdef USE_COLOR
       // On a sheared hedge the pale, sun-facing shoots are confined to
       // shallow ledges. Keep yellow highlights out of the shaded recesses.
-      warmth = 0.10 + 0.62 * warmth;
-      young *= 0.38 + 0.43 * openSky;
+      warmth = 0.16 + 0.48 * warmth;
+      young *= 0.22 + 0.45 * openSky;
     #endif
     leafColor *= mix(vec3(0.55, 0.77, 0.98), vec3(1.19, 0.98, 0.65), warmth);
     leafColor *= 0.56 + 0.57 * exposed + 0.33 * smoothstep(0.04, 0.34, leafDepth);
@@ -270,7 +271,7 @@ const FOLIAGE = {
     // neighbouring sections. Keep the woody interior cool in the hollows.
     float swell = smoothstep(0.29, 0.69, 0.39 * canopy.r + 0.46 * branch.r + 0.15 * leafBroad.b);
     #ifdef USE_COLOR
-      swell = 0.23 + 0.63 * swell;
+      swell = 0.28 + 0.43 * swell;
     #endif
     float foot = smoothstep(0.01, 0.66, vExtraHeight + 0.36 * (leafBroad.r - 0.5) + 0.25 * (swell - 0.5));
     leafColor *= mix(vec3(0.42, 0.32, 0.29), vec3(1.0), foot);
@@ -279,21 +280,21 @@ const FOLIAGE = {
       // The outer fans catch some skylight even when the old wood
       // underneath is in shade. Keep that light separate from the
       // broad colour of the crown so it doesn't repeat down the row.
-      float fan = smoothstep(0.16, 0.67, 0.44 * leafBroad.r + 0.26 * branch.r + 0.30 * branch.g);
+      float fan = smoothstep(0.21, 0.69, 0.34 * leafBroad.r + 0.44 * leafFine.r + 0.22 * branch.g);
       float light = max(0.0, dot(vExtraNormal, uSunDir));
       vec3 bud = mix(vec3(0.013, 0.029, 0.015), vec3(0.031, 0.046, 0.011), warmth);
-      leafColor += bud * fan * foot * (0.48 + 0.23 * light + 0.36 * young);
+      leafColor += bud * fan * foot * (0.39 + 0.21 * light + 0.27 * young);
       // On the clipped face the second row of leaves shades the gaps
       // in the first. At telephoto scale these rows read as a continuous
       // deep green band. Let the exposed top retain its pale shoots.
       float layered = smoothstep(0.005, 0.034, leafSize);
       vec3 interior = mix(vec3(0.014, 0.034, 0.016), vec3(0.036, 0.067, 0.029),
         0.19 * swell + 0.31 * crown + 0.50 * openSky);
-      float overlap = (0.29 + 0.33 * layered) * (1.0 - 0.62 * openSky);
+      float overlap = (0.24 + 0.23 * layered) * (1.0 - 0.31 * openSky);
       leafColor = mix(leafColor, interior * (0.39 + 0.61 * foot), overlap);
-      // Keep the undercut of an older branch legible when the individual
-      // shoots disappear at long range. Break the glint along the shears.
-      leafColor *= 1.0 + layered * ((swell - 0.5) * 0.72 + fan * 0.34 - 0.37 * openSky);
+      // Keep recessed branches distinct even after the finest leaves merge.
+      float undercut = smoothstep(0.22, 0.61, 0.26 * branch.r + 0.74 * canopy.r);
+      leafColor *= 0.63 + 0.56 * undercut + 0.16 * fan - 0.13 * openSky;
     #endif
     leafColor *= (0.86 + 0.30 * openSky) * (1.0 - 0.21 * uWetness);
     // Preserve the vertex shading baked into the clipped hedge.

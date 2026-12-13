@@ -115,16 +115,19 @@ function hedgeSprays(source: THREE.BufferGeometry, jump: boolean, tall: boolean,
       const skirt = p.y < (jump ? 0.16 : 0.32);
       const phase = Math.atan2(-n.x, n.z) + (random() - 0.5) * (crown ? Math.PI : 1.56);
       const dx = Math.cos(phase), dz = Math.sin(phase);
-      // The outer boundary is seen over the full width of the course.
-      // Spread the shoots along the face between the taller crowns.
-      const breadth = jump ? (skirt ? 1.51 : 1) : (skirt ? 2.42 : tall ? 1.63 : 1.19);
+      // The verge scales nearly twofold vertically. Keep the sprays on
+      // its face close to one clipping's width, with the smallest fans
+      // just past the shears. Let a few tips stand proud of that cut.
+      const cut = THREE.MathUtils.smoothstep(p.y, 1.24, 1.50);
+      const breadth = jump ? (skirt ? 1.51 : 1) : (skirt ? 2.42 : tall ? 0.96 - 0.26 * cut : 1.19);
       const width = (0.22 + random() * 0.29) * breadth * Math.min(1, sky);
-      const trimmed = jump || skirt ? 1 : 1 - 0.65 * THREE.MathUtils.smoothstep(p.y, 1.24, 1.50);
+      const trimmed = jump || skirt ? 1 : 1 - (tall ? 0.38 : 0.65) * cut;
       const height = width * (0.46 + random() * 0.41) * (tall ? 0.51 : 1) * trimmed;
       const lean = (random() - 0.5) * width * 0.85;
       const roll = (random() - 0.5) * height * (skirt ? 0.29 : 0.96);
       const lift = 0.28 + random() * 0.47;
       const warmth = random();
+      const reach = tall && !skirt ? 0.12 + 0.14 * warmth : 0.14 + 0.19 * warmth;
       const randomLight = random();
       const flush = jump ? (crown ? 0.47 : 0.32) * (0.58 + randomLight * 0.76)
         : (0.31 + 0.14 * Math.max(0, n.y)) * (0.74 + 0.49 * randomLight) * sky;
@@ -144,7 +147,7 @@ function hedgeSprays(source: THREE.BufferGeometry, jump: boolean, tall: boolean,
       for (const h of [0, 1]) {
         for (const s of [-1, 1]) {
           const along = width * s * (h ? 0.50 : 0.23) + h * lean;
-          const out = width * (h ? (skirt ? 0.49 : 0.14 + 0.19 * warmth) : -0.10);
+          const out = width * (h ? (skirt ? 0.49 : reach) : -0.10);
           const rise = skirt ? (h - 0.65) * height * (jump ? 0.43 : 0.87) : (h - 0.54) * height;
           positions.push(insideRail(p.x + along * dx + n.x * out), p.y + rise + roll * s * 0.5,
             p.z + along * dz + n.z * out);
