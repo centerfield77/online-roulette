@@ -34,7 +34,7 @@ export function finishPlanting() {
       const tier = row + (bed.front ? 4 : 0);
       // Distribute every tall row around the post, leaving only low
       // flowers in front of its mirror and the removable race fascia.
-      const clearance = wing || tier >= 6 ? 0 : tier === 5 ? 1.35 : 1.10;
+      const clearance = wing || tier >= 6 ? 0 : tier === 5 || tier < 2 ? 1.35 : 1.10;
       const half = bed.width * 0.5 - (bed.front && !wing ? 0.18 : 0.15);
       const top = (wing ? wings : centre)[tier];
       for (let col = 0; col < 33; col++) {
@@ -42,16 +42,20 @@ export function finishPlanting() {
         const x = bed.x + lateral + (random() - 0.5) * 0.07;
         const z = bed.z + (row - 1.5) * 0.23 + (random() - 0.5) * 0.05;
         const y = bed.height - (bed.front && row === 3 ? 0.105 : 0.025);
-        const width = (wing ? 0.31 : 0.41) + random() * 0.12;
-        const crown = top * (0.96 + 0.05 * Math.sin(x * 4.2 + z * 1.7) + 0.10 * random());
+        // Taller clipped foliage conceals the feet of the timing rigs.
+        // Reuse the rear two rows behind the central bank of flowers.
+        const hedge = !wing && tier < 2;
+        const width = (hedge ? 0.71 : wing ? 0.31 : 0.41) + random() * 0.12;
+        const crown = (top + (hedge ? 0.27 - 0.12 * tier : 0)) *
+          (0.96 + 0.05 * Math.sin(x * 4.2 + z * 1.7) + 0.10 * random());
         const low = bed.front && (wing || (tier >= 6 && Math.abs(x) < 1.30));
         // Colour drifts cross row boundaries like a planted ribbon.
         const drift = x * 1.03 + 0.77 * z + 0.52 * Math.sin(1.8 * x + 2.3 * z + 0.7);
         const group = Math.floor(13 + drift + 0.34 * random()) + (random() < 0.16 ? 1 : 0);
         plants.push({
           x, y, z, width, height: (low ? Math.min(crown, 0.39) : crown) - y,
-          slot: palette[group % palette.length], phase: random() * Math.PI,
-          shade: (0.72 + 0.25 * random()) * (tier === 7 ? 0.74 : 1),
+          slot: hedge ? 7 : palette[group % palette.length], phase: random() * Math.PI,
+          shade: (0.72 + 0.25 * random()) * (hedge ? 0.49 : tier === 7 ? 0.74 : 1),
         });
       }
     }

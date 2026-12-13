@@ -20,10 +20,10 @@ function surround() {
   profile.lineTo(0.94, 5.38);
   profile.quadraticCurveTo(1.14, 5.38, 1.14, 5.18);
   profile.lineTo(1.14, 0.37);
-  profile.lineTo(0.60, 0.37);
-  profile.lineTo(0.60, 3.65);
-  profile.absarc(0, 3.65, 0.60, 0, Math.PI, false);
-  profile.lineTo(-0.60, 0.37);
+  profile.lineTo(0.724, 0.37);
+  profile.lineTo(0.724, 3.53);
+  profile.absarc(0, 3.53, 0.724, 0, Math.PI, false);
+  profile.lineTo(-0.724, 0.37);
   profile.closePath();
   const geometry = new THREE.ExtrudeGeometry(profile, {
     depth: 0.32, bevelThickness: 0.025, bevelSize: 0.022, bevelSegments: 3, curveSegments: 32,
@@ -58,14 +58,20 @@ function paint(ctx: CanvasRenderingContext2D, title: string) {
     ctx.stroke();
   }
   ctx.restore();
-  ctx.strokeStyle = "#e6c880";
-  ctx.lineWidth = 4;
-  ctx.beginPath();
-  ctx.moveTo(114, height);
-  ctx.lineTo(114, 382);
-  ctx.arc(256, 382, 142, Math.PI, Math.PI * 2);
-  ctx.lineTo(398, height);
-  ctx.stroke();
+  // Raised edging follows the cutout. The inner lip turns into the
+  // recess, catching less skylight than the rolled edge of the face.
+  for (const [radius, tint, weight] of [
+    [162, "rgba(9,21,37,0.55)", 20], [167, "#e8d9aa", 5], [164, "#998574", 2],
+  ] as const) {
+    ctx.strokeStyle = tint;
+    ctx.lineWidth = weight;
+    ctx.beginPath();
+    ctx.moveTo(256 - radius, height);
+    ctx.lineTo(256 - radius, 409);
+    ctx.arc(256, 409, radius, Math.PI, Math.PI * 2);
+    ctx.lineTo(256 + radius, height);
+    ctx.stroke();
+  }
   ctx.fillStyle = ink;
   ctx.textAlign = "center";
   ctx.font = "bold 28px Georgia, serif";
@@ -102,16 +108,13 @@ export function createEventPost() {
   const mesh = new THREE.Mesh(surround(), material);
   mesh.position.z = 0.24;
   mesh.castShadow = mesh.receiveShadow = true;
-  // Recessed fluted backing sits behind the glass (z = 0.17) but
-  // covers the permanent lettering beyond the edges of the opening.
-  const backing = new THREE.PlaneGeometry(1.52, 3.96, 96, 1);
-  const vertices = backing.attributes.position;
-  for (let i = 0; i < vertices.count; i++) vertices.setZ(i, 0.007 * Math.cos(vertices.getX(i) * Math.PI / 0.034));
-  backing.computeVertexNormals();
-  const recess = new THREE.MeshStandardMaterial({ color: "#153c3c", metalness: 0.54, roughness: 0.44 });
+  // The removable fascia has a real opening on either side of the
+  // timing column. Leave the service road and the inner rails visible.
+  const backing = new THREE.BoxGeometry(0.346, 3.96, 0.24);
+  const recess = new THREE.MeshStandardMaterial({ color: "#427163", metalness: 0.18, roughness: 0.44 });
   const inset = new THREE.Mesh(backing, recess);
-  inset.position.set(0, 2.37, -0.09);
-  inset.receiveShadow = true;
+  inset.position.set(0, 2.37, -0.22);
+  inset.castShadow = inset.receiveShadow = true;
   mesh.add(inset);
   mesh.visible = false;
   let printed: string | undefined;

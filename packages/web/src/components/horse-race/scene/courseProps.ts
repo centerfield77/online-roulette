@@ -5,6 +5,7 @@ import { createSignTexture } from "./textures";
 import { createFinishBanner, createFinishPostArt, createFurlongNumberAtlas } from "./courseSignTextures";
 import type { VisionInfo } from "./turfVision";
 import { createEventPost } from "./eventPost";
+import { createFinishTiming } from "./finishTiming";
 import type { ClothFlags } from "./clothFlag";
 import { createFlagMaterial, createFlagUniforms } from "./flag";
 import { createFlagCloth } from "./flagTextures";
@@ -128,6 +129,7 @@ export class CourseProps {
   private readonly finishArt = createFinishPostArt();
   private readonly banner = createFinishBanner();
   private readonly eventPost = createEventPost();
+  private readonly timing = createFinishTiming();
   private regularPost?: THREE.Group;
   private readonly finishBed = createFlowerBed(finishPlanting());
   /** 物理エンジンで布を動かす旗。物理エンジンを読み込むまでは null で、旗は頂点シェーダーでなびかせる */
@@ -138,7 +140,9 @@ export class CourseProps {
     sunDirection: THREE.Vector3
   ) {
     this.flagUniforms = createFlagUniforms(sunDirection);
-    this.disposables.push(this.furlongAtlas, this.finishArt, this.flagCloth, this.finishBed, this.banner, this.eventPost);
+    this.timing.group.position.z = -this.eventPost.mesh.position.z;
+    this.eventPost.mesh.add(this.timing.group);
+    this.disposables.push(this.furlongAtlas, this.finishArt, this.flagCloth, this.finishBed, this.banner, this.eventPost, this.timing);
   }
 
   setFinishBanner(info: VisionInfo | null, distance: number) {
@@ -153,9 +157,10 @@ export class CourseProps {
     this.clothFlags = flags;
   }
 
-  /** 旗をなびかせる */
+  /** 競馬場の旗と場内時計を進める */
   update(time: number) {
     this.flagUniforms.uFlagTime.value = time;
+    if (this.eventPost.mesh.visible) this.timing.update(time);
   }
 
   /** 前回の組み立てで複製したジオメトリを捨てる（コースを組み直すたびに呼ぶ） */
@@ -288,7 +293,9 @@ export class CourseProps {
     regular.add(archFrame);
     const post = this.build(this.models.finishPost, { material: this.signMaterial("finish", this.finishArt.texture) });
     post.scale.set(0.63, 0.84, 1).multiply(archFrame.scale);
-    group.add(post);
+    // The lettered panels come off for the event surround. Keeping the
+    // regular post behind it would block the two sides of the opening.
+    regular.add(post);
 
     // Nakayama's decorated winning post has a high horseshoe-shaped arch around
     // the photo slit. Keep the field visible between its narrow uprights.
@@ -325,9 +332,21 @@ export class CourseProps {
 
     // The vertical mirror faces the stand. A narrow polished strip picks
     // up the sky and ground from the same environment as the rail tubes.
-    const silver = new THREE.BoxGeometry(0.205, 3.73, 0.055);
+    const silver = new THREE.BoxGeometry(0.205, 3.73, 0.055, 1, 16);
+    // The green silvering picks up the turf along its lower edge and
+    // the brighter grandstand above, under the environment reflection.
+    const tint = new THREE.BufferAttribute(new Float32Array(silver.attributes.position.count * 3), 3);
+    const turf = new THREE.Color("#327054"), sky = new THREE.Color("#9abdb1");
+    const glassTint = new THREE.Color();
+    for (let i = 0; i < tint.count; i++) {
+      const y = silver.attributes.position.getY(i);
+      glassTint.lerpColors(turf, sky, THREE.MathUtils.smoothstep(y, -0.88, 1.29));
+      glassTint.multiplyScalar(0.83 + 0.13 * Math.cos(y * 7) - 0.23 * Math.sin(y * 2.9));
+      tint.setXYZ(i, glassTint.r, glassTint.g, glassTint.b);
+    }
+    silver.setAttribute("color", tint);
     const glass = new THREE.MeshStandardMaterial({
-      color: "#abc1c3", metalness: 0.91, roughness: 0.14, envMapIntensity: 1.1,
+      vertexColors: true, metalness: 0.78, roughness: 0.12, envMapIntensity: 0.67,
     });
     const mirror = new THREE.Mesh(silver, glass);
     mirror.position.set(0, 2.295, 0.198);
@@ -364,12 +383,16 @@ export class CourseProps {
         [x, 2.36, 0.15, 0.383, 0.026, 0.414, "#0c3148"],
       );
       blocks.push(
-        [side * 0.129, 2.22, 0.181, 0.044, 3.84, 0.136, "#d0d5ca"],
-        [side * 0.164, 2.22, 0.145, 0.03, 3.84, 0.117, "#1b313a"],
+        [side * 0.119, 2.22, 0.181, 0.033, 3.84, 0.136, "#c3cfbd"],
+        [side * 0.158, 2.22, 0.145, 0.047, 3.84, 0.117, "#226553"],
         [side * 8.23, 0.535, 0.27, 6.42, 0.566, 0.089, "#274539"],
       );
     }
-    blocks.push([0, 4.118, 0.18, 0.354, 0.093, 0.164, "#193347"]);
+    blocks.push(
+      [0, 4.118, 0.18, 0.354, 0.093, 0.164, "#193347"],
+      [0, 0.48, 0.06, 0.54, 0.34, 0.47, "#315146"],
+      [0, 0.652, 0.08, 0.55, 0.035, 0.48, "#a7aba0"],
+    );
     const block = new THREE.BoxGeometry();
     const paint = this.material("FinishHardware", new THREE.Color(0xffffff));
     for (const [parent, pieces] of [[group, blocks], [regular, arch]] as const) {

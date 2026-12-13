@@ -52,6 +52,12 @@ it("switches the G1 surround without hiding the mirror or repainting on each odd
       }
     }
     expect(hits(0, 4.8)[0]).toBeGreaterThan(0.5);
+    for (const side of [-1, 1]) {
+      for (const y of [1.1, 2.2, 3.48]) {
+        expect(hits(side * 0.45, y)).toEqual([]);
+        expect(hits(side * 0.94, y)[0]).toBeGreaterThan(0.5);
+      }
+    }
     post.update({ ...info });
     expect(fillText.mock.calls.map(([text]) => text)).toEqual(["N A K A Y A M A", "皐月賞", "GⅠ"]);
     post.update({ ...info, grade: "G2" });

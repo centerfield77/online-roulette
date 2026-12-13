@@ -4,7 +4,10 @@ const plants = finishPlanting();
 
 it("再生のたびに同じ配色を再現し、従来の6基・792株の描画量を保つ", () => {
   expect(finishPlanting()).toEqual(plants);
-  expect(new Set(plants.map(plant => plant.slot))).toEqual(new Set([0, 1, 4, 6]));
+  expect(new Set(plants.map(plant => plant.slot))).toEqual(new Set([0, 1, 4, 6, 7]));
+  const hedge = plants.filter(plant => plant.slot === 7);
+  expect(hedge).toHaveLength(66);
+  expect(hedge.every(p => p.z < -0.3 && Math.abs(p.x) > 1 && p.y + p.height > 0.94)).toBe(true);
   expect(finishPlanters).toHaveLength(6);
   expect(plants).toHaveLength(6 * 33 * 4);
   for (const bed of finishPlanters) {
@@ -37,6 +40,6 @@ it.each([-1, 1])("決勝標の両脇で奥の株から手前へ花が連続し�
   expect(heights[7]).toBeLessThan(0.36);
   for (let i = 1; i < heights.length; i++) {
     expect(heights[i - 1] - heights[i]).toBeGreaterThan(0);
-    expect(heights[i - 1] - heights[i]).toBeLessThan(0.2);
+    expect(heights[i - 1] - heights[i]).toBeLessThan(i <= 2 ? 0.30 : 0.20);
   }
 });
