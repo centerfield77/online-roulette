@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { GateAttendants } from "./gateAttendants";
 
 /** Four original views of racecourse staff. Scale is in metres, independent of
  * the legacy flag-pole asset. The same alpha mask cuts the sun shadow. */
@@ -34,6 +35,9 @@ export function createGateCrew() {
   };
   material.onBeforeCompile = depth.onBeforeCompile = pose;
   return {
+    attendants(matrices: THREE.Matrix4[]) {
+      return new GateAttendants(atlas, matrices);
+    },
     batch(matrices: THREE.Matrix4[]) {
       const mesh = new THREE.InstancedMesh(geometry, material, matrices.length);
       mesh.name = "Nakayama gate crew";

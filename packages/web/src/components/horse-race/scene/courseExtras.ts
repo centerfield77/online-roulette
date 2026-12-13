@@ -425,7 +425,7 @@ export class CourseExtras {
   }
 
   private readonly crew = createGateCrew();
-  private gateAttendants?: THREE.InstancedMesh;
+  private gateAttendants?: ReturnType<typeof this.crew.attendants>;
   private readonly flowers = [createInfieldBed([4, 1, 4, 0, 1, 6, 4]), createInfieldBed([2, 0, 6, 3, 0, 2, 3])];
 
   constructor(
@@ -455,18 +455,20 @@ export class CourseExtras {
     this.clothFlags = flags;
   }
 
-  /** 白旗をなびかせる */
-  update(time: number) {
+  /** 白旗をなびかせ、発走からの秒数に合わせて係員の視線を動かす */
+  update(time: number, elapsed: number) {
     this.flagUniforms.uFlagTime.value = time;
+    if (this.gateAttendants?.parent?.visible) this.gateAttendants.watchStart(time, elapsed);
   }
 
   /** ゲート裏で馬を誘導する係員。周回時に残らないよう発馬機と一緒に片付ける。 */
   placeGateCrew(gate: THREE.Group, lanes: number[], laneWidth: number, halfWidth: number) {
     this.gateAttendants?.removeFromParent();
     this.gateAttendants?.dispose();
+    this.gateAttendants = undefined;
     if (!lanes.length) return;
     const staff = gateStaffLayout(lanes, laneWidth, halfWidth);
-    this.gateAttendants = this.crew.batch(staff);
+    this.gateAttendants = this.crew.attendants(staff);
     gate.add(this.gateAttendants);
   }
 

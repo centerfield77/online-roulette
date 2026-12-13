@@ -1735,7 +1735,7 @@ export class RaceScene {
     if (this.courseEquipment.visible) {
       this.gate?.update(dt);
       this.courseProps?.update(this.time);
-      this.courseExtras?.update(this.time);
+      this.courseExtras?.update(this.time, this.running ? this.raceT * this.secondsPerUnit : 0);
       this.pigeons?.update(dt, this.running ? this.leaderX() : -Infinity);
       this.dust.update(dt);
       const finishSeconds = this.upset && race ? (this.raceT - winnerTime(race)) * this.secondsPerUnit : -100;
