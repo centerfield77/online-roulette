@@ -6,8 +6,8 @@ const daylight = {
   uSunDir: {value: new THREE.Vector3(-0.53, 0.704, -0.47).normalize()},
 };
 
-it("keeps both hands on the folded paper when the spectator raises or lowers it", () => {
-  const geometry = spectatorGeometry("paper", true, "race");
+it.each([true,false])("keeps both hands on the folded paper as it moves (detailed=%s)", detailed => {
+  const geometry = spectatorGeometry("paper", detailed, "race");
   const position = geometry.getAttribute("position");
   const lift = geometry.getAttribute("lift");
   const surface = geometry.getAttribute("surface");
@@ -24,6 +24,16 @@ it("keeps both hands on the folded paper when the spectator raises or lowers it"
       const edge = paper.filter(v => v.x*side > 0.18);
       const gap = Math.min(...edge.flatMap(p => hands.map(h => h.distanceTo(p))));
       expect(gap).toBeLessThan(0.019);
+      // Four fingers fold across the printed side. The thumb remains
+      // behind the page, facing the reader.
+      const pads = hands.filter(p => p.x*side >= 0.136 && p.x*side < 0.171);
+      const offsets = pads.map(p => {
+        const y = p.y + phase*0.145 - 1.239;
+        const edge = Math.abs(p.x)/0.196;
+        return p.z - phase*0.011 - (0.357 + 0.505*y + (1-edge)*0.026 - y*edge*0.16);
+      });
+      expect(Math.min(...offsets)).toBeLessThan(-0.006);
+      expect(Math.max(...offsets)).toBeGreaterThan(0.01);
     }
   }
   geometry.dispose();

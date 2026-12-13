@@ -32,7 +32,7 @@ it.each(["cap", "coat", "camera"] as const)("keeps the fingers against the raise
   geometry.dispose();
 });
 
-it.each(gestures)("reserves detailed fingertips for the near %s section and cameras", gesture => {
+it.each(gestures)("keeps rounded fingertips on nearby %s viewers and people holding cameras or papers", gesture => {
   for (const detailed of [true, false]) {
     const geometry = raceViewerShape(gesture,detailed);
     const surface = geometry.getAttribute("surface");
@@ -44,7 +44,7 @@ it.each(gestures)("reserves detailed fingertips for the near %s section and came
     const digits = gesture === "coat" ? 5 : 10;
     const sides = tips.length / digits;
     if (detailed) expect(sides).toBeGreaterThanOrEqual(6);
-    else if (gesture === "camera") expect(sides).toBe(5);
+    else if (gesture === "camera" || gesture === "paper") expect(sides).toBe(5);
     else expect(tips).toHaveLength(0);
     for (let i = 0; i < tips.length; i += sides) {
       const diameter = (a: number) => new Vector3().fromBufferAttribute(position,a)

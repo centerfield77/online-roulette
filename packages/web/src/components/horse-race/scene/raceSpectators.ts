@@ -45,9 +45,58 @@ const varying = /* glsl */ `
 
 type RaceCrowd = CrowdUniforms & Pick<CourseUniforms, "uSunDir" | "uCloudCover"> & { uField: { value: THREE.Vector2 } };
 
+// One mipmapped print for both banks. The outside spread carries
+// general race columns rather than predictions for the active race.
+function formGuide() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 768;
+  canvas.height = 344;
+  const ctx = canvas.getContext("2d")!;
+  const ink = "#29262b", red = "#ad1f28";
+  ctx.fillStyle = "#fffef8";
+  ctx.fillRect(0,0,768,344);
+  ctx.textAlign = "center";
+  for (const page of [0,1]) {
+    const x = 14 + page * 384;
+    ctx.fillStyle = red;
+    ctx.fillRect(x,11,356,37);
+    ctx.font = "bold 27px serif";
+    ctx.fillStyle = "#fff";
+    ctx.fillText(page ? "競 馬 速 報" : "中 山 競 馬",x+178,39);
+    ctx.fillStyle = ink;
+    ctx.font = "bold 17px serif";
+    ctx.fillText(page ? "直線の攻防　末脚に注目" : "展開予想　先行争いが鍵",x+178,70);
+    const labels = ["本命","対抗","単穴","連下","注意","展開","脚質","調教","馬場","実績"];
+    for (let i=0;i<10;i++) {
+      const left = x + 35.6*i;
+      ctx.fillStyle = i%2 ? "#f5f3ee" : "#e3e1da";
+      ctx.fillRect(left,80,35.6,246);
+      ctx.strokeStyle = "#686366";
+      ctx.strokeRect(left,80,35.6,246);
+      ctx.fillStyle = ink;
+      ctx.font = "bold 14px serif";
+      ctx.fillText(labels[i],left+18,97);
+      for (let j=0;j<10;j++) {
+        const y = 103+j*22;
+        ctx.fillStyle = "#918e88";
+        ctx.fillRect(left,y,35.6,1);
+        ctx.fillStyle = j === (3*i+page)%10 ? red : ink;
+        const mark = ["◎","○","▲","△","×","注","―","△","―","☆"][(j+i*3+page)%10];
+        ctx.fillText(mark,left+18,y+16);
+      }
+    }
+  }
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  return map;
+}
+
 function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, supporters: THREE.Texture, uniforms: RaceCrowd) {
   const material = new THREE.MeshBasicMaterial({ vertexColors: true });
+  const guide = formGuide();
+  material.addEventListener("dispose", () => guide.dispose());
   material.onBeforeCompile = shader => {
+    shader.uniforms.uGuide = { value: guide };
     shader.uniforms.uPeople = { value: atlas };
     shader.uniforms.uPortraits = { value: portraits };
     shader.uniforms.uSupporterFaces = { value: supporters };
@@ -387,6 +436,7 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, supp
       `);
     shader.fragmentShader = NOISE3D_GLSL + varying + /* glsl */ `
       uniform sampler2D uPeople;
+      uniform sampler2D uGuide;
       uniform sampler2D uPortraits;
       uniform sampler2D uSupporterFaces;
       float portraitTile() {
@@ -656,20 +706,10 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, supp
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.135,0.132,0.123), welt);
           diffuseColor.rgb *= 1.0 - 0.47 * smoothstep(0.068,0.112,vCloth.y);
         } else if (part == 8.0) {
-          // The folded racing form has its own print, not a sample of the
-          // spectator's hand in the full-body photograph.
-          vec2 page = vec2(abs(vCloth.x) / 0.195, (1.332-vCloth.y)/0.175);
-          vec2 grid = (page - vec2(0.052,0.19)) * vec2(11.2,16.0);
-          vec2 cell = abs(fract(grid) - 0.5);
-          vec2 aa = max(vec2(0.001),fwidth(grid));
-          vec2 rule = 1.0 - smoothstep(vec2(0.0), 0.065 + aa, 0.5 - cell);
-          rule *= 0.065 / (0.065 + aa);
-          float table = step(0.052,page.x) * step(page.x,0.95) * step(0.19,page.y) * step(page.y,0.944);
-          float print = max(rule.x,rule.y) * 0.84 + 0.17 + 0.16*cos(floor(grid.x)*3.1+floor(grid.y)*6.8);
-          float title = smoothstep(0.04,0.07,page.y) * (1.0-smoothstep(0.13,0.16,page.y));
-          float crease = 1.0 - smoothstep(0.0,0.09,page.x);
-          diffuseColor.rgb *= (1.0-print * table) * (1.0 - 0.32*crease);
-          diffuseColor.rgb *= mix(vec3(1.0),vec3(0.62,0.12,0.09),title*(0.91-0.22*cell.x));
+          vec2 page = vec2(0.5 + vCloth.x/0.392,(vCloth.y-1.157)/0.175);
+          float crease = 1.0 - smoothstep(0.0,0.071,abs(page.x - 0.5));
+          float grip = smoothstep(0.325,0.471,abs(page.x-0.5)) * (1.0-smoothstep(0.13,0.37,abs(page.y-0.57)));
+          diffuseColor.rgb *= texture2D(uGuide,page).rgb * (1.0 - 0.23*crease - 0.27*grip);
         } else if (part == 10.0) {
           float centre = vTraits.w > 0.5 ? 0.0 : 0.063;
           float camera = length((vCloth.xy - vec2(centre-0.019,1.299)) * vec2(1.15, 1.0));

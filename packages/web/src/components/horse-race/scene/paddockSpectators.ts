@@ -27,7 +27,8 @@ export const jacketPanels = [
 export function spectatorGeometry(style: Outfit | "cheer" | "clap", detailed = false, setting: "race" | "paddock" = "paddock") {
   const atRail = setting === "race" && detailed;
   const photographer = setting === "race" && style === "camera";
-  const shapedCuff = atRail || photographer;
+  const reader = setting === "race" && style === "paper";
+  const shapedCuff = atRail || photographer || reader;
   const positions: number[] = [], colors: number[] = [], indices: number[] = [];
   const surface: number[] = [], lift: number[] = [];
   const tint = new THREE.Color();
@@ -85,10 +86,10 @@ export function spectatorGeometry(style: Outfit | "cheer" | "clap", detailed = f
       }
     });
   }
-  // The elevated hands of photographers are visible even a few rows
+  // The elevated hands holding cameras and papers are visible several rows
   // back. Keep the same rounded joint and pad profile with fewer rings.
   function finger(color: string, sides: number, ...path: Ring[]) {
-    if (!atRail && !photographer) return sweep(color, 9, sides, ...path);
+    if (!shapedCuff) return sweep(color, 9, sides, ...path);
     const start = positions.length;
     const curve = new THREE.CatmullRomCurve3(path.map(([x,y,z]) => new THREE.Vector3(x,y,z)));
     const thumb = path[0][3] > 0.014;
@@ -159,7 +160,7 @@ export function spectatorGeometry(style: Outfit | "cheer" | "clap", detailed = f
     // broad disk averages out the rim normals, especially on a raised arm.
     const hem: Ring[] = shapedCuff ? [[0,9,0,0.041,0.043,0.96],[0,10,0,0.031,0.033,0.63],
       [0,11,0,0.027,0.028,0.19]] : [];
-    form("#ffffff", 7, atRail ? 11 : detailed || photographer ? 9 : 6, [0,0,0,0.047,0.057], [0,1,0,0.078,0.088],
+    form("#ffffff", 7, atRail ? 11 : detailed || shapedCuff ? 9 : 6, [0,0,0,0.047,0.057], [0,1,0,0.078,0.088],
       [0,2,0,0.072,0.084], [0,3,0,0.072,0.076,0.76],
       [0,4,0,0.067,0.075], [0,5,0,0.054,0.062], [0,6,0,0.059,0.064,0.89],
       [0,7,0,0.045,0.051,0.51], [0,8,0,0.043,0.046,0.83], ...hem);
@@ -249,6 +250,7 @@ export function spectatorGeometry(style: Outfit | "cheer" | "clap", detailed = f
     const supporting = photographer && side > 0;
     if (supporting) wrist.set(0.039, 1.107, 0.375);
     else if (photographer) wrist.set(-0.086, 1.139, 0.271);
+    else if (reader) wrist.set(side*0.196, 1.217, 0.323);
     if (atRail && style === "cap") wrist.y += side * 0.014;
     const elbow = new THREE.Vector3(side * 0.222, paper ? 1.139 : 1.088, camera || phone ? 0.107 : 0.066);
     const elbowMove = camera ? new THREE.Vector3(0.019 * side, 0.202, 0.167)
@@ -265,7 +267,30 @@ export function spectatorGeometry(style: Outfit | "cheer" | "clap", detailed = f
     if (lifting || relaxed) {
       const start = positions.length;
       const {x, y, z} = wrist, base = relaxed ? y - 0.119 : y - 0.031;
-      if (!detailed && !photographer) {
+      if (reader) {
+        // Grip each outer edge from behind. Account for the tilt and
+        // curl of the paper so all four pads rest on the printed side.
+        form("#c99273", 9, atRail ? 10 : 8, [x,y-0.018,z-0.013,0.026,0.025,0.45],
+          [x,y,z,0.026,0.024,0.79], [side*0.204,y+0.024,z+0.013,0.022,0.027],
+          [side*0.207,y+0.049,z+0.023,0.02,0.026,0.91],
+          [side*0.207,y+0.064,z+0.027,0.015,0.019,0.71]);
+        for (let j = 0; j < 4; j++) {
+          const tip = [0.165,0.149,0.142,0.151][j];
+          const h = y + 0.011 + j * 0.018 + 0.004*side;
+          const depth = 0.357 + (h - 1.239)*0.35;
+          const spread = (j-1.5) * 0.004;
+          finger("#d29a77", 5,
+            [side*0.204,h-0.003,depth-0.021,0.012,0.011,0.59],
+            [side*0.214,h+0.003,depth+0.002,0.011,0.011],
+            [side*0.206,h+0.005,depth+0.014,0.01,0.009],
+            [side*0.188,h+0.005+spread*0.4,depth+0.016,0.009,0.009],
+            [side*(tip+0.008),h+0.003+spread,depth+0.016+spread*0.42,0.008,0.008],
+            [side*tip,h+spread,depth+0.011+spread*0.42,0.005,0.004]);
+        }
+        finger("#cd9673", 5, [x,y+0.011,z,0.019,0.015],
+          [side*0.171,y+0.03,0.343,0.014,0.013], [side*0.155,y+0.052,0.358,0.011,0.011],
+          [side*0.143,y+0.067,0.375,0.006,0.006]);
+      } else if (!detailed && !photographer) {
         form("#bf8865", 0, 5, [x,base,z,0.027,0.037], [x,base+0.056,z+0.015,0.039,0.045],
           [x,base+0.099,z+0.019,0.024,0.032]);
       } else if (supporting) {
