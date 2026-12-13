@@ -39,8 +39,10 @@ export function earShell(coat: string) {
   const positions: number[] = [], colors: number[] = [], uv: number[] = [], index: number[] = [];
   const base = new THREE.Color(coat), dark = new THREE.Color("#160f12"), c = new THREE.Color();
   const hair = new THREE.Color("#bcaa93"), lining = new THREE.Color("#4f3532");
-  const add = (x: number, y: number, z: number, u: number, t: number) => {
+  const fringe: number[] = [];
+  const add = (x: number, y: number, z: number, u: number, t: number, strand = -1) => {
     positions.push(x, y, z);
+    fringe.push(Math.round(127 * strand));
     uv.push(u, t);
     colors.push(c.r, c.g, c.b);
   };
@@ -82,7 +84,7 @@ export function earShell(coat: string) {
     const u = side * (inner ? 0.46 + 0.35 * rand() : 0.948 + 0.05 * rand());
     const length = (inner ? 0.012 + 0.029 * rand() : 0.003 + 0.007 * rand()) * (1 - t * t);
     const splay = inner ? -0.36 - 0.38 * rand() : 0.25 + 0.20 * rand();
-    const width = (inner ? 0.00048 : 0.00032) * (0.7 + rand() * 0.6);
+    const width = (inner ? 0.00070 : 0.00045) * (0.7 + rand() * 0.6);
     const at = positions.length / 3, pale = rand() ** 2;
     const twist = (rand() - 0.5) * Math.PI;
     c.copy(base).lerp(inner ? lining : dark, (inner ? 0.85 : 0.60) * smoothstep(t, 0.24, 0.58));
@@ -92,12 +94,12 @@ export function earShell(coat: string) {
       const x = drift.x + (inner ? 1 : -1) * length * step * (0.36 - 0.46 * step);
       const z = drift.z + side * length * splay * step;
       c.lerp(hair, step * (0.085 + 0.26 * pale) * (inner ? 1 : 0.28));
-      if (step === 1) add(x, drift.y, z, u, v);
+      if (step === 1) add(x, drift.y, z, u, v, step);
       else {
         const w = width * (1 - step);
         const dx = Math.sin(twist) * w, dz = Math.cos(twist) * w;
-        add(x - dx, drift.y, z - dz, u, v);
-        add(x + dx, drift.y, z + dz, u, v);
+        add(x - dx, drift.y, z - dz, u, v, step);
+        add(x + dx, drift.y, z + dz, u, v, step);
       }
     }
     index.push(at, at + 2, at + 1, at + 1, at + 2, at + 3, at + 2, at + 4, at + 3);
@@ -106,13 +108,16 @@ export function earShell(coat: string) {
   g.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
   g.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
   g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+  g.setAttribute("fringe", new THREE.Int8BufferAttribute(fringe, 1, true));
   g.setIndex(index);
   g.computeVertexNormals();
   return g;
 }
 
 export function earMaterial(fur: THREE.IUniform<THREE.DataTexture>) {
-  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.76, side: THREE.DoubleSide });
+  const material = new THREE.MeshStandardMaterial({
+    vertexColors: true, roughness: 0.76, side: THREE.DoubleSide, transparent: true, forceSinglePass: true,
+  });
   material.onBeforeCompile = shader => {
     centroidColors(shader);
     shader.uniforms.uEarFur = fur;
@@ -120,9 +125,11 @@ export function earMaterial(fur: THREE.IUniform<THREE.DataTexture>) {
       centroid varying vec2 vPinna;
       varying vec3 vEarAxis;
       centroid varying float vEarRoot;
+      centroid varying float vFringe;
     `;
-    shader.vertexShader = varying + shader.vertexShader.replace("#include <normal_vertex>", `
+    shader.vertexShader = "attribute float fringe;\n" + varying + shader.vertexShader.replace("#include <normal_vertex>", `
       vec3 rootShift = vec3(0.0);
+      vFringe = fringe;
       vPinna = uv;
       vEarAxis = normalize(mat3(modelViewMatrix) * instanceMatrix[1].xyz);
       vEarRoot = 0.0;
@@ -165,6 +172,13 @@ export function earMaterial(fur: THREE.IUniform<THREE.DataTexture>) {
         down += 0.72 * (texture2D(uEarFur, locks + 0.36).rg - 0.5);
         diffuseColor.rgb *= 1.0 - 0.095 * vEarRoot;
         diffuseColor.rgb *= 1.0 + (0.87 * down.g + 0.27 * down.r) * (1.0 - 0.72 * vEarRoot);
+        // The solid cup is drawn before the fine hairs in this instance.
+        // Let the lit tips taper into it rather than flashing white as
+        // the ear swivels across a pixel.
+        if (vFringe >= 0.0) {
+          diffuseColor.a = mix(0.63, 0.16, vFringe);
+          diffuseColor.rgb *= 0.74;
+        }
       `).replace("#include <normal_fragment_maps>", `
         #include <normal_fragment_maps>
         normal = normalize(normal + (0.35 - 0.25 * vEarRoot) * down.r * cross(normal, vEarAxis));

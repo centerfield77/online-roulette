@@ -92,6 +92,13 @@ it("closes the rolled rim and tip and gives the fine fringe finite normals", () 
   expect(shortest).toBeCloseTo(1, 5);
   expect(firstOpen).toBeLessThan(p.count);
   expect(p.getY(firstOpen - 1)).toBeLessThan(-0.041);
+  const fringe = g.getAttribute("fringe");
+  expect(fringe.count).toBe(p.count);
+  for (let i = 0; i < firstOpen; i++) {
+    if (fringe.getX(i) !== -1) throw Error("Fringe coverage must not leak onto the cartilage");
+  }
+  expect(fringe.getX(firstOpen)).toBe(0);
+  expect(fringe.getX(p.count - 1)).toBe(1);
   g.dispose();
 });
 
