@@ -27,6 +27,34 @@ it("draws both sides of the dense mane before sparse tips without relying on mul
   map.dispose();
 });
 
+it("keeps focus on full locks without assigning the rail behind a fine wisp to the same focal plane", () => {
+  const map = new THREE.Texture();
+  const material = groomedMane("#130b04", "#54381a", map, new ManeContact());
+  const mane = new HorseMane(47, material);
+  const { geometry } = mane.crest;
+  const [solid, fringe] = geometry.groups;
+  const [, fine] = mane.crest.material as THREE.MeshPhysicalMaterial[];
+  expect(geometry.groups).toHaveLength(2);
+  expect(solid.count).toBe(fringe.start);
+  const index = geometry.getIndex()!;
+  expect(fringe.start + fringe.count).toBe(index.count);
+  const layer = geometry.getAttribute("hairRibbon");
+  expect(layer.getZ(index.getX(fringe.start - 1))).toBe(1);
+  expect(layer.getZ(index.getX(fringe.start))).toBe(1);
+  expect(fine.depthWrite).toBe(false);
+  expect(fine.depthTest).toBe(true);
+  expect(fine.onBeforeCompile).toBe(material.onBeforeCompile);
+  expect(fine.map).toBe(material.map);
+  expect(mane.forelock.material).toBe(material);
+  const dispose = jest.fn();
+  fine.addEventListener("dispose", dispose);
+  material.dispose();
+  expect(dispose).toHaveBeenCalledTimes(1);
+  geometry.dispose();
+  mane.forelock.geometry.dispose();
+  map.dispose();
+});
+
 it("layers locks from the far side without flickering as a head-on camera sways", () => {
   const material = new THREE.MeshPhysicalMaterial();
   const mane = new HorseMane(47, material);
@@ -182,6 +210,38 @@ it("breaks up the crest with narrow locks without increasing the race mesh trian
   expect(narrow).toBeGreaterThan(wide);
   expect(wide).toBeGreaterThan(0);
   expect(crest.getIndex()!.count / 3).toBeLessThanOrEqual(6160);
+});
+
+it("joins the swept arcs with continuous slopes while the lifted locks keep their height", () => {
+  const material = new THREE.MeshPhysicalMaterial();
+  const mane = new HorseMane(3303216448, material);
+  const { crest } = mane;
+  const { uv, hairRibbon, sweptBend } = crest.geometry.attributes;
+  const centre = (i: number) => crest.getVertexPosition(i, new THREE.Vector3())
+    .lerp(crest.getVertexPosition(i + 1, new THREE.Vector3()), 0.5);
+  crest.morphTargetInfluences![0] = crest.morphTargetInfluences![6] = 1;
+  const root = new THREE.Vector3(), up = new THREE.Vector3(Math.sin(0.52), Math.cos(0.52), 0);
+  let peak = 0, peakTurn = 0, joins = 0;
+  for (let i = 0; i < uv.count; ++i) {
+    if (hairRibbon.getZ(i) < 0 || hairRibbon.getX(i) !== -1) continue;
+    const mid = centre(i);
+    if (uv.getY(i) === 1) root.copy(mid);
+    peak = Math.max(peak, mid.clone().sub(root).dot(up));
+    if (uv.getY(i) > 0.78 || uv.getY(i) < 0.20) continue;
+    // d(4t(1-t)) at the join is -4 on the incoming and +4 on
+    // the outgoing segment. Curvature is stored in units of 4 mm.
+    const arc = new THREE.Vector3().fromBufferAttribute(sweptBend, i).multiplyScalar(4 * 0.004);
+    const before = mid.clone().sub(centre(i - 2)).sub(arc);
+    const after = centre(i + 2).sub(mid).add(arc);
+    peakTurn = Math.max(peakTurn, before.angleTo(after));
+    if (sweptBend.getW(i) !== sweptBend.getW(i - 2)) joins++;
+  }
+  expect(joins).toBeGreaterThan(1000);
+  expect(peakTurn).toBeLessThan(0.02);
+  expect(peak).toBeGreaterThan(0.055);
+  crest.geometry.dispose();
+  mane.forelock.geometry.dispose();
+  material.dispose();
 });
 
 it.each(["crest", "forelock"] as const)("pins %s roots while the tips lift and move with the stride", part => {
