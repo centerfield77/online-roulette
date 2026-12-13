@@ -6,6 +6,10 @@ type GroundLevel = (x: number, z: number) => number;
 // The kickers run along the rail as well as away from it. A purely
 // transverse brace disappears behind its upright in a side-on pan.
 const sweep = (inner: boolean) => inner ? 1.273 : 1.12;
+// The broad lower part of the inner upright narrows ahead of the
+// angled fixing. Share the exposed profiles with the ground shadow.
+export const innerPostRadius = 0.069;
+export const stayRadius = (inner: boolean) => inner ? 0.032 : 0.026;
 // The inside fixing is centred on the third sample of the swept bend
 // in tools/blender/rails.py. The outer upright remains straight.
 export const railStayProfile = (inner: boolean) => inner
@@ -73,8 +77,8 @@ export function railStayTransforms(inner: boolean, matrices: THREE.Matrix4[], gr
 export function createRailStay(inner: boolean) {
   const { top, heel, toe } = railStayProfile(inner);
   const position: number[] = [], color: number[] = [], indices: number[] = [];
-  const paint = new THREE.Color("#3f6b4c"), zinc = new THREE.Color("#747a69"), boot = new THREE.Color("#454c37");
-  const collarPaint = new THREE.Color("#345740");
+  const paint = new THREE.Color(inner ? "#4b745b" : "#3f6b4c"), zinc = new THREE.Color("#747a69"), boot = new THREE.Color("#454c37");
+  const collarPaint = new THREE.Color(inner ? "#43694d" : "#345740");
   const contact = paint.clone().multiplyScalar(0.36);
   const ring = (x: number, y: number, z: number, radius: number, tint: THREE.Color, angle = 0, join = true) => {
     const start = position.length / 3;
@@ -97,8 +101,8 @@ export function createRailStay(inner: boolean) {
   ring(0, 0.054, toe, 0.038, contact);
   const angle = Math.atan2(heel - toe - 0.019, top - 0.108);
   const shaft = position.length / 3;
-  ring(0, 0.108, toe + 0.019, 0.026, paint, angle);
-  ring(0, top, heel, 0.026, paint, angle);
+  ring(0, 0.108, toe + 0.019, stayRadius(inner), paint, angle);
+  ring(0, top, heel, stayRadius(inner), paint, angle);
   // A split collar wraps around the upright at the upper joint.
   const collar = position.length;
   ring(0, top - 0.059, heel, 0.034, contact, 0, false);
@@ -135,9 +139,10 @@ export function createRailStay(inner: boolean) {
   // is above the verge. Its rolled edge returns inside the upright.
   const base = postFoot(inner, heel);
   const ferrule = position.length / 3;
-  ring(base.x, -0.093, base.z, 0.076, boot, 0, false);
-  ring(base.x, 0.024, base.z, 0.073, boot);
-  ring(base.x, 0.082, base.z, 0.060, collarPaint);
+  const socketRadius = inner ? innerPostRadius + 0.023 : 0.076;
+  ring(base.x, -0.093, base.z, socketRadius, boot, 0, false);
+  ring(base.x, 0.024, base.z, socketRadius - 0.003, boot);
+  ring(base.x, 0.082, base.z, socketRadius - 0.016, collarPaint);
   ring(base.x, 0.092, base.z, 0.017, zinc);
   const hardware = position.length / 3;
   const uv = new Array<number>(hardware * 2).fill(0);

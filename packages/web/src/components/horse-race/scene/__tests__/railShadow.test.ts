@@ -82,6 +82,25 @@ it("switches the turf inserts without dropping permanent shadows in the same cel
   baked.dispose();
 });
 
+it("casts the wider sleeve across the grass only under an inner post", () => {
+  const uniforms = createCourseUniforms(new THREE.Vector3(-1.25, 1, 0));
+  const shade = new RailShadow(uniforms.uSunDir.value);
+  shade.add(true, [new THREE.Matrix4().makeTranslation(0, 0, 0.45)], []);
+  shade.add(false, [new THREE.Matrix4().makeTranslation(0, 0, 2)], []);
+  const baked = shade.bind(uniforms)!;
+  try {
+    // Half a metre down-sun the shaft is 40 cm above the verge,
+    // below the bend and clear of the foot's contact shadow.
+    const inner = coverage(uniforms, 0.5, 0);
+    const outer = coverage(uniforms, 0.5, 2);
+    expect(inner).toBeGreaterThan(outer * 1.45);
+    expect(outer).toBeCloseTo(0.043 * 8, 2);
+    expect(coverage(uniforms, 0.5, 0.21)).toBe(0);
+  } finally {
+    baked.dispose();
+  }
+});
+
 it("seats the bent post below survey height and fades contact outside the narrow brace", () => {
   const u = createCourseUniforms(new THREE.Vector3(-1.2, 1, -1));
   const shade = new RailShadow(u.uSunDir.value);

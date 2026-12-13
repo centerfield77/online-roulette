@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { railStayProfile } from "./railStays";
+import { innerPostRadius, railStayProfile, stayRadius } from "./railStays";
 import type { CourseUniforms } from "./surfaceCommon";
 
 // Stationary pipes occupy narrow strips of a nearly kilometre-wide site.
@@ -79,8 +79,8 @@ export class RailShadow {
       if (ground) a.y = ground(a.x, a.z);
       this.tube(a, a, 0.34, true);
       if (inner) {
-        this.tube(a, b.set(0, 0.59, -0.45).applyMatrix4(m), 0.041);
-        this.tube(b, a.set(0, 0.84, -0.31).applyMatrix4(m), 0.041);
+        this.tube(a, b.set(0, 0.59, -0.45).applyMatrix4(m), innerPostRadius);
+        this.tube(b, a.set(0, 0.84, -0.31).applyMatrix4(m), (innerPostRadius + 0.041) / 2);
         this.tube(a, b.set(0, 1.017, 0).applyMatrix4(m), 0.041);
       } else {
         this.tube(a, b.set(0, 1.08, 0).applyMatrix4(m), 0.043);
@@ -91,7 +91,7 @@ export class RailShadow {
     for (const m of stays) {
       a.set(0, 0, toe).applyMatrix4(m);
       this.tube(a, a, 0.25, true);
-      this.tube(a, b.set(0, top, heel).applyMatrix4(m), 0.026);
+      this.tube(a, b.set(0, top, heel).applyMatrix4(m), stayRadius(inner));
     }
   }
 

@@ -2,7 +2,7 @@ import * as THREE from "three";
 import type { TrackSurface } from "../../../utils/raceCourse";
 import { centroidColors } from "./centroidColors";
 import type { GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { createRailStay, railStayProfile, railStayTransforms } from "./railStays";
+import { createRailStay, innerPostRadius, railStayProfile, railStayTransforms } from "./railStays";
 import { takeNode } from "./models";
 import { createRailDetail } from "./railTextures";
 import { RailShadow } from "./railShadow";
@@ -23,6 +23,7 @@ const railTextureFrame = new THREE.Matrix3().set(
   Math.sin(bearing), 0, Math.cos(bearing),
 ).multiplyScalar(1 / 3);
 export const RAIL_POST_COLOR = new THREE.Color(0.039, 0.138, 0.078);
+const innerPostColor = new THREE.Color("#4b775d");
 // Local axes of the inner/outer rail modules in rails.glb. The outer
 // module carries a second, lower beam.
 const LOWER_AXIS = 0.55;
@@ -292,6 +293,7 @@ const RAIL_COLOR = /* glsl */ `
   float gasket = railBand(toClamp - 0.055, 0.007, seamWidth) * jointDetail;
   float flange = railBand(toClamp - 0.073, 0.006, seamWidth) * jointDetail;
   float foot = (1.0 - smoothstep(0.055, 0.35 + 0.19 * vRailAge, vRailHeight)) * (1.0 - vBeam);
+  float sleeve = (1.0 - vBeam) * (1.0 - uBrace.y) * (1.0 - smoothstep(0.54, 0.74, vRailHeight));
   float wear = 0.68 + railDetail.b * 0.22 + 0.56 * vRailAge - 0.42 * chalk;
   // Faded green above the buried sleeve, where damp moss collects.
   float tarnish = smoothstep(0.11, 0.22, vRailHeight) * (1.0 - smoothstep(0.24, 0.44, vRailHeight));
@@ -333,6 +335,10 @@ const RAIL_COLOR = /* glsl */ `
   float aa = 0.003 + 0.55 * fwidth(vRailHeight);
   float tide = 0.048 + 0.085 * deposit + 0.095 * patina + 0.056 * uWetness;
   float residue = (1.0 - smoothstep(tide-0.043-aa, tide+0.061+aa, vRailHeight)) * (1.0-vBeam);
+  // Dust sits in the turned edges of the green sleeve. The wider
+  // front stays chalky above the mud line, even on a shaded bend.
+  float sleeveEdge = smoothstep(0.045, 0.063 + 0.74 * seamWidth, abs(vRailAlong));
+  paint *= 1.0 - sleeve * sleeveEdge * (0.13 + 0.23 * patina);
   paint = mix(paint, vec3(0.080,0.088,0.036), residue * 0.76);
   vec3 railColor = paint * (1.0 - (0.09 + underside * 0.14) * railGrime);
   railColor *= 1.0 - (0.26 + 0.23 * underside) * joint - 0.43 * gasket + 0.23 * flange - 0.29 * foot;
@@ -345,7 +351,7 @@ const RAIL_COLOR = /* glsl */ `
 `;
 
 const RAIL_ROUGHNESS = /* glsl */ `
-  roughnessFactor = clamp(roughnessFactor + 0.13 * (1.0 - vBeam) + 0.11 * railGrime + 0.36 * railMud
+  roughnessFactor = clamp(roughnessFactor + 0.13 * (1.0 - vBeam) + 0.18 * sleeve + 0.11 * railGrime + 0.36 * railMud
     + 0.09 * vRailAge + 0.18 * chalk + 0.14 * joint + 0.14 * stain - 0.11 * uWetness, 0.23, 1.0);
 `;
 
@@ -364,7 +370,7 @@ const RAIL_REFLECTION = /* glsl */ `
   float horizon = smoothstep(-skyWidth, skyWidth, skyRay.y);
   // On the upright the shadow of the sleeve extends past the immediate
   // contact patch. Let the lower post reflect the darker grass beneath it.
-  outgoingLight *= 1.0 - 0.28 * postShade - 0.18 * foot - 0.13 * runOff;
+  outgoingLight *= 1.0 - 0.28 * postShade - (0.18 - 0.13 * sleeve) * foot - 0.13 * runOff;
   outgoingLight *= 1.0 - vBeam * (0.037 + 0.12 * joint + 0.13 * weathering + 0.31 * stain + 0.14 * patina);
   outgoingLight *= mix(vec3(1.0), vec3(0.71, 0.79, 0.69), vBeam * (1.0 - horizon));
   // A scuffed tube loses the sky highlight first, particularly where
@@ -379,6 +385,8 @@ const RAIL_REFLECTION = /* glsl */ `
   // White vinyl picks up diffuse light across the whole lower arc.
   // Keep the dark return confined to the seam and its mounting saddle.
   vec3 bounce = postBounce(skyRay.y, vRailAge, 1.0 - foot) * (1.0 - 0.54 * postShade - 0.81 * foot);
+  // The matte sleeve scatters the green reflected off the verge.
+  bounce = mix(bounce, 0.43 * bounce + uPostColor * (0.082 + 0.076 * foot), sleeve);
   // A distant inner rail gathers the bright crown and the underside
   // into one pixel. Resolve the two lobes separately in the close pass.
   vec3 skyFill = mix(vec3(0.98, 0.986, 1.0), uSkyHorizon, 0.2);
@@ -428,7 +436,7 @@ const createRailPaintMaterial = (uniforms: CourseUniforms, detail: THREE.Data3DT
     Object.assign(shader.uniforms, uniforms, {
       uBeamTint: { value: new THREE.Color(inner ? "#faf9f3" : "#b3c9b6") },
       uBrace: { value: new THREE.Vector2(railStayProfile(inner).top, inner ? 0 : 1) },
-      uPostColor: { value: RAIL_POST_COLOR }, uRailDetail: { value: detail }, uRailViewport: height,
+      uPostColor: { value: inner ? innerPostColor : RAIL_POST_COLOR }, uRailDetail: { value: detail }, uRailViewport: height,
       uRailFrame: { value: railTextureFrame },
     });
     shader.vertexShader =
@@ -459,6 +467,35 @@ const createRailPaintMaterial = (uniforms: CourseUniforms, detail: THREE.Data3DT
   };
   return material;
 };
+
+// Shape a softly squared cover on the existing rings of the inner
+// upright. Its silhouette stays the same in the depth and colour passes.
+function fitInnerSleeve(geometry: THREE.BufferGeometry, tube: THREE.BufferAttribute) {
+  const p = geometry.getAttribute("position"), n = geometry.getAttribute("normal");
+  const normal = new THREE.Vector3();
+  const shoulder = 0.59, neck = 0.74;
+  for (let i = 0; i < p.count; i++) {
+    const y = p.getY(i), coreRadius = -tube.getY(i);
+    if (coreRadius <= 0 || y >= neck) continue;
+    // Taper back to the original tube before the clamp on the bend.
+    const t = Math.max(0, (y - shoulder) / (neck - shoulder));
+    const wrap = 1 - t * t * (3 - 2 * t);
+    const thickness = innerPostRadius - coreRadius;
+    const build = thickness * wrap;
+    normal.fromBufferAttribute(n, i);
+    const { x: nx, y: ny, z: nz } = normal;
+    // Broader across the rail than along it. Flatten the central
+    // panels and retain a rounded return at each corner.
+    p.setXYZ(i, p.getX(i) + nx * build * (1.46 - 0.63 * nx * nx),
+      y + ny * build, p.getZ(i) + nz * build * (1.78 - 0.61 * nz * nz));
+    // The derivative of the taper tilts the highlight up at the shoulder.
+    const slope = 6 * t * (1 - t) * thickness / (neck - shoulder);
+    normal.set(nx * (1 - 0.59 * wrap * (1 - nx * nx)), ny + slope,
+      nz * (1 - 0.68 * wrap * (1 - nz * nz))).normalize();
+    n.setXYZ(i, normal.x, normal.y, normal.z);
+    tube.setY(i, -(coreRadius + build));
+  }
+}
 
 export interface RailLayout {
   inner: THREE.Matrix4[];
@@ -540,6 +577,7 @@ export const createModelRails = (gltf: GLTF, uniforms: CourseUniforms, layout: R
           if (Math.abs(r - 1) < 0.001) tube.setXY(i, top, inner ? 0.06 : 0.055);
           else if (!inner && Math.abs(Math.hypot(y - LOWER_AXIS, z) - 0.034) < 0.0001) tube.setXY(i, LOWER_AXIS, 0.034);
         }
+        if (inner) fitInnerSleeve(part.geometry, tube);
         part.geometry.setAttribute("aTube", tube);
       } else if (part.materialName === "RailBase") {
         // The upper saddle is just wider than the painted pipe. Its

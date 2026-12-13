@@ -13,13 +13,24 @@ function inspectMaterial(mesh: THREE.InstancedMesh) {
 
 it("keeps the fittings centred on the inner and outer pipes and shares the weathering volume", () => {
   jest.mocked(takeNode).mockImplementation((_, name) => {
-    // Sample each beam at opposite ends of its section, plus one upright.
+    // Sample each beam at opposite ends of its section, the bend of
+    // the upright and a ring around its shank below the clamp.
     const inner = name === "InnerRailSegment";
     const points = inner
       ? [0, 1.100, 0, 3, 1.037, 0.057]
       : [0, 1.100, 0, 3, 1.045, 0.055, 0, 0.584, 0, 3, 0.55, 0.034];
     const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute("position", new THREE.Float32BufferAttribute([...points, 0.041, 0.39, 0], 3));
+    const z = inner ? -0.45 : 0;
+    const radius = inner ? 0.041 : 0.043;
+    const normals: number[] = points.map((_, i) => i % 3 === 1 ? 1 : 0);
+    points.push(radius, 0.79, z, radius, 0.665, z);
+    normals.push(1, 0, 0, 1, 0, 0);
+    for (const [x, across] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
+      points.push(x * radius, 0.39, z + across * radius);
+      normals.push(x, 0, across);
+    }
+    geometry.setAttribute("position", new THREE.Float32BufferAttribute(points, 3));
+    geometry.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
     return { origin: new THREE.Vector3(), parts: [
       { geometry, materialName: "RailWhite", color: new THREE.Color() },
       { geometry: new THREE.BoxGeometry(0.07, 0.08, 0.08).translate(0, 1.045, 0), materialName: "RailBase", color: new THREE.Color() },
@@ -64,11 +75,32 @@ it("keeps the fittings centred on the inner and outer pipes and shares the weath
       expect(finish.uRailDetail.value.minFilter).toBe(THREE.LinearMipmapLinearFilter);
       volumes.add(finish.uRailDetail.value);
       expect(fixing.instanceMatrix.array).toEqual(paint.instanceMatrix.array);
-      for (let i = 0; i < tube.count - 1; i++) {
+      const clamp = tube.count - 6;
+      for (let i = 0; i < clamp; i++) {
         expect(tube.getX(i)).toBeCloseTo(i < 2 ? hardware.uSaddleHeight.value.x : hardware.uSaddleHeight.value.y, 6);
         expect(tube.getY(i)).toBeGreaterThan(0);
       }
-      expect(tube.getY(tube.count - 1)).toBeLessThan(0);
+      const p = paint.geometry.getAttribute("position");
+      const inner = paint === panels[0];
+      expect(tube.getY(clamp)).toBeLessThan(0);
+      expect(p.getX(clamp)).toBeCloseTo(inner ? 0.041 : 0.043, 6);
+      const shoulder = clamp + 1, ring = shoulder + 1;
+      const width = p.getX(ring) - p.getX(ring + 2);
+      const depth = p.getZ(ring + 1) - p.getZ(ring + 3);
+      const normal = new THREE.Vector3().fromBufferAttribute(paint.geometry.getAttribute("normal"), shoulder);
+      expect(normal.length()).toBeCloseTo(1, 6);
+      if (inner) {
+        expect(width).toBeGreaterThan(0.12);
+        expect(depth).toBeGreaterThan(width);
+        expect(depth).toBeLessThan(0.16);
+        expect(p.getZ(ring + 1) + p.getZ(ring + 3)).toBeCloseTo(-0.90, 6);
+        expect(p.getX(shoulder)).toBeCloseTo((p.getX(ring) + p.getX(clamp)) / 2, 6);
+        expect(normal.y).toBeGreaterThan(0.2);
+      } else {
+        expect(normal.y).toBe(0);
+        expect(width).toBeCloseTo(0.086, 6);
+        expect(depth).toBeCloseTo(width, 6);
+      }
     }
     expect(volumes.size).toBe(1);
   } finally {
