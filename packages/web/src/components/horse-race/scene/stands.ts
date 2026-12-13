@@ -157,8 +157,8 @@ export function createCrowdVariants() {
 
 /** A single batch of soft contact shadows under the standing spectators. */
 export function addCrowdShadows(people: THREE.InstancedMesh, first: number) {
-  const shadows = createSceneryShade(people.count - first, 0.53);
-  shadows.geometry.scale(1.04, 1, 0.75);
+  const shadows = createSceneryShade(people.count - first, 0.49);
+  shadows.geometry.scale(1.38, 1, 1.26);
   const matrix = new THREE.Matrix4();
   for (let i = first; i < people.count; i++) {
     people.getMatrixAt(i, matrix);
@@ -230,7 +230,14 @@ export const createCrowdMaterial = (uniforms: LitCrowd) => {
         #include <uv_vertex>
         float id = aVariant.x;
         float photoU = mix(uv.x, 1.0 - uv.x, aVariant.z);
-        vMapUv = (vec2(mod(id, 4.0), 3.0 - floor(id * 0.25)) + 0.007 + vec2(photoU, uv.y) * 0.986) * 0.25;
+        float height = uv.y;
+        #ifdef TRACK_FIELD
+          // Use the existing five rows of vertices for feet, hips,
+          // shoulders, eyes and crown. Remap geometry and UV together
+          // to give the head its own turn without stretching the coat.
+          height = uv.y == 0.25 ? 0.42 : uv.y == 0.5 ? 0.71 : uv.y == 0.75 ? 0.872 : uv.y;
+        #endif
+        vMapUv = (vec2(mod(id, 4.0), 3.0 - floor(id * 0.25)) + 0.007 + vec2(photoU, height) * 0.986) * 0.25;
         // Rows differ in height. Only the first three rows of the
         // second sheet contain full figures with visible shoes.
         vSupporter = step(16.0, id);
@@ -239,12 +246,12 @@ export const createCrowdMaterial = (uniforms: LitCrowd) => {
           vec2 range = id < 20.0 ? vec2(8.0,507.0) : id < 24.0 ? vec2(518.0,1013.0) : vec2(1023.0,1458.0);
           photoWidth = 433.0 / (range.y - range.x);
           vMapUv.x = (mod(id, 4.0) + mix(0.012, 0.988, photoU)) * 0.25;
-          vMapUv.y = 1.0 - mix(range.y, range.x, uv.y) / 1774.0;
+          vMapUv.y = 1.0 - mix(range.y, range.x, height) / 1774.0;
         } else {
-          vMapUv.y = (3.0 - floor(id * 0.25) + 0.0215 + 0.973 * uv.y) * 0.25;
+          vMapUv.y = (3.0 - floor(id * 0.25) + 0.0215 + 0.973 * height) * 0.25;
         }
         if (id == 10.0 || id == 3.0) vSupporter = -1.0;
-        vFigure = uv;
+        vFigure = vec2(uv.x,height);
         vExposure = aVariant.y;
         vClothingTint = vec3(1.0);
         #ifdef USE_INSTANCING_COLOR
@@ -258,7 +265,7 @@ export const createCrowdMaterial = (uniforms: LitCrowd) => {
         // Retain some of the spectator's facing direction when the camera pans.
         vec2 facing = normalize(world[2].xz);
         vec2 across = vec2(facing.y, -facing.x);
-        float top = smoothstep(0.06, 0.82, uv.y);
+        float top = smoothstep(0.06, 0.82, height);
         float width = (0.83 + 0.17 * abs(dot(facing, sight))) * length(world[0].xyz) * photoWidth;
         vec3 p = origin;
         float scan = sin(uTime * (0.42 + 0.18 * aEnergy) + aPhase * 1.7);
@@ -276,7 +283,11 @@ export const createCrowdMaterial = (uniforms: LitCrowd) => {
           float call = sin(uTime * (6.1 + 3.2 * aEnergy) + aPhase);
           p.y += top * (0.045 + uAmp * call * 0.29) * urge;
           vExposure *= 0.91 + 0.26 * fract(5.0 * aEnergy) + 0.15 * dot(facing, sunshine);
-          vClothingTint *= 0.59 + 0.91 * fract(aPhase * 13.7);
+          vClothingTint *= 0.48 + 0.77 * fract(aPhase * 13.7);
+          // A range of dark navy and charcoal outerwear punctuated
+          // by brighter coats. Keep the face and hands in natural light.
+          vClothingTint = mix(vClothingTint,vec3(0.25,0.32,0.43),
+            0.71 * smoothstep(0.44,0.87,fract(aPhase * 23.6)));
         #else
           float release = uFinishSeconds - aThrowAt;
           float cheer = smoothstep(-0.38, -0.04, release) * (1.0 - smoothstep(0.14, 0.84, release));
@@ -299,16 +310,21 @@ export const createCrowdMaterial = (uniforms: LitCrowd) => {
         // lead the turn in depth, independent of the fixed feet.
         float acrossChest = clamp((uv.x - 0.5) * 3.2, -1.0, 1.0);
         float chest = 1.0 - acrossChest * acrossChest;
-        float head = smoothstep(0.73, 0.94, uv.y);
+        float head = smoothstep(0.73, 0.94, height);
         #ifdef TRACK_FIELD
           vec2 turn = mix(axis, facing + across * scan, 0.26 * attention);
+          float shoulders = smoothstep(0.33,0.73,height) * (1.0 - head);
+          float tilt = 0.026*sway + 0.049*urge*call;
+          p.xz += right * (0.047 * scan * head + position.x * shoulders * 0.076);
+          p.y += (height - uv.y) * 1.56 * length(world[1].xyz) + head * tilt * (uv.x - 0.5);
+          vExposure *= 0.76 + 0.24*smoothstep(0.46,1.0,height);
         #else
           vec2 turn = facing + across * scan;
         #endif
         p.xz += top * (axis * (0.136 * chest) + head * turn * 0.049);
         vec2 n = normalize(axis * (1.0 - 0.62*abs(acrossChest)) + right * acrossChest);
-        float direct = openSun(uv.y);
-        vExposure *= openSky(n,uv.y) * (1.0 - (1.0-direct) * (1.0-uCloudCover) * 0.42);
+        float direct = openSun(height);
+        vExposure *= openSky(n,height) * (1.0 - (1.0-direct) * (1.0-uCloudCover) * 0.42);
         vRelief.z *= direct;
         p.y += position.y * length(world[1].xyz);
         vec4 mvPosition = viewMatrix * vec4(p, 1.0);
