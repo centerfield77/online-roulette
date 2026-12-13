@@ -88,13 +88,21 @@ export const CUT_PIGMENT_GLSL = /* glsl */ `
       vec3 sunlit = max(diffuse - skyDiffuse, vec3(0.0));
       filtered -= sunward * (reflection - tips + sunlit * vec3(0.46, 0.40, 0.30));
     }
-    // Under the grandstand the sky is almost the only source left.
-    // Light scattered back out of the grass has passed through green
-    // leaves and pale thatch. Only colour that indirect component.
-    // Attenuate the return under a hoof and in waterlogged patches.
+    // Straw between the blades returns warm diffuse light. In the
+    // stand's shadow the exposed leaf tips see a clear blue sky but no
+    // sun. A grazing ray catches more of that sky between the stems.
     float skyShare = clamp(skyDiffuse.g / max(light.g - specular.g, 0.001), 0.0, 1.0);
     float scatter = (0.36 + 0.64 * skyShare) * (1.0 - 0.69 * uWetness) * (1.0 - 0.52 * flattened);
-    filtered += skyDiffuse * (vec3(0.56, 0.23, -0.32) * scatter);
+    float clearShade = smoothstep(0.43, 0.96, skyShare) * (1.0 - smoothstep(0.2, 0.89, uCloudCover));
+    vec3 straw = vec3(0.56, 0.23, -0.32);
+    // Between several unresolved blades some of the sky light comes
+    // from the surrounding canopy. Keep the deeper gaps and prints.
+    float distant = smoothstep(9.0, 42.0, distance(cameraPosition, world));
+    float unresolved = distant * (1.0 - flattened) * smoothstep(0.0, 0.067, skyDiffuse.g);
+    vec3 leafLight = mix(skyDiffuse, vec3(0.055, 0.095, 0.059), unresolved * 0.34);
+    vec3 sky = leafLight * vec3(0.34, 0.0, 0.035) + uSkyHorizon * (0.18 * leafLight.g + 0.003 * through);
+    sky += leafLight - skyDiffuse;
+    filtered += mix(skyDiffuse * straw, sky, clearShade) * scatter;
     return filtered * (1.0 - vec3(0.29, 0.22, 0.23) * through * (0.35 + backlight));
   }
 
