@@ -3,6 +3,7 @@ import { DIRT_CHUTE, DIRT_1200_TURF_END, NAKAYAMA_OUTER } from "../../../../util
 import { createTurfMaterial, GrassField } from "../grass";
 import { GroundContact } from "../groundContact";
 import { createCourseUniforms } from "../surfaceCommon";
+import { CourseWind } from "../wind";
 
 jest.mock("../noise3d", () => {
   const volume = {};
@@ -73,6 +74,37 @@ it("keeps the mowing passes, wear and daylight aligned on the blade tips and the
     dispose();
     cut.dispose();
     map.dispose();
+  }
+});
+
+it("carries a gust over both layers at the same speed as the horse feels it, even at the foliage limit", () => {
+  const { material, weather, wear, dispose } = createField();
+  const wind = new CourseWind(weather);
+  const map = new THREE.Texture();
+  const ground = createTurfMaterial(map, weather, 16, wear);
+  const shaders = [inspect(ground), inspect(material)];
+  try {
+    for (const [speedMps, directionDeg] of [[1, 0], [3, 180], [8, 90]]) {
+      wind.set({ speedMps, directionDeg });
+      for (const { uGustDelay, uWindDir } of shaders) {
+        const delay = uGustDelay.value;
+        expect(delay).toBeCloseTo(1 / (1.5 * speedMps + 2), 8);
+        const downwind = uWindDir.value;
+        // Separate the samples by one full wavelength of the lateral
+        // eddy (or stay at x=0 in a crosswind). Veer changes direction
+        // along the way but preserves the horizontal speed.
+        const span = 10 * Math.PI;
+        const point = new THREE.Vector3(downwind.x * span, 0, downwind.y * span);
+        const arrival = 1.017 + span * delay;
+        const sample = wind.sample(point, arrival, new THREE.Vector3());
+        const start = wind.sample(new THREE.Vector3(), 1.017, new THREE.Vector3());
+        expect(Math.hypot(sample.x, sample.z)).toBeCloseTo(Math.hypot(start.x, start.z), 7);
+      }
+    }
+  } finally {
+    ground.dispose();
+    map.dispose();
+    dispose();
   }
 });
 

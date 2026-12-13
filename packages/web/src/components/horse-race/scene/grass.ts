@@ -14,6 +14,14 @@ import { CUT_PIGMENT_GLSL, MOWING_GLSL, TURF_COVER_GLSL } from "./turfCover";
 // groups lie. Use world coordinates so a camera cut can't move the roots.
 const SWARD_GLSL = /* glsl */ `
   uniform sampler2D uTurfWear;
+  // On a long lens the tips merge into a patch of light. Project the
+  // moving nap onto both the physical leaves and the cut surface, with
+  // the same direction and attenuation on flattened or waterlogged sod.
+  float windSheen(float gust, vec2 eye, float worn, float cover) {
+    float sway = (gust - 0.44) * min(1.45, uWindStrength) * (1.0 - 0.64 * uWetness);
+    float facing = dot(uWindDir, eye - 0.57 * uSunDir.xz);
+    return sway * (0.055 + 0.27 * facing) * (0.42 + 0.58 * cover) * (1.0 - 0.83 * worn);
+  }
   // Course station wraps at different points on the inner and outer
   // loops. Keep the prints still using the dominant world axis along
   // the track, easing between the two projections on the bends.
@@ -244,6 +252,8 @@ const TURF_COLOR = /* glsl */ `
   float abraded = smoothstep(0.39, 0.71, 0.58 * runs.g + 0.42 * thatch.r + 0.31 * streak);
   float rootDepth = hole + (1.0 - hole) * wear * bruised * (0.29 + 0.57 * abraded);
   pitch = mix(pitch, rootShade, rootDepth * (1.0 - 0.43 * screened));
+  float breeze = windSheen(windStrength(xz), eye, wear, cover.rootDensity);
+  pitch *= 1.0 + vec3(0.81, 1.0, 1.24) * breeze * (1.0 - rootDepth);
   diffuseColor.rgb = wetTurf(mix(cover.color, pitch, traffic), moisture);
   // The end of the chute collects sand dragged back onto the short grass.
   // Work in ribbon coordinates so the crossed turf loops stay untouched.
@@ -390,7 +400,8 @@ const BLADE_VERTEX = /* glsl */ `
   float height = lengthAtRest * (1.0 - 0.83 * pressed);
   float t = position.y;
   // 濡れた葉は重くてあまりなびかない
-  float wind = windStrength(anchor.xz) * (1.0 - 0.5 * uWetness);
+  float gust = windStrength(anchor.xz);
+  float wind = gust * (1.0 - 0.5 * uWetness);
   // 先端ほど風下へ倒し、倒れた分だけ背を縮める
   vec2 nap = vec2(-axis.y, axis.x) * (0.18 + 0.47 * fract(aBlade.z * 41.73));
   // Stems are bent along the local path, which reverses on the back stretch.
@@ -411,6 +422,7 @@ const BLADE_VERTEX = /* glsl */ `
   // is only needed here to bend the stems underneath a planted hoof.
   float lawn = mix(mowingLight(anchor.xz, patchGrowth), 1.0, edgeCover);
   float fieldLight = mix(1.0, 0.74, uWetness) * lawn * (1.0 - 0.44 * pressed);
+  fieldLight *= 1.0 + windSheen(gust, eye.xz, worn, clump) * (1.0 - pressed) * edgeCover;
   fieldLight *= tuftLight(patchGrowth, edgeCover * uFullTurf) * (1.0 + pass.y);
   vBladeShade = mix(1.0, light, coverage) * fieldLight * (0.89 + 0.26 * clump - 0.22 * worn);
   // The shoe holds the leaves flat. As each tip springs up it flashes

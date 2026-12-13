@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { DEFAULT_WIND_SPEED, gustDelay } from "./wind";
 
 // 空・芝・ダートのシェーダーで共有するユニフォームと GLSL 関数
 
@@ -7,6 +8,8 @@ export interface CourseUniforms {
   uWindDir: { value: THREE.Vector2 };
   /** 風の強さ（風速 3m/s を 1 とする。芝の倒れ方・木のしなりの大きさ） */
   uWindStrength: { value: number };
+  /** 風下へ1ワールド単位進む時間。揺れの振幅とは別に旗や尻尾と共有する。 */
+  uGustDelay: { value: number };
   /** 馬場の水分 0（良）..1（不良） */
   uWetness: { value: number };
   uSkyTop: { value: THREE.Color };
@@ -36,6 +39,7 @@ export const createCourseUniforms = (sunDirection: THREE.Vector3): CourseUniform
   uTime: { value: 0 },
   uWindDir: { value: new THREE.Vector2(0.86, 0.5).normalize() },
   uWindStrength: { value: 1 },
+  uGustDelay: { value: gustDelay(DEFAULT_WIND_SPEED) },
   uWetness: { value: 0 },
   uSkyTop: { value: new THREE.Color(CLEAR_SKY.top) },
   uSkyHorizon: { value: new THREE.Color(CLEAR_SKY.horizon) },
@@ -53,6 +57,7 @@ export const COURSE_UNIFORMS_GLSL = /* glsl */ `
   uniform float uTime;
   uniform vec2 uWindDir;
   uniform float uWindStrength;
+  uniform float uGustDelay;
   uniform float uWetness;
   uniform vec3 uSkyTop;
   uniform vec3 uSkyHorizon;
@@ -82,9 +87,13 @@ export const NOISE_GLSL = /* glsl */ `
 /** 風の強さ 0..1。風下へ流れる大きな波に、横方向のゆっくりした強弱を掛ける（芝と木で共有） */
 export const WIND_GLSL = /* glsl */ `
   float windStrength(vec2 p) {
-    float wave = sin(dot(p, uWindDir) * 0.18 - uTime * 1.3);
-    float swell = 0.75 + 0.25 * sin(dot(p, uWindDir.yx) * 0.07 + uTime * 0.4);
-    return 0.5 + 0.5 * wave * swell;
+    // Travel with the gust sampled by CourseWind, even on a tailwind
+    // strong enough to saturate the foliage displacement limit.
+    float t = uTime - dot(p, uWindDir) * uGustDelay;
+    float front = max(0.0, sin(t * 0.23 + 2.0));
+    float gust = 0.25 * sin(t * 0.7) + 0.12 * sin(t * 1.9 + 1.3)
+      + 0.45 * front * front * front;
+    return clamp(0.38 + 0.81 * gust, 0.0, 1.0);
   }
 `;
 
