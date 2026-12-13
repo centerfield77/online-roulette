@@ -131,31 +131,6 @@ export function createPaddockFlowers(shape: StadiumShape, random: () => number, 
   return { mesh, dispose: lease.dispose };
 }
 
-/** Plants stay inside the existing stone border, including their outer leaves. */
-export function createCourseFlowers(width: number, depth: number, elevation: number, palette: number[]) {
-  const plants: Plant[] = [];
-  const rows = Math.max(2, Math.round(depth / 0.30));
-  const cols = Math.round(width / 0.30);
-  const pad = 0.25;
-  let seed = 2741;
-  const random = () => {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-    return seed / 4294967296;
-  };
-  for (let row = 0; row < rows; row++) {
-    for (let col = 0; col < cols; col++) {
-      const plantWidth = 0.33 + random() * 0.075;
-      const x = (col / (cols - 1) - 0.5) * (width - 2 * pad) + (random() - 0.5) * 0.055;
-      const z = (row / (rows - 1) - 0.5) * (depth - 2 * pad) + (random() - 0.5) * 0.055;
-      const cluster = Math.floor((col + row * 0.51) / 4);
-      const slot = palette[(cluster + (random() < 0.13 ? 1 : 0)) % palette.length];
-      plants.push({x, y: elevation, z, width: plantWidth, height: plantWidth * (0.57 + random() * 0.13),
-        slot, phase: Math.PI * random(), shade: 0.83 + 0.17 * random()});
-    }
-  }
-  return createFlowerBed(plants);
-}
-
 export function createFlowerBed(plants: Plant[]) {
   const lease = acquireFlowerMaterial();
   const geometry = flowerGeometry(plants);

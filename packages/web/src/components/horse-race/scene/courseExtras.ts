@@ -6,9 +6,10 @@ import { createExtrasTextures } from "./extrasTextures";
 import { ambulanceContacts, courseAmbulance, seatAmbulance } from "./courseAmbulance";
 import type { ClothFlags } from "./clothFlag";
 import { createFlagDepthMaterial, createFlagMaterial, createFlagUniforms, type FlagUniforms } from "./flag";
-import { createLeafTips } from "./paddockFlowers";
+import { createFlowerBed, createLeafTips } from "./paddockFlowers";
 import { centroidColors } from "./centroidColors";
-import { createInfieldBed, hedgeBatches, seatHedge, seatPlanting, shadePlanter, softenCanopy } from "./coursePlanting";
+import { hedgeBatches, seatHedge, seatPlanting, shadePlanter, softenCanopy } from "./coursePlanting";
+import { planterFringe, planterJoints, planterShade, visionPlanting } from "./visionBeds";
 import { hedgeShade, staggerHedgeJoints } from "./hedgeProfile";
 import { createInfield } from "./infield";
 import { PATROL_TOWER_X, serviceSpurs } from "./infieldLayout";
@@ -452,7 +453,7 @@ function createCourseShadows() {
             patch(matrix, new THREE.Vector3(0, 0, z), 3.2, 1.25, 0.42, 2);
           }
         } else if (node === "HedgeSegment") hedgeShade(matrix, sun, hedgePatch);
-        else if (node === "FlowerBed") patch(matrix, center, 11.8, 5.5, 0.75, 4);
+        else if (node === "FlowerBed") planterShade(matrix, sun, sceneryGroundY, positions, patches, indices);
         else patch(matrix, center, 5.8, 4.7, 0.65, 3);
       }
     },
@@ -561,7 +562,8 @@ export class CourseExtras {
 
   private readonly crew = createGateCrew();
   private gateAttendants?: ReturnType<typeof this.crew.attendants>;
-  private readonly flowers = [createInfieldBed([4, 1, 4, 0, 1, 6, 4]), createInfieldBed([2, 0, 6, 3, 0, 2, 3])];
+  private readonly flowers = [[4, 1, 4, 0, 1, 6, 4], [2, 0, 6, 3, 0, 2, 3]]
+    .map((palette, i) => createFlowerBed([...visionPlanting(palette), ...planterFringe(i)]));
 
   constructor(
     private readonly models: CourseExtraModels,
@@ -1004,7 +1006,10 @@ export class CourseExtras {
         break;
       case "Concrete":
         material = createConcreteMaterial(this.uniforms, { color: "#b9b4ab" });
-        material.vertexColors = node === "FlowerBed";
+        if (node === "FlowerBed") {
+          material.vertexColors = true;
+          planterJoints(material);
+        }
         break;
       case "Asphalt":
         material = createDetailMaterial(this.uniforms, this.textures.pavement, PAVEMENT, {

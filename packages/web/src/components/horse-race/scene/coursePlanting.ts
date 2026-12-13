@@ -1,6 +1,5 @@
 import * as THREE from "three";
 import { mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { createCourseFlowers } from "./paddockFlowers";
 import { clippedHedge, roundBrushFence, setHedgeNormals } from "./hedgeProfile";
 
 /** A level six-metre jump can leave its front posts hanging over a bank.
@@ -72,10 +71,12 @@ export function shadePlanter(geometry: THREE.BufferGeometry) {
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
     const soil = 0.065 + 0.023 * Math.sin(3.7 * x + z) + 0.012 * Math.sin(12 * z - x);
-    const foot = THREE.MathUtils.smoothstep(y, 0.004, soil + 0.115);
-    const lip = THREE.MathUtils.smoothstep(y, 0.20, 0.38);
-    const light = 0.13 + 0.35 * foot + 0.34 * lip;
-    tint.setXYZ(i, light, light * (0.95 + 0.05 * foot), light * (0.71 + 0.29 * foot));
+    const foot = THREE.MathUtils.smoothstep(y, 0.075, soil + 0.17);
+    const lip = THREE.MathUtils.smoothstep(y, 0.29, 0.39);
+    const recess = Math.max(Math.abs(x) - 4, Math.abs(z) - 1.5);
+    const outer = THREE.MathUtils.smoothstep(recess, -0.16, -0.02);
+    const light = (0.12 + 0.27 * foot + 0.33 * lip) * (0.50 + 0.50 * outer);
+    tint.setXYZ(i, light, light * (0.99 - 0.04 * foot), light * (0.66 + 0.21 * foot));
   }
   geometry.setAttribute("color", tint);
 }
@@ -237,15 +238,4 @@ export function hedgeBatches(
     }
   }
   return result;
-}
-
-export function createInfieldBed(palette: number[]) {
-  const bed = createCourseFlowers(7.70, 2.70, 0.33, palette);
-  const pos = bed.geometry.getAttribute("position");
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i), z = pos.getZ(i);
-    const mound = Math.max(0, 1 - z * z) * (0.64 + 0.24 * Math.sin(x * 3.7 + z));
-    pos.setY(i, 0.33 + (pos.getY(i) - 0.33) * (1.06 + mound + 0.1 * Math.cos(7 * x - 3 * z)));
-  }
-  return bed;
 }
