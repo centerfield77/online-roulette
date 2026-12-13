@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { CinematicBlurPass } from "../postprocess";
+import { broadcastCocScale, CinematicBlurPass } from "../postprocess";
 
 jest.mock("three/examples/jsm/postprocessing/Pass.js", () => ({
   Pass: class {},
@@ -8,6 +8,31 @@ jest.mock("three/examples/jsm/postprocessing/Pass.js", () => ({
     dispose() {}
   },
 }));
+
+it("中継レンズは同じ大きさで馬を追うと遠くのカメラほど背景がぼけ、入射瞳の上限で止まる", () => {
+  // 合焦距離100m、焦点距離200mm、F2。入射瞳の半径は50mm。
+  const height = 0.0054 * (100 / 0.2 - 1);
+  expect(broadcastCocScale(100, height)).toBeCloseTo(0.05 / height, 8);
+  expect(broadcastCocScale(50, height)).toBeCloseTo(0.025 / height, 8);
+  expect(broadcastCocScale(300, height)).toBeCloseTo(0.1 / height, 8);
+  expect(broadcastCocScale(100, 14)).toBeLessThan(broadcastCocScale(100, height) / 20);
+  expect(broadcastCocScale(0, 0)).toBe(0);
+});
+
+it("入線後の寄りから掲示板に切り替えると中継レンズのぼけが残らない", () => {
+  const depth = new THREE.Texture();
+  const pass = new CinematicBlurPass(new THREE.PerspectiveCamera(), depth, 16);
+  const u = pass["material"].uniforms;
+  const base = { shutter: 0.31, tracking: false, focusDistance: 65, maxCoc: 0.0092 };
+  pass.setSettings({ ...base, fieldHeight: 2.75 });
+  expect(u.uCocScale.value).toBeCloseTo(broadcastCocScale(65, 2.75), 7);
+  pass.setSettings({ ...base, focusRange: 5, maxCoc: 0.0045 });
+  expect(u.uCocScale.value).toBe(0);
+  expect(u.uFocusRange.value).toBe(5);
+  expect(u.uMaxCoc.value).toBe(0.0045);
+  pass.dispose();
+  depth.dispose();
+});
 
 it.each([10, 16])("露光を等分した各区間の中央に1点ずつ置き、進行方向に偏らせない（%i点）", samples => {
   const depth = new THREE.Texture();

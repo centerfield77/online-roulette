@@ -495,6 +495,7 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
   uniform float uMaxMotion;
   uniform float uFocusDistance;
   uniform float uFocusRange;
+  uniform float uCocScale;
   uniform float uMaxCoc;
   uniform float uAspect;
   varying vec2 vUv;
@@ -510,6 +511,8 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
   float cocAt(float depth) {
     float invZ = uProjectionInverse[2][3] * (2.0 * depth - 1.0) + uProjectionInverse[3][3];
     float defocus = abs(1.0 - uFocusDistance * invZ);
+    // 薄レンズでは、合焦面を挟んで同じ距離だけ離れても手前の方が大きくぼける。
+    if (uCocScale > 0.0) return min(uMaxCoc, uCocScale * defocus);
     float outside = max(0.0, defocus - uFocusRange * invZ);
     // A defocused point grows approximately linearly with the difference
     // in reciprocal depth. Ease only at the edges of the focus band.
@@ -705,6 +708,20 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
   }
 `;
 
+/**
+ * 合焦面での画面の高さから、無限遠の点が作るぼけの半径を画面高比で求める。
+ * 2/3型の中継用ズーム（FUJINON UA125×8）の縦画角と開放値を参考に、
+ * 撮像面の高さを5.4mm、入射瞳の直径の上限を200mmとし、F2で撮る。
+ * 距離・高さはメートル。解像度やフレームレートには依存しない。
+ */
+export function broadcastCocScale(distance: number, fieldHeight: number) {
+  if (distance <= 0 || fieldHeight <= 0) return 0;
+  const sensorHeight = 0.0054;
+  const focalLength = distance * sensorHeight / (fieldHeight + sensorHeight);
+  const pupil = Math.min(0.2, focalLength / 2);
+  return pupil / (2 * fieldHeight);
+}
+
 export interface BlurSettings {
   /** 露光時間を 1/60 秒単位で指定する */
   shutter: number;
@@ -714,8 +731,10 @@ export interface BlurSettings {
   tracking: boolean;
   /** ピントを合わせる距離（ワールド単位） */
   focusDistance: number;
-  /** ピントが合って見える範囲の半分の幅。これだけ外れると一番ぼける */
-  focusRange: number;
+  /** レース中の合焦面での画面の高さ（m）。指定すると中継レンズのぼけを使う。 */
+  fieldHeight?: number;
+  /** 掲示板・パドックなどでピントを保つ範囲の半幅（m） */
+  focusRange?: number;
   /** 一番ぼけたときの半径（画面の高さに対する割合） */
   maxCoc: number;
 }
@@ -775,6 +794,7 @@ export class CinematicBlurPass extends Pass {
         uMaxMotion: { value: samples >= 16 ? 0.033 : 0.024 },
         uFocusDistance: { value: 20 },
         uFocusRange: { value: 8 },
+        uCocScale: { value: 0 },
         uMaxCoc: { value: 0 },
         uAspect: { value: 1 },
       },
@@ -789,7 +809,8 @@ export class CinematicBlurPass extends Pass {
     this.panShutter = settings.panShutter ?? settings.shutter;
     this.tracking = settings.tracking;
     u.uFocusDistance.value = settings.focusDistance;
-    u.uFocusRange.value = Math.max(0.5, settings.focusRange);
+    u.uFocusRange.value = Math.max(0.5, settings.focusRange ?? 0);
+    u.uCocScale.value = broadcastCocScale(settings.focusDistance, settings.fieldHeight ?? 0);
     u.uMaxCoc.value = settings.maxCoc;
   }
 

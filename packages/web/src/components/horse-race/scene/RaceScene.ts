@@ -1836,9 +1836,7 @@ export class RaceScene {
       this.updatePaddockFocus();
       return;
     }
-    const close = this.shot === "winner" || this.shot === "gate" || this.shot === "idle"
-      || this.shot === "backstretchClose" || this.shot === "headOn" || this.shot === "home" || this.shot === "finish";
-    const telephoto = 1 - THREE.MathUtils.smoothstep(this.camera.fov, 5, 26);
+    const broadcast = this.isBroadcastShot(this.shot);
     // 画面内の馬の大きさに合わせて露光を変える。寄りでは首を振る瞬間も
     // 目やハミが読めるようにし、引きでは馬場の流れを残す。
     const portrait = this.shot === "winner";
@@ -1850,8 +1848,11 @@ export class RaceScene {
       panShutter: moving && this.shot !== "board" ? (portrait ? 0.41 : 0.54) : undefined,
       tracking: moving && !portrait && this.shot !== "board",
       focusDistance,
-      focusRange: Math.max(close ? 3 : 5, focusDistance * (close ? 0.065 : 0.14)),
-      maxCoc: this.shot === "board" ? 0.0045 : portrait ? 0.0035 : close ? 0.0092 : 0.001 + 0.0043 * telephoto,
+      fieldHeight: broadcast ? fieldHeight : undefined,
+      focusRange: broadcast ? undefined : Math.max(5, focusDistance * 0.14),
+      // 近すぎる物体でサンプルが疎になっても、ラチや支柱が点列に分かれない上限。
+      maxCoc: broadcast ? 0.0092 : this.shot === "board" ? 0.0045
+        : 0.001 + 0.0043 * (1 - THREE.MathUtils.smoothstep(this.camera.fov, 5, 26)),
     });
   }
 
