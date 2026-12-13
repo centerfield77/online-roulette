@@ -158,6 +158,29 @@ describe("騎手の支持とバランス", () => {
     }
   });
 
+  it("同じ強さで追っても、手綱を引き戻すときの左右の肩の高低差と顎の動きが騎手ごとに異なる", () => {
+    const riders = [2475652791, 4077630024, 2799717662].map(seed => {
+      const rider = new JockeyArticulation(new THREE.Group(), seed);
+      const carriage = new GallopCarriage(seed);
+      const gaze: number[] = [];
+      let shoulderDrop = 0;
+      for (let i = 0; i < 48; i++) {
+        const phase = Math.PI * i / 24, pitch = gallopPitch(phase, 1);
+        carriage.pose(phase, 1, 1, 0);
+        rider.pose({ phase, speed: 17, effort: 1, raceElapsed: 60, neckPitch: carriage.neck,
+          bodyLift: gallopElevation(phase, 1), bodyPitch: pitch });
+        const [l, r] = rider.sides;
+        if ((l.grip.position.x + r.grip.position.x) * 0.5 < 0.78) {
+          shoulderDrop = Math.max(shoulderDrop, Math.abs(l.shoulder.position.y - r.shoulder.position.y));
+        }
+        gaze.push(rider.head.rotation.z + pitch);
+      }
+      return { shoulderDrop, chinMotion: span(gaze) };
+    });
+    expect(span(riders.map(r => r.shoulderDrop))).toBeGreaterThan(0.008);
+    expect(span(riders.map(r => r.chinMotion))).toBeGreaterThan(THREE.MathUtils.degToRad(3));
+  });
+
   it("追い込むと馬の首に沿って伏せ、拳を送り切っても肘が伸びず、引いても膝に触れない", () => {
     const pitchAtCruise: number[] = [];
     for (const seed of [3303216448, 4115619848, 4077630024]) {

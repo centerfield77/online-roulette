@@ -197,17 +197,29 @@ export class JockeyArticulation {
         + (0.082 * gatherReins - 0.035 * extension) * take) + adjust;
     // As the reins come back the elbows absorb the stroke. Ease into the
     // limits of the racing crouch instead of snapping the torso upright.
-    const back = lerp(tilt, -0.105 + 0.185 * Math.tanh((tilt + 0.105) / 0.185), press);
+    // Start taking the contact back at the shoulder just before the hand.
+    // A rider with a short hold absorbs the return at the elbow; a longer
+    // stroke opens the hip angle a little more. Keep the lowest tuck and
+    // the upper limit of the crouch as the ends of the available travel.
+    const contact = cycle * smootherstep(speed, 11, 15) * ride * (0.25 + 0.75 * smootherstep(drive, 0.2, 0.55));
+    const catchRein = contact * (0.5 - 0.5 * Math.sin(stroke + 0.66 + 0.40 * style - 0.33 * this.beat));
+    const lift = catchRein * (0.043 + 0.098 * this.hold + 0.090 * gatherReins);
+    const pitch = tilt + lift - 0.063 * (contact - catchRein);
+    const back = lerp(pitch, -0.105 + 0.185 * Math.tanh((pitch + 0.105) / 0.185), press);
     // Rotate about the rider's spine before folding it forward. A yaw in the
     // horse's frame would swing both shoulders past the grip on the inside.
-    this.chest.rotation.set(lean * 0.94, (0.059 + 0.039 * press) * lead + 0.24 * check, back - Math.PI / 2, "XZY");
+    const twist = this.leadingSide * catchRein * (0.037 + 0.064 * this.hold);
+    this.chest.rotation.set(lean * 0.94, (0.059 + 0.039 * press) * lead - twist + 0.24 * check, back - Math.PI / 2, "XZY");
     // The neck reaches out of the collar, while the skull pivots at its base to
     // keep the eyes on the course even as the shoulders fold towards the mane.
     this.nape.position.set(0.015, 0.567, 0).applyQuaternion(this.chest.quaternion).add(hip);
     this.nape.rotation.set(lean * 0.48, 0, -0.04 - 0.48 * ride - 0.085 * drive - 0.76 * bodyPitch - 0.238 * press + 0.18 * ready);
-    this.head.rotation.set(lean * 0.28 - 0.020 * lead, -lean * 0.34 + check + 0.045 * breath,
+    // Keep the eyes ahead as one shoulder comes up. Each rider raises
+    // their chin by a different amount when taking the next hold.
+    const sight = catchRein * (0.056 + 0.127 * this.chin);
+    this.head.rotation.set(lean * 0.28 - 0.020 * lead + 0.27 * twist, -lean * 0.34 + check + 0.045 * breath,
       -0.045 - 0.095 * ride - 0.82 * bodyPitch + this.chin * (0.16 * ride - 0.055 * press + 0.29 * ease)
-      + cycle * (0.018 + 0.014 * drive) * Math.sin(p - 1.8) - press * (0.044 - 0.014 * nod));
+      + cycle * (0.018 + 0.014 * drive) * Math.sin(p - 1.8) - press * (0.044 - 0.014 * nod) + sight);
     this.head.position.copy(skullBase).applyQuaternion(this.nape.quaternion).add(this.nape.position)
       .sub(direction.copy(skullBase).applyQuaternion(this.head.quaternion));
 
