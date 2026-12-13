@@ -103,11 +103,12 @@ export function raceViewerShape(gesture: Gesture, detailed: boolean) {
       const y = position.getY(i), front = surface.getZ(i);
       const base = 1 - THREE.MathUtils.smoothstep(y, 1.36, 1.46);
       const skull = THREE.MathUtils.smoothstep(y, 1.448, 1.523);
-      const width = 0.056 + 0.027 * base + 0.014 * skull;
-      const depth = 0.062 + 0.017 * base - 0.005 * skull;
+      const width = 0.056 + 0.027 * base + 0.009 * skull;
+      const depth = 0.062 + 0.017 * base - 0.004 * skull;
       const throat = THREE.MathUtils.smoothstep(front, 0.51, 1) * (1 - base);
+      const taper = THREE.MathUtils.smoothstep(y, 1.439, 1.495);
       position.setXYZ(i, surface.getX(i) * width, y - 0.012 * skull * front,
-        pivotZ - 0.029 * base + 0.01 * skull + depth * front + 0.006 * throat);
+        pivotZ - 0.029 * base + 0.006 * skull + depth * front + 0.006 * throat - 0.006 * taper);
     }
     // The head centre depends on the wearer's pose. Preserve the crown
     // angle for the short cut and give the locks a shared head space.
@@ -123,7 +124,7 @@ export function raceViewerShape(gesture: Gesture, detailed: boolean) {
       const lobe = 1 - THREE.MathUtils.smoothstep(position.getY(i),1.544,1.567);
       position.setX(i, position.getX(i) * (0.957 - 0.070 * lobe) - 0.004 * surface.getX(i) *
         THREE.MathUtils.smoothstep(Math.abs(position.getX(i)),0.100,0.104));
-      position.setZ(i, position.getZ(i) + 0.009 * lobe);
+      position.setZ(i, position.getZ(i) + 0.005 * lobe - 0.002 * surface.getY(i));
       position.setY(i, position.getY(i) + 0.004 * lobe * Math.abs(surface.getZ(i)));
     }
     if (part !== 3) continue;
@@ -144,14 +145,19 @@ export function raceViewerShape(gesture: Gesture, detailed: boolean) {
     // Tuck the skull into the hair at the temples. A broad head with a
     // close crop can otherwise break through the outer shell above the ear.
     const temple = THREE.MathUtils.smoothstep(y, 1.594, 1.65) * (1 - THREE.MathUtils.smoothstep(front, 0.12, 0.78));
+    // Taper the underside of the jaw into the neck. The back of this
+    // ring must be inside the nape even with a close crop above it.
+    const behindEar = 1 - THREE.MathUtils.smoothstep(front, -0.78, 0.06);
+    const mandible = THREE.MathUtils.smoothstep(y, 1.488, 1.507) * (1 - THREE.MathUtils.smoothstep(y, 1.516, 1.552));
     // Roll the submental surface back to the throat. The underside of
     // the last ring must not read as a flat disk when the chin lifts.
     const chin = 1 - THREE.MathUtils.smoothstep(y, 1.488, 1.505);
-    const height = y + 0.006 * jaw + 0.006 * angle - 0.008 * tip - chin * (0.003 + 0.005 * (1-front));
-    position.setX(i, position.getX(i) * (1 - 0.038 * angle + 0.019 * cheek - 0.13 * temple - 0.22 * chin));
+    const height = y + 0.004 * jaw + 0.003 * angle - 0.008 * tip - chin * (0.003 + 0.005 * (1-front));
+    position.setX(i, position.getX(i) * (1 - 0.02 * angle + 0.019 * cheek - 0.105 * temple - 0.22 * chin + 0.067 * mandible));
     position.setY(i, height);
     position.setZ(i, position.getZ(i) + (detailed ? 0.009 : 0.002) * tip + 0.006 * lip
-      - 0.005 * eye - 0.002 * jaw + 0.005 * cheek - 0.012 * chin - (position.getZ(i) - headZ) * 0.127 * temple);
+      - 0.005 * eye - 0.002 * jaw + 0.005 * cheek - 0.012 * chin - (position.getZ(i) - headZ) * 0.105 * temple
+      + 0.014 * behindEar * mandible);
     surface.setY(i, (1.595 - height) / 0.101);
   }
   // The sleeve changes orientation as hands clap or reach overhead. Bake

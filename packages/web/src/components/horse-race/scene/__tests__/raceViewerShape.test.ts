@@ -308,6 +308,23 @@ it.each([true, false])("curves the underside of the jaw back into the throat (de
   geometry.dispose();
 });
 
+it.each([true, false])("tucks the back of the jaw inside the nape beneath short hair (detailed=%s)", detailed => {
+  const geometry = raceViewerShape("cheer", detailed);
+  const { position, surface } = geometry.attributes;
+  let jaw = Infinity, nape = Infinity;
+  for (let i = 0; i < position.count; i++) {
+    if (surface.getZ(i) > -0.9) continue;
+    const y = position.getY(i), part = surface.getW(i);
+    if (part === 3 && y > 1.505 && y < 1.533) jaw = Math.min(jaw, position.getZ(i));
+    if (part === 12 && y > 1.47) nape = Math.min(nape, position.getZ(i));
+  }
+  // Keep enough overlap to turn the head without exposing a ledge,
+  // but still let the skull round out behind the ear.
+  expect(jaw - nape).toBeGreaterThan(0.01);
+  expect(jaw - nape).toBeLessThan(0.03);
+  geometry.dispose();
+});
+
 it.each(["coat", "paper"] as const)("wraps the terrace %s scarf below the jaw and over the chest", gesture => {
   const geometry = raceViewerShape(gesture, false);
   const { surface, position } = geometry.attributes;
