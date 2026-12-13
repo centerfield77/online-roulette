@@ -1,4 +1,25 @@
-import { assignRaceLooks, gestures, sampleRaceViewer, type Gesture } from "../spectatorMotion";
+import { assignRaceLooks, gestures, sampleRaceViewer, spaceReaders, type Gesture } from "../spectatorMotion";
+
+it("separates matching papers across rows without displacing ticket throwers or duplicating phones", () => {
+  const paper = { gesture: "paper" as const, x: 0, z: -17, energy: 0.4, phase: 0.5, yaw: 0, throwAt: 1000 };
+  const people = [{ ...paper, x: 0.6, z: -18.5 }, paper, { ...paper, x: 3.5 },
+    { ...paper, x: 1.3, gesture: "cheer" as const, throwAt: 0.9 },
+    { ...paper, x: 0.1, z: -19.9, gesture: "coat" as const }];
+  const spaced = spaceReaders(people);
+  expect(spaced[0]).toEqual({ ...people[0], gesture: "camera" });
+  expect(people[0].gesture).toBe("paper");
+  expect(spaced.slice(1)).toEqual(people.slice(1));
+  expect(spaceReaders(people)).toEqual(spaced);
+});
+
+it("separates matching facial expressions even when the faces are from different sheets", () => {
+  const cheering = { gesture: "cheer" as const, x: 0, z: -17, energy: 0.8, phase: 0, yaw: 0, throwAt: 1000 };
+  const draws = [0,0,0.51,0];
+  const people = [cheering, { ...cheering, x: 0.3, z: -18.4 }];
+  const picks = [...assignRaceLooks(people, 28, () => draws.shift()!).values()];
+  expect(picks[0].face).toBe(7);
+  expect([7,10]).not.toContain(picks[1].face % 16);
+});
 
 it("avoids repeating faces and jackets across rows even when the random choices coincide", () => {
   const people = Array.from({length: 12}, (_,i) => ({
@@ -82,6 +103,8 @@ it("lets a reader look up and lower the paper as the field approaches", () => {
   const early = sample("paper", 5, 65).pose, close = sample("paper", 16, 260).pose;
   expect(early[1]).toBeGreaterThan(close[1] + 0.3);
   expect(close[2]).toBeGreaterThan(early[2] + 0.8);
+  expect(sample("paper",16,260,-100,0.5).pose[2] - sample("paper",16,260,-100,1.4).pose[2])
+    .toBeGreaterThan(0.2);
 });
 
 it("keeps an upset ticket gesture synchronized and alters expressions independently", () => {

@@ -31,6 +31,42 @@ const bothSheets = (tiles: number[]) => tiles.concat(tiles.map(i => i + portrait
 const quiet = bothSheets([0, 1, 2, 3, 4, 5, 6, 8, 9, 12, 13, 15]);
 const cheering = bothSheets([7, 8, 10, 11, 13, 14]);
 const longCoat = bothSheets([1, 4, 6, 8, 14]);
+// Several different portraits share a crop of grey hair, a dark bob,
+// or the same wide open mouth. These read as twins at broadcast size.
+const profile = [0, 1, 2, 3, 1, 0, 1, 4, 5, 6, 4, 7, 0, 3, 7, 6];
+
+/** The terrace and the apron are populated separately. Resolve clumps
+ * of identical papers across the two once, before grouping by mesh. */
+export function spaceReaders(viewers: RaceViewer[]) {
+  const result = viewers.slice();
+  const indices = viewers.map((_, i) => i).sort((a, b) => viewers[a].x - viewers[b].x);
+  const options = ["cap", "camera", "clap", "cheer"] as const;
+  const range = 2.15;
+  let start = 0;
+  for (const [slot, i] of indices.entries()) {
+    const reader = viewers[i];
+    if (reader.gesture !== "paper" || reader.throwAt < 100) continue;
+    while (reader.x - viewers[indices[start]].x > range) start++;
+    let clustered = false;
+    const nearest = { cap: range ** 2, camera: range ** 2, clap: range ** 2, cheer: range ** 2 };
+    for (let j = start; j < indices.length; j++) {
+      const other = result[indices[j]];
+      if (other.x - reader.x > range) break;
+      if (indices[j] === i) continue;
+      const d = (reader.x - other.x) ** 2 + 0.21 * (reader.z - other.z) ** 2;
+      if (other.gesture === "paper") clustered ||= j < slot && d < range ** 2;
+      else {
+        const style = other.gesture === "coat" ? "cap" : other.gesture;
+        nearest[style] = Math.min(nearest[style], d);
+      }
+    }
+    if (clustered) {
+      const gesture = options.reduce((a, b) => nearest[b] > nearest[a] ? b : a);
+      result[i] = { ...reader, gesture };
+    }
+  }
+  return result;
+}
 
 /** Maximise the separation of lookalikes in the telephoto view. Rows
  * behind the rail project closer together than neighbours along it. */
@@ -41,30 +77,36 @@ export function assignRaceLooks(viewers: RaceViewer[], coatCount: number, random
   // Search past the full group before reusing a face at the far edge.
   const span = 8;
   const faces = new Float32Array(2 * portraitsPerSheet), coats = new Float32Array(coatCount);
+  const similar = new Float32Array(profile.length);
   const palette = Array.from({length: coatCount}, (_, i) => i);
-  function choose(ids: number[], distances: Float32Array) {
+  function choose(ids: number[], distances: Float32Array, profiles?: Float32Array) {
     const offset = Math.floor(random() * ids.length);
     let best = ids[offset];
     for (let i = 1; i < ids.length; i++) {
       const id = ids[(offset+i) % ids.length];
-      if (distances[id] > distances[best]) best = id;
+      if (distances[id] > distances[best] || (profiles && distances[id] === distances[best] &&
+        profiles[profile[id % portraitsPerSheet]] > profiles[profile[best % portraitsPerSheet]])) best = id;
     }
     return best;
   }
   for (const viewer of [...viewers].sort((a,b) => a.x-b.x)) {
     while (neighbours.length && viewer.x-neighbours[0].x > span) neighbours.shift();
     faces.fill(span * span);
+    similar.fill(5);
     coats.fill(span * span);
     for (const other of neighbours) {
-      const d = (viewer.x-other.x)**2 + 0.42*(viewer.z-other.z)**2;
+      const dz = (viewer.z-other.z)**2;
+      const d = (viewer.x-other.x)**2 + 0.42*dz;
       if (d >= span * span) continue;
       const { face, coat } = looks.get(other)!;
       faces[face] = Math.min(faces[face], d);
+      const group = profile[face % portraitsPerSheet];
+      similar[group] = Math.min(similar[group], d - 0.21*dz);
       coats[coat] = Math.min(coats[coat], d);
     }
     const vocal = viewer.gesture === "cheer" || viewer.gesture === "clap";
     const candidates = viewer.gesture === "coat" ? longCoat : vocal && viewer.energy > 0.54 ? cheering : quiet;
-    looks.set(viewer, {face: choose(candidates, faces), coat: choose(palette, coats)});
+    looks.set(viewer, {face: choose(candidates, faces, similar), coat: choose(palette, coats)});
     neighbours.push(viewer);
   }
   return looks;
@@ -164,7 +206,10 @@ export function sampleRaceViewer(
     pose[slot + 2] = Math.max(framing * lift * watching, check * 0.19);
     pose[slot + 1] += 0.23 * (1 - framing) * attention;
   } else {
-    pose[slot + 2] = paper ? attention : Math.max(lift * watching, check * 0.19);
+    // Some keep the racecard just below eye level, others let the
+    // folded paper drop to their belt while they watch the finish.
+    pose[slot + 2] = paper ? attention * (0.82 + 0.14 * delayed + 0.04 * scan)
+      : Math.max(lift * watching, check * 0.19);
   }
   // Spine pitch in radians. Photographers settle into a braced stance,
   // while the front row leans in between calls and recoils on a shout.

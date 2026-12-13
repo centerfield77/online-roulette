@@ -29,7 +29,7 @@ export function spectatorGeometry(style: Outfit | "cheer" | "clap", detailed = f
   const photographer = setting === "race" && style === "camera";
   const reader = setting === "race" && style === "paper";
   const filming = setting === "race" && (style === "cap" || style === "coat");
-  const shapedCuff = atRail || photographer || reader || filming;
+  const shapedCuff = setting === "race";
   const positions: number[] = [], colors: number[] = [], indices: number[] = [];
   const surface: number[] = [], lift: number[] = [];
   const tint = new THREE.Color();
@@ -90,8 +90,8 @@ export function spectatorGeometry(style: Outfit | "cheer" | "clap", detailed = f
       }
     });
   }
-  // The elevated hands holding cameras, phones and papers are visible several rows
-  // back. Keep the same rounded joint and pad profile with fewer rings.
+  // The telephoto shot sees raised hands several rows back. Keep the same
+  // rounded joint and pad profile with fewer rings on the terrace.
   function finger(color: string, sides: number, ...path: Ring[]) {
     if (!shapedCuff) return sweep(color, 9, sides, ...path);
     const start = positions.length;
@@ -194,7 +194,8 @@ export function spectatorGeometry(style: Outfit | "cheer" | "clap", detailed = f
     // broad disk averages out the rim normals, especially on a raised arm.
     const hem: Ring[] = shapedCuff ? [[0,9,0,0.041,0.043,0.96],[0,10,0,0.031,0.033,0.63],
       [0,11,0,0.027,0.028,0.19]] : [];
-    form("#ffffff", 7, atRail ? 11 : detailed || shapedCuff ? 9 : 6, [0,0,0,0.047,0.057], [0,1,0,0.078,0.088],
+    const sides = atRail ? 11 : detailed || photographer || reader || filming ? 9 : 6;
+    form("#ffffff", 7, sides, [0,0,0,0.047,0.057], [0,1,0,0.078,0.088],
       [0,2,0,0.072,0.084], [0,3,0,0.072,0.076,0.76],
       [0,4,0,0.067,0.075], [0,5,0,0.054,0.062], [0,6,0,0.059,0.064,0.89],
       [0,7,0,0.045,0.051,0.51], [0,8,0,0.043,0.046,0.83], ...hem);
@@ -208,7 +209,16 @@ export function spectatorGeometry(style: Outfit | "cheer" | "clap", detailed = f
       if (k === 11) out.addScaledVector(tangent, -0.008);
     }
     const original = new THREE.Vector3(), moved = new THREE.Vector3();
+    const bend = [0, 0, 0.04, 0.21, 0.63, 0.96];
     for (let i = start; i < positions.length; i += 3) {
+      // Race sleeves use a single grey value multiplied by the instance
+      // colour. Store elbow and shoulder weights in the two spare channels.
+      // Every point on the cuff must rotate as rigidly as the palm.
+      if (setting === "race") {
+        const ring = positions[i+1];
+        colors[i+1] = bend[ring] ?? 1;
+        colors[i+2] = ring < 2 ? 0 : ring === 2 ? 0.85 : 1;
+      }
       sample(rest, i, original);
       sample(active, i, moved);
       moved.sub(original).toArray(lift, i);

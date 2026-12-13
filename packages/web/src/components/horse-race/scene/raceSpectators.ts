@@ -8,7 +8,7 @@ import { createSceneryShade } from "./sceneryShade";
 import { STANDS, standShadeMargin } from "./standCanopy";
 import { CROWD_LIGHT_VERTEX } from "./crowdLight";
 import { cullStaticBatch } from "./staticBatch";
-import { assignRaceLooks, gestures, portraitsPerSheet, sampleRaceViewer, type Gesture, type RaceViewer } from "./spectatorMotion";
+import { assignRaceLooks, gestures, portraitsPerSheet, sampleRaceViewer, spaceReaders, type Gesture, type RaceViewer } from "./spectatorMotion";
 import type { CrowdUniforms } from "./stands";
 import type { CourseUniforms } from "./surfaceCommon";
 
@@ -143,10 +143,10 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, supp
         if (part == 6.0) tint = mix(vec3(0.033), instanceColor * 0.58, style.x);
         if (part == 14.0) tint = mix(vec3(0.16), instanceColor, 0.65);
         if (part == 5.0) {
-          vec3 wool = mix(vec3(0.097,0.163,0.22), vec3(0.55,0.10,0.055), traits.y);
-          tint = mix(wool,vec3(0.97,0.89,0.78),smoothstep(0.14,0.78,traits.z));
+          vec3 wool = mix(vec3(0.049,0.101,0.157), vec3(0.39,0.059,0.062), traits.y);
+          tint = mix(wool,vec3(0.97,0.89,0.78),smoothstep(0.31,0.97,traits.z));
         }
-        vColor.xyz = color * tint;
+        vColor.xyz = (part == 7.0 ? color.rrr : color) * tint;
         if (part == 5.0) vColor.rgb *= 1.0 + 4.9 * (1.0-smoothstep(0.04,0.53,color.r));
         if (footwear) {
           float sneaker = step(0.62, fract(style.y * 5.4));
@@ -171,11 +171,13 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, supp
         bool head = face || hair || part == 6.0 || (part == 0.0 && position.y > 1.51);
         bool neck = part == 12.0;
         bool arm = part == 7.0 || part == 9.0;
+        float forearm = part == 7.0 ? color.g : 1.0;
+        float upperArm = part == 7.0 ? color.b : 1.0;
         float reachArm = fist && arm && position.x < 0.0 ? mood.w : pose.z;
         if (!head && !neck) transformed += lift * reachArm;
         vec3 n = part == 7.0 ? mix(normal, surface.xyz, reachArm) : normal;
         if (part == 7.0) {
-          float seam = smoothstep(1.334,1.389,position.y) * (1.0-smoothstep(0.12,0.21,position.z));
+          float seam = smoothstep(1.334,1.389,position.y) * (1.0-upperArm);
           transformed.x *= 1.0 - 0.15 * seam;
           transformed.y -= 0.024 * seam;
         }
@@ -255,9 +257,7 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, supp
         // Bettors interrupt a clap to toss their tickets. Bend the right
         // sleeve at the elbow and carry the palm and fingers together.
         if (clapping && mood.w > 0.0 && position.x > 0.0 && arm) {
-          float elbow = smoothstep(0.054, 0.16, position.z);
-          float palm = smoothstep(0.17, 0.32, position.z);
-          transformed += mood.w * mix(vec3(0.05,0.441,0.046) * elbow, vec3(0.16,0.557,-0.139), palm);
+          transformed += mood.w * mix(vec3(0.05,0.441,0.046) * upperArm, vec3(0.16,0.557,-0.139), forearm);
         }
         if (arm && (clapping || fist)) {
           vec2 shoulder = vec2(1.336,0.025);
@@ -267,7 +267,7 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, supp
             // Both palms share an oblique striking plane. One hand
             // receives the other, then follows a short way on impact.
             // Keep the wrist and its cuff together when tilting the pair.
-            float reach = smoothstep(0.094,0.285,position.z) * (1.0 - mood.w);
+            float reach = forearm * (1.0 - mood.w);
             float lead = (traits.z < 0.5 ? -0.28 : 0.28) + 1.44 * (traits.z - 0.5);
             float strike = pose.z - 0.5;
             float slant = lead * reach * (0.61 + 0.17 * strike);
@@ -285,7 +285,6 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, supp
           } else {
             // A firmer wrist on the raised side and an independently
             // folded elbow at rest. The shoulder itself stays anchored.
-            float forearm = smoothstep(0.152,0.273,position.z);
             float low = 1.0 - smoothstep(0.0,0.75,reachArm);
             float inward = side * forearm * (0.39 + 0.42 * traits.y) * (1.0 - 0.4 * reachArm);
             vec2 axis = normalize(vec2(1.0,inward));
@@ -293,15 +292,18 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, supp
             vec2 wrist = vec2(side*(0.225+0.133*reachArm),0.327-0.142*reachArm);
             transformed.xz = wrist + curl * (transformed.xz - wrist);
             n.xz = curl * n.xz;
-            float flex = forearm * low * (0.56 + 0.60 * traits.x + side * (style.x > 0.5 ? 0.45 : -0.45));
+            float flex = forearm * low * (0.42 + 0.38 * traits.x + side * (style.x > 0.5 ? 0.32 : -0.32));
             mat2 fold = mat2(cos(flex),sin(flex),-sin(flex),cos(flex));
             vec2 elbow = vec2(1.082,0.156) + vec2(0.49,0.045) * reachArm;
             transformed.yz = elbow + fold * (transformed.yz - elbow);
-            n.yz = mix(n.yz,fold * n.yz,0.47);
-            transformed.x -= side * forearm * (1.0-reachArm) * (0.041 + 0.068 * traits.y);
+            n.yz = fold * n.yz;
+            // The elbow sits wider than the shoulder as the fist falls
+            // back towards the sternum. Keep some forearm in silhouette.
+            float tuck = mix(0.061 * upperArm,-0.069 - 0.095 * traits.y,forearm);
+            transformed.x += side * (1.0-reachArm) * tuck;
             pitch = (0.13 + 0.30 * style.y + 0.10 * side) * (1.0 - reachArm);
           }
-          pitch *= smoothstep(0.025,0.19,length(position.yz - shoulder));
+          pitch *= upperArm;
           mat2 swing = mat2(cos(pitch),sin(pitch),-sin(pitch),cos(pitch));
           transformed.yz = shoulder + swing * (transformed.yz - shoulder);
           n.yz = swing * n.yz;
@@ -399,6 +401,15 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, supp
         // A long lens has a large vertical span. Twist every vertex of a
         // held object with its grip, irrespective of its unraised height.
         bool held = arm || lift.y != 0.0;
+        if (held && !fist && panRatio < 0.40) {
+          // A reader relaxes one arm as the field comes level. Roll both
+          // hands about the fold so the fingertips stay on the page.
+          float roll = forearm * ((0.23 + pose.z * 0.33) * (traits.x - 0.5) + 0.038 * pose.x);
+          vec2 centre = vec2(0.0,1.239-0.145*pose.z);
+          mat2 bank = mat2(cos(roll),sin(roll),-sin(roll),cos(roll));
+          transformed.xy = centre + bank * (transformed.xy - centre);
+          n.xy = bank * n.xy;
+        }
         if (camera && held) {
           if (part == 9.0) vCloth.w = -1.0;
           float reach = smoothstep(0.016,0.29,lift.y);
@@ -511,6 +522,12 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, supp
           // The two arms on a cheering spectator can rise separately.
           float raised = fist ? mix(mood.w, pose.z, smoothstep(-0.05,0.05,position.x)) : pose.z;
           vLight *= mix(surface.x, surface.y, clamp(raised,0.0,1.0));
+        } else if (part == 7.0) {
+          // The palm screens the cuff from the open sky. Roll into
+          // shadow beneath the bent forearm, keeping its upper edge lit
+          // even in front of a jacket cut from the same fabric.
+          vLight *= 1.0 - 0.34 * forearm * smoothstep(0.14,0.84,-n.y)
+            - 0.31 * forearm * (1.0-smoothstep(0.53,0.94,color.r));
         }
         if (part == 2.0 || footwear) {
           // Light from the pale apron reaches the exposed calf and the
@@ -606,13 +623,16 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, supp
           float pixel = clamp(fwidth(closed),0.006,0.18);
           float cover = 1.0 - smoothstep(-pixel,0.019 + pixel,closed);
           float blink = smoothstep(0.0,0.26,vMood.x) * max(cover,smoothstep(0.74,1.0,vMood.x));
-          float lash = (1.0 - smoothstep(0.004,0.013 + pixel,abs(closed))) * min(1.0,0.016/pixel);
+          float lash = (1.0 - smoothstep(0.009,0.027 + pixel,abs(closed))) * min(1.0,0.063/pixel);
           // As the jaw narrows, move the sample away from the nose
           // towards the cheek so nostrils never streak down the chin.
           float chin = smoothstep(0.88,1.04,p.y);
           vec2 tissue = vec2(abs(uv.x) * 0.92,0.208 + clamp(uv.y,-0.15,0.34) * 0.36);
           vec3 skin = samplePortrait(mix(tissue,vec2(0.56,0.42)+0.081*uv,smoothstep(0.31,0.68,p.y))).rgb;
-          photo.rgb = mix(photo.rgb, skin * (0.79 - 0.61 * lash), blink * eye * eyelid);
+          // A shaded upper eyelid is darker than the sunlit cheek. Keep
+          // the lash line visible when the eye is only a few pixels wide.
+          vec3 lidSkin = min(skin * vec3(0.71,0.62,0.61),photo.rgb + vec3(0.11,0.073,0.054));
+          photo.rgb = mix(photo.rgb, lidSkin * (1.0 - 0.89 * lash), blink * eye * eyelid);
           photo.rgb = mix(photo.rgb, skin, 0.79 * chin);
           photo.rgb *= 1.0 - 0.27 * cheek - 0.16 * chin;
           float gap = opening * (0.078 + 0.046 * vTraits.x) * (1.0 - smoothstep(0.02,0.36,abs(p.x)));
@@ -860,7 +880,10 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, supp
           vec2 page = vec2(0.5 + vCloth.x/0.392,(vCloth.y-1.157)/0.175);
           float crease = 1.0 - smoothstep(0.0,0.071,abs(page.x - 0.5));
           float grip = smoothstep(0.325,0.471,abs(page.x-0.5)) * (1.0-smoothstep(0.13,0.37,abs(page.y-0.57)));
-          diffuseColor.rgb *= texture2D(uGuide,page).rgb * (1.0 - 0.23*crease - 0.27*grip);
+          vec3 printInk = texture2D(uGuide,page).rgb;
+          float red = smoothstep(0.09,0.36,printInk.r-printInk.b);
+          printInk = mix(printInk, printInk.bgr, red * step(0.58,vTraits.y));
+          diffuseColor.rgb *= printInk * (1.0 - 0.23*crease - 0.27*grip);
         } else if (part == 10.0) {
           float centre = vTraits.w > 0.5 ? 0.0 : 0.063;
           vec2 p = vCloth.xy - vec2(centre,1.255);
@@ -1034,7 +1057,7 @@ export function createRaceViewers(
   }
   // Share geometry and textures across the course. Keep the two sides'
   // bounds, nearest neighbours, and lighting grids independent.
-  for (const crowd of [viewers, infield]) {
+  for (const crowd of [spaceReaders(viewers), infield]) {
     const looks = assignRaceLooks(crowd, outerwear.length, random);
     for (const style of gestures) {
       const sections = new Map<number, RaceViewer[]>();

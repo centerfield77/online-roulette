@@ -56,7 +56,7 @@ it.each(["cap", "coat", "camera"] as const)("keeps the fingers against the raise
   geometry.dispose();
 });
 
-it.each(gestures)("keeps rounded fingertips on nearby %s viewers and people holding props", gesture => {
+it.each(gestures)("keeps rounded fingertips on %s viewers throughout the lower rows", gesture => {
   for (const detailed of [true, false]) {
     const geometry = raceViewerShape(gesture,detailed);
     const surface = geometry.getAttribute("surface");
@@ -67,13 +67,30 @@ it.each(gestures)("keeps rounded fingertips on nearby %s viewers and people hold
     }
     const sides = tips.length / 10;
     if (detailed) expect(sides).toBeGreaterThanOrEqual(6);
-    else if (gesture === "camera" || gesture === "paper" || gesture === "cap" || gesture === "coat") expect(sides).toBe(5);
-    else expect(tips).toHaveLength(0);
+    else expect(sides).toBe(5);
     for (let i = 0; i < tips.length; i += sides) {
       const diameter = (a: number) => new Vector3().fromBufferAttribute(position,a)
         .distanceTo(new Vector3().fromBufferAttribute(position,a+Math.floor(sides/2)));
       expect(diameter(tips[i])).toBeLessThan(0.008);
       expect(diameter(tips[i]-2*sides)).toBeGreaterThan(0.013);
+    }
+    geometry.dispose();
+  }
+});
+
+it.each(["cheer","clap","paper"] as const)("bends entire %s sleeve rings and locks the cuff to the palm", gesture => {
+  for (const detailed of [false, true]) {
+    const geometry = raceViewerShape(gesture, detailed);
+    const { surface, color } = geometry.attributes;
+    const sleeve = Array.from({length: surface.count}, (_, i) => i).filter(i => surface.getW(i) === 7);
+    const sides = detailed ? 11 : gesture === "paper" ? 9 : 6;
+    expect(sleeve.length).toBe(2 * 12 * sides);
+    for (let offset = 0; offset < sleeve.length; offset += sides) {
+      const ring = offset / sides % 12;
+      const weights = sleeve.slice(offset,offset+sides).map(i => [color.getY(i),color.getZ(i)]);
+      expect(weights.every(([u,v]) => u === weights[0][0] && v === weights[0][1])).toBe(true);
+      if (ring < 2) expect(weights[0]).toEqual([0,0]);
+      if (ring >= 6) expect(weights[0]).toEqual([1,1]);
     }
     geometry.dispose();
   }
