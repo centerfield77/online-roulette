@@ -84,7 +84,7 @@ const LIMB_SIDES = 20;
  * so the two segments stay joined even in the tightest part of the stride. */
 function articulatedCloth(stations: CrossSection[], proximal: number, distal: number, cut: "sleeve" | "breeches" | "boot") {
   const sides = cut === "breeches" ? BREECHES_SIDES : cut === "sleeve" ? SLEEVE_SIDES : LIMB_SIDES;
-  const hinge = cut === "sleeve" ? 0.49 : cut === "breeches" ? 0.61 : 0.77;
+  const hinge = cut === "sleeve" ? 0.49 : 0.77;
   const g = sweptForm(stations.map(({centre, depth, width}) => [centre.x, centre.y, centre.z, depth, width]), sides);
   const indices: number[] = [], weights: number[] = [];
   const uv = g.getAttribute("uv");
@@ -101,14 +101,17 @@ function articulatedCloth(stations: CrossSection[], proximal: number, distal: nu
     const blend = THREE.MathUtils.lerp(stations[row].distal, stations[row + 1].distal, t - row);
     indices.push(proximal, distal, 0, 0);
     weights.push(1 - blend, blend, 0, 0);
-    // Compression gathers material at the ankle, knee and elbow. Preserve
+    // The sewn breeches get their folds in tailorBreeches. A wave
+    // around this whole ring would buckle the front of the knee.
+    if (cut === "breeches") continue;
+    // Compression gathers material at the ankle and elbow. Preserve
     // the actual seam loops that are joined to the breeches and gloves.
     const a = uv.getX(i) * 2 * Math.PI;
     const f = t / (stations.length - 1);
     const compression = Math.exp(-(((f - hinge) / 0.19) ** 2));
     const wrinkle = Math.sin(t * 2.46 + 1.8 * Math.sin(a + 0.43 * t)) * compression;
     const turnback = Math.cos(t * 3.54 + 1.8 * Math.cos(a - 0.31 * t));
-    const ridge = cut === "sleeve" ? 0.0022 : cut === "breeches" ? 0.0031 : 0.0049;
+    const ridge = cut === "sleeve" ? 0.0022 : 0.0049;
     const calf = cut === "boot" ? Math.exp(-(((f - 0.38) / 0.15) ** 2)) : 0;
     const pleat = (ridge * (wrinkle + 0.45 * turnback * compression)
       + 0.0019 * Math.sin(a * 7 + 1.3 * t)) * Math.sin(f * Math.PI)
@@ -634,8 +637,8 @@ export function wovenFabric(
     const trousers = cut === "breeches";
     const panel = "centroid varying vec2 vPanel; centroid varying vec3 vClothPoint;\n"
       + (cut === "silk" ? "centroid varying vec3 vSilkWarp;\n" : "")
-      + (trousers ? "centroid varying float vHem, vCuff; centroid varying vec4 vBreech;\n" : "");
-    shader.vertexShader = panel + (trousers ? "attribute float hemDistance, cuffDistance; attribute vec4 breechPattern;\n" : "")
+      + (trousers ? "centroid varying float vHem; centroid varying vec4 vCuff, vBreech;\n" : "");
+    shader.vertexShader = panel + (trousers ? "attribute float hemDistance; attribute vec4 cuffDistance, breechPattern;\n" : "")
       + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vPanel = uv; vClothPoint = position;'
         + (trousers ? ' vHem = hemDistance; vCuff = cuffDistance; vBreech = breechPattern;' : ''));
     if (cut === "silk") {
@@ -924,14 +927,7 @@ export function wovenFabric(
           * (1.0 - smoothstep(0.008, 0.070, abs(vPanel.y - 0.049)));
         float dart = dartPanel * (1.0 - smoothstep(0.001, 0.010 + legAA, abs(hip - 0.023)));
         float turn = dartPanel * (1.0 - smoothstep(0.0, 0.014 + legAA, abs(hip - 0.007)));
-        // The fabric under the thigh rolls over the rim of the boot.
-        // Keep the shadow registered to the sewn pattern in tailorBreeches.
-        float boot = vCuff - 0.055 - 0.012 * sin(27.0 * vPanel.x + 12.0 * vPanel.y);
-        float cuffAA = max(0.0005, fwidth(boot));
-        float bunching = (1.0 - smoothstep(0.002, 0.011 + cuffAA, abs(boot - 0.026 + 0.009 * compression)))
-          * min(1.0, 0.014 / cuffAA) * (0.54 + 0.46 * compression);
-        float rolled = (1.0 - smoothstep(0.001, 0.016 + cuffAA, abs(boot))) * min(1.0, 0.018 / cuffAA);
-        float opening = 1.0 - smoothstep(0.020, 0.053, vCuff);
+        float opening = 1.0 - smoothstep(0.020, 0.052, vCuff.x);
         // Short fan from the outside of the hip towards the inseam.
         // Keep the upper part taut and let it relax towards the boot.
         float fan = vBreech.z - 0.005 * (compression - 0.5);
@@ -941,18 +937,15 @@ export function wovenFabric(
         float crest = fanPanel * (1.0 - smoothstep(0.0, 0.015 + legAA, abs(fan)));
         float behind = panel * (1.0 - smoothstep(0.003, 0.067, abs(vPanel.y + 0.042)));
         float pull = behind * (1.0 - smoothstep(0.0, 0.011 + legAA, abs(hip + 0.006)));
-        // Close folds converge just below the hip. A second pair opens
-        // above the leather where the shin tucks back under the knee.
-        // Vary the opening with the leg's current load on the iron.
-        float flex = outside * (0.54 + 0.46 * compression) * smoothstep(0.21, 0.31, vPanel.x)
-          * smoothstep(-0.075, -0.028, vPanel.y) * (1.0 - smoothstep(0.014, 0.082, vPanel.y));
-        float crease = boot - 0.052 + (0.14 + 0.21 * ease) * vPanel.y + 0.013 * compression;
-        vec3 rolls = vec3(hip - 0.033 + (0.79 + 0.35 * ease) * (vPanel.y + 0.035),
-          crease, crease - 0.027 - 0.38 * vPanel.y);
-        vec3 extent = vec3(0.007, 0.008, 0.006) + legAA;
-        vec3 flank = smoothstep(vec3(0.0), extent, abs(rolls + vec3(0.009, 0.011, 0.010)))
+        // Compression deepens the two folds behind the knee without
+        // sliding their highlights away from the ridges on the mesh.
+        float flex = vCuff.w * (0.54 + 0.46 * compression);
+        vec3 rolls = vec3(hip - 0.033 + (0.79 + 0.35 * ease) * (vPanel.y + 0.035), vCuff.yz);
+        vec3 extent = vec3(0.007, 0.010, 0.009) + vec3(legAA, fwidth(vCuff.yz));
+        vec3 flank = smoothstep(vec3(0.0), extent, abs(rolls + vec3(0.009, 0.016, -0.013)))
           - smoothstep(vec3(0.0), extent, abs(rolls));
-        float gathers = dot(flank, vec3(behind * (0.91 - 0.36 * ease), flex, flex * (0.57 + 0.31 * ease)));
+        float seatFold = flank.x * behind * (0.91 - 0.36 * ease);
+        float pleats = flex * (flank.y + flank.z * (0.57 + 0.31 * ease));
         // The stitch and the narrow fold-over catch alternate bands of
         // light. The flat portion between hip and knee stays taut.
         float thread = 0.5 + 0.5 * cos(vPanel.x * 1640.0);
@@ -964,14 +957,14 @@ export function wovenFabric(
           - 0.23 * tuck - 0.22 * dart + 0.10 * turn - 0.20 * returnShadow)
           * (1.0 - 0.36 * (1.0 - outside)) * (1.0 - knee * (0.10 + 0.14 * threads.g));
         diffuseColor.rgb *= (1.0 - 0.25 * binding - 0.15 * hem - 0.17 * centre - 0.076 * turned)
-          * (1.0 - 0.24 * bunching + 0.13 * rolled - 0.36 * opening)
-          * (1.0 - 0.18 * pull - 0.22 * diagonal + 0.14 * crest - 0.21 * gathers);
+          * (1.0 - 0.29 * opening)
+          * (1.0 - 0.18 * pull - 0.22 * diagonal + 0.14 * crest - 0.21 * (seatFold + pleats));
         diffuseColor.rgb *= mix(vec3(1.0), vec3(0.86, 0.84, 0.81), sit);
         ridge = 0.81 * tuck - 0.21 * piping + 0.19 * sewn * welt + 0.68 * dart - 0.40 * turn
-          + 0.30 * hem + 0.53 * centre + 0.27 * turned + 0.64 * bunching
-          + 0.53 * pull + 0.18 * pressed - 0.54 * rolled + 0.67 * diagonal - 0.46 * crest + 0.84 * returnShadow
-          + 0.77 * gathers;
-        finish = -0.105 + 0.13 * sit + 0.068 * bunching - 0.059 * rolled;
+          + 0.30 * hem + 0.53 * centre + 0.27 * turned
+          + 0.53 * pull + 0.18 * pressed + 0.67 * diagonal - 0.46 * crest + 0.84 * returnShadow
+          + 0.77 * seatFold + 0.27 * pleats;
+        finish = -0.105 + 0.13 * sit + 0.062 * pleats;
       #endif
       // Accumulated kickback is shared with the muzzle. Sample the fabric
       // before skinning so the flecks remain on the same folds in replays.

@@ -281,24 +281,36 @@ function tailorBreeches(g: THREE.BufferGeometry, seatRows: number[][], overlap: 
     }
   }
   g.setAttribute("hemDistance", new THREE.BufferAttribute(band, 1));
-  // A planar thigh coordinate turns back on itself over the kneecap.
-  // Measure the cut from the boot up each meridian of the curved leg,
-  // before folding it. Keep the same cutting line for the cloth shader.
-  const cuff = new Float32Array(position.count).fill(0.24);
+  // Measure along the bent leg from the boot. Carry the signed distance
+  // to each fold and the amount of loose cloth in the same attribute,
+  // so shading can follow the actual pleats through flexion.
+  const cuff = new THREE.Float32BufferAttribute(position.count * 4, 4);
+  for (let i = 0; i < position.count; i++) cuff.setXYZW(i, 0.24, 0.16, 0.12, 0);
   for (const leg of legs) {
     for (let col = 0; col < BREECHES_SIDES; col++) {
       let distance = 0;
       const end = leg.end + col;
+      // Column zero runs over the patella. The panel is taut there.
+      // Behind the knee two diagonal pleats converge as the panel
+      // shortens, then soften in the hollow behind the joint.
+      const rear = -Math.cos(2 * Math.PI * col / BREECHES_SIDES);
+      const ease = breechPattern.getW(end);
+      const slack = THREE.MathUtils.smoothstep(rear, -0.48, 0.24)
+        * (1 - 0.48 * THREE.MathUtils.smoothstep(rear, 0.48, 1));
+      const lower = 0.064 + 0.009 * ease + (0.021 - 0.006 * ease) * rear;
+      const upper = 0.118 - 0.008 * ease - (0.018 - 0.005 * ease) * rear;
       prev.fromBufferAttribute(position, end);
       for (let i = end; i >= leg.start && distance < 0.24; i -= BREECHES_SIDES) {
         p.fromBufferAttribute(position, i);
-        distance += p.distanceTo(prev);
-        cuff[i] = Math.min(distance, 0.24);
+        distance = Math.min(0.24, distance + p.distanceTo(prev));
+        const pinch = slack * THREE.MathUtils.smoothstep(distance, 0.018, 0.043)
+          * (1 - THREE.MathUtils.smoothstep(distance, 0.140, 0.186));
+        cuff.setXYZW(i, distance, distance - lower, distance - upper, pinch);
         prev.copy(p);
       }
     }
   }
-  g.setAttribute("cuffDistance", new THREE.BufferAttribute(cuff, 1));
+  g.setAttribute("cuffDistance", cuff);
   const bump = (d: number, width: number) => Math.exp(-((d / width) ** 2));
   const smooth = THREE.MathUtils.smoothstep;
   for (let i = 0; i < position.count; i++) {
@@ -321,11 +333,11 @@ function tailorBreeches(g: THREE.BufferGeometry, seatRows: number[][], overlap: 
     const fold = a - 0.327 + b * 0.55 + 0.53 * Math.abs(b);
     const knee = (0.0041 * bump(fold, 0.020) - 0.0027 * bump(fold + 0.023, 0.013))
       * (1 - smooth(a, 0.350, 0.395)) * smooth(b, -0.065, -0.025) * (1 - smooth(b, 0.025, 0.080));
-    // The boot top traps the cloth against the shin. Roll a little of
-    // it back over the leather while keeping the tucked edge inside.
-    const boot = cuff[i] - 0.055 - 0.012 * Math.sin(27 * a + 12 * b);
-    const gathered = smooth(cuff[i], 0.019, 0.036) * (0.44 + 0.56 * smooth(a, 0.38, 0.449))
-      * (0.008 * bump(boot, 0.015) - 0.003 * bump(boot - 0.021, 0.012));
+    // The lower fold rolls down over the boot while the upper fold
+    // turns towards the thigh. Keep both ridges off the taut front.
+    const lower = cuff.getY(i), upper = cuff.getZ(i);
+    const gathered = cuff.getW(i) * (0.0041 * bump(lower + 0.016, 0.015) - 0.0018 * bump(lower, 0.012)
+      + (0.81 + 0.19 * ease) * (0.0026 * bump(upper - 0.013, 0.014) - 0.0016 * bump(upper, 0.011)));
     const fan = breechPattern.getZ(i);
     const pinch = bump(b - 0.060, 0.044) * (0.75 - 0.35 * ease)
       * (0.0045 * bump(fan, 0.022) - 0.0027 * bump(fan + 0.021, 0.014));

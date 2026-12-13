@@ -138,6 +138,32 @@ describe("騎手の上着とキュロットの縫い目", () => {
     }
   });
 
+  it("膝頭とブーツに入る裾は張ったまま、二つのひだが両脇から膝裏へ寄る", () => {
+    const cuff = trousers.geometry.getAttribute("cuffDistance");
+    const ends = inspectSurface(trousers.geometry).filter(ring => ring.every(i => cuff.getX(i) === 0));
+    expect(ends).toHaveLength(2);
+    for (const ring of ends) {
+      const start = Math.min(...ring);
+      const rear = start + BREECHES_SIDES / 2;
+      const separation = (i: number) => cuff.getY(i) - cuff.getZ(i);
+      for (const end of ring) {
+        expect(cuff.getW(end)).toBe(0);
+        const front = Math.cos(2 * Math.PI * (end - start) / BREECHES_SIDES) > 0.5;
+        let peak = 0;
+        for (let i = end; cuff.getX(i) < 0.18; i -= BREECHES_SIDES) {
+          peak = Math.max(peak, cuff.getW(i));
+          // The two folds must not cross when viewed from the rear.
+          expect(separation(i)).toBeGreaterThan(0);
+        }
+        if (front) expect(peak).toBe(0);
+        if (Math.abs(end - rear) === BREECHES_SIDES / 4) {
+          expect(peak).toBeGreaterThan(0.3);
+          expect(separation(end)).toBeGreaterThan(separation(rear) + 0.02);
+        }
+      }
+    }
+  });
+
   it("深く伏せて横風を受けても、腰から背中の布は折れ返らず裾が全周でつながる", () => {
     const { rider, rig, torso, trousers } = dressedRider();
     const wind = new THREE.Vector3(1, 0, 3);
