@@ -37,7 +37,7 @@ const SWARD_GLSL = /* glsl */ `
   // grass between groups of tracks, especially on the wide outside.
   float laneLoad(float lateral, float growth, vec2 forward, vec3 runs) {
     float home = smoothstep(-0.46, 0.94, forward.x - forward.y);
-    float inside = smoothstep(3.8, 10.4, lateral + 3.3 * (runs.r - 0.5));
+    float inside = smoothstep(5.3, 10.7, lateral + 3.3 * (runs.r - 0.5));
     float pressure = racingTraffic(lateral, growth) * (0.42 + 0.56 * inside)
       + 0.27 * home * inside;
     return min(1.0, pressure * (0.48 + 1.06 * runs.g));
@@ -66,7 +66,7 @@ const SWARD_GLSL = /* glsl */ `
     float swath = across * (2.5 / uStripePeriod);
     float drift = 0.22 * abs(fract(swath * 0.62) - 0.5);
     float lay = 1.0 - 4.0 * abs(fract(swath + 0.25 + drift) - 0.5);
-    float roller = 2.0 * smoothstep(-0.16, 0.16, lay) - 1.0;
+    float roller = 2.0 * smoothstep(-0.32, 0.32, lay) - 1.0;
     float pressure = (1.0 - 0.77 * wear) * (0.65 + 0.35 * roots) * (0.52 + 0.74 * runs.r);
     // A narrow strip cut twice exposes a darker root with pale ends on
     // one shoulder. Break it where the runner has already lifted the sod.
@@ -75,8 +75,8 @@ const SWARD_GLSL = /* glsl */ `
     // A head-on lens sees both the dark sides and the pale cut ends.
     // Keep the pressure change legible without a solid dark stripe.
     float aligned = clamp(facing, -1.0, 1.0);
-    float bounce = roller * (0.045 + aligned * (0.31 - 0.13 * abs(aligned))) * (1.0 - 0.41 * uCloudCover);
-    float light = bounce + (0.13 * lip - 0.22 * overlap) * (0.28 + runs.g);
+    float bounce = roller * (0.026 + aligned * (0.21 - 0.096 * abs(aligned))) * (1.0 - 0.41 * uCloudCover);
+    float light = bounce + (0.10 * lip - 0.15 * overlap) * (0.28 + runs.g);
     return pressure * vec2(roller, light);
   }
 
@@ -208,12 +208,12 @@ const TURF_COLOR = /* glsl */ `
   float moisture = uWetness * (0.65 + 0.35 * (1.0 - runs.r) + 0.18 * trampled);
   // Average the unresolved tip/soil mixture at telephoto distance.
   // The mowing bands are shared by both layers and retain their shape.
-  float coverage = 0.84 + 0.16 * stems;
+  float coverage = 0.43 + 0.17 * closeDetail + 0.40 * stems;
   vec3 pitch = mix(cover.color, base, coverage);
   float layLight = pass.y * (1.0 - 0.73 * cut) * (1.0 - smoothstep(0.25, 1.3, span.y));
   // Across the nap, glossy stems show a cooler green. Towards the cut
   // ends more of the pale straw underneath contributes to the swath.
-  pitch *= 1.0 + vec3(1.30, 1.00, 0.54) * layLight;
+  pitch *= 1.0 + vec3(1.08, 0.82, 0.51) * layLight;
   // Smooth, pale cut ends around a short dark tear. Preserve the
   // fraction of disturbed ground through the telephoto mip levels.
   float pressureMark = min(1.0, strikes.r * (0.65 + 0.69 * wear + 0.45 * trampled));
@@ -275,7 +275,7 @@ export function createTurfMaterial(map: THREE.Texture, uniforms: CourseUniforms,
           vec3 n = normalize(cross(dFdx(vTurfWorld), dFdy(vTurfWorld)));
           // Bent stems tilt the average reflecting surface even after fine
           // relief has filtered away. Do not mute that sheen on long lenses.
-          vec2 tilt = traffic * stemLay * (0.18 + 0.16*trampled);
+          vec2 tilt = traffic * stemLay * (0.18 + 0.16*trampled) * coverage;
           vec3 turfNormal = normalize(mix(n, bumpNormal(vTurfWorld, n, bladeHeight), closeDetail * (0.50 + 0.26 * stems))
             + vec3(tilt.x, 0.0, tilt.y));
           normal = normalize(mat3(viewMatrix) * turfNormal);`)
@@ -425,8 +425,15 @@ const BLADE_VERTEX = /* glsl */ `
   // At long focal lengths the leaf edges merge well before the tuft
   // itself. Retain its shaded base and the shoulder facing the sky,
   // without carrying single-blade glints through the mip chain.
-  float rootLight = (t - 0.32) * (0.74 + 0.23 * openSky);
-  vBladeMean *= 1.0 + uFullTurf * (rootLight + 0.41 * rise + 0.29 * edge * openSky);
+  // A grazing view sees several raised tufts through one another.
+  // Their exposed tips receive light from the same hemisphere. Keep
+  // the contact under the hoof, but average their light through depth.
+  float overlap = uFullTurf * (1.0 - smoothstep(0.05, 0.41, eye.y));
+  float rootLight = (t - 0.32) * (0.44 + 0.14 * openSky);
+  vBladeMean *= 1.0 + uFullTurf * (rootLight + 0.12 * rise + 0.18 * edge * openSky);
+  float sharedLight = fieldLight * (0.96 - 0.21 * worn);
+  vBladeMean = mix(vBladeMean, sharedLight, 0.52 * overlap);
+  vBladeShade = mix(vBladeShade, vBladeMean, 0.34 * overlap);
   float compression = 1.0 - min(0.78, 0.31 * strikes.r + 0.94 * strikes.g
     + 0.25 * worn * smoothstep(0.07, 0.44, strikes.r + 0.26 * strikes.g));
   vBladeShade *= compression;
@@ -584,7 +591,7 @@ export class GrassField {
               // A single fan may still fill ten pixels after each leaf
               // has become subpixel. Carry its mean in that band. Do not
               // light the whole fan like a single face pointing at the sun.
-              float relief = mix(0.12 + 0.13 * tuft, 1.0, detail);
+              float relief = mix(0.06 + 0.07 * tuft, 1.0, detail);
               float shade = mix(vBladeMean, vBladeShade, relief)
                 * max(0.18, 1.0 + ((0.94+0.44*uFullTurf) * (fiber.r - 0.58) + curl) * visible * detail);
               vec3 tips = cutPigment(diffuseColor.rgb * pigment);
