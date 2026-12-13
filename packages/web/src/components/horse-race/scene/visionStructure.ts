@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import type { GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { VISION_WIDTH, VISION_HEIGHT, VISION_CENTER_Y } from "./visionDimensions";
+import { VISION_WIDTH, VISION_HEIGHT, VISION_CENTER_Y, VISION_HOOD_DEPTH, VISION_REVEAL_DEPTH } from "./visionDimensions";
 import { takeNode } from "./models";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 import { createConcreteMaterial } from "./props";
@@ -69,11 +69,11 @@ function serviceHardware(uniforms: CourseUniforms) {
       box(x + side * 0.12, y + 0.43, 0.203, 0.102, 0.184, 0.034, seal);
       box(x + side * 0.12, y + 0.46, 0.233, 0.066, 0.078, 0.034, cap);
     }
-    box(side * (half + 0.045), VISION_CENTER_Y, 0.126, 0.089, VISION_HEIGHT, 0.22, seal);
+    box(side * (half + 0.045), VISION_CENTER_Y, VISION_REVEAL_DEPTH - 0.11, 0.089, VISION_HEIGHT, 0.22, seal);
     box(side * (half + 0.104), VISION_CENTER_Y, 0.216, 0.028, VISION_HEIGHT, 0.074, "#646d72");
     box(side * (half + 0.495), VISION_CENTER_Y, 0.231, 0.044, VISION_HEIGHT + 0.88, 0.078, cap);
   }
-  box(0, lintel + 0.04, 0.205, span - 0.09, 0.08, 0.36, seal);
+  box(0, lintel + 0.04, VISION_HOOD_DEPTH - 0.18, span - 0.09, 0.08, 0.36, seal);
   box(0, lintel + 0.078, 0.379, span - 0.09, 0.041, 0.042, "#4d5354", 0.22);
   box(0, sill - 0.036, 0.121, span - 0.12, 0.072, 0.26, seal);
   box(0, lintel + rim, 0.17, span + 0.12, 0.081, 0.48, cap);

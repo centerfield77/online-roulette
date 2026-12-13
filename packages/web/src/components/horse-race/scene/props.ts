@@ -1,5 +1,6 @@
 import * as THREE from "three";
-import { LEDS_PER_MODULE } from "./ledTextures";
+import { LED_MODULE_SIZE, LEDS_PER_MODULE } from "./ledTextures";
+import { VISION_HOOD_DEPTH, VISION_REVEAL_DEPTH } from "./visionDimensions";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 import { COURSE_UNIFORMS_GLSL, SKY_GLSL, type CourseUniforms } from "./surfaceCommon";
 
@@ -84,7 +85,10 @@ export const createConcreteMaterial = (uniforms: CourseUniforms, options: Concre
 // 映像と着順の境目をまたぐので、どちらもワールド座標で求める。
 export const LED_VERTEX_GLSL = /* glsl */ `
   varying vec4 vLedView;
+  varying vec3 vPanelSun;
+  uniform vec3 uSunDir;
   void ledView() {
+    vPanelSun = uSunDir * mat3(modelMatrix);
     vec3 world = (modelMatrix * vec4(position, 1.0)).xyz;
     vec3 incident = world - cameraPosition;
     float distanceToPlane = -dot(incident, modelMatrix[2].xyz);
@@ -99,6 +103,7 @@ export const LED_VERTEX_GLSL = /* glsl */ `
  */
 export const LED_MODULE_GLSL = /* glsl */ `
   varying vec4 vLedView;
+  varying vec3 vPanelSun;
   uniform sampler2D uLedModules;
   uniform vec2 uModuleCount;
   uniform float uModulesPerTile;
@@ -113,6 +118,17 @@ export const LED_MODULE_GLSL = /* glsl */ `
     float dotMask = 1.0 - smoothstep(0.245, 0.445, length(fract(led) - 0.5));
     // 半径0.345の発光面は面積の約38%。ズームで明るさが変わらないよう補正。
     return mix(0.12 + 2.31 * dotMask, 1.0, smoothstep(0.16, 0.49, span));
+  }
+  // 画面の法線方向に張り出した庇と側枠の影。映像と着順の境界には枠がない。
+  float panelSunlight(vec2 block) {
+    float incidence = max(0.0, vPanelSun.z);
+    vec2 ray = vPanelSun.xy / max(0.001, incidence);
+    vec2 toFrame = (uModuleCount - block) * ${LED_MODULE_SIZE};
+    if (ray.x < 0.0) toFrame.x = block.x * ${LED_MODULE_SIZE};
+    vec2 shadow = vec2(abs(ray.x) * ${VISION_REVEAL_DEPTH}, ray.y * ${VISION_HOOD_DEPTH});
+    vec2 width = vec2(0.024) + 0.55 * fwidth(block) * ${LED_MODULE_SIZE};
+    vec2 sunlit = smoothstep(-width, width, toFrame - shadow);
+    return sunlit.x * sunlit.y * incidence * (1.0 - smoothstep(0.08, 0.90, uCloudCover));
   }
   // 防眩処理した表面には、空・軒下・客席の通路が幅のある弱い反射として残る。
   // モジュールのごく小さな取り付け角の違いで、映り込みが少しずつずれる。
@@ -135,8 +151,19 @@ export const LED_MODULE_GLSL = /* glsl */ `
     matte += uSkyHorizon * reflection * (1.0 + 0.54 * wet);
     vec2 edge = min(block, uModuleCount - block);
     float shade = smoothstep(0.0, 0.16, min(edge.x, edge.y));
-    float hood = smoothstep(0.02, 0.50, uModuleCount.y - block.y);
-    return matte * (0.50 + 0.50 * shade) * (0.58 + 0.42 * hood);
+    vec3 direct = vec3(0.034, 0.031, 0.026) * panelSunlight(block) * (1.0 - 0.58 * wet);
+    return matte * (0.50 + 0.50 * shade) + direct;
+  }
+  // 遮光板の幅は行間の約2割。投影された画素の上下端で積分値を引き、
+  // ズーム中も線幅を保つ。遠景では平均値に収束させる。
+  float lipIntegral(float y) {
+    return floor(y) * 0.20 + min(fract(y), 0.20);
+  }
+  float louvreMask(float row) {
+    float h = max(0.001, fwidth(row));
+    float top = row + 0.1 + 0.5 * h;
+    float coverage = (lipIntegral(top) - lipIntegral(top - h)) / h;
+    return 1.0 - (coverage - 0.20) * 0.24 * (1.0 - smoothstep(0.36, 0.78, h));
   }
   // 発光面は映像と着順で共通。黒い遮光部は外光を反射し、点灯部からの
   // レンズ内の散乱光はその上に重なる。継ぎ目で散乱光まで切らない。
@@ -146,11 +173,9 @@ export const LED_MODULE_GLSL = /* glsl */ `
     float fine = 1.0 - smoothstep(0.06, 0.16, length(fwidth(block)));
     // 8灯ごとに横の遮光板。線の密度が上がったら平均に戻す。
     vec2 led = block * ${LEDS_PER_MODULE.toFixed(1)};
-    float row = led.y / 8.0;
-    float louvre = cos(6.2831853 * row);
     // パネルの継ぎ目では発光部のほか、外光を反射する面も奥まる。
     float seam = 1.0 - module.g * 0.32 * fine;
-    seam *= 1.0 - 0.081 * louvre * (1.0 - smoothstep(0.18, 0.47, fwidth(row)));
+    seam *= louvreMask(led.y / 8.0);
     float shift = (module.b - 0.5) * 0.22;
     vec3 emit = color * vec3(1.0 - shift, 1.0, 1.0 + shift);
     emit *= (0.70 + 0.60 * module.r) * module.a * ledAperture(led);
@@ -186,7 +211,7 @@ const LED_FRAGMENT = /* glsl */ `
 `;
 
 export interface LedModules {
-  daylight: Pick<CourseUniforms, "uCloudCover" | "uSkyHorizon" | "uWetness">;
+  daylight: Pick<CourseUniforms, "uCloudCover" | "uSkyHorizon" | "uWetness" | "uSunDir">;
   texture: THREE.Texture;
   /** 画面に並ぶモジュールの数（横, 縦） */
   count: THREE.Vector2;
@@ -196,6 +221,7 @@ export interface LedModules {
 
 /** LED モジュールのユニフォーム（画面と中継映像の枠で共有する） */
 export const ledModuleUniforms = (modules: LedModules) => ({
+  uSunDir: modules.daylight.uSunDir,
   uSkyHorizon: modules.daylight.uSkyHorizon,
   uCloudCover: modules.daylight.uCloudCover,
   uWetness: modules.daylight.uWetness,

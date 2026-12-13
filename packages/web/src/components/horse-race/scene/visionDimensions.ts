@@ -5,6 +5,9 @@ import { MathUtils } from "three";
 export const VISION_WIDTH = 40.8;
 export const VISION_HEIGHT = 9.6;
 export const VISION_CENTER_Y = 7.35;
+// モデル上で発光面から手前に張り出す上庇と左右の枠。外装の前端と落ちる影をそろえる。
+export const VISION_HOOD_DEPTH = 0.385;
+export const VISION_REVEAL_DEPTH = 0.236;
 
 // 左側は16:9の入線映像。狭い端末では確定後だけ右側の馬名と着順を大きく映す。
 export const VISION_VIDEO_WIDTH = VISION_HEIGHT * 16 / 9;
