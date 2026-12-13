@@ -37,20 +37,21 @@ const SWARD_GLSL = /* glsl */ `
   // grass between groups of tracks, especially on the wide outside.
   float laneLoad(float lateral, float growth, vec2 forward, vec3 runs) {
     float home = smoothstep(-0.46, 0.94, forward.x - forward.y);
-    float inside = smoothstep(3.0, 9.5, lateral + 2.3 * (runs.r - 0.5));
-    float pressure = racingTraffic(lateral, growth) * (0.66 + 0.34 * inside)
-      + 0.21 * home * inside;
-    return min(1.0, pressure * (0.64 + 0.77 * runs.g));
+    float inside = smoothstep(3.8, 10.4, lateral + 3.3 * (runs.r - 0.5));
+    float pressure = racingTraffic(lateral, growth) * (0.42 + 0.56 * inside)
+      + 0.27 * home * inside;
+    return min(1.0, pressure * (0.48 + 1.06 * runs.g));
   }
 
   // A run of overlapping prints is a few strides long, not an unbroken
   // stripe. Anchor it in world space so the cut doesn't jump between laps.
   // The fourth channel breaks the wear into groups of neighbouring roots.
   vec3 hoofRuns(vec2 xz, float lateral, vec2 patchGrowth) {
-    float drift = dot(vec2(0.54, 0.17), patchGrowth - 0.5);
-    vec4 run = noise3(vec3(xz * 0.042 + vec2(0.017, -0.053) * lateral,
-      0.15 * (lateral + drift)));
-    return vec3(run.r, mix(run.g, run.a, 0.38), run.b);
+    float drift = dot(vec2(0.63, 0.14), patchGrowth - 0.5);
+    vec2 bed = mat2(0.79, -0.61, 0.61, 0.79) * xz;
+    vec4 run = noise3(vec3(bed * 0.031 + vec2(0.013, -0.026) * lateral,
+      0.19 * (lateral + drift)));
+    return vec3(run.r, mix(run.g, run.a, 0.26), run.b);
   }
 
   float pressedLane(vec3 runs, float roots) {
@@ -58,20 +59,21 @@ const SWARD_GLSL = /* glsl */ `
       + 0.34 * (1.0 - runs.b) + 0.17 * (1.0 - roots));
   }
 
-  // A return pass along the rail rolls the stems the other way. Follow
-  // its two-metre width with the same roots, wheel overlap and wear on
-  // both layers. Use the world-anchored runs, not a lap-dependent phase.
-  vec2 finishingPass(float lateral, float roots, float wear, vec3 runs, float nap) {
-    float across = lateral + 0.39 * (runs.r - 0.5) + 0.13 * (runs.b - 0.5);
-    float lay = 1.0 - 4.0 * abs(fract(across * (4.0 / uStripePeriod) + 0.25) - 0.5);
-    float roller = 2.0 * smoothstep(-0.24, 0.24, lay) - 1.0;
-    float pressure = (1.0 - 0.77 * wear) * (0.14 + 0.63 * roots) * (0.42 + 0.74 * runs.r);
+  // Mow along the rail, overlapping return passes by slightly different
+  // amounts. Tip lean and reflected light must reverse at the same place.
+  vec2 finishingPass(float lateral, float roots, float wear, vec3 runs, float facing) {
+    float across = lateral + 0.58 * (runs.r - 0.5) + 0.11 * (runs.b - 0.5);
+    float swath = across * (2.5 / uStripePeriod);
+    float drift = 0.13 * abs(fract(swath * 0.62) - 0.5);
+    float lay = 1.0 - 4.0 * abs(fract(swath + 0.25 + drift) - 0.5);
+    float roller = 2.0 * smoothstep(-0.16, 0.16, lay) - 1.0;
+    float pressure = (1.0 - 0.83 * wear) * (0.41 + 0.59 * roots) * (0.55 + 0.71 * runs.r);
     // A narrow strip cut twice exposes a darker root with pale ends on
     // one shoulder. Break it where the runner has already lifted the sod.
-    float overlap = 1.0 - smoothstep(0.02, 0.14, abs(lay));
-    float lip = 1.0 - smoothstep(0.01, 0.12, abs(lay - 0.13));
-    float bounce = roller * (0.058 + 0.067 * nap) * (1.0 - 0.43 * uCloudCover);
-    float light = bounce + (0.048 * lip - 0.06 * overlap) * (0.33 + runs.g);
+    float overlap = 1.0 - smoothstep(0.01, 0.09, abs(lay));
+    float lip = 1.0 - smoothstep(0.01, 0.08, abs(lay - 0.08));
+    float bounce = roller * (0.024 + 0.24 * clamp(facing, -1.0, 1.0)) * (1.0 - 0.41 * uCloudCover);
+    float light = bounce + (0.11 * lip - 0.17 * overlap) * (0.28 + runs.g);
     return pressure * vec2(roller, light);
   }
 
@@ -91,10 +93,12 @@ const TURF_COLOR = /* glsl */ `
   TurfCover cover = cutTurf(map, xz);
   // A hoof leaves a narrow trail of flattened, reflective stems. Follow
   // the course through turns but let successive runners drift off line.
-  vec2 lane = track + (cover.growth - 0.5) * vec2(1.8, 0.64);
   vec3 runs = hoofRuns(xz, track.y, cover.patchiness);
-  vec4 thatch = noise3(vec3(xz * 0.18 + 0.08 * (cover.patchiness - 0.5),
-    0.36 + 0.38 * lane.y));
+  vec2 lane = track + (cover.growth - 0.5) * vec2(1.8, 0.64) + (runs.rb - 0.5) * vec2(0.32, 0.13);
+  // Resolve thin fibres across the course and longer strips of thatch
+  // in the direction of travel with one sample, including on bends.
+  vec2 fibres = mat2(0.83, 0.56, -0.56, 0.83) * xz * 0.091 + 0.042 * (cover.patchiness - 0.5);
+  vec4 thatch = noise3(vec3(fibres, 0.36 + 0.44 * lane.y));
   vec3 swath = texture2D(map, lane * vec2(0.074, 0.21) + vec2(0.22, 0.37)).rgb;
   float grain = dot(swath, vec3(0.26, 0.59, 0.15)) - 0.20;
   float grit = 1.6 * (thatch.g - 0.5) + 1.9 * grain;
@@ -137,19 +141,19 @@ const TURF_COLOR = /* glsl */ `
   // Flattened leaves point down the course. The highlight changes sign
   // between the approaching field and a camera following it away.
   float nap = dot(eye, vRaceTangent);
-  vec2 pass = finishingPass(track.y, cover.rootDensity, wear, runs, nap);
+  vec2 pass = finishingPass(track.y, cover.rootDensity, wear, runs, dot(eye - 0.52 * uSunDir.xz, vRaceTangent));
   base *= 1.0 + (runs.g - 0.5) * (0.13 + 0.17 * line) + 0.22 * (thatch.g - 0.5) * stems;
   base *= 1.0 + 0.27 * (runs.r - 0.5) * (1.0 - wear);
   // Healthy clumps retain cool green pigment. The repeated footfalls
   // expose straw under the canopy in discontinuous runs along the rail.
-  float faded = clamp(0.34 * cover.dry + 0.72 * wear + 0.20 * trampled, 0.0, 1.0);
-  base *= mix(vec3(0.89, 1.0, 0.84), vec3(1.12, 0.93, 0.67), faded);
+  float faded = clamp(0.41 * cover.dry + 0.65 * wear + 0.27 * trampled, 0.0, 1.0);
+  base *= mix(vec3(0.96, 1.0, 0.93), vec3(1.20, 0.93, 0.76), faded);
   base *= 1.0 + trampled * (nap * 0.16 - 0.11) * (1.0 - uWetness * 0.5);
   // Between the visible tips, read the root mat in the direction that
   // the stems lean. Compressed stems cast a shorter shadow and show a
   // narrow band of silver along the direction of travel. The second
   // sample faces the sun, so a clump shades only the side away from it.
-  vec2 stemLay = cover.lay + vRaceTangent * (0.82*trampled + 0.29*pass.x);
+  vec2 stemLay = cover.lay + vRaceTangent * (0.82*trampled + 0.45*pass.x);
   vec3 tuft = stemGroup(xz, cover.patchiness);
   vec3 overhang = stemGroup(xz + (uSunDir.xz - stemLay * 0.51) * 0.052, cover.patchiness);
   float healthy = (1.0 - 0.68*trampled) * (0.57 + 0.43*cover.rootDensity);
@@ -161,16 +165,14 @@ const TURF_COLOR = /* glsl */ `
   float tuftDetail = healthy * closeDetail * (0.86 + 0.14 * stems);
   float crest = max(0.0, tuft.x - overhang.x);
   // Diffuse skylight still reaches the deepest gaps between the stems.
-  base *= max(0.23, 1.0 + tuftDetail * (0.54*raised + 0.36*(tuft.z-0.5)
-    + (0.71*crest - 1.13*shade)*skylight - 0.092));
+  base *= max(0.33, 1.0 + tuftDetail * (0.36*raised + 0.29*(tuft.z-0.5)
+    + (0.64*crest - 0.87*shade)*skylight - 0.058));
   // Flattened leaves form ribbons along the running line. The two
   // frequencies share a sample: resolve the blades up close and carry
   // the broader, uneven streaks through a telephoto pan.
-  vec2 fibres = xz * 0.33 + (cover.patchiness - 0.5) * 0.073;
-  vec2 trail = noise3(vec3(fibres, 0.76 + 0.68 * lane.y)).rg;
-  float shaft = smoothstep(0.30, 0.72, trail.g) - 0.5;
-  float streak = smoothstep(0.25, 0.74, 0.67 * trail.r + 0.33 * thatch.r) - 0.5;
-  base *= 1.0 + (shaft * 0.31 * stems + streak * 0.35 * fibreDetail) * (0.47 + trampled);
+  float shaft = smoothstep(0.30, 0.72, thatch.g) - 0.5;
+  float streak = smoothstep(0.28, 0.73, 0.68 * thatch.r + 0.32 * runs.r) - 0.5;
+  base *= 1.0 + (shaft * 0.21 * stems + streak * 0.42 * fibreDetail) * (0.55 + trampled);
   base += vec3(0.025,0.032,0.014) * max(0.0,dot(eye-uSunDir.xz,stemLay))
     * (0.33 + 0.65*tuft.x + 0.54*shaft) * skylight * closeDetail;
   // Pale cut stems surround the exposed root mat. Avoid an abrupt jump
@@ -191,7 +193,7 @@ const TURF_COLOR = /* glsl */ `
   // Seen across the course, the next row of leaves hides most of a
   // scuff. Retain the separate, deeper holes punched out by the hooves.
   float viewHeight = normalize(cameraPosition - vTurfWorld).y;
-  float exposedArea = max(rubbed, cut) * mix(0.52, 0.86, smoothstep(0.0, 0.51, viewHeight));
+  float exposedArea = max(rubbed, cut) * mix(0.55, 0.93, smoothstep(0.0, 0.51, viewHeight));
   base = mix(base, exposed, exposedArea);
   base = mix(base, vec3(0.265, 0.231, 0.081), clipped * (0.56 - 0.29 * uWetness));
   base *= 1.0 - 0.32 * cut;
@@ -201,9 +203,12 @@ const TURF_COLOR = /* glsl */ `
   float moisture = uWetness * (0.65 + 0.35 * (1.0 - runs.r) + 0.18 * trampled);
   // Average the unresolved tip/soil mixture at telephoto distance.
   // The mowing bands are shared by both layers and retain their shape.
-  float coverage = 0.72 + 0.28 * stems;
+  float coverage = 0.84 + 0.16 * stems;
   vec3 pitch = mix(cover.color, base, coverage);
-  pitch *= 1.0 + pass.y * (1.0 - 0.73 * cut) * (1.0 - smoothstep(0.25, 1.3, span.y));
+  float layLight = pass.y * (1.0 - 0.73 * cut) * (1.0 - smoothstep(0.25, 1.3, span.y));
+  // Across the nap, glossy stems show a cooler green. Towards the cut
+  // ends more of the pale straw underneath contributes to the swath.
+  pitch *= 1.0 + vec3(1.30, 1.00, 0.54) * layLight;
   // Smooth, pale cut ends around a short dark tear. Preserve the
   // fraction of disturbed ground through the telephoto mip levels.
   float pressureMark = min(1.0, strikes.r * (0.65 + 0.69 * wear + 0.45 * trampled));
@@ -219,7 +224,7 @@ const TURF_COLOR = /* glsl */ `
   pitch += vec3(0.154, 0.163, 0.078) * rim * silver;
   // The broken root mat in the depression is the same soil as the
   // broad scuff above, shaded by its depth and slower to dry.
-  vec3 rootShade = exposed * (0.33 + 0.22 * thatch.r) * (1.0 - 0.29 * uWetness);
+  vec3 rootShade = exposed * (0.39 + 0.26 * thatch.r) * (1.0 - 0.31 * uWetness);
   float screened = healthy * (1.0 - smoothstep(0.08, 0.46, viewHeight));
   // Successive prints part the roots in short, connected runs. Gate
   // this by the actual print coverage so intact turf stays undisturbed.
@@ -341,14 +346,14 @@ const BLADE_VERTEX = /* glsl */ `
   float edgeCover = turfMargin(aBlade.y, patchGrowth.g);
   float worn;
   vec2 strikes = vec2(0.0);
-  float passLight = 0.0;
+  vec2 pass = vec2(0.0);
   vec3 eye = normalize(cameraPosition - anchor);
   if (uFullTurf > 0.0) {
     vec3 runs = hoofRuns(anchor.xz, root.y, patchGrowth.rg);
     float traffic = laneLoad(root.y, patchGrowth.r, forward, runs) * edgeCover;
     strikes = oldStrikes(anchor.xz, root.y, forward, patchGrowth.rg) * traffic;
     worn = traffic * (0.08 + 0.92 * pressedLane(runs, clump));
-    passLight = finishingPass(root.y, clump, worn, runs, dot(eye.xz, forward)).y * margin;
+    pass = finishingPass(root.y, clump, worn, runs, dot(eye.xz - 0.52 * uSunDir.xz, forward)) * margin;
   } else {
     worn = racingTraffic(root.y, patchGrowth.r) * edgeCover * (0.22 + 0.78 * (1.0 - clump));
   }
@@ -375,7 +380,7 @@ const BLADE_VERTEX = /* glsl */ `
   vec2 nap = vec2(-axis.y, axis.x) * (0.18 + 0.47 * fract(aBlade.z * 41.73));
   // Stems are bent along the local path, which reverses on the back stretch.
   nap += 1.13 * (patchGrowth.gb - 0.5) + 0.66 * worn * forward;
-  nap += uFullTurf * ((groupGrowth.yz-0.5)*0.82 + forward*(0.42*worn));
+  nap += uFullTurf * ((groupGrowth.yz-0.5)*0.82 + forward * mix(0.35 * pass.x, 0.42, worn));
   vec2 lean = (nap + uWindDir * (0.045 + 0.21 * wind) * uWindStrength) * t * height;
   // The flattened part of each stem lies along the running line.
   lean += forward * (0.84 * pressed * lengthAtRest * t);
@@ -390,7 +395,7 @@ const BLADE_VERTEX = /* glsl */ `
   // GroundContact will shade both the turf and the leaf tips. Its map
   // is only needed here to bend the stems underneath a planted hoof.
   float fieldLight = mix(1.0, 0.74, uWetness) * mowingLight(anchor.xz) * (1.0 - 0.44 * pressed);
-  fieldLight *= tuftLight(patchGrowth) * (1.0 + passLight);
+  fieldLight *= tuftLight(patchGrowth) * (1.0 + pass.y);
   vBladeShade = mix(1.0, light, coverage) * fieldLight * (0.89 + 0.26 * clump - 0.22 * worn);
   // The shoe holds the leaves flat. As each tip springs up it flashes
   // in the direction of travel, then returns to the surrounding growth.
