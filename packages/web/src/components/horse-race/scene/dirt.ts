@@ -81,7 +81,15 @@ const SAND = /* glsl */ `
   // 重 (0.70) only weeps under pressure. Standing water in the exposed
   // low spots appears on 不良 (1.0), including the depressions left by shoes.
   float seep = smoothstep(0.35, 0.93, uWetness) * closeDetail * (0.54 * strike.x + 0.35 * strike.y);
-  float film = max(seep, (1.0 - smoothstep(0.258, 0.362, low)) * smoothstep(0.70, 1.0, uWetness));
+  float water = smoothstep(0.70, 1.0, uWetness);
+  // A damp rim where the water wicks into the rolled sand. Shallow
+  // wheel ruts fill first and thin out across the raised sand.
+  float sandLevel = low - 0.049 * line * (1.0 - intact) + 0.039 * (grit.g - 0.5) + 0.086 * clump;
+  float film = max(seep, (1.0 - smoothstep(0.258, 0.390, sandLevel)) * water);
+  // With less water, only the packed ridges and old footprints shine
+  // at a grazing angle. Preserve the raised sand between these seams.
+  float sheen = smoothstep(0.35, 0.70, uWetness) * (1.0 - water)
+    * (1.0 - smoothstep(0.24, 0.48, sandLevel)) * (0.16 + 0.59 * line + 0.25 * rake.r);
   float rim = 4.0 * film * (1.0 - film);
   float puddle = film * clamp(0.56 + 0.58 * grit.r - 0.45 * strike.z * closeDetail - 0.31 * clump, 0.0, 1.0);
   // Sand grains and little clumps of damp sand stand proud of the furrows.
@@ -186,7 +194,8 @@ export function createDirtMaterial(uniforms: CourseUniforms, options: {
       surfaceShadow(shader.fragmentShader)
         .replace("#include <map_fragment>", SAND)
         .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
-          roughnessFactor = mix(mix(0.97, 0.68, uWetness) - 0.12 * damp - 0.085 * fines, 0.315, puddle);`)
+          roughnessFactor = mix(mix(0.97, 0.68, uWetness) - 0.12 * damp - 0.085 * fines - 0.15 * sheen,
+            0.315, puddle);`)
         .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
           // Differentiate the physical height, not the fwidth-filtered
           // colour above. Nested screen derivatives are undefined in GLSL.
@@ -204,9 +213,36 @@ export function createDirtMaterial(uniforms: CourseUniforms, options: {
           // Only the broadcast camera sees this projection. The photo-finish
           // and infield cameras have their own view of the same material.
           float visibility = 1.0;
+          float release = 0.0;
+          vec2 capillary = vec2(0.0);
+          if (uWetness > 0.35) {
+            // The wind moves only the thin skin of the puddle. Keep the
+            // banks and all grit anchored, and filter short ripples out
+            // when the grazing view covers several centimetres per pixel.
+            vec2 acrossWind = vec2(-uWindDir.y, uWindDir.x);
+            vec2 ripples = vec2(dot(xz, uWindDir) - 0.20 * uWindStrength * uTime,
+              dot(xz, acrossWind)) * vec2(0.68, 0.31);
+            capillary = noise3(vec3(ripples, dot(xz, vec2(0.073, 0.119)) + uTime * 0.064)).rg - 0.5;
+            vec2 tiltFilm = (capillary.r * uWindDir + capillary.g * acrossWind)
+              * (0.18 * puddle * min(1.0, uWindStrength));
+            filmNormal = normalize(filmNormal + vec3(tiltFilm.x, 0.0, tiltFilm.y));
+          }
           if (uMirrorUv.z > 0.0 && distance(cameraPosition, uMirrorEye) < 0.01) {
-            vec2 uv = (vWorld.xz + (filmNormal.xz - n.xz) * 0.32) * uMirrorUv.z + uMirrorUv.xy;
-            visibility -= texture2D(uMirror, uv).r * 0.94;
+            vec2 uv = (vWorld.xz + (filmNormal.xz - n.xz) * 0.52) * uMirrorUv.z + uMirrorUv.xy;
+            vec2 hoof = texture2D(uMirror, uv).rg;
+            visibility -= hoof.r * (1.28 - 0.31 * hoof.r) * (0.61 + 0.39 * puddle);
+            // Pressure brings buried water up between grains even on a
+            // heavy track. In standing water the broken front moves out
+            // from the shoe and exposes a darker patch of loosened silt.
+            float surge = 1.18 + 1.14 * capillary.g + 0.83 * (grit.g - 0.5);
+            float churned = min(1.0, hoof.g * clamp(surge, 0.0, 1.55));
+            float crest = 4.0 * churned * (1.0 - churned);
+            float froth = crest * clamp(0.42 + 1.67 * capillary.r + 1.35 * capillary.g, 0.0, 1.0);
+            release = churned * (0.50 + 0.50 * water);
+            float drained = puddle * (1.0 - 0.87 * release);
+            puddle = max(drained, froth * (0.33 + 0.52 * water));
+            vec2 ripple = capillary * (0.61 * release) + (grit.rg - 0.5) * (0.044 * rim + 0.28 * crest);
+            filmNormal = normalize(filmNormal + vec3(ripple.x, 0.0, ripple.y));
           }
           // Project the reflection onto the opposite rail. Near the far
           // edge a grazing ray sees the turf and the dark bank instead of
@@ -223,10 +259,16 @@ export function createDirtMaterial(uniforms: CourseUniforms, options: {
           vec3 verge = mix(vec3(0.042, 0.071, 0.044), vec3(0.129, 0.166, 0.132), earth.r);
           vec3 reflected = mix(skyColor(ray), verge, bankShade * (0.95 - 0.23 * puddle));
           float fresnel = 0.02 + 0.98 * pow(1.0 - clamp(dot(toEye, filmNormal), 0.0, 1.0), 5.0);
-          float gloss = puddle * 0.44 + damp * 0.12 + uWetness * 0.024;
+          float suspended = water * clamp(0.27 + 0.48 * (fines - 0.50) + 0.48 * rim
+            + 0.56 * (grit.g - 0.50) + 0.16 * (rake.r - 0.50), 0.0, 1.0);
+          reflected = mix(reflected, vec3(0.31, 0.24, 0.19), 0.48 * suspended);
+          float gloss = puddle * (0.55 - 0.29 * suspended) + damp * 0.12 + uWetness * 0.024 + 0.089 * sheen;
           // The standard environment probe also sees an unobstructed sky.
           // Occlude its specular contribution, preserving the sand below.
-          outgoingLight -= totalSpecular * (0.88 * uWetness * bankShade);
+          float blocked = 0.88 * uWetness * bankShade;
+          blocked += (1.0 - blocked) * (1.0 - visibility) * (0.38 * damp + 0.55 * puddle);
+          outgoingLight -= totalSpecular * blocked;
+          outgoingLight *= vec3(1.0) - vec3(0.28, 0.34, 0.39) * release;
           outgoingLight = mix(outgoingLight, reflected, fresnel * gloss * visibility);
           outgoingLight *= 1.0 - 0.38 * puddle * (1.0 - visibility);
           #include <opaque_fragment>`);

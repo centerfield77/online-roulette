@@ -11,6 +11,10 @@ const flat: CoursePath = {
 function runner(lift = 0) {
   return {
     root: new Group(),
+    hoofLandings: 0,
+    getFootprint(leg: number, out: Vector3) {
+      return out.set(leg === 0 ? 0.6 : -0.6, 0, 0.15);
+    },
     getLegPose(_index: number, pose: LegPose) {
       pose.sole.set(0, lift, 0);
       pose.fetlock.set(0, lift + 0.17, 0);
@@ -23,11 +27,90 @@ function runner(lift = 0) {
   };
 }
 
-function mask(mirror: WetMirror, x: number, z: number) {
+function mask(mirror: WetMirror, x: number, z: number, channel = 0) {
   const { width, data } = mirror.texture.image;
   const uv = mirror.transform;
-  return data[Math.floor((z * uv.z + uv.y) * width) * width + Math.floor((x * uv.z + uv.x) * width)];
+  const pixel = Math.floor((z * uv.z + uv.y) * width) * width + Math.floor((x * uv.z + uv.x) * width);
+  return data[2 * pixel + channel];
 }
+
+it("水面すれすれの望遠でも蹄の像が接地部から始まり、球節に向かってぼける", () => {
+  const mirror = new WetMirror();
+  mirror.update([runner()], new Vector3(0, 0.8, 120), flat, [0], [0]);
+  const contact = mask(mirror, 0, 0);
+  expect(contact).toBeGreaterThan(180);
+  expect(mask(mirror, 0, 1)).toBeGreaterThan(100);
+  expect(mask(mirror, 0, 5)).toBeLessThan(contact * 0.55);
+  expect(mask(mirror, 0, 9.9)).toBeLessThan(5);
+  mirror.dispose();
+});
+
+it("水の乱れは足跡に残って広がり、馬とカメラが移動しても追従しない", () => {
+  const mirror = new WetMirror();
+  const horse = runner();
+  const eye = new Vector3(0, 3, 5);
+  horse.hoofLandings = 1;
+  mirror.update([horse], eye, flat, [0], [0]);
+  expect(mask(mirror, 0.6, 0.15, 1)).toBeGreaterThan(170);
+  expect(mask(mirror, 0.6, 0.37, 1)).toBe(0);
+  expect(mask(mirror, -0.6, 0.15, 1)).toBe(0);
+  horse.hoofLandings = 0;
+  horse.root.position.x = 2;
+  eye.z = -4;
+  mirror.update([horse], eye, flat, [2], [0]);
+  expect(mask(mirror, 0.6, 0.37, 1)).toBeGreaterThan(40);
+  expect(mask(mirror, 2.6, 0.15, 1)).toBe(0);
+  horse.root.position.x = 6;
+  mirror.update([horse], eye, flat, [6], [0]);
+  expect(mask(mirror, 0.6, 0.15, 1)).toBe(0);
+  mirror.dispose();
+});
+
+it("中継の巻き戻し・解除をまたいで前の着地の波を持ち越さない", () => {
+  const mirror = new WetMirror();
+  const horse = runner();
+  const eye = new Vector3(0, 3, 5);
+  for (const reset of [false, true]) {
+    horse.hoofLandings = 1;
+    mirror.update([horse], eye, flat, [0], [0]);
+    expect(mask(mirror, 0.6, 0.15, 1)).toBeGreaterThan(0);
+    horse.hoofLandings = 0;
+    if (reset) mirror.clear();
+    else mirror.update([horse], eye, flat, [-1], [0]);
+    mirror.update([horse], eye, flat, [0], [0]);
+    expect(mask(mirror, 0.6, 0.15, 1)).toBe(0);
+  }
+  mirror.dispose();
+});
+
+it("斜めから見た脚の像にも接地から連続して濃淡がつく", () => {
+  const mirror = new WetMirror();
+  for (const x of [-1, 1]) {
+    for (const z of [-1, 1]) {
+      mirror.update([runner()], new Vector3(80 * x, 1, 80 * z), flat, [0], [0]);
+      expect(mask(mirror, x, z)).toBeGreaterThan(100);
+      expect(mask(mirror, 3 * x, 3 * z)).toBeGreaterThan(40);
+      expect(mask(mirror, x, 0)).toBe(0);
+    }
+  }
+  mirror.dispose();
+});
+
+it("ダート1200mの継ぎ目で、芝側に残る後肢の周りには波を出さない", () => {
+  const mirror = new WetMirror();
+  const horse = runner();
+  const s = DIRT_1200_TURF_END + 0.03;
+  const { x, y, z, dirX, dirZ } = DIRT_CHUTE.pointAt(s);
+  horse.root.position.set(x, y, z);
+  horse.root.rotation.y = Math.atan2(-dirZ, dirX);
+  horse.hoofLandings = 3;
+  mirror.update([horse], new Vector3(x, y + 10, z - 5), DIRT_CHUTE, [s], [0]);
+  const front = horse.root.localToWorld(horse.getFootprint(0, new Vector3()));
+  const rear = horse.root.localToWorld(horse.getFootprint(1, new Vector3()));
+  expect(mask(mirror, front.x, front.z, 1)).toBeGreaterThan(150);
+  expect(mask(mirror, rear.x, rear.z, 1)).toBe(0);
+  mirror.dispose();
+});
 
 it("蹄の接地位置からカメラ側に映り込みが伸び、離地すると水面との間に隙間ができる", () => {
   const mirror = new WetMirror();
