@@ -37,10 +37,14 @@ const SWARD_GLSL = /* glsl */ `
   // grass between groups of tracks, especially on the wide outside.
   float laneLoad(float lateral, float growth, vec2 forward, vec3 runs) {
     float home = smoothstep(-0.46, 0.94, forward.x - forward.y);
-    float inside = smoothstep(5.3, 10.7, lateral + 3.3 * (runs.r - 0.5));
-    float pressure = racingTraffic(lateral, growth) * (0.42 + 0.56 * inside)
-      + 0.27 * home * inside;
-    return min(1.0, pressure * (0.48 + 1.06 * runs.g));
+    // The field spreads as it straightens up. Keep older, lighter
+    // tracks several horses wide of the dark line around the bend.
+    float drift = lateral + 3.7 * (runs.r - 0.5);
+    float inside = smoothstep(4.6, 10.7, drift);
+    float fan = home * smoothstep(-4.2, 7.6, drift);
+    float pressure = racingTraffic(lateral, growth) * (0.63 + 0.37 * inside)
+      + (0.18 + 0.18 * inside) * fan;
+    return min(1.0, pressure * (0.32 + 1.36 * runs.g));
   }
 
   // A run of overlapping prints is a few strides long, not an unbroken
@@ -67,7 +71,7 @@ const SWARD_GLSL = /* glsl */ `
     float drift = 0.22 * abs(fract(swath * 0.62) - 0.5);
     float lay = 1.0 - 4.0 * abs(fract(swath + 0.25 + drift) - 0.5);
     float roller = 2.0 * smoothstep(-0.32, 0.32, lay) - 1.0;
-    float pressure = (1.0 - 0.77 * wear) * (0.65 + 0.35 * roots) * (0.52 + 0.74 * runs.r);
+    float pressure = (1.0 - 0.77 * wear) * (0.58 + 0.42 * roots) * (0.40 + 0.86 * runs.r);
     // A narrow strip cut twice exposes a darker root with pale ends on
     // one shoulder. Break it where the runner has already lifted the sod.
     float overlap = 1.0 - smoothstep(0.01, 0.16, abs(lay));
@@ -208,7 +212,7 @@ const TURF_COLOR = /* glsl */ `
   float moisture = uWetness * (0.65 + 0.35 * (1.0 - runs.r) + 0.18 * trampled);
   // Average the unresolved tip/soil mixture at telephoto distance.
   // The mowing bands are shared by both layers and retain their shape.
-  float coverage = 0.43 + 0.17 * closeDetail + 0.40 * stems;
+  float coverage = 0.54 + 0.14 * closeDetail + 0.32 * stems;
   vec3 pitch = mix(cover.color, base, coverage);
   float layLight = pass.y * (1.0 - 0.73 * cut) * (1.0 - smoothstep(0.25, 1.3, span.y));
   // Across the nap, glossy stems show a cooler green. Towards the cut
@@ -225,8 +229,12 @@ const TURF_COLOR = /* glsl */ `
   // low and bruised, even when looking straight into the flattened nap.
   float bruised = smoothstep(0.07, 0.44, pressureMark + 0.26 * hole);
   float rim = max(0.0, pressureMark - hole) * (1.0 - 0.81 * bruised);
-  pitch *= 1.0 - pressureMark * (0.52 - 0.29 * silver);
-  pitch += vec3(0.154, 0.163, 0.078) * rim * silver;
+  pitch *= 1.0 - pressureMark * (0.61 - 0.31 * silver);
+  // Hooves turn up the pale underside of the turf beside the bruise.
+  // A group of laid stems is large enough to survive a telephoto pan.
+  float bent = smoothstep(0.26, 0.74, 0.47 * frayed + 0.53 * runs.g);
+  float ends = (0.26 + 0.74 * silver) * (0.89 * rim + 0.62 * bent * clipped);
+  pitch += vec3(0.173, 0.173, 0.086) * ends * (1.0 - 0.62 * uWetness);
   // The broken root mat in the depression is the same soil as the
   // broad scuff above, shaded by its depth and slower to dry.
   vec3 rootShade = exposed * (0.39 + 0.26 * thatch.r) * (1.0 - 0.31 * uWetness);
@@ -234,7 +242,7 @@ const TURF_COLOR = /* glsl */ `
   // Successive prints part the roots in short, connected runs. Gate
   // this by the actual print coverage so intact turf stays undisturbed.
   float abraded = smoothstep(0.39, 0.71, 0.58 * runs.g + 0.42 * thatch.r + 0.31 * streak);
-  float rootDepth = hole + (1.0 - hole) * wear * bruised * (0.18 + 0.59 * abraded);
+  float rootDepth = hole + (1.0 - hole) * wear * bruised * (0.29 + 0.57 * abraded);
   pitch = mix(pitch, rootShade, rootDepth * (1.0 - 0.43 * screened));
   diffuseColor.rgb = wetTurf(mix(cover.color, pitch, traffic), moisture);
   // The end of the chute collects sand dragged back onto the short grass.
@@ -403,7 +411,7 @@ const BLADE_VERTEX = /* glsl */ `
   // is only needed here to bend the stems underneath a planted hoof.
   float lawn = mix(mowingLight(anchor.xz, patchGrowth), 1.0, edgeCover);
   float fieldLight = mix(1.0, 0.74, uWetness) * lawn * (1.0 - 0.44 * pressed);
-  fieldLight *= tuftLight(patchGrowth) * (1.0 + pass.y);
+  fieldLight *= tuftLight(patchGrowth, edgeCover * uFullTurf) * (1.0 + pass.y);
   vBladeShade = mix(1.0, light, coverage) * fieldLight * (0.89 + 0.26 * clump - 0.22 * worn);
   // The shoe holds the leaves flat. As each tip springs up it flashes
   // in the direction of travel, then returns to the surrounding growth.
@@ -431,14 +439,15 @@ const BLADE_VERTEX = /* glsl */ `
   float overlap = uFullTurf * (1.0 - smoothstep(0.05, 0.41, eye.y));
   float rootLight = (t - 0.32) * (0.44 + 0.14 * openSky);
   vBladeMean *= 1.0 + uFullTurf * (rootLight + 0.12 * rise + 0.18 * edge * openSky);
-  float sharedLight = fieldLight * (0.96 - 0.21 * worn);
+  float sharedLight = fieldLight * (1.01 - 0.18 * worn);
   vBladeMean = mix(vBladeMean, sharedLight, 0.52 * overlap);
   vBladeShade = mix(vBladeShade, vBladeMean, 0.34 * overlap);
   float compression = 1.0 - min(0.78, 0.31 * strikes.r + 0.94 * strikes.g
     + 0.25 * worn * smoothstep(0.07, 0.44, strikes.r + 0.26 * strikes.g));
   vBladeShade *= compression;
   vBladeMean *= compression;
-  vBladeStraw = 0.45 * (1.0 - clump) + 0.27 * worn - 0.49 * rise + 0.47 * max(0.0, strikes.r - strikes.g);
+  vBladeStraw = 0.45 * (1.0 - clump) + (0.27 + 0.12 * uFullTurf) * worn
+    - 0.49 * rise + 0.62 * max(0.0, strikes.r - strikes.g);
   vBladeFold = dot(axis, eye.xz + uSunDir.xz) * t;
 `;
 

@@ -22,9 +22,13 @@ export const MOWING_GLSL = /* glsl */ `
   }
   // At a low angle individual blades merge. Preserve the contrast
   // between taller patches and the shaded stems around them on both layers.
-  float tuftLight(vec3 patchGrowth) {
+  float tuftLight(vec3 patchGrowth, float running) {
     float rise = 0.78 * patchGrowth.g + 0.22 * patchGrowth.b;
-    return 1.0 + (0.27 - 0.11 * uCloudCover) * (rise - 0.5);
+    // Raised and sparse patches can be a metre or more across even
+    // when a single stem is invisible. Both layers share this light.
+    float groupRise = 0.68 * patchGrowth.r + 0.32 * (1.0 - patchGrowth.b);
+    return 1.0 + (0.27 - 0.11 * uCloudCover) * (rise - 0.5)
+      + running * (0.42 * (groupRise - 0.5) + 0.19 * (rise - 0.5));
   }
   // The lawn is rolled across the infield, nearly perpendicular to the
   // home straight. Keep the coordinates continuous across track strips.
@@ -102,7 +106,7 @@ export const TURF_COVER_GLSL = MOWING_GLSL + CUT_PIGMENT_GLSL + /* glsl */ `
     // A swath dries together along the roll. Drift through the third
     // dimension so the same patch does not return on the next pass.
     vec2 lane = lawnAxes(xz);
-    vec2 growth = noise3(vec3(lane * vec2(0.032, 0.008), 0.58 + dot(lane, vec2(0.009, -0.003)))).rg;
+    vec3 growth = noise3(vec3(lane * vec2(0.032, 0.008), 0.58 + dot(lane, vec2(0.009, -0.003)))).rgb;
     vec3 patchGrowth = turfPatch(xz);
     float cover = rootCover(patchGrowth);
     vec2 patchiness = patchGrowth.rg;
@@ -110,7 +114,7 @@ export const TURF_COVER_GLSL = MOWING_GLSL + CUT_PIGMENT_GLSL + /* glsl */ `
       0.74 + dot(xz, vec2(-0.157, 0.228)))).rgb;
     // Tangle two scales of real blade detail with the local direction
     // of growth. Offset slowly to preserve the fine mip gradients.
-    vec2 warp = 0.37 * (growth - 0.5) + 0.058 * (patchiness - 0.5);
+    vec2 warp = 0.37 * (growth.rg - 0.5) + 0.058 * (patchiness - 0.5);
     vec3 fine = texture2D(grassMap, mat2(0.8, 0.6, -0.6, 0.8) * xz / 1.72 + warp).rgb;
     vec3 coarse = texture2D(grassMap, xz.yx * vec2(-0.22, 0.22) - warp.yx + vec2(2.13, 3.48)).rgb;
     vec3 blades = mix(fine, coarse, 0.24 + patchiness.r * 0.20);
@@ -154,7 +158,8 @@ export const TURF_COVER_GLSL = MOWING_GLSL + CUT_PIGMENT_GLSL + /* glsl */ `
     // On the running lanes the last cut follows the rail. Blend it back
     // into the cross-cut lawn at the verge without stacking both stripes.
     float running = turfMargin(lateralFraction, patchGrowth.g);
-    base *= (0.90 + 0.16 * stand) * tuftLight(patchGrowth);
+    float tuft = tuftLight(patchGrowth, running);
+    base *= (0.90 + 0.16 * stand) * tuft;
     // Short cut fibres catch the sun when viewed against the nap. Scatter
     // light along the local lay of the grass on both sides of the rail.
     vec2 lay = (stubble.rg - 0.5) + 0.46 * (patchGrowth.gr - 0.5);
@@ -166,9 +171,16 @@ export const TURF_COVER_GLSL = MOWING_GLSL + CUT_PIGMENT_GLSL + /* glsl */ `
     // Multiple scattering between adjacent leaves fills in the small
     // gaps, without reducing the contrast of tracks, mowing or shade.
     vec3 canopy = mix(vec3(0.085, 0.157, 0.054), vec3(0.128, 0.166, 0.056), straw);
-    base = mix(base, canopy, 0.16 + 0.32 * broad + 0.25 * overlap);
+    // Keep field-scale colour while averaging individual leaves. Grass
+    // in a hollow holds a cooler green than the sunlit cut ends alongside
+    // it. Read both from the same mip-filtered sample.
+    float pale = smoothstep(0.28, 0.73, 0.48 * growth.b + 0.29 * straw + 0.23 * (1.0 - cover));
+    vec3 standColor = mix(vec3(0.072, 0.194, 0.043), vec3(0.193, 0.215, 0.059), pale);
+    canopy = mix(canopy, standColor * (0.83 + 0.34 * stand), running);
+    float canopyWeight = 0.16 + 0.32 * broad + 0.25 * overlap;
+    base = mix(base, canopy * mix(1.0, tuft, running), canopyWeight);
     base *= mix(mowingLight(xz, patchGrowth), 1.0, running);
-    return TurfCover(cutPigment(base), growth, patchiness, dry, height, cover, crown, lay);
+    return TurfCover(cutPigment(base), growth.rg, patchiness, dry, height, cover, crown, lay);
   }
 
   TurfCover cutTurf(sampler2D grassMap, vec2 xz) {
