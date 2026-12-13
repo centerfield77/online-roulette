@@ -786,7 +786,14 @@ const COAT_COLOR = /* glsl */ `
       // The photograph's brow fold already sits in shadow. Compress
       // its contrast before it receives the light on the moving head.
       float brow = smoothstep(0.009, 0.025, orbit.y) * (1.0 - smoothstep(1.57, 2.11, lid));
-      scale = mix(scale, sqrt(scale), 0.76 * brow);
+      // The transverse facial vein in the portrait has a baked highlight
+      // and shadow. Reproject those two slopes as shallow relief so the
+      // line softens on the shaded side when the horse turns its head.
+      float masseter = (1.0 - smoothstep(0.25, 0.39, vCoatPart.x))
+        * (1.0 - smoothstep(-0.035, 0.052, vCoatPart.y));
+      vec3 softPlate = sqrt(scale);
+      scale = mix(scale, softPlate, max(0.76 * brow, masseter));
+      scale = mix(scale, sqrt(softPlate), 0.84 * masseter);
       vec3 pigment = diffuseColor.rgb * mix(vec3(dot(scale, vec3(0.28, 0.54, 0.18))), scale, 0.42);
       pigment = mix(pigment, plate.rgb, 0.63 * muzzle);
       diffuseColor.rgb = mix(diffuseColor.rgb, pigment, sideMask);
@@ -821,6 +828,7 @@ const COAT_COLOR = /* glsl */ `
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.018, 0.014, 0.013), pigmentation);
       diffuseColor.rgb *= 1.0 - (0.36 - 0.21 * down) * crease * socket - 0.08 * browLine - 0.20 * tear;
       raisedEdge = (0.0010 * crease - 0.0011 * browLine) * socket - 0.0012 * tear;
+      raisedEdge += 0.00055 * masseter * sideMask * (softPlate.g - 1.0);
       neckDetail(vPoll.xyz, join, coatRelief, raisedEdge);
       diffuseColor.rgb *= 1.0 + 0.71 * min(coatRelief, 0.0) + 0.38 * max(coatRelief, 0.0);
       // The facial vessels cross the edge of the masseter and fork

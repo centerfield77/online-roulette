@@ -194,7 +194,7 @@ function muzzleNormals(head: THREE.BufferGeometry) {
   const p = head.getAttribute("position"), n = head.getAttribute("normal");
   const along = new THREE.Vector3(), around = new THREE.Vector3(), tmp = new THREE.Vector3(), span = new THREE.Vector3();
   for (let row = HEAD_SIDES; row < p.count - HEAD_SIDES; row += HEAD_SIDES) {
-    const blend = THREE.MathUtils.smoothstep(p.getX(row), 0.545, 0.57);
+    const blend = THREE.MathUtils.smoothstep(p.getX(row), -0.048, 0.022);
     if (!blend) continue;
     const roll = THREE.MathUtils.smoothstep(p.getX(row), 0.678, 0.702);
     for (let j = 0; j < HEAD_SIDES; j++) {
@@ -236,7 +236,13 @@ function fitNostrils(head: THREE.BufferGeometry, seed: number) {
       * THREE.MathUtils.smoothstep(Math.abs(z), 0.039, 0.078)
       * THREE.MathUtils.smoothstep(h, -0.057, -0.021)
       * (1 - THREE.MathUtils.smoothstep(dx, 0.048, 0.065)) * (1 + side * bias);
-    if (!weight) continue;
+    // Draw the upper lip back under the rear wing. Keep its crease
+    // planted on the bit and the crest of the nose completely still.
+    const pull = muscle(position.getX(i), h, 0.595, -0.036, 0.035, 0.018, 0.19)
+      * THREE.MathUtils.smoothstep(h, -0.060, -0.045)
+      * THREE.MathUtils.smoothstep(Math.abs(z), 0.050, 0.088)
+      * THREE.MathUtils.smoothstep(position.getX(i), 0.548, 0.582);
+    if (!weight && !pull) continue;
     const wing = THREE.MathUtils.smoothstep(-u, -0.82, 0.75);
     const arch = Math.exp(-(((u - 0.16) / 0.76) ** 2 + ((v - 0.48) / 0.54) ** 2));
     const flare = THREE.MathUtils.smoothstep(-v, -0.61, 0.57);
@@ -248,9 +254,9 @@ function fitNostrils(head: THREE.BufferGeometry, seed: number) {
     // Spread the outer wall while the edge nearest the bridge peels
     // up and inwards. The two sides have slightly different leverage.
     expanded.setXYZ(i,
-      x + dx + weight * (0.010 * Math.min(0, u) + 0.002 * Math.max(0, u) + 0.003 * flare * rim),
-      h + Math.min(lift, 0.27 * clearance),
-      z + side * weight * (rim * (0.007 + 0.012 * wing + 0.014 * flare) - 0.011 - 0.003 * arch));
+      x + dx + weight * (0.010 * Math.min(0, u) + 0.002 * Math.max(0, u) + 0.003 * flare * rim) - 0.003 * pull,
+      h + Math.min(lift + 0.002 * pull, 0.27 * clearance),
+      z + side * (weight * (rim * (0.007 + 0.012 * wing + 0.014 * flare) - 0.011 - 0.003 * arch) - 0.004 * pull));
   }
   head.setAttribute("position", expanded).setAttribute("normal", normal.clone());
   muzzleNormals(head);
@@ -326,14 +332,14 @@ export function headShape(seed = 0) {
     [0.104, 0.186 + brow, -0.248 - cheek, 0.169 + cheek],
     // Keep the lower jaw deep through the cheek before tapering into
     // the noseband. The eye, bit and timing plane do not move.
-    [0.165, 0.186 + brow, -0.257 - cheek, 0.175 + cheek],
-    [EYE.x, 0.177 + brow, -0.252 - cheek, 0.170 + cheek],
-    [0.268, 0.171 + brow, -0.243 - cheek, 0.161 + cheek],
-    [0.309, 0.159, -0.227 - cheek, 0.149 + cheek],
-    [0.357, 0.143 + nose, -0.199 - cheek * 0.42, 0.136 + nose],
-    [0.408, 0.121 + nose, -0.161, 0.119 + nose],
-    [0.475, 0.106 + nose * 0.4, -0.126, 0.103 + nose],
-    [0.526, 0.101, -0.121, 0.099], [0.57, 0.098, -0.139, 0.106],
+    [0.165, 0.186 + brow, -0.265 - cheek, 0.175 + cheek],
+    [EYE.x, 0.177 + brow, -0.257 - cheek, 0.170 + cheek],
+    [0.268, 0.171 + brow, -0.240 - cheek, 0.161 + cheek],
+    [0.309, 0.159, -0.218 - cheek, 0.149 + cheek],
+    [0.357, 0.143 + nose, -0.201 - cheek * 0.42, 0.136 + nose],
+    [0.408, 0.121 + nose, -0.165, 0.119 + nose],
+    [0.475, 0.106 + nose * 0.4, -0.128, 0.103 + nose],
+    [0.526, 0.101, -0.123, 0.099], [0.57, 0.098, -0.139, 0.106],
     [0.588, 0.094, -0.151, 0.113 + nose * 0.23], [0.605, 0.089, -0.158, 0.117 + nose * 0.55],
     [0.622, 0.084, -0.159, 0.119 + nose * 0.82], [0.64, 0.079, -0.153, 0.116 + nose],
     [0.68, 0.064, -0.118, 0.101 + nose],
@@ -352,16 +358,23 @@ export function headShape(seed = 0) {
       + 0.007 * muscle(x, y, 0.236, 0.115, 0.075, 0.043, 0.11)
       - 0.006 * muscle(x, y, 0.136, 0.080, 0.053, 0.049, 0.16)
       - 0.006 * muscle(x, y, 0.302, 0.064, 0.041, 0.044, -0.37);
-    const jaw = 0.019 * muscle(x, y, 0.185, -0.049, 0.129, 0.088, -0.15)
-      + 0.008 * muscle(x, y, 0.273, -0.027, 0.074, 0.039, 0.05);
-    return rim - jaw + 0.027 * muscle(x, y, 0.177, 0.147, 0.167, 0.039, -0.091)
-      + 0.020 * muscle(x, y, 0.355, 0.106, 0.135, 0.030, -0.21)
-      + 0.039 * muscle(x, y, 0.177, -0.126, 0.122, 0.086, 0.28)
-      - 0.012 * muscle(x, y, 0.287, -0.134, 0.040, 0.076, 0.22)
-      + 0.009 * muscle(x, y, 0.222, -0.184, 0.084, 0.026, 0.39)
-      + 0.012 * muscle(x, y, 0.342, -0.113, 0.094, 0.032, 0.27)
+    // The zygomatic arch runs forward below the eye to the facial
+    // crest. The masseter fans back from it to the angle of the jaw.
+    // https://vanat.ahc.umn.edu/ungDissect/Lab18/Lab18.html
+    const crest = 0.012 * muscle(x, y, 0.212, -0.002, 0.145, 0.034, -0.21)
+      + 0.007 * muscle(x, y, 0.323, -0.019, 0.055, 0.029, -0.08)
+      - 0.008 * muscle(x, y, 0.276, -0.067, 0.067, 0.036, -0.22);
+    const jaw = 0.028 * muscle(x, y, 0.159, -0.111, 0.122, 0.083, 0.32)
+      + 0.0055 * muscle(x, y, 0.187, -0.116, 0.080, 0.040, 0.35)
+      + 0.012 * muscle(x, y, 0.128, -0.164, 0.085, 0.054, 0.38)
+      - 0.013 * muscle(x, y, 0.193, -0.048, 0.122, 0.064, -0.22)
+      - 0.009 * muscle(x, y, 0.294, -0.130, 0.048, 0.065, 0.34)
+      + 0.015 * muscle(x, y, 0.245, -0.181, 0.134, 0.032, 0.45);
+    return rim + crest + jaw + 0.027 * muscle(x, y, 0.177, 0.147, 0.167, 0.039, -0.091)
+      + 0.026 * muscle(x, y, 0.355, 0.106, 0.126, 0.037, -0.21)
+      + 0.010 * muscle(x, y, 0.346, -0.104, 0.112, 0.043, 0.23)
       - 0.006 * muscle(x, y, 0.459, 0.073, 0.112, 0.020, -0.17)
-      + 0.01 * muscle(x, y, 0.351, 0.003, 0.104, 0.019, 0.13)
+      + 0.009 * muscle(x, y, 0.385, 0.003, 0.118, 0.026, 0.18)
       + 0.009 * muscle(x, y, 0.429, -0.071, 0.163, 0.029, 0.01)
       - 0.008 * muscle(x, y, 0.425, -0.046, 0.149, 0.023, -0.1)
       + 0.007 * muscle(x, y, 0.561, 0.025, 0.074, 0.043, -0.32)
@@ -377,7 +390,6 @@ export function headShape(seed = 0) {
       + 0.021 * muscle(x, y, EYE.x - 0.006, EYE.y + 0.032, 0.068, 0.028, 0.18)
       + 0.009 * muscle(x, y, EYE.x + 0.005, EYE.y - 0.028, 0.057, 0.015, Math.tan(EYE.angle))
       - 0.012 * muscle(x, y, EYE.x, EYE.y, 0.044, 0.018, Math.tan(EYE.angle))
-      + 0.015 * muscle(x, y, 0.287, -0.013, 0.105, 0.027, -0.24)
       - 0.012 * muscle(x, y, 0.321, 0.033, 0.078, 0.04, -0.3);
   }, lipSection, true, muzzleSamples);
   // Flatten the bridge in cross-section. A shallow channel separates

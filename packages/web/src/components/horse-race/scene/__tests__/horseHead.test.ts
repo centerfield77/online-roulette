@@ -33,6 +33,27 @@ it.each([0, 0xffffffff])("頬下の咬筋に丸みがあり、下顎は鼻革の
   head.dispose();
 });
 
+it.each([0, 0xffffffff])("頬骨の下にくぼみがあり、左右の咬筋に同じ角度で光が当たる（%i）", seed => {
+  const head = headShape(seed), face = headSurface(head);
+  const p = head.getAttribute("position"), n = head.getAttribute("normal");
+  // The facial crest runs forward and down to a ledge over the cheek.
+  expect(face.flank(0.31, -0.025) - face.flank(0.31, -0.065)).toBeGreaterThan(0.010);
+  expect(face.flank(0.245, -0.004) - face.flank(0.245, -0.052)).toBeGreaterThan(0.005);
+  const a = new THREE.Vector3(), b = new THREE.Vector3();
+  let agreement = 1;
+  for (let row = 0; row < p.count; row += HEAD_SIDES) {
+    if (p.getX(row) < 0.07 || p.getX(row) > 0.45) continue;
+    for (let j = 1; j < HEAD_SIDES / 2; ++j) {
+      a.fromBufferAttribute(n, row + j);
+      b.fromBufferAttribute(n, row + HEAD_SIDES - j);
+      b.z *= -1;
+      agreement = Math.min(agreement, a.dot(b));
+    }
+  }
+  expect(agreement).toBeGreaterThan(0.9999);
+  head.dispose();
+});
+
 it("額と頬の個体差が大きくても正面から眼窩の縁が見え、鼻梁の断面が折り返さない", () => {
   for (let variant = 0; variant < 16; ++variant) {
     const seed = (variant & 1 ? 255 << 4 : 0) | (variant & 2 ? 255 << 13 : 0)
@@ -237,6 +258,24 @@ it.each([0, 0xffffffff])("吸気で鼻翼の外側が広がり、鼻梁側は折
     return outer;
   });
   expect(Math.abs(spread[0] - spread[1])).toBeGreaterThan(0.001);
+  head.dispose();
+});
+
+it("鼻翼の下で上唇が斜め後ろに引かれても口角は動かない", () => {
+  const head = headShape(47), p = head.getAttribute("position");
+  const d = head.morphAttributes.position![0];
+  const pull = [0, 0];
+  let fixed = 0;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), side = Math.sign(p.getZ(i));
+    if (x <= 0.57 || x >= 0.61) continue;
+    if (y < -0.060) fixed = Math.max(fixed, Math.hypot(d.getX(i), d.getY(i), d.getZ(i)));
+    if (y < -0.053 || y > -0.035) continue;
+    const index = side > 0 ? 1 : 0;
+    pull[index] = Math.max(pull[index], Math.min(-d.getX(i), d.getY(i), -side * d.getZ(i)));
+  }
+  expect(Math.min(...pull)).toBeGreaterThan(0.0015);
+  expect(fixed).toBe(0);
   head.dispose();
 });
 
