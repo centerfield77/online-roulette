@@ -21,6 +21,20 @@ export const WRAP_GLSL = /* glsl */ `
   }
 `;
 
+// Taut fabric bridges the groove between the cannon and flexor tendon.
+// Blend in rest space before the bones rotate, leaving the coronet and
+// the fuller outline at the bottom of the wrap intact.
+export const WRAP_NORMAL = /* glsl */ `
+  float covered = smoothstep(-0.012, 0.018, bandageEdge(position));
+  if (covered > 0.0) {
+    vec2 centre = position.x > 0.0 ? vec2(0.62, 0.225) : vec2(-0.64, 0.23);
+    vec2 radius = position.xz - vec2(centre.x, sign(position.z) * centre.y);
+    vec3 sleeve = vec3(0.56 * radius.x, 0.049 * objectNormal.y, radius.y);
+    float taut = 0.83 * covered * smoothstep(0.148, 0.261, position.y);
+    objectNormal = mix(objectNormal, sleeve / max(length(sleeve), 0.001), taut);
+  }
+`;
+
 export const BANDAGE = /* glsl */ `
   if (uWrap.x + uWrap.y > 0.0) {
     float edge = bandageEdge(vCoatPart);
@@ -32,12 +46,14 @@ export const BANDAGE = /* glsl */ `
     float stripeWidth = clamp(0.6 * fwidth(h), 0.0007, 0.04);
     if (edge > -0.055) {
       // One twist per turn, with a diagonal overlap below the doubled cuff.
-      float turn = (h - 0.06) / 0.046 + atan(dz, dx) * 0.159155;
-      float foldLine = cos(6.283185 * turn);
+      float turn = (h - 0.06) / 0.046 + atan(dz, dx) * 0.159155 + 0.075 * coatGrain.g;
+      float phase = 6.283185 * turn;
+      float foldLine = cos(phase);
       float foldAmount = smoothstep(0.07, 0.10, h) * (1.0 - smoothstep(0.005, 0.021, w));
       float lap = smoothstep(0.71, 1.0, foldLine) * foldAmount;
       float rim = 1.0 - smoothstep(0.002, 0.009 + w, abs(edge - 0.004));
-      vec3 linen = vec3(0.82, 0.803, 0.746);
+      float overhang = smoothstep(0.22, 1.0, cos(phase - 0.96)) * foldAmount;
+      vec3 linen = vec3(0.72, 0.705, 0.651);
       float braid = abs(h - 0.039);
       float colour = 1.0 - smoothstep(0.023 - stripeWidth, 0.023 + stripeWidth, braid);
       float key = 1.0 - smoothstep(0.009 - stripeWidth, 0.009 + stripeWidth, braid);
@@ -48,11 +64,16 @@ export const BANDAGE = /* glsl */ `
       float stain = 0.82 * smoothstep(0.27, 0.76, smear) + 0.76 * fleck;
       stain *= smoothstep(0.04, 0.33, h + 0.18 * (smear - 0.47)) * uSweat;
       linen *= mix(vec3(1.0), vec3(0.27, 0.19, 0.065), min(1.0, stain));
-      linen *= (0.92 + 0.16 * coatGrain.g + 0.20 * fibres.g - 0.115 * lap - 0.09 * rim);
+      // The tucked edge casts a narrow shadow, the next turn catches
+      // the light. Average the knit away in longer shots.
+      float weft = cos(phase * 12.0) * (1.0 - smoothstep(0.0009, 0.0026, w));
+      linen *= 0.896 + 0.16 * coatGrain.g + 0.24 * fibres.g + 0.046 * weft
+        - 0.24 * lap + 0.046 * overhang - 0.14 * rim;
       fabric = smoothstep(-w, w, edge);
       float contact = 1.0 - smoothstep(0.0, 0.013 + w, abs(edge));
       diffuseColor.rgb = mix(diffuseColor.rgb * (1.0 - 0.36 * contact), linen, fabric);
-      raisedEdge += fabric * (0.0016 * rim + 0.0009 * lap + 0.00028 * colour);
+      raisedEdge *= 1.0 - 0.93 * smoothstep(-0.012, 0.014, edge);
+      raisedEdge += fabric * (0.0012 * rim + 0.00086 * overhang - 0.00043 * lap + 0.00027 * colour);
       shine *= 1.0 - fabric;
     }
   }

@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { EYE, EYE_FRAME, MOUTH_GLSL, NOSTRIL } from "./horseAnatomy";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 import { CoatShade, COAT_INDIRECT, COAT_SHADE_VERTEX } from "./coatShade";
-import { BANDAGE, HOOD, WRAP_GLSL, type raceGear } from "./raceGear";
+import { BANDAGE, HOOD, WRAP_GLSL, WRAP_NORMAL, type raceGear } from "./raceGear";
 import { PACK_LIGHT_VERTEX, PackLight } from "./packLight";
 import { POLL_NORMAL } from "./pollProfile";
 
@@ -397,7 +397,13 @@ const COAT_COLOR = /* glsl */ `
       // fine band supplies shallow changes of hair direction, not pigment.
       float volume = clamp((localY - 0.119) * 4.6, -0.34, 0.34);
       coatRelief = (0.75 * textureBand + volume) * localMask;
-      raisedEdge += (0.00047 * textureBand + 0.0058 * volume) * localMask;
+      // A dark crease on the standing horse becomes a row of highlights
+      // when stretched across a moving elbow. Keep the pigment, but let
+      // the articulated surface supply that fold's slope. Filter the
+      // chroma key at the same scale as the height it modulates.
+      float reliefMask = smoothstep(0.92, 1.29, vCoatPart.y) * vCoatUV.z
+        * smoothstep(0.012, 0.055, lowPass.r - lowPass.b);
+      raisedEdge += (0.00038 * textureBand + 0.0058 * volume) * reliefMask;
       // The photographic relief should give us hair detail without
       // stamping the same dark neck crease into the entire field.
       neckDetail(1.0, coatRelief, raisedEdge);
@@ -869,7 +875,9 @@ export const createCoatMaterial = (uniforms: CoatUniforms, options: CoatOptions)
       const coatVarying = WRAP_GLSL + "varying vec3 vCoatUV; varying vec3 vNeckUV;\n";
       shader.uniforms.uWrap = { value: new THREE.Vector2(+options.gear.fore, +options.gear.hind) };
       shader.vertexShader = "uniform float uFlare; attribute vec3 coatProjection; attribute vec3 neckProjection;\n"
-        + coatVarying + COAT_SHADE_VERTEX + shader.vertexShader.replace(
+        + coatVarying + COAT_SHADE_VERTEX + shader.vertexShader
+        .replace("#include <skinnormal_vertex>", WRAP_NORMAL + "\n#include <skinnormal_vertex>")
+        .replace(
           "#include <project_vertex>", "vOpenSky = coatSky(transformed, normalize(objectNormal), position);\n#include <project_vertex>");
       shader.fragmentShader = "uniform vec2 uSand; uniform sampler2D uCoatImage; varying float vOpenSky; varying vec3 vCoatUV;\n"
         + WRAP_GLSL + shader.fragmentShader;
