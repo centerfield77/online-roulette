@@ -1513,12 +1513,12 @@ export class RaceScene {
         turnLean, runOut, x - this.startX, elapsed);
       const landings = this.surface === "dirt" && GOING_WETNESS[this.going] > 0.35 ? horse.hoofLandings : 0;
       if (!seek && (horse.hoofStrikes || landings) && this.speeds[i] > 1.5) {
-        // 接地影と同じ蹄底を使う。歩幅と進路が変わっても足跡と砂煙の起点を合わせる。
+        // 離地を検出したフレームで蹄がすでに浮いていても、砂煙は踏み跡から上げる。
         const dirX = Math.cos(horse.root.rotation.y), dirZ = -Math.sin(horse.root.rotation.y);
         for (let leg = 0; leg < 4; leg++) {
           const bit = 1 << leg;
           if (!((horse.hoofStrikes | landings) & bit)) continue;
-          const sole = horse.getHoofPosition(leg, this.contactHoof);
+          const sole = horse.getFootprint(leg, this.contactHoof);
           const x0 = p.x + dirX * sole.x - dirZ * sole.z;
           const z0 = p.z + dirZ * sole.x + dirX * sole.z;
           // Feet can straddle the turf/dirt boundary in the chute.

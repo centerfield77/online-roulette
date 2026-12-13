@@ -228,6 +228,25 @@ it.each([30, 60, 120])("holds each planted toe on the actual curved path at %d f
   }
 });
 
+it.each([30, 60, 120])("蹴り出しを描くフレームでも砂は踏み込んだ位置から飛ぶ (%d fps)", fps => {
+  const prints = new GallopContacts(), gait = new GallopLeg(), track = new Vector3();
+  const step = 1 / fps, yaw = 0.38, up = new Vector3(0, 1, 0), mark = new Vector3();
+  const stance = gallopStance(false, speed);
+  const frame = (time: number) => {
+    track.set(speed * time, 0, 0).applyAxisAngle(up, yaw);
+    prints.advance(track, yaw, speed * step);
+    gait.sample(false, true, time * cadence, speed, cadence, 0);
+    prints.correct(0, -0.64, -0.14, gait);
+    return prints.footprint(0, mark)?.applyAxisAngle(up, yaw).add(track);
+  };
+  frame(0);
+  const planted = frame(step)!.clone();
+  const release = Math.ceil(stance / cadence * fps);
+  for (let i = 2; i <= release; i++) expect(frame(i * step)!.distanceTo(planted)).toBeLessThan(1e-8);
+  expect(gait.target.y).toBeGreaterThan(0);
+  expect(frame(0.33)).toBeUndefined();
+});
+
 it("detects one landing per hoof without firing on replay cuts or during stance", () => {
   const contacts = new GallopContacts(), gait = new GallopLeg();
   const track = new Vector3();

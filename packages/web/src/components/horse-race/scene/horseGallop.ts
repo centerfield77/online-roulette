@@ -1,5 +1,5 @@
 import { MathUtils, Vector3, type Group } from "three";
-import { SOLE_DEPTH, TOE } from "./hoofSupport";
+import { SOLE_CENTER, SOLE_DEPTH, TOE } from "./hoofSupport";
 
 export const WALK_MAX_SPEED = 4;
 
@@ -204,6 +204,15 @@ export class GallopContacts {
     this.z = position.z;
     this.cos = Math.cos(yaw);
     this.sin = Math.sin(yaw);
+  }
+
+  // A frame may land several centimetres past release. Reconstruct the
+  // centre of the imprint from the planted toe, not the airborne shoe.
+  footprint(index: number, out: Vector3) {
+    const print = this.prints[index];
+    if (!this.continuous || !print.hold) return;
+    const dx = print.x - this.x, dz = print.z - this.z;
+    return out.set(dx * this.cos - dz * this.sin + SOLE_CENTER - TOE, 0, dx * this.sin + dz * this.cos);
   }
 
   correct(index: number, hipX: number, hipZ: number, leg: GallopLeg) {

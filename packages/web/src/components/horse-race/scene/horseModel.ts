@@ -682,6 +682,11 @@ export class HorseModel {
       .applyQuaternion(upper.quaternion).applyQuaternion(this.body.quaternion).add(pose.root);
   }
 
+  /** 蹄跡の中心を馬のローカル座標で返す。接地を描画できなかった場合は蹄底の投影を使う。 */
+  getFootprint(index: number, target: THREE.Vector3) {
+    return this.contacts.footprint(index, target) ?? this.getHoofPosition(index, target);
+  }
+
   /** 蹄底、前膝または飛節の中心、蹄先の向きを root のローカル座標で返す。 */
   getHoofPosition(index: number, target: THREE.Vector3, joint?: THREE.Vector3, axis?: THREE.Vector3): THREE.Vector3 {
     const { lower, upper } = this.legs[index];
