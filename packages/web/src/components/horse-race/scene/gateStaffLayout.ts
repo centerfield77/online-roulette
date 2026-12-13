@@ -19,13 +19,16 @@ export function gateStaffLayout(lanes: number[], laneWidth: number, halfWidth: n
   if (halfWidth - Math.abs(right) > 2.04) stand(0.74, right - 1.48, Math.PI - 1.43);
   if (halfWidth - Math.abs(right) > 2.19) stand(-0.96, right - 1.45, Math.PI - 1.98);
 
-  // The rear attendants have stepped away from the centre of each pair
-  // of stalls. Their sightlines cross the partitions rather than the runners.
-  for (let i = 0; i < lanes.length; i += 2) {
-    const z = i + 1 < lanes.length ? (lanes[i] + lanes[i+1])/2 : lanes[i];
-    const dir = i % 4 === 0 ? -1 : 1;
-    const yaw = Math.PI / 2 + 0.44 * Math.sin(attendantPhase(staff.length));
-    stand(-3.08 - (i % 3) * 0.26, z + dir * 0.27, yaw);
+  // A handler per stall. Pairs stand off the partition, with a clear
+  // path behind the wheel and the raised deck to move out together.
+  for (const [i, lane] of lanes.entries()) {
+    const pair = i % 2 === 0 ? 1 : -1;
+    const yaw = Math.PI / 2 + 0.21 * Math.sin(attendantPhase(staff.length));
+    stand(-4.45 + 0.31 * pair + 0.08 * Math.sin(i), lane - pair * 0.22 * laneWidth, yaw);
   }
+  // On a short field there is room to marshal each file past the
+  // outside wheel. Reserve the entire walk and a shoulder at the rail.
+  if (halfWidth - Math.abs(left) > 3.46) stand(-4.72,left + 1.32,1.28);
+  if (halfWidth - Math.abs(right) > 3.46) stand(-4.57,right - 1.91,1.80);
   return staff;
 }

@@ -46,6 +46,46 @@ it("anchors a contact to each boot on the grass and the raised platform, even af
   crew.dispose();
 });
 
+it("moves rear handlers clear of the stalls with alternating supports and matching boot shadows", () => {
+  const lanes = Array.from({length: 18},(_,i) => 0.5+(8.5-i)*4/3);
+  const stations = gateStaffLayout(lanes,4/3,13.5).filter(s => s.elements[12] < -4);
+  expect(stations).toHaveLength(lanes.length);
+  const crew = new GateAttendants(new THREE.Texture(),stations);
+  const patch = crew.children.find((child): child is GateContact => child instanceof GateContact)!;
+  const start = vertices(crew,0);
+  const soles = start.flatMap((p,i) => p.y < 0.0001 ? [i] : []);
+  const ring = soles.length / (2*stations.length);
+  let lifted = 0;
+  for (const elapsed of [1.94,2.32,2.71,3.15,3.6,0]) {
+    const points = vertices(crew,elapsed);
+    expect(Math.max(...points.map(p => Math.abs(p.z)))).toBeLessThan(13.4);
+    expect(Math.max(...points.map(p => p.x))).toBeLessThan(-3.68);
+    for (const [i,station] of stations.entries()) {
+      let supports = 0;
+      for (let foot=0;foot<2;foot++) {
+        const a = (i*2 + foot)*ring;
+        const sole = soles.slice(a,a+ring);
+        const z = sole.reduce((sum,j) => sum+points[j].z,0)/ring;
+        const shadow = 3*i + foot+1;
+        expect(patch.instanceMatrix.getComponent(shadow,14)).toBeCloseTo(z,4);
+        const boot = points[sole[0]];
+        if (boot.y < 0.00001) supports++;
+        if (boot.y > 0.05) {
+          expect(patch.geometry.attributes.profile.getX(shadow)).toBeLessThan(0.5);
+          lifted |= 1 << foot;
+        }
+        if (elapsed === 0) expect(boot.distanceTo(start[sole[0]])).toBeLessThan(0.0001);
+        if (elapsed > 3.5) {
+          expect((boot.z - start[sole[0]].z)*Math.sign(station.elements[14])).toBeGreaterThan(1);
+        }
+      }
+      expect(supports).toBeGreaterThanOrEqual(1);
+    }
+  }
+  expect(lifted).toBe(3);
+  crew.dispose();
+});
+
 it("keeps the boots planted and the crew out of the path of the horses and wheels as they turn", () => {
   for (const [count, half] of [[2, 13.5], [8, 11.5], [11, 11.5], [12, 11.5], [16, 13.5], [18, 13.5]]) {
     const pitch = Math.min(1.7, (half * 2 - 3) / count);

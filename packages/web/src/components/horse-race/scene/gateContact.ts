@@ -51,4 +51,10 @@ export class GateContact extends THREE.InstancedMesh<THREE.PlaneGeometry, THREE.
     this.setMatrixAt(this.count, this.patch);
     this.profile.setXY(this.count++, opacity, flat);
   }
+
+  follow(index: number, z: number, opacity: number) {
+    this.instanceMatrix.setComponent(index,14,z);
+    this.profile.setX(index,opacity);
+    this.instanceMatrix.needsUpdate = this.profile.needsUpdate = true;
+  }
 }
