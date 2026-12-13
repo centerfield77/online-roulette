@@ -140,3 +140,28 @@ it.each([-1, 0, 1])("moves the jaw and cheeks independently on rider profile %i"
   face.dispose();
   mesh.material.dispose();
 });
+
+it("keeps the lip and nostril landmarks attached to the sculpt across different facial proportions", () => {
+  const narrow = faceShape(new THREE.Vector3(-1,-1,-1));
+  const wide = faceShape(new THREE.Vector3(1,1,1));
+  const a = narrow.attributes.uv, b = wide.attributes.uv;
+  let tip = 0, mouth = 0, width = 0;
+  for (let i = 0; i < a.count; i++) {
+    const y = a.getX(i), z = Math.abs(a.getY(i));
+    const p = narrow.attributes.position, q = wide.attributes.position;
+    if (Math.min(p.getX(i),q.getX(i)) < 0.064) continue;
+    if (Math.abs(y + 0.017) < 0.004 && z < 0.004) tip = Math.max(tip, q.getX(i)-p.getX(i));
+    if (Math.abs(y + 0.053) < 0.003 && z < 0.01) mouth = Math.max(mouth,q.getY(i)-p.getY(i));
+    if (Math.abs(y + 0.02) < 0.003 && z > 0.013 && z < 0.023) {
+      width = Math.max(width, Math.abs(q.getZ(i))-Math.abs(p.getZ(i)));
+    }
+  }
+  expect(tip).toBeGreaterThan(0.004);
+  expect(mouth).toBeGreaterThan(0.001);
+  expect(width).toBeGreaterThan(0.001);
+  // Pigment is registered to each vertex before either morph changes the
+  // projection. A wide nose never samples the neighbouring cheek instead.
+  expect(a.array).toEqual(b.array);
+  narrow.dispose();
+  wide.dispose();
+});
