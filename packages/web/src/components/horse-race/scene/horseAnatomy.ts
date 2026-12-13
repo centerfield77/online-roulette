@@ -110,7 +110,7 @@ function shapeMuzzle(head: THREE.BufferGeometry) {
     const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
     if (x < 0.548) continue;
     const lateral = Math.abs(z);
-    const pad = Math.exp(-(((lateral - 0.047) / 0.034) ** 2 + ((y + 0.033) / 0.033) ** 2));
+    const pad = Math.exp(-(((lateral - 0.048) / 0.033) ** 2 + ((y + 0.037) / 0.031) ** 2));
     const groove = Math.exp(-((lateral / 0.015) ** 2));
     const lip = THREE.MathUtils.smoothstep(x, 0.661, 0.722)
       * (1 - THREE.MathUtils.smoothstep(y, -0.105, 0.041));
@@ -120,8 +120,13 @@ function shapeMuzzle(head: THREE.BufferGeometry) {
     const wing = Math.exp(-(((x - 0.611) / 0.027) ** 2 + ((y - 0.006) / 0.043) ** 2));
     const hollow = Math.exp(-(((x - 0.573) / 0.022) ** 2 + ((y - 0.057) / 0.035) ** 2));
     const edge = THREE.MathUtils.smoothstep(lateral, 0.028, 0.088);
+    // The front of the upper lip rounds away from the paired pads. The
+    // soft tissue beneath the lower lip tucks in before the chin bulges.
+    const chin = muscle(x, y, 0.605, -0.126, 0.035, 0.025, -0.15);
+    const tuck = muscle(x, y, 0.654, -0.111, 0.016, 0.019, 0.48);
     p.setX(i, x - lip * (0.006 * groove + 0.0025 * (1 - pad)));
-    p.setZ(i, z + Math.sign(z) * edge * (0.008 * wing - 0.012 * column - 0.007 * hollow));
+    p.setZ(i, z + Math.sign(z) * edge * (0.009 * wing - 0.012 * column - 0.007 * hollow
+      + 0.009 * pad * lip + 0.008 * chin - 0.008 * tuck));
   }
   head.computeVertexNormals();
 }
@@ -221,16 +226,16 @@ export function headShape(seed = 0) {
     [0.357, 0.145 + nose, -0.171, 0.132 + nose],
     [0.408, 0.128 + nose, -0.145, 0.117 + nose],
     [0.475, 0.111 + nose * 0.4, -0.121, 0.103 + nose],
-    [0.526, 0.103, -0.117, 0.099], [0.57, 0.099, -0.131, 0.107],
-    [0.588, 0.093, -0.148, 0.113 + nose * 0.23], [0.605, 0.089, -0.158, 0.117 + nose * 0.55],
-    [0.622, 0.084, -0.157, 0.119 + nose * 0.82], [0.64, 0.079, -0.151, 0.114 + nose],
-    [0.68, 0.064, -0.117, 0.098 + nose],
+    [0.526, 0.103, -0.117, 0.099], [0.57, 0.098, -0.135, 0.107],
+    [0.588, 0.094, -0.149, 0.113 + nose * 0.23], [0.605, 0.089, -0.156, 0.117 + nose * 0.55],
+    [0.622, 0.084, -0.153, 0.119 + nose * 0.82], [0.64, 0.079, -0.142, 0.116 + nose],
+    [0.68, 0.064, -0.118, 0.101 + nose],
     [0.707, 0.042, -0.074, 0.075], [0.718, 0.010, -0.067, 0.058], [0.722, -0.027, -0.054, 0.035],
   ], HEAD_SIDES, (x, y) => {
     // The raised alar fold wraps around the hollow, above a soft upper lip.
     const dx = x - NOSTRIL.x;
     const u = dx / NOSTRIL.rx, v = (y - NOSTRIL.y - dx * NOSTRIL.slope) / NOSTRIL.ry;
-    const nostril = Math.hypot(u + 0.11 * Math.min(v, 0), v * (1 + 0.20 * u));
+    const nostril = Math.hypot(u + 0.08 * Math.min(v, 0), v * (1 + 0.13 * u));
     const split = y - mouthLine(x);
     const lips = THREE.MathUtils.smoothstep(x, 0.513, 0.55) * (1 - THREE.MathUtils.smoothstep(x, 0.682, 0.713));
     // Broad frontal plane between the eyes, transitioning to the two
@@ -246,8 +251,9 @@ export function headShape(seed = 0) {
       + 0.008 * muscle(x, y, 0.273, -0.027, 0.074, 0.039, 0.05);
     return rim - jaw + 0.027 * muscle(x, y, 0.177, 0.147, 0.167, 0.039, -0.091)
       + 0.020 * muscle(x, y, 0.355, 0.106, 0.135, 0.030, -0.21)
-      + 0.026 * muscle(x, y, 0.156, -0.123, 0.11, 0.090, 0.33)
-      - 0.013 * muscle(x, y, 0.276, -0.111, 0.042, 0.065, 0.23)
+      + 0.032 * muscle(x, y, 0.159, -0.120, 0.116, 0.084, 0.27)
+      - 0.010 * muscle(x, y, 0.281, -0.127, 0.044, 0.083, 0.22)
+      + 0.007 * muscle(x, y, 0.222, -0.169, 0.079, 0.023, 0.39)
       + 0.010 * muscle(x, y, 0.342, -0.101, 0.094, 0.032, 0.27)
       - 0.006 * muscle(x, y, 0.459, 0.073, 0.112, 0.020, -0.17)
       + 0.01 * muscle(x, y, 0.351, 0.003, 0.104, 0.019, 0.13)
@@ -256,9 +262,9 @@ export function headShape(seed = 0) {
       + 0.007 * muscle(x, y, 0.561, 0.025, 0.074, 0.043, -0.32)
       - 0.013 * muscle(x, y, 0.592, 0.057, 0.085, 0.025, 0.14)
       + 0.009 * muscle(x, y, 0.672, -0.054, 0.056, 0.018, -0.03)
-      + 0.012 * Math.exp(-(((nostril - 1.09) / 0.41) ** 2)) - 0.032 * Math.exp(-1.8 * nostril ** 2)
+      + 0.016 * Math.exp(-(((nostril - 1.10) / 0.39) ** 2)) - 0.036 * Math.exp(-1.9 * nostril ** 2)
       + 0.011 * muscle(x, y, 0.623, 0.054, 0.036, 0.018, -0.21)
-      + 0.019 * muscle(x, y, 0.653, 0.027, 0.040, 0.012, -0.36)
+      + 0.014 * muscle(x, y, 0.653, 0.027, 0.040, 0.013, -0.36)
       - 0.008 * muscle(x, y, 0.582, 0.025, 0.021, 0.016, -0.55)
       + lips * (0.008 * Math.exp(-(((split - 0.012) / 0.013) ** 2))
         + 0.014 * Math.exp(-(((split + 0.012) / 0.014) ** 2)) - 0.016 * Math.exp(-((split / 0.0067) ** 2)))

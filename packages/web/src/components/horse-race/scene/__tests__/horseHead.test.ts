@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { corneaDepth, EYE, faceFringe, HEAD_SIDES, headShape, headSurface, horseEye, mouthLine,
-  NECK_ANGLE, NECK_ROOT, neckShape } from "../horseAnatomy";
+  NECK_ANGLE, NECK_ROOT, neckShape, NOSTRIL } from "../horseAnatomy";
 import { shapeRacehorse } from "../horseMuscles";
 import { BIT_RING, fitBridle, Reins } from "../horseTack";
 
@@ -180,6 +180,22 @@ it.each([0, 3101127333, 0xffffffff])("keeps both lip pads ahead of the midline a
   expect(pad - mid).toBeGreaterThan(0.002);
   expect(p.getX(end + 3 * HEAD_SIDES / 4)).toBeCloseTo(pad, 6);
   expect(pad).toBeLessThanOrEqual(0.722);
+  head.dispose();
+});
+
+it.each([0, 3303216448, 0xffffffff])("keeps a rounded chin under the lower lip and an open nostril inside its rim (%i)", seed => {
+  const head = headShape(seed), face = headSurface(head);
+  // In a section below the lip, the chin swells in front of the bit
+  // before narrowing at the fold. The upper pad continues past that fold.
+  const chin = face.flank(0.605, -0.113), fold = face.flank(0.653, -0.113);
+  expect(chin - face.flank(0.57, -0.113)).toBeGreaterThan(0.018);
+  expect(chin - fold).toBeGreaterThan(0.024);
+  expect(face.flank(0.653, -0.04) - fold).toBeGreaterThan(0.049);
+  // Both sides of the alar rim stand proud of the recessed airway.
+  const { x, y } = NOSTRIL;
+  const inlet = face.flank(x, y);
+  expect(face.flank(x, y - 0.033) - inlet).toBeGreaterThan(0.032);
+  expect(face.flank(x, y + 0.024) - inlet).toBeGreaterThan(0.009);
   head.dispose();
 });
 
