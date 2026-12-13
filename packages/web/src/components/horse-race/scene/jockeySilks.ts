@@ -124,14 +124,21 @@ export function sewSleeve(torso: THREE.Mesh, sleeve: THREE.BufferGeometry, chest
   const arm = sleeve.getAttribute("position");
   const end = 4 * 3; // Three rows per interval, ending 29% along the humerus.
   const start = new THREE.Vector3(), control = new THREE.Vector3(), target = new THREE.Vector3();
-  const p = new THREE.Vector3();
+  const tangent = new THREE.Vector3(), p = new THREE.Vector3();
   for (let i = 0; i < SLEEVE_SIDES; i++) {
     const angle = 2 * Math.PI * i / SLEEVE_SIDES;
     const outer = side * Math.sin(angle), up = Math.cos(angle);
     start.fromBufferAttribute(body, armholeVertex(side, i)).applyMatrix4(torso.matrix).applyMatrix4(chest.matrix);
-    control.set(0.004 - 0.124 * outer - 0.039 * Math.max(0, outer), 0.482 + 0.103 * up,
-      side * (0.190 + 0.077 * outer + 0.018 * up)).applyMatrix4(chest.matrix);
+    control.set(0.004 - 0.124 * outer - 0.014 * Math.max(0, outer), 0.482 + 0.097 * up,
+      side * (0.190 + 0.064 * outer + 0.016 * up)).applyMatrix4(chest.matrix);
     target.fromBufferAttribute(arm, end * SLEEVE_SIDES + i);
+    // The inside of the cap must not turn back towards the shoulder.
+    // Keep the crown over the deltoid but guide the underarm directly
+    // into the next sleeve ring, using its tangent for the last handle.
+    const inside = THREE.MathUtils.smoothstep(-outer, -0.26, 0.80);
+    tangent.fromBufferAttribute(arm, (end + 1) * SLEEVE_SIDES + i).sub(target);
+    tangent.multiplyScalar(-1.90).add(target);
+    control.lerp(tangent, inside);
     for (let row = 0; row < end; row++) {
       const t = row / end, u = 1 - t;
       p.copy(start).multiplyScalar(u * u).addScaledVector(control, 2 * t * u).addScaledVector(target, t * t);
@@ -159,7 +166,7 @@ export function gatherSleeve(sleeve: THREE.BufferGeometry, side: number, seed: n
     if (s <= 0.16 || s >= 0.56) continue;
     const a = 2 * Math.PI * uv.getX(i);
     const exposed = THREE.MathUtils.smoothstep(side * Math.sin(a), -0.47, 0.62);
-    const loose = exposed * THREE.MathUtils.smoothstep(s, 0.16, 0.29)
+    const loose = 0.74 * exposed * THREE.MathUtils.smoothstep(s, 0.16, 0.29)
       * (1 - THREE.MathUtils.smoothstep(s, 0.32, 0.56));
     const fold = 32 * s + 1.8 * Math.cos(a + 6 * s) + phase;
     // Leave a short diagonal ridge below the shoulder, where the cloth

@@ -188,10 +188,10 @@ function fitClothes(rig: JockeyArticulation, limb: JockeySide, seed: number, tor
   const arm = articulatedCloth([
     yoke(-0.089, 0.439, 0.107, 0.034), yoke(-0.065, 0.464, 0.139, 0.064),
     yoke(-0.024, 0.475, 0.153, 0.077), section(s, e, 0.094, 0.076, 0.070),
-    section(s, e, 0.29, 0.071, 0.067), section(s, e, 0.46, 0.066, 0.062),
-    section(s, e, 0.59, 0.061, 0.057),
-    fold(0, 0.056), fold(0.25, 0.054), fold(0.5, 0.053), fold(0.75, 0.054), fold(1, 0.055),
-    section(e, wrist, 0.49, 0.055, 0.052, 1), section(e, wrist, 0.66, 0.047, 0.045, 1),
+    section(s, e, 0.29, 0.062, 0.058), section(s, e, 0.46, 0.058, 0.054),
+    section(s, e, 0.59, 0.054, 0.051),
+    fold(0, 0.051), fold(0.25, 0.049), fold(0.5, 0.048), fold(0.75, 0.049), fold(1, 0.050),
+    section(e, wrist, 0.49, 0.050, 0.048, 1), section(e, wrist, 0.66, 0.046, 0.044, 1),
     section(e, wrist, 0.80, 0.040, 0.040, 1), section(e, wrist, 0.86, 0.043, 0.042, 1),
     section(e, wrist, 0.89, 0.036, 0.035, 1), section(e, wrist, 0.92, 0.037, 0.036, 1),
     section(e, wrist, 1.01, 0.035, 0.035, 1), section(e, wrist, 1.03, 0.033, 0.033, 1),
@@ -699,7 +699,9 @@ export function wovenFabric(
         float cuff = (1.0 - jacket) * abs(along - 0.928);
         float trim = (1.0 - jacket) * (1.0 - smoothstep(0.0, 0.006 + aa, cuff)) * min(1.0, 0.008 / aa);
         float fillet = shoulder * (1.0 - smoothstep(0.001, 0.004 + aa, abs(along - 0.015))) * min(1.0, 0.007 / aa);
-        shade += 0.54 * seam + 0.27 * trim - 0.18 * fillet;
+        float joinPhase = 102.0 * angle;
+        float stitches = 0.5 + 0.5 * cos(joinPhase) * (1.0 - smoothstep(1.0, 3.0, fwidth(joinPhase)));
+        shade += 0.60 * seam + 0.27 * trim - (0.14 + 0.18 * stitches) * fillet;
         ridge += 0.41 * seam + 0.29 * trim - 0.21 * fillet;
         // Bias-cut sleeves taper from the upper arm to a gathered cuff.
         // Stitching runs along the inside edge of the flattened seam.
@@ -843,7 +845,20 @@ export function wovenFabric(
       float det = dot(dx, tx);
       // Relief varies with the cut of the garment and fades to flat in a long shot.
       float height = -0.0023 * ridge + 0.0036 * fold - 0.0040 * pinch + fibres * (0.00024 * threads.r + 0.00022 * twill.r);
-      normal = normalize(max(abs(det), 1e-12) * normal - sign(det) * (tx * dFdx(height) + ty * dFdy(height)));
+      vec3 slope = tx * dFdx(height) + ty * dFdy(height);
+      #if defined(WEAVE_SILK)
+        // The inside of the cap can face away from the interpolated
+        // normal on a folded sleeve. Fade the slope near that tangent
+        // instead of flipping a highlight over the whole triangle.
+        vec3 faceArea = cross(dx, dy);
+        float plane = max(1e-12, length(faceArea));
+        float facingView = dot(normal, normalize(vViewPosition));
+        slope /= max(0.20 * plane, det);
+        float weight = smoothstep(0.12, 0.65, min(facingView, det / plane));
+        normal = normalize(normal - slope * weight * inversesqrt(1.0 + 6.0 * dot(slope, slope)));
+      #else
+        normal = normalize(max(abs(det), 1e-12) * normal - sign(det) * slope);
+      #endif
     `).replace('#include <opaque_fragment>', `
       #if defined(WEAVE_SILK)
         // A broad sky source runs along the warp. Derive the fibre

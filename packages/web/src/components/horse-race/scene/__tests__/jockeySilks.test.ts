@@ -68,6 +68,29 @@ it("sews a matching sleeve around every open edge of both shoulders", () => {
   torso.geometry.dispose();
 });
 
+it.each([-1, 1])("keeps the inside of sleeve %i moving down the arm through the shoulder cap", side => {
+  const chest = new THREE.Bone();
+  chest.rotation.z = -Math.PI / 2;
+  const torso = new THREE.Mesh(cutJacket(27), new THREE.MeshBasicMaterial());
+  torso.position.y = 0.278;
+  torso.scale.set(1.03, 1.23, 1.05);
+  // Model a low hand with the elbow clear of the ribs. The old cap
+  // doubled back above the first biceps ring on its inner meridian.
+  const sleeve = sweptForm([0, 0.02, 0.04, 0.06, 0.08, 0.13].map(d =>
+    [0.474, -d, side * (0.146 + 0.33 * d), 0.062, 0.058]), SLEEVE_SIDES);
+  sewSleeve(torso, sleeve, chest, side);
+  for (let i = 0; i < SLEEVE_SIDES; i++) {
+    if (side * Math.sin(i * Math.PI * 2 / SLEEVE_SIDES) > -0.8) continue;
+    const at = (row: number) => new THREE.Vector3().fromBufferAttribute(
+      sleeve.attributes.position, row * SLEEVE_SIDES + i);
+    const before = at(12).sub(at(11)).normalize(), after = at(13).sub(at(12)).normalize();
+    expect(before.dot(after)).toBeGreaterThan(0.90);
+  }
+  sleeve.dispose();
+  torso.geometry.dispose();
+  torso.material.dispose();
+});
+
 it.each([-1, 1])("gathers sleeve %i away from the body without shifting its seams", side => {
   const sleeve = sweptForm([[0, 0, side * 0.2, 0.07, 0.065], [0, -0.26, side * 0.2, 0.05, 0.05],
     [0.15, -0.46, side * 0.2, 0.035, 0.035]], SLEEVE_SIDES);
