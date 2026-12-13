@@ -7,6 +7,49 @@ const speed = 17;
 const cadence = gallopCadence(speed / 16, 211);
 const tau = Math.PI * 2;
 
+it.each([8, 17, 21])("folds the leading forefoot higher and later in swing at %d m/s", velocity => {
+  const gait = new GallopLeg(), rate = gallopCadence(velocity / 16, 211);
+  const stance = gallopStance(true, velocity);
+  const peak = (leading: boolean) => {
+    let height = 0, time = 0;
+    for (let i = 0; i <= 400; i++) {
+      const t = i / 400;
+      gait.sample(true, leading, stance + t * (1 - stance), velocity, rate, 0);
+      if (gait.target.y > height) {
+        height = gait.target.y;
+        time = t;
+      }
+    }
+    return { height, time };
+  };
+  const first = peak(false), lead = peak(true);
+  expect(first.time).toBeGreaterThan(0.39);
+  expect(lead.time).toBeLessThan(0.51);
+  expect(lead.time - first.time).toBeGreaterThan(0.02);
+  expect(lead.height - first.height).toBeGreaterThan(0.04);
+  expect(lead.height - first.height).toBeLessThan(0.09);
+});
+
+it("straightens the carpus at reach and under load, without a snap at either end of stance", () => {
+  const gait = new GallopLeg(), stance = gallopStance(true, speed);
+  const angle = (cycle: number) => {
+    gait.sample(true, true, (cycle + 1) % 1, speed, cadence, 0);
+    return gait.carpalBend;
+  };
+  const reach = angle(stance + (1 - stance) * 0.78);
+  const loaded = angle(stance * 0.3);
+  expect(loaded).toBeGreaterThan(0);
+  expect(loaded).toBeLessThan(reach);
+  expect(reach).toBeLessThan(angle(0));
+  expect(loaded).toBeLessThan(angle(stance));
+  for (const cycle of [0, stance]) {
+    const step = 1e-6;
+    const left = (angle(cycle) - angle(cycle - step)) / step;
+    const right = (angle(cycle + step) - angle(cycle)) / step;
+    expect(Math.abs(left - right)).toBeLessThan(0.001);
+  }
+});
+
 it("keeps the hind hoof low behind the body and folds it higher on recovery", () => {
   const gait = new GallopLeg();
   const stance = gallopStance(false, speed);

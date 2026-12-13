@@ -73,6 +73,7 @@ export class GallopLeg {
   toeX = 0;
   lateral = 0;
   flexion = 0;
+  carpalBend = 0;
   load = 0;
   swing = 0;
 
@@ -102,6 +103,29 @@ export class GallopLeg {
       x = half * hermite(u, dt, a[1], b[1], i === 1 ? v : a[2], i === keys.length - 1 ? v : b[2]);
       lift = (0.62 + 0.38 * effort) * hermite(u, dt, a[3], b[3], a[4], b[4]);
       pitch = hermite(u, dt, a[5], b[5], a[6], b[6]);
+    }
+    if (front) {
+      // The leading carpus folds further and slightly later. Keep the
+      // forefeet apart in suspension without changing their tracks or
+      // breakover. Scale the asymmetry to this rig, not to canter angles.
+      // https://doi.org/10.1111/evj.12160
+      const gather = MathUtils.smoothstep(t, 0.08, 0.39) * (1 - MathUtils.smoothstep(t, 0.50, 1));
+      const delay = 0.062 * (2 * MathUtils.smoothstep(t, 0.2, 0.71) - 1);
+      const fold = leading ? 0.11 - delay : 0.21 + delay;
+      lift *= 1 - gather * (fold + 0.16 * (1 - effort));
+      // Two distinct extension peaks: at reach, then under load. The
+      // two-link solve needs a small positive angle to stay on one side
+      // of dead centre. Blend through touchdown and release with zero slope.
+      // https://doi.org/10.1111/j.2042-3306.1994.tb04869.x
+      const impact = 0.162, release = 0.13;
+      if (cycle <= stance) {
+        const contact = cycle / stance;
+        this.carpalBend = impact - (impact - 0.026) * MathUtils.smoothstep(contact, 0, 0.3)
+          + (release - 0.026) * MathUtils.smoothstep(contact, 0.3, 1);
+      } else {
+        this.carpalBend = release - (release - 0.061) * MathUtils.smoothstep(t, 0, 0.78)
+          + (impact - 0.061) * MathUtils.smoothstep(t, 0.78, 1);
+      }
     }
     const tilt = Math.atan(grade);
     const pivot = TOE * Math.cos(tilt) + SOLE_DEPTH * Math.sin(tilt);
