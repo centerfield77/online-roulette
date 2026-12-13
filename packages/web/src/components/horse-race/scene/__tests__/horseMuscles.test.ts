@@ -134,6 +134,28 @@ it("samples both the crest and sides of the hock on the close mesh", () => {
   skin.dispose();
 });
 
+it("subdivides across the flexor channel while keeping each new vertex on the same cannon", () => {
+  const skin = new THREE.BufferGeometry().setIndex([0, 1, 2, 2, 1, 3])
+    .setAttribute("position", new THREE.Float32BufferAttribute([
+      0.581, 0.35, 0.258, 0.625, 0.35, 0.258, 0.581, 0.41, 0.258, 0.625, 0.41, 0.258,
+    ], 3))
+    .setAttribute("skinIndex", new THREE.Uint8BufferAttribute(16, 4))
+    .setAttribute("skinWeight", new THREE.Uint8BufferAttribute(16, 4, true));
+  skin.computeVertexNormals();
+  refineLimbJoints(skin);
+  shapeRacehorse(skin);
+  const { position, skinIndex, skinWeight } = skin.attributes;
+  // Two crosswise edges, one shared diagonal and no lengthwise splits.
+  expect(position.count).toBe(7);
+  expect(skin.index!.count).toBe(18);
+  for (let i = 4; i < position.count; i++) {
+    expect(position.getZ(i)).toBeLessThan(Math.min(position.getZ(0), position.getZ(1)) - 0.002);
+    expect(skinIndex.getZ(i)).toBe(12);
+    expect(skinWeight.getZ(i)).toBe(1);
+  }
+  skin.dispose();
+});
+
 it("relaxes each folded elbow independently without moving the breast collar or carpus", () => {
   const points: number[] = [], triangles: number[] = [], joints: number[] = [], weights: number[] = [];
   for (const side of [-1, 1]) {
@@ -1012,6 +1034,41 @@ it.each([-1, 1])("flattens the foreleg joints and follows the channel between te
   const tangentX = point(13).sub(point(12)), tangentY = point(15).sub(point(14));
   const expected = tangentX.cross(tangentY).normalize().multiplyScalar(side);
   expect(new THREE.Vector3().fromBufferAttribute(n, 11).distanceTo(expected)).toBeLessThan(0.001);
+  skin.dispose();
+});
+
+it.each([0, 1, 2, 3])("tightens only the loaded flexor and keeps the dorsal shaft and coronet fixed on leg %i", leg => {
+  const side = leg % 2 ? 1 : -1;
+  const x = leg < 2 ? -0.64 : 0.62, z = leg < 2 ? 0.23 : 0.225;
+  const points = [
+    x - 0.038, 0.382, side * (z + 0.029), x - 0.017, 0.382, side * (z + 0.035),
+    x - 0.054, 0.548, side * (z + 0.012), x + 0.030, 0.382, side * (z + 0.029),
+    x + 0.041, 0.053, side * (z + 0.025),
+  ];
+  const delta = 0.0002;
+  for (const [u, v] of [[0, 0], [-delta, 0], [delta, 0], [0, -delta], [0, delta]]) {
+    points.push(x - 0.029 + u, 0.380 + v, side * (z + 0.033));
+  }
+  const p = new THREE.Float32BufferAttribute(points, 3), n = new THREE.Float32BufferAttribute(points.length, 3);
+  for (let i = 0; i < p.count; i++) n.setZ(i, side);
+  const skin = new THREE.BufferGeometry().setAttribute("position", p).setAttribute("normal", n)
+    .setAttribute("skinIndex", new THREE.Uint8BufferAttribute(p.count * 4, 4))
+    .setAttribute("skinWeight", new THREE.Float32BufferAttribute(p.count * 4, 4));
+  shapeRacehorse(skin);
+  const load = skin.morphAttributes.position![leg], turn = skin.morphAttributes.normal![leg];
+  expect(side * load.getZ(0)).toBeGreaterThan(0.002);
+  expect(side * load.getZ(1)).toBeLessThan(-0.001);
+  if (leg < 2) expect(load.getX(2)).toBeLessThan(-0.004);
+  else expect(Math.abs(load.getX(2))).toBeLessThan(0.0001);
+  for (const i of [3, 4]) expect(new THREE.Vector3().fromBufferAttribute(load, i).length()).toBe(0);
+  // The remaining targets after the four loads describe elbow and wrist flexion.
+  for (const other of skin.morphAttributes.position!.slice(0, 4)) {
+    if (other !== load) expect(new THREE.Vector3().fromBufferAttribute(other, 0).length()).toBe(0);
+  }
+  const point = (i: number) => new THREE.Vector3().fromBufferAttribute(p, i).add(new THREE.Vector3().fromBufferAttribute(load, i));
+  const expected = point(7).sub(point(6)).cross(point(9).sub(point(8))).normalize().multiplyScalar(side);
+  const normal = new THREE.Vector3().fromBufferAttribute(n, 5).add(new THREE.Vector3().fromBufferAttribute(turn, 5));
+  expect(normal.distanceTo(expected)).toBeLessThan(0.001);
   skin.dispose();
 });
 

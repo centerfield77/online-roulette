@@ -230,9 +230,13 @@ export function refineLimbJoints(geometry: THREE.BufferGeometry) {
   const pairs: number[] = [], triangles: number[] = [];
   const split = (a: number, b: number) => {
     const y = (p.getY(a) + p.getY(b)) / 2;
-    const ankle = y >= 0.078 && y <= 0.217;
-    if (!ankle && Math.abs(y - 0.625) > 0.115) return -1;
-    if (Math.abs(p.getY(a) - p.getY(b)) < 0.012 && (ankle || Math.abs(p.getX(a) - p.getX(b)) < 0.023)) return -1;
+    if (y < 0.078 || y > 0.740) return -1;
+    const across = Math.abs(p.getX(a) - p.getX(b));
+    // Some triangles bridge the entire groove alongside the flexors.
+    // Split across the shaft only. Lengthwise edges follow the fibres.
+    if (y > 0.217 && y < 0.510) {
+      if (across < 0.016) return -1;
+    } else if (Math.abs(p.getY(a) - p.getY(b)) < 0.012 && (y <= 0.217 || across < 0.023)) return -1;
     const key = Math.min(a, b) * p.count + Math.max(a, b);
     const existing = edges.get(key);
     if (existing !== undefined) return existing;
@@ -471,7 +475,11 @@ const hockProfile: Fibre[] = [
   // Rear projection of the calcaneus, the hollow under its point,
   // then the flat side between the insertion and the tibial malleolus.
   [-0.763, 0.667, 0.230, 0.070, 0.064, 0.108, -0.16, -0.011, 0.011, 0],
-  [-0.733, 0.593, 0.230, 0.061, 0.070, 0.122, -0.18, 0.006, -0.002, 0],
+  [-0.718, 0.568, 0.230, 0.061, 0.058, 0.122, -0.18, 0.003, -0.002, 0],
+  // Carry the side of the heel down toward the metatarsus, set back
+  // from the malleolus. This hollow stays visible on the folded leg.
+  [-0.732, 0.626, 0.259, 0.045, 0.090, 0.061, -0.48, -0.006, 0, 0.006],
+  [-0.684, 0.603, 0.275, 0.042, 0.082, 0.062, -0.41, 0, 0, -0.006],
   [-0.694, 0.689, 0.276, 0.041, 0.118, 0.065, -0.28, 0.002, 0.001, -0.012],
   [-0.642, 0.644, 0.281, 0.056, 0.060, 0.066, -0.26, 0.003, 0.006, 0.008],
   [-0.602, 0.581, 0.237, 0.067, 0.068, 0.095, 0.20, -0.009, 0.005, 0],
@@ -483,6 +491,7 @@ const hockProfile: Fibre[] = [
 const fetlockProfile: Fibre[] = [
   // Continue the flat dorsal face down across the rounded joint.
   [0.056, 0.136, 0, 0.052, 0.082, 0.093, -0.24, -0.011, 0, 0],
+  [0.022, 0.138, 0.054, 0.029, 0.041, 0.042, -0.20, 0.0015, -0.0015, 0.0035],
   // The flexor lies over the paired sesamoids, following a continuous
   // curve down the back rather than dipping between joint and tendon.
   [-0.064, 0.132, 0, 0.054, 0.044, 0.077, 0.14, 0.002, 0.001, 0],
@@ -495,11 +504,22 @@ const fetlockProfile: Fibre[] = [
   [0.074, 0.087, 0, 0.046, 0.037, 0.085, -0.64, -0.005, 0, 0],
   [0.013, 0.088, 0.045, 0.075, 0.037, 0.044, -0.56, 0, 0, -0.0045],
 ];
+const braceHock: Fibre[] = [
+  // The flexors run behind the hock. Tighten the span below its bony
+  // point, keeping the tip fixed as the leg takes weight.
+  [-0.707, 0.548, 0.242, 0.044, 0.112, 0.067, -0.14, -0.006, 0, 0],
+  [-0.685, 0.547, 0.265, 0.034, 0.113, 0.046, -0.24, -0.002, 0, 0.0045],
+];
 const braceFetlock: Fibre[] = [
-  // Tension straightens the flexor as it turns around the back of
-  // the fetlock. Its branches stand proud of the flat cannon above.
+  // The taut flexors run down the back of the cannon. Pull the skin
+  // into the channel beside them and let the suspensory branches spread
+  // over the sesamoids as the fetlock sinks. All four shafts use the
+  // same local frame, mirrored either side of the leg.
+  [-0.042, 0.383, 0.029, 0.026, 0.185, 0.035, -0.058, -0.001, 0, 0.0028],
+  [-0.017, 0.382, 0.035, 0.023, 0.179, 0.032, -0.050, 0, 0, -0.0019],
   [-0.054, 0.209, 0, 0.039, 0.115, 0.065, 0.04, -0.006, 0, 0],
-  [-0.037, 0.199, 0.034, 0.029, 0.090, 0.033, 0.14, -0.001, 0, 0.0045],
+  [-0.037, 0.199, 0.034, 0.029, 0.116, 0.033, 0.11, -0.001, 0, 0.006],
+  [-0.029, 0.146, 0.047, 0.039, 0.053, 0.039, 0.25, -0.003, -0.003, 0.005],
   [-0.013, 0.113, 0.047, 0.046, 0.042, 0.033, -1.33, 0, 0, 0.003],
 ];
 // Follow the paired descending pectorals around the underside of the
@@ -656,10 +676,11 @@ function sculptContractions(geometry: THREE.BufferGeometry, offsets: THREE.Buffe
   for (let i = 0; i < position.count; i++) {
     const x = position.getX(i), y = position.getY(i), z = position.getZ(i);
     const side = z > 0 ? 1 : 0;
-    if (y > 0.07 && y < 0.324) {
+    if (y > 0.07 && y < 0.568) {
       const fore = x > 0;
       apply(i, side + (fore ? 2 : 0), braceFetlock, fore ? 0.62 : -0.64, Math.sign(z) * (fore ? 0.225 : 0.23));
     }
+    if (x < 0 && y > 0.43 && y < 0.66) apply(i, side, braceHock);
     // The abdominal wall crosses x=0. Keep its support tied to the
     // hind leg on that side even on the last ribs ahead of the origin.
     if (x > -0.50 && x < 0.16 && y > 1.01 && y < 1.34 && Math.abs(z) > 0.07) apply(i, side, braceFlank);
@@ -833,17 +854,21 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
         // A flat dorsal face, a shallow channel, then the pair of flexor
         // tendons on the back edge. Fade into the joints with zero slope.
         const h = (y - 0.396) / 0.284;
-        const span = 1 - h ** 4, blend = span * span, falloff = -8 * h ** 3 * span / 0.284;
+        const span = 1 - 0.28 * h ** 2 - 0.72 * h ** 4;
+        const blend = span * span, falloff = -2 * (0.56 * h + 2.88 * h ** 3) * span / 0.284;
         // The rear edge retreats toward the carpus in the bind pose.
         const axis = localX + 0.012 * h;
-        const a = (axis + 0.038) / 0.016, b = (axis + 0.017) / 0.014, c = (axis - 0.009) / 0.02;
-        const flexor = 0.163 * Math.exp(-a * a), groove = -0.123 * Math.exp(-b * b), bone = 0.059 * Math.exp(-c * c);
-        const relief = flexor + groove + bone;
-        const extension = fore ? 0.078 : 0.055;
+        const a = (axis + 0.038) / 0.018, b = (axis + 0.017) / 0.014, c = (axis - 0.009) / 0.02;
+        const flexor = 0.145 * Math.exp(-a * a), groove = -0.108 * Math.exp(-b * b), bone = 0.059 * Math.exp(-c * c);
+        // Give the hind cannon a deeper section between the joints.
+        // This span ends above the pastern, leaving the hoof fit intact.
+        const hind = fore ? 0 : 0.021;
+        const relief = flexor + groove + bone + hind;
+        const extension = 0.13 + hind;
         length += extension * blend;
         breadth += relief * blend;
         slopeX += localX * extension * falloff;
-        crossSlope = -2 * localZ * blend * (a * flexor / 0.016 + b * groove / 0.014 + c * bone / 0.02);
+        crossSlope = -2 * localZ * blend * (a * flexor / 0.018 + b * groove / 0.014 + c * bone / 0.02);
         slopeZ += localZ * relief * falloff + crossSlope * 0.012 / 0.284;
       }
       p.setX(i, centreX + localX * length - offsetX);
