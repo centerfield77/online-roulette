@@ -152,15 +152,24 @@ const CLOD_VERTEX = /* glsl */ `
       }
       float leaf = turf * step(0.42, seed.z);
       vec2 speed = velocity.xz * (0.76 + seed.z * 0.62) + (seed.yz - 0.5) * (2.28 - wet);
-      vec2 delta = speed * (t / (1.0 + t * (0.56 + 0.68 * seed.x + leaf * t)));
+      float drag = 1.0 + t * (0.56 + 0.68 * seed.x + leaf * t);
+      vec2 delta = speed * (t / drag);
       float tilt = seed.y * 6.28 + 28.0 * seed.z * t;
       vec2 facet = position.xy * vec2(1.0, 0.88 + leaf * 1.75 + 0.34 * wet);
       vec4 mv = viewMatrix * vec4(origin + vec3(delta.x, altitude, delta.y), 1.0);
-      float radius = (0.0014 + 0.0048 * seed.y) * (1.0 + 0.34 * wet);
-      mv.xy += mat2(cos(tilt), sin(tilt), -sin(tilt), cos(tilt)) * facet * radius;
+      float radius = (0.0014 + 0.0048 * seed.y) * (1.0 + wet * (0.34 + 0.46 * (1.0 - turf)));
+      vec2 flake = mat2(cos(tilt), sin(tilt), -sin(tilt), cos(tilt)) * facet * radius;
+      if (turf < 0.5) {
+        // Draw out the fine spray along its projected velocity over a
+        // short exposure. A head-on view only sees the vertical component.
+        vec2 v = speed / (drag * drag);
+        vec2 streak = (mat3(viewMatrix) * vec3(v.x, rise - 9.81 * t, v.y)).xy;
+        flake += streak * dot(flake, streak) / max(0.1, length(streak)) * (0.08 + 0.19 * wet) * wet;
+      }
+      mv.xy += flake;
       light = 0.46 + 0.82 * seed.x + 0.18 * leaf * cos(tilt);
       crown = leaf;
-      glint = wet * (1.0 - turf) * 0.27 * seed.x;
+      glint = wet * (1.0 - turf) * 0.13 * seed.x * seed.x;
       gl_Position = projectionMatrix * mv;
       return;
     }
@@ -194,7 +203,9 @@ const CLOD_VERTEX = /* glsl */ `
     // A low, uneven fracture follows the mass. Large displacements of
     // individual corners produce sharp spikes when seen against the sky.
     float rough = sin(dot(shell, vec3(2.8, 2.1, 3.1)) + 22.0 * particle.x);
-    vec3 local = shell * scale * (0.94 + 0.115 * rough);
+    float mud = wet * (1.0 - turf);
+    vec3 local = shell * scale * (0.94 + (0.115 + 0.085 * mud) * rough);
+    local.y *= 1.0 - 0.23 * mud * particle.x;
     local.x += 0.11 * sin(dot(shell, vec3(2.8, 4.1, 3.1)) + particle.x * 9.0);
     if (crumb) local *= 0.92;
     if (ribbon) {
@@ -212,7 +223,7 @@ const CLOD_VERTEX = /* glsl */ `
     if (ribbon && aRoot > 2.0) crown = -0.46;
     vec3 world = origin + offset + local * radius;
     vec3 halfVector = normalize(sun + normalize(cameraPosition - world));
-    glint = wet * wet * (1.0 - turf) * 0.55 * pow(max(0.0, dot(n, halfVector)), 12.0);
+    glint = wet * mud * (0.09 + 0.17 * particle.x) * pow(max(0.0, dot(n, halfVector)), 22.0);
     vec4 view = viewMatrix * vec4(world, 1.0);
     if (crumb) {
       // Depth against the core hides the far side of every aggregate.
@@ -249,7 +260,7 @@ const CLOD_FRAGMENT = /* glsl */ `
       float edge = crumb ? 0.78 + 0.96 * (grain.g - 0.5) + 0.44 * (grain.b - 0.5)
                          : 0.62 + 0.43 * grain.r + 0.32 * (grain.g - 0.5);
       if (r2 > edge) discard;
-      reflection *= smoothstep(0.10, 0.86, p.y - 0.21 * p.x);
+      reflection *= smoothstep(0.10, 0.86, p.y - 0.21 * p.x) * grain.b;
       mottling *= 1.15 + 0.46 * p.y - 0.44 * r2;
     } else if (splinter.z == 0.0) {
       // Pitted, shadowed seams between grains of compacted soil.
@@ -284,8 +295,12 @@ const CLOUD_VERTEX = /* glsl */ `
     float fine = step(1.0, particle.y);
     float friction = mix(2.24, 1.72, fine);
     vec3 travel = velocity.xyz * ((1.0 - exp(-friction * t)) / friction);
-    travel.y += mix(-0.95 * age * age, 0.20 * age, fine) - 0.38 * wet * age * age;
-    float spread = particle.y * (0.17 + 1.97 * pow(age, 0.69)) * (1.0 - 0.50 * wet);
+    // The short-lived spray follows the same ballistic arc as the grit.
+    // Shortening its lifetime on a wet track must not accelerate gravity.
+    float arc = t * (velocity.y - 4.905 * t);
+    float sprayHeight = mix(travel.y - 0.95 * age * age, arc, wet);
+    travel.y = mix(sprayHeight, travel.y + 0.20 * age - 0.38 * wet * age * age, fine);
+    float spread = particle.y * (0.17 + 1.97 * pow(age, 0.69)) * (1.0 - 0.39 * wet);
     vec2 axis = (mat3(viewMatrix) * travel).xy;
     float lengthInView = length(axis);
     float yaw = particle.x * 6.28 + age * (0.42 + 0.51 * particle.x);
@@ -300,7 +315,7 @@ const CLOUD_VERTEX = /* glsl */ `
     field = uv * 2.0 - 1.0;
     seed = particle.x * 37.0 + 0.26 * age;
     jet = spray;
-    opacity = smoothstep(0.0, 0.05, age) * pow(1.0 - age, 1.48) * particle.z;
+    opacity = smoothstep(0.0, 0.05, age) * pow(1.0 - age, 1.48 - wet * (1.0 - fine) * 0.61) * particle.z;
     opacity *= 0.63 + 0.37 * smoothstep(7.0, 27.0, -mv.z);
     float forward = max(dot(normalize(center - cameraPosition), sun), 0.0);
     backlight = (0.77 + 0.19 * fine + 0.78 * forward * forward) * (1.0 - 0.18 * wet);
@@ -309,6 +324,7 @@ const CLOUD_VERTEX = /* glsl */ `
 const CLOUD_FRAGMENT = /* glsl */ `
   ${NOISE3D_GLSL}
   uniform vec3 dustColor;
+  uniform float wet;
   varying vec2 field;
   varying float opacity;
   varying float backlight;
@@ -331,6 +347,15 @@ const CLOUD_FRAGMENT = /* glsl */ `
     // The sunlit powder around that core catches the light as it disperses.
     color *= mix(vec3(1.0), vec3(0.24, 0.19, 0.13), jet * (1.0 - smoothstep(0.15, 0.83, r)));
     color *= 1.0 - 0.64 * debris;
+    // Dense streaks split into thinning, backlit edges. Keep the noise in
+    // the coordinates of the ejecta, so it follows the kick through a pan.
+    if (wet > 0.0 && jet > 0.0) {
+      vec4 spray = noise3(vec3(field * vec2(1.9, 7.2) + roll.rg * 0.34, seed));
+      float beads = smoothstep(0.28, 0.76, spray.r + 0.46 * (grit.b - 0.5));
+      density *= mix(1.0, 0.18 + 1.68 * beads, wet * jet);
+      color *= 1.0 - wet * jet * (0.38 + 0.39 * beads);
+      color += vec3(0.21, 0.22, 0.24) * wet * jet * beads * smoothstep(0.55, 0.86, spray.g);
+    }
     gl_FragColor = vec4(color, min(1.0, opacity * density * (1.0 + 0.87 * debris)));
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
@@ -481,7 +506,8 @@ export class HoofKickback {
         : 0.68 + speedFraction * 0.86 + Math.random() * (onGrass ? 2.38 : 2.76)) * energy;
       const scale = Math.random() ** 2;
       const radius = (tuft ? 0.028 + scale * 0.019
-        : onGrass ? 0.005 + scale * 0.017 : 0.003 + scale * 0.012) * (0.58 + 0.42 * impulse) * (1 + wet * 0.32);
+        : onGrass ? 0.005 + scale * 0.017 : 0.003 + scale * (0.012 + 0.0035 * wet * impulse))
+        * (0.58 + 0.42 * impulse) * (1 + wet * 0.32);
       this.clods.emit(t, x, groundY, z, -dirX * throwback - dirZ * spread, lift,
         -dirZ * throwback + dirX * spread, 2 * lift / 9.81 + 0.19, radius, onGrass ? 1 : 0);
     }
@@ -491,7 +517,7 @@ export class HoofKickback {
       const kick = speed * (0.33 + Math.random() * 0.14) * (1 - 0.17 * wet);
       const life = (0.57 + Math.random() * 0.21) * (1.0 - 0.46 * wet);
       this.cloud.emit(t, x, groundY + 0.035, z, -dirX * kick, (1.97 + Math.random() * 1.22) * energy,
-        -dirZ * kick, life, 0.42 + Math.random() * 0.22, (0.84 - 0.28 * wet) * (0.52 + 0.48 * impulse));
+        -dirZ * kick, life, 0.42 + Math.random() * 0.22, (0.84 + 0.30 * wet) * (0.52 + 0.48 * impulse));
       const suspension = (1 - wet) * (1 - wet) * impulse;
       if (suspension > 0.04) {
         const drift = (Math.random() - 0.5) * 1.65;

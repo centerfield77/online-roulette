@@ -64,6 +64,38 @@ it("separates suspended dust from the low spray and suppresses the haze on a wet
   fx.dispose();
 });
 
+it("throws denser, heavier spray on wet sand without a lingering cloud", () => {
+  const fx = kickback();
+  const particles = (name: string) =>
+    (fx.points.getObjectByName(name) as THREE.Mesh<THREE.InstancedBufferGeometry>).geometry;
+  const spray = particles("sand-plume");
+  const fragments = particles("hoof-fragments");
+  const sample = (wetness: number) => {
+    fx.setStyle("dirt", wetness);
+    fx.emit(0, 0, 0, 17, 1, 0);
+    return {
+      radius: fragments.getAttribute("particle").getY(0),
+      dropCount: fragments.instanceCount,
+      density: spray.getAttribute("particle").getZ(0),
+      lifetime: spray.getAttribute("velocity").getW(0),
+      layers: spray.instanceCount,
+    };
+  };
+  const random = jest.spyOn(Math, "random").mockReturnValue(0.75);
+  try {
+    const dry = sample(0);
+    const wet = sample(1);
+    expect(wet.radius).toBeGreaterThan(dry.radius);
+    expect(wet.dropCount).toBe(dry.dropCount);
+    expect(wet.density).toBeGreaterThan(dry.density);
+    expect(wet.layers).toBe(1);
+    expect(wet.lifetime).toBeLessThan(dry.lifetime);
+  } finally {
+    random.mockRestore();
+    fx.dispose();
+  }
+});
+
 it("uses one pool for turf and sand fragments and leaves time for each fragment to settle", () => {
   const fx = kickback();
   const debris = fx.points.getObjectByName("hoof-fragments") as THREE.Mesh<THREE.InstancedBufferGeometry>;
