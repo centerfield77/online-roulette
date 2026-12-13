@@ -1198,9 +1198,13 @@ const COAT_LIGHT = /* glsl */ `
           // The short hair picks up that broad patch of sky as a muscle
           // rolls into it. Keep the underside, feet and tack in shade.
           vec3 fieldSky = normalize(1.45 * viewMatrix[1].xyz - sunDir);
+          // The opening above the rail spans many locks of hair. Aim its
+          // broad reflection with the skinned muscle. Keep the perturbed
+          // normal for the smaller glints and the direct sun.
+          vec3 mantle = normalize(mix(nonPerturbedNormal, fibreNormal, 0.36 - 0.19 * napSpread));
           vec3 halfway = 0.78 * fieldSky + viewDir;
-          float fieldFacing = dot(normal, fieldSky);
-          float tiltToField = dot(normal, halfway) * inversesqrt(max(0.01, dot(halfway, halfway)));
+          float fieldFacing = dot(mantle, fieldSky);
+          float tiltToField = dot(mantle, halfway) * inversesqrt(max(0.01, dot(halfway, halfway)));
           float scatter = smoothstep(-0.50, 0.82, fieldFacing);
           float glint = smoothstep(0.44, 0.97, tiltToField);
           // The forward-facing breast sees the open sky. The flank and
@@ -1211,26 +1215,29 @@ const COAT_LIGHT = /* glsl */ `
             + (vec3(0.54, 0.57, 0.62) + 1.56 * tint) * (0.029 * glint * glint * (0.50 + 0.50 * scatter));
           // At the edge of the grandstand's shadow, the open half of
           // the sky is still visible in the rounded shoulder and flank.
-          float fieldReturn = smoothstep(-0.17, 0.77, dot(fibreNormal, fieldSky));
+          float fieldReturn = smoothstep(-0.17, 0.77, fieldFacing);
           fieldLight += (vec3(0.09,0.105,0.127) + 1.63 * tint)
-            * (0.078 * fieldReturn * fieldReturn) * (0.56 + 0.67 * local);
+            * (0.071 * fieldReturn * fieldReturn) * (0.79 + 0.31 * local);
           // The bright strip of open sky above the rails reflects in
           // the short fibres. Use the moving normal as well as the lie
           // of the hair so the highlight crosses the joint as it rolls.
-          float horizon = mix(skyRay.y, crest, 0.35 + 0.18 * napSpread);
-          float strip = (horizon - 0.23) / (0.25 + 0.12 * napSpread + 0.13 * (1.0 - resolved));
+          float horizon = dot(reflect(-viewDir, mantle), viewMatrix[1].xyz);
+          float strip = (horizon - 0.23) / (0.31 + 0.14 * napSpread + 0.13 * (1.0 - resolved));
           float skyLine = exp2(-1.82 * strip * strip) * (0.38 + 0.62 * scatter);
           float edgeReturn = smoothstep(-0.12, 0.51, horizon) * grazing;
           vec3 skylight = vec3(0.61, 0.72, 0.87) + 1.35 * tint;
-          fieldLight += skylight * (0.036 * skyLine + 0.052 * edgeReturn)
-            * (0.53 + 0.69 * local) * (1.0 - 0.31 * sweatFilm);
+          fieldLight += skylight * (0.029 * skyLine + 0.052 * edgeReturn)
+            * (0.78 + 0.30 * local) * (1.0 - 0.31 * sweatFilm);
           // The lower crescent sees the track instead of the sky.
           // Keep the colour in the coat and lose the return as the
           // surface turns all the way under the body.
           vec3 track = mix(vec3(0.93,0.97,0.76), vec3(1.10,0.87,0.69), uSand.x);
           float groundArc = smoothstep(-0.95, -0.47, horizon) * (1.0 - smoothstep(-0.40, 0.06, horizon));
           fieldLight += (0.18 + 1.67 * tint) * track * (0.026 * groundArc) * (0.52 + 0.48 * facingTrack);
-          ambient += bodyShade * fieldLight * (0.62 + 0.49 * breast);
+          // Average the bright infield and the darker stand over the
+          // same lobe. Adding both returns makes a black shoulder silver.
+          ambient = ambient * (1.0 - bodyShade * (0.20 + 0.18 * breast) * (0.60 + 0.40 * scatter))
+            + bodyShade * fieldLight * (0.58 + 0.41 * breast);
         }
         ambient *= localSky;
         float fetlock = 1.0 - smoothstep(0.11, 0.24, vCoatPart.y);
