@@ -11,12 +11,22 @@ it("avoids repeating faces and jackets across rows even when the random choices 
 });
 
 it("reuses the most distant face after exhausting a limited portrait set", () => {
-  const people = Array.from({length: 8}, (_,i) => ({
+  const people = Array.from({length: 13}, (_,i) => ({
     x: 0.7 * i, z: 0, gesture: "coat" as const, energy: 0.3, phase: 0, yaw: 0, throwAt: 1000,
   }));
   const faces = [...assignRaceLooks(people, 28, () => 0).values()].map(v => v.face);
-  expect(new Set(faces.slice(0,5)).size).toBe(5);
-  expect(faces.slice(5)).toEqual(faces.slice(0,3));
+  expect(new Set(faces.slice(0,10)).size).toBe(10);
+  expect(faces.slice(10)).toEqual(faces.slice(0,3));
+});
+
+it("mixes both portrait sheets across three rows within the same telephoto view", () => {
+  const people = Array.from({length: 24}, (_, i) => ({
+    x: (i % 8) * 0.6, z: Math.floor(i / 8) * 1.4, gesture: "paper" as const,
+    energy: 0.3, phase: 0, yaw: 0, throwAt: 1000,
+  }));
+  const faces = [...assignRaceLooks(people, 28, () => 0.81).values()].map(v => v.face);
+  expect(new Set(faces).size).toBe(24);
+  expect(faces.filter(n => n >= 16 && n < 32)).toHaveLength(12);
 });
 
 function sample(gesture: Gesture, time: number, x: number, finish = -100, phase = 0, energy = 0.5) {

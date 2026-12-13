@@ -5,11 +5,11 @@ import { raceViewerShape } from "./raceViewerShape";
 import { createSceneryShade } from "./sceneryShade";
 import { CROWD_LIGHT_VERTEX } from "./crowdLight";
 import { cullStaticBatch } from "./staticBatch";
-import { assignRaceLooks, gestures, sampleRaceViewer, type Gesture, type RaceViewer } from "./spectatorMotion";
+import { assignRaceLooks, gestures, portraitsPerSheet, sampleRaceViewer, type Gesture, type RaceViewer } from "./spectatorMotion";
 import type { CrowdUniforms } from "./stands";
 import type { CourseUniforms } from "./surfaceCommon";
 
-// Eye centre, cheek radius and lip centre on the 4 × 4 portrait sheet.
+// Eye centre, cheek radius and lip centre on each 1254px portrait sheet.
 // Open mouths sit lower on the smiling faces. Calibrate the hinge
 // separately to avoid moving the nose when a spectator calls out.
 const faces = [
@@ -17,6 +17,11 @@ const faces = [
   [165, 453, 115, 560], [474, 446, 115, 549], [787, 452, 111, 553], [1102, 436, 110, 556],
   [163, 764, 113, 866], [475, 766, 110, 877], [787, 756, 108, 878], [1103, 761, 110, 873],
   [162, 1069, 114, 1182], [472, 1077, 111, 1181], [787, 1080, 111, 1194], [1103, 1075, 112, 1186],
+  // stand-supporter-faces.webp
+  [160, 132, 118, 246], [476, 144, 111, 251], [786, 140, 108, 254], [1102, 133, 119, 228],
+  [164, 453, 109, 568], [477, 443, 112, 551], [786, 454, 109, 561], [1101, 442, 119, 552],
+  [164, 764, 117, 871], [476, 765, 110, 883], [786, 748, 108, 878], [1102, 754, 108, 879],
+  [162, 1067, 119, 1184], [474, 1076, 105, 1180], [787, 1078, 109, 1199], [1105, 1081, 106, 1202],
 ] as const;
 const outerwear = [...coats, "#a27a42", "#52685f", "#3c536d", "#694b3e", "#735767",
   "#657788", "#9e5944", "#4f5a51", "#a79c89", "#444446", "#75898b"];
@@ -40,17 +45,18 @@ const varying = /* glsl */ `
 
 type RaceCrowd = CrowdUniforms & Pick<CourseUniforms, "uSunDir" | "uCloudCover"> & { uField: { value: THREE.Vector2 } };
 
-function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, uniforms: RaceCrowd) {
+function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, supporters: THREE.Texture, uniforms: RaceCrowd) {
   const material = new THREE.MeshBasicMaterial({ vertexColors: true });
   material.onBeforeCompile = shader => {
     shader.uniforms.uPeople = { value: atlas };
     shader.uniforms.uPortraits = { value: portraits };
+    shader.uniforms.uSupporterFaces = { value: supporters };
     shader.uniforms.uFaces = { value: faces.map(([x, y, radius, lip]) => new THREE.Vector4(x, y, radius, lip)) };
     shader.uniforms.uSunDir = uniforms.uSunDir;
     shader.uniforms.uCloudCover = uniforms.uCloudCover;
     Object.assign(shader.uniforms, noise3DUniform());
     shader.vertexShader = CROWD_LIGHT_VERTEX + varying + /* glsl */ `
-      uniform vec4 uFaces[16];
+      uniform vec4 uFaces[${faces.length}];
       attribute vec4 surface;
       attribute vec3 lift;
       attribute vec4 outfit;
@@ -70,8 +76,9 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, unif
         bool jacket = part == 1.0 || part == 7.0;
         // Reuse one channel for the portrait and the accessory to leave
         // room for neighbourhood lighting on 16-attribute WebGL devices.
-        float id = floor(style.w / 4.0);
-        float accessory = floor(style.w) - id * 4.0;
+        float index = floor(style.w / 4.0);
+        float id = mod(index, ${portraitsPerSheet}.0);
+        float accessory = floor(style.w) - index * 4.0;
         bool cap = accessory == 1.0;
         bool fist = accessory == 2.0;
         bool clapping = accessory == 3.0;
@@ -110,10 +117,11 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, unif
           vColor.xyz = mix(leather, vec3(0.54,0.54,0.51), sneaker * (0.41 + 0.54*style.x));
         }
         vFace = vec4(surface.x, surface.y, surface.z, part);
-        vPortrait = vec4(uFaces[int(id)].xyz, id);
+        vec4 landmarks = uFaces[int(index)];
+        vPortrait = vec4(landmarks.xyz, index);
         float chin = (floor(id * 0.25) + 1.0) * 313.5 - 7.0;
         float faceScale = (chin - vPortrait.y) / 1.04;
-        vLandmarks = vec2((uFaces[int(id)].w - vPortrait.y) / faceScale, faceScale);
+        vLandmarks = vec2((landmarks.w - vPortrait.y) / faceScale, faceScale);
         vMood = vec4(mood.xyz, pose.x);
         vCloth = vec4(position, style.z);
         vOutfit = outfit;
@@ -222,6 +230,9 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, unif
             transformed.x = (0.105 + tuft) * radial.x + (style.y - 0.5) * 0.019 * t;
             transformed.y = 1.587 + (0.122 - 0.013*crop + tuft) * sin(latitude);
             transformed.z = headZ - 0.008 + (0.127 + tuft) * radial.y - min(0.0,radial.y) * 0.017*(1.0-t);
+            // Sink the front edge just behind the forehead, so the first
+            // visible arc meets the roots rather than cutting across skin.
+            transformed.z -= 0.018 * smoothstep(0.34,0.87,surface.z) * (1.0-smoothstep(0.0,0.22,t));
             n = normalize(vec3(radial.x, sin(latitude), radial.y));
             vColor.rgb = tint;
             // Only the long cut has loose locks.
@@ -377,13 +388,19 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, unif
     shader.fragmentShader = NOISE3D_GLSL + varying + /* glsl */ `
       uniform sampler2D uPeople;
       uniform sampler2D uPortraits;
+      uniform sampler2D uSupporterFaces;
+      float portraitTile() {
+        return mod(floor(vPortrait.w + 0.5), ${portraitsPerSheet}.0);
+      }
       vec4 samplePortrait(vec2 uv) {
         vec2 px = vPortrait.xy + uv * vec2(vPortrait.z, vLandmarks.y);
         // The upper edge of the hair is the top of the tile. Clamp
         // there so the next portrait never bleeds onto the crown.
-        float top = floor((vPortrait.w + 0.5) * 0.25) * 313.5;
-        px.y = clamp(px.y, top + 5.0, top + 307.0);
-        return texture2D(uPortraits, vec2(px.x/1254.0, 1.0-px.y/1254.0));
+        float tile = portraitTile();
+        vec2 corner = vec2(mod(tile, 4.0), floor(tile * 0.25)) * 313.5;
+        px = clamp(px, corner + 5.0, corner + 307.0);
+        vec2 st = vec2(px.x/1254.0, 1.0-px.y/1254.0);
+        return vPortrait.w < ${portraitsPerSheet - 0.5} ? texture2D(uPortraits, st) : texture2D(uSupporterFaces, st);
       }
     ` + shader.fragmentShader
       .replace("#include <color_pars_fragment>", "")
@@ -395,7 +412,7 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, unif
           // the lip corners first, then part the lips and reveal the teeth.
           vec2 p = vFace.xy;
           p.x *= 1.06 - 0.36 * smoothstep(0.41, 1.0, p.y);
-          float id = floor(vPortrait.w + 0.5);
+          float id = portraitTile();
           bool smiling = id == 7.0 || id == 10.0 || id == 11.0 || id == 14.0;
           float lip = vLandmarks.x;
           float mouth = 1.0 - smoothstep(0.25, 0.47, abs(p.x));
@@ -490,7 +507,7 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, unif
           // Pick up the natural variation around the real hairline.
           // Reject any forehead pixels rather than tinting the fringe.
           float front = smoothstep(0.26,0.86,vFace.z);
-          float sheetTop = (floor((vPortrait.w + 0.5) * 0.25) * 313.5 + 7.0 - vPortrait.y) / vLandmarks.y;
+          float sheetTop = (floor(portraitTile() * 0.25) * 313.5 + 7.0 - vPortrait.y) / vLandmarks.y;
           float crown = smoothstep(0.55,1.18,-vFace.y);
           // Keep sampling along the individual strands, even above
           // the cropped top of a portrait. A clamped row looks striped.
@@ -502,14 +519,19 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, unif
           diffuseColor.rgb = mix(diffuseColor.rgb,strands,(0.29+0.38*front) * roots) * shine;
           // Project the same texture on both sides of the hairline:
           // the exposed wisps now come from the wearer's own forehead.
-          if (vCloth.w > 0.5) {
-            float y = vFace.y - 0.19 * smoothstep(0.21,0.54,-vFace.y);
-            y += 0.048 * (fibres.g - 0.5) + 0.022 * wave;
-            vec2 brow = vec2(clamp(1.13*vFace.x,-1.0,1.0),max(sheetTop,min(-0.27,y)));
+          if (vFace.z > 0.22 && vFace.y > -0.72) {
+            float closeCut = step(0.5, vCloth.w);
+            float root = -vFace.y + 0.047 * (fibres.g - 0.5) + 0.021 * wave;
+            float y = -root - 0.19 * smoothstep(0.21,0.54,root);
+            vec2 brow = vec2(clamp(1.13*vFace.x,-1.0,1.0),max(sheetTop,min(-0.28,y)));
             vec3 hairline = samplePortrait(brow).rgb;
-            float fade = smoothstep(0.21,0.65,vFace.z) * (1.0 - smoothstep(0.49,0.64,-vFace.y));
-            float shade = 0.58 + 0.34 * smoothstep(0.35,0.59,-vFace.y);
-            diffuseColor.rgb = mix(diffuseColor.rgb, hairline * shade * (0.63 + 0.31*shine),fade);
+            float fade = smoothstep(0.22,0.71,vFace.z) * (1.0 - smoothstep(0.45,0.68,root));
+            // Use the same complexion and root shadow on the two meshes.
+            // Fade the longer fringe towards the parting, clear of the ears.
+            fade *= mix(1.0 - smoothstep(0.13,0.69,abs(vFace.x-parting)),1.0,closeCut);
+            float shadow = 1.0 - smoothstep(0.15,0.56,root + 0.19*abs(vFace.x)) * 0.54;
+            vec3 tone = mix(vec3(0.86,0.75,0.7),vec3(1.10,1.13,1.17),vTraits.y);
+            diffuseColor.rgb = mix(diffuseColor.rgb, hairline * tone * shadow * 1.04,fade);
           }
           float glint = smoothstep(0.53,0.92,fibres.g);
           float band = 1.0 - smoothstep(0.06,0.39,abs(vFace.y+0.79+wave*0.12));
@@ -701,11 +723,14 @@ export function createRaceViewers(
 ) {
   const group = new THREE.Group();
   const resources: { dispose(): void }[] = [];
-  const portraits = new THREE.TextureLoader().load(`${import.meta.env.BASE_URL}textures/race/stand-portraits.webp`);
-  portraits.colorSpace = THREE.SRGBColorSpace;
-  portraits.anisotropy = 4;
-  resources.push(portraits);
-  const material = makeViewerMaterial(atlas, portraits, uniforms);
+  const loadFaces = (sheet: string) => {
+    const texture = new THREE.TextureLoader().load(`${import.meta.env.BASE_URL}textures/race/${sheet}.webp`);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.anisotropy = 4;
+    resources.push(texture);
+    return texture;
+  };
+  const material = makeViewerMaterial(atlas, loadFaces("stand-portraits"), loadFaces("stand-supporter-faces"), uniforms);
   const shadow = createSceneryShade(viewers.length * 3, 0.78);
   const shade = new THREE.Object3D();
   const shape = new THREE.Object3D(), tint = new THREE.Color();

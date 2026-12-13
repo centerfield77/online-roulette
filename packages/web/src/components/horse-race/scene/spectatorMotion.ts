@@ -12,16 +12,23 @@ export interface RaceViewer {
   throwAt: number;
 }
 
-const quiet = [0, 1, 2, 3, 4, 5, 6, 8, 9, 12, 13, 15];
-const cheering = [7, 8, 10, 11, 13, 14];
-const longCoat = [1, 4, 6, 8, 14];
+// Each 4×4 sheet has the same layout of hairstyles and expressions.
+// Select the actual person before batching, not a sheet per row or camera.
+export const portraitsPerSheet = 16;
+const bothSheets = (tiles: number[]) => tiles.concat(tiles.map(i => i + portraitsPerSheet));
+const quiet = bothSheets([0, 1, 2, 3, 4, 5, 6, 8, 9, 12, 13, 15]);
+const cheering = bothSheets([7, 8, 10, 11, 13, 14]);
+const longCoat = bothSheets([1, 4, 6, 8, 14]);
 
 /** Maximise the separation of lookalikes in the telephoto view. Rows
  * behind the rail project closer together than neighbours along it. */
 export function assignRaceLooks(viewers: RaceViewer[], coatCount: number, random: () => number) {
   const looks = new Map<RaceViewer, { face: number; coat: number }>();
   const neighbours: RaceViewer[] = [];
-  const faces = new Float32Array(16), coats = new Float32Array(coatCount);
+  // A lens looking across the rail can see ten phone users in one row.
+  // Search past the full group before reusing a face at the far edge.
+  const span = 8;
+  const faces = new Float32Array(2 * portraitsPerSheet), coats = new Float32Array(coatCount);
   const palette = Array.from({length: coatCount}, (_, i) => i);
   function choose(ids: number[], distances: Float32Array) {
     const offset = Math.floor(random() * ids.length);
@@ -33,12 +40,12 @@ export function assignRaceLooks(viewers: RaceViewer[], coatCount: number, random
     return best;
   }
   for (const viewer of [...viewers].sort((a,b) => a.x-b.x)) {
-    while (neighbours.length && viewer.x-neighbours[0].x > 5) neighbours.shift();
-    faces.fill(25);
-    coats.fill(25);
+    while (neighbours.length && viewer.x-neighbours[0].x > span) neighbours.shift();
+    faces.fill(span * span);
+    coats.fill(span * span);
     for (const other of neighbours) {
       const d = (viewer.x-other.x)**2 + 0.42*(viewer.z-other.z)**2;
-      if (d >= 25) continue;
+      if (d >= span * span) continue;
       const { face, coat } = looks.get(other)!;
       faces[face] = Math.min(faces[face], d);
       coats[coat] = Math.min(coats[coat], d);
