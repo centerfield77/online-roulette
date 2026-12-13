@@ -678,14 +678,22 @@ export function wovenFabric(
         // in the cloth where it tucks under the helmet elastic.
         float thread = (1.0 - smoothstep(0.0, 0.026 + aa, abs(join - 0.093))) * crown;
         thread *= 1.0 - smoothstep(0.012, 0.095, aa);
+        // Each needle pass draws the nylon in. Integrate the little
+        // indentations to a continuous welt below a pixel per half stitch.
+        float needle = 6.2831853 * (43.0 * vPanel.y + uGroom.x) + 0.57 * sin(13.0 * radial);
+        float puncture = thread * cos(needle) * (1.0 - smoothstep(1.1, 3.0, fwidth(needle)));
+        float drag = 92.0 * vPanel.y + 6.4 * join + 2.0 * sin(9.0 * radial + uGroom.z);
+        float tensionLine = crown * (1.0 - smoothstep(0.11, 0.55, join))
+          * (1.0 - smoothstep(0.8, 2.8, fwidth(drag))) * sin(drag);
         float low = shell * (1.0 - smoothstep(0.095, 0.36, vPanel.y));
-        float pucker = 31.0 * radial + 1.21 * sin(11.0 * radial + 5.8 * vPanel.y) + 8.4 * vPanel.y;
+        float pucker = 31.0 * radial + 1.21 * sin(11.0 * radial + 5.8 * vPanel.y + uGroom.y) + 8.4 * vPanel.y;
         float rolledCap = low * (1.0 - smoothstep(0.9, 2.7, fwidth(pucker)));
         float gathers = pow(0.5 + 0.5 * sin(pucker), 4.0) * rolledCap;
         float returnLip = pow(0.5 + 0.5 * sin(pucker - 1.7), 3.0) * rolledCap;
         diffuseColor.rgb *= 1.0 - 0.24 * cord - 0.13 * (1.0 - shell) - 0.26 * gathers
-          + 0.14 * returnLip - 0.12 * thread;
-        ridge = 0.23 * cord - 0.12 * thread + 0.38 * gathers - 0.22 * returnLip;
+          + 0.14 * returnLip - 0.12 * thread - 0.35 * puncture + 0.073 * tensionLine;
+        ridge = 0.23 * cord - 0.12 * thread + 0.38 * gathers - 0.22 * returnLip
+          + 0.14 * puncture - 0.095 * tensionLine;
         // A turned edge follows the oval peak. The crown blocks the sky
         // at its root. Average the sewn channel away at broadcast scale.
         float peak = (1.0 - shell) * (1.0 - step(-1.2, vPanel.x));
@@ -1022,7 +1030,7 @@ export function wovenFabric(
         float lit = max(outgoingLight.r, max(outgoingLight.g, outgoingLight.b));
         float cover = (1.0 - step(-0.5, vPanel.x)) * smoothstep(0.035, 0.40, chroma);
         vec3 dye = diffuse / max(0.001, value);
-        outgoingLight *= mix(vec3(1.0), 0.49 + 0.36 * dye, cover * smoothstep(0.16, 1.24, lit));
+        outgoingLight *= mix(vec3(1.0), 0.29 + 0.41 * dye, cover * smoothstep(0.16, 1.24, lit));
       #endif
       #include <opaque_fragment>
     `);

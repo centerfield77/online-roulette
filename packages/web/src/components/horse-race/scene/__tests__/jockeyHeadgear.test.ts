@@ -122,6 +122,26 @@ it("lets the cover gather differently without shifting the button or exposing cl
   other.dispose();
 });
 
+it("centres each of the six stitched joins in the recessed cloth", () => {
+  const shell = helmetCover();
+  const { position, uv } = shell.attributes;
+  const { widthSegments: sides, heightSegments, thetaLength } = shell.parameters;
+  // Measure above the gathers and undo the taper and offset of the oval.
+  const row = Math.round(0.4 * heightSegments);
+  const y = Math.cos(thetaLength * row / heightSegments), rise = y * (1 - y);
+  const index = (column: number) => row * (sides + 1) + (column + sides) % sides;
+  const radius = (column: number) => Math.hypot(
+    (position.getX(index(column)) + 0.026 * rise) / 0.132,
+    position.getZ(index(column)) / (0.119 + 0.004 * rise),
+  );
+  for (let panel = 0; panel < 6; panel++) {
+    const column = panel * sides / 6;
+    expect(Math.sin(6 * Math.PI * uv.getX(index(column)))).toBeCloseTo(0, 5);
+    expect(radius(column)).toBeLessThan(Math.min(radius(column - 1), radius(column + 1)));
+  }
+  shell.dispose();
+});
+
 it("lights both sides of the cover's rear UV split as one surface", () => {
   const shell = helmetCover(34765);
   const {position, normal} = shell.attributes;
