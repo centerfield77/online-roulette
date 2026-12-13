@@ -163,6 +163,14 @@ const COAT_VERTEX = /* glsl */ `
     flow = mix(1.55, flow, smoothstep(-0.02, 0.18, position.x + position.y * 0.13));
   #endif
   vec3 fibre = vec3(cos(flow), sin(flow), 0.0);
+  #ifdef COAT_MUZZLE
+    // Short hairs fan out from the forehead whorl and turn down the
+    // nasal bridge. Their tangent, not just the pigment, turns the sheen.
+    vec2 whorl = position.xz - vec2(0.205 + 0.072 * uGroom.x, 0.027 * (uGroom.y - 0.5));
+    vec2 sweep = whorl + vec2(-whorl.y, whorl.x) * (0.91 - 1.82 * uGroom.z);
+    vec2 part = mix(sweep / max(length(sweep), 0.011), vec2(1.0, 0.0), smoothstep(0.055, 0.166, length(whorl)));
+    fibre = mix(fibre, vec3(part.x, -0.21 * part.x, part.y), smoothstep(0.042, 0.140, position.y));
+  #endif
   #ifdef USE_SKINNING
     fibre = mat3(skinMatrix) * fibre;
   #endif
@@ -254,6 +262,14 @@ const COAT_COLOR = /* glsl */ `
     float limbX = pelt.x - (pelt.x < 0.0 ? -0.64 : 0.62);
     across = mix(across, 0.91 - limbX + 0.74 * pelt.z, down);
     along += down * (pelt.y - 1.0);
+  #elif defined(COAT_MUZZLE)
+    // Map the two sides onto a shared sheet across the forehead. Bend
+    // the grain around the root in rest space, without an angular UV seam.
+    vec2 tuft = pelt.xz - vec2(0.205 + 0.072 * uGroom.x, 0.027 * (uGroom.y - 0.5));
+    float face = smoothstep(0.023, 0.115, pelt.y);
+    float twist = (0.95 - 1.9 * uGroom.z) * exp(-132.0 * dot(tuft, tuft));
+    along = mix(along, pelt.x + twist * tuft.y, face);
+    across = mix(across - 0.018 * sin(16.0 * pelt.x - pelt.y), pelt.z - twist * tuft.x, face);
   #else
     across -= 0.018 * sin(16.0 * pelt.x - pelt.y);
   #endif
@@ -635,9 +651,14 @@ const COAT_COLOR = /* glsl */ `
       float poll = alongFace - (0.166 + 0.084 * uGroom.x);
       float drift = 0.029 * (uGroom.y - 0.5) + 0.046 * poll * (uGroom.x - 0.5);
       float lateral = vCoatPart.z - drift - 0.006 * sin(29.0 * poll + 7.0 * uGroom.z);
+      // The stripe runs through the whorl. Break up the longer edges at
+      // the scale of hair bundles before filtering individual pale tips.
+      vec3 roots = noise3(vec3(tuft * vec2(1.53, 3.36), 0.46 * alongFace) + uGroom.zyx).rgb;
+      lateral += 0.023 * (roots.r - 0.5) + 0.030 * twist * tuft.y;
       float whiteWidth = 0.018 + 0.027 * uGroom.z;
-      float star = length(vec2(poll * (0.47 + 0.29 * uGroom.y), lateral + poll * (uGroom.y - 0.5) * 0.55))
-        + 0.25 * poll - whiteWidth;
+      vec2 crown = vec2(poll * (0.52 + 0.27 * uGroom.y), lateral + poll * (uGroom.y - 0.5) * 0.55);
+      float star = mix(length(crown), abs(crown.x) + abs(crown.y), 0.46)
+        - 0.17 * poll - whiteWidth;
       float mark = star;
       #ifdef COAT_BLAZE
         float end = 0.43 + 0.202 * uGroom.y;
@@ -647,10 +668,12 @@ const COAT_COLOR = /* glsl */ `
           - (0.004 + 0.028 * uGroom.x);
         mark = min(star, min(bridge, snip));
       #endif
-      float fringe = max(0.004, 0.56 * fwidth(mark));
-      mark += 0.019 * (coatGrain.r - 0.5) + 0.012 * (hair - 0.5) + 0.023 * (coatCloud.g - 0.5);
+      float fringe = max(0.006, 0.56 * fwidth(mark));
+      mark += 0.018 * (coatGrain.r - 0.5) + 0.037 * (hair - 0.5)
+        + 0.019 * (coatCloud.g - 0.5) + 0.026 * (roots.b - 0.52);
       float coverage = (1.0 - smoothstep(-fringe, fringe, mark)) * smoothstep(0.025, 0.061, vCoatPart.y);
-      vec3 paleHair = vec3(0.79, 0.75, 0.67) * (0.73 + 0.32 * hair + 0.17 * coatCloud.g);
+      vec3 paleHair = vec3(0.76, 0.73, 0.66) * (0.57 + 0.53 * hair + 0.30 * coatCloud.g);
+      paleHair *= 1.0 - 0.37 * (1.0 - smoothstep(0.012, 0.036, min(noseBand, browBand)));
       paleHair *= 1.0 - 0.32 * smoothstep(0.52, 0.65, alongFace);
       diffuseColor.rgb = mix(diffuseColor.rgb, paleHair, coverage);
     #endif
@@ -823,7 +846,7 @@ export const createCoatMaterial = (uniforms: CoatUniforms, options: CoatOptions)
     if (options.facePlate) {
       shader.uniforms.uHood = { value: +options.gear.hood };
       shader.uniforms.uHorseFace = { value: options.facePlate };
-      shader.vertexShader = MUZZLE + POLL_NORMAL + "varying vec2 vFaceUv; varying vec3 vFaceNormal;\n" + shader.vertexShader.replace(
+      shader.vertexShader = MUZZLE + POLL_NORMAL + "uniform vec3 uGroom; varying vec2 vFaceUv; varying vec3 vFaceNormal;\n" + shader.vertexShader.replace(
         "#include <beginnormal_vertex>", "#include <beginnormal_vertex>\n vFaceUv = uv; vFaceNormal = objectNormal; objectNormal = pollNormal(position, objectNormal);"
       );
       shader.fragmentShader = MUZZLE + "uniform float uHood; uniform vec2 uSand; uniform float uSpray; uniform sampler2D uHorseFace; varying vec2 vFaceUv; varying vec3 vFaceNormal;\n" + shader.fragmentShader;
