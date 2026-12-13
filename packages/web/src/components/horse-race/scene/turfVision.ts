@@ -7,6 +7,7 @@ import { PHOTO_VIEW_HEIGHT, PHOTO_TAG_BAND } from "./photoFinish";
 import { createLedScreenMaterial, LED_MODULE_GLSL, LED_VERTEX_GLSL, ledModuleUniforms, type LedModules } from "./props";
 import { BOARD_HEIGHT, BOARD_WIDTH, drawVisionBoard, finishFrameScale, photoTags, VIDEO_WIDTH } from "./visionBoard";
 import { VISION_HEIGHT, VISION_VIDEO_WIDTH, VISION_WIDTH } from "./visionDimensions";
+import { CLEAR_SKY, OVERCAST_SKY } from "./surfaceCommon";
 
 const FONT = `Arial, "Hiragino Sans", "Noto Sans JP", "Noto Sans TC", sans-serif`;
 const VIDEO_SHARE = VIDEO_WIDTH / BOARD_WIDTH;
@@ -97,8 +98,19 @@ const VIDEO_FRAGMENT = /* glsl */ `
   uniform vec2 uFrameScale;
   uniform bool uStill;
   uniform float uVideoShare;
+  uniform vec3 uLedDrive;
   ${LED_MODULE_GLSL}
   varying vec2 vUv;
+  // The finish image has already passed through the broadcast camera's
+  // contrast curve. Reserve the extra LED current for highlights, so a
+  // white post reads white without raising the turf or clipping the coats.
+  vec3 drivePicture(vec3 linear) {
+    float peak = max(linear.r, max(linear.g, linear.b));
+    vec3 gain = mix(vec3(1.0), uLedDrive, smoothstep(0.24,0.88,peak));
+    float luma = dot(linear, vec3(0.2126,0.7152,0.0722));
+    vec3 signal = linear + 0.43 * (uLedDrive - 1.0) * (linear - luma);
+    return max(signal, vec3(0.0)) * gain;
+  }
   void main() {
     vec2 st = (vUv - 0.5) * uFrameScale + 0.5;
     // The video render target and the finish photograph have no mipmaps.
@@ -125,7 +137,7 @@ const VIDEO_FRAGMENT = /* glsl */ `
       vec4 around = texture2D(uOverlay, vUv, 1.55);
       halo.rgb = mix(halo.rgb, around.rgb, around.a);
     }
-    gl_FragColor = vec4(applyLedModules(color, halo.rgb, vec2(vUv.x * uVideoShare, vUv.y)), 1.0);
+    gl_FragColor = vec4(applyLedModules(drivePicture(color), drivePicture(halo.rgb), vec2(vUv.x * uVideoShare, vUv.y)), 1.0);
     #include <colorspace_fragment>
   }
 `;
@@ -186,8 +198,12 @@ export class TurfVision {
   private photoMarks: PhotoMark[] = [];
   private judgeX = 0;
   private readonly videoMaterial: THREE.ShaderMaterial;
+  private readonly drive = new THREE.Color();
+  private readonly cloudCover: { value: number };
 
   constructor(daylight: LedModules["daylight"]) {
+    this.cloudCover = daylight.uCloudCover;
+    this.adjustDrive();
     this.panelTexture = this.track(canvasTexture(this.panel.canvas));
     this.panelTexture.repeat.x = 1 / (1 - VIDEO_SHARE);
     this.panelTexture.offset.x = -VIDEO_SHARE * this.panelTexture.repeat.x;
@@ -207,6 +223,7 @@ export class TurfVision {
       uv.setX(i, VIDEO_SHARE);
     }
     const screen = new THREE.Mesh(this.screenGeometry, this.track(createLedScreenMaterial(this.panelTexture, modules)));
+    screen.material.color = this.drive;
     this.group.add(screen);
 
     // 中継、写真判定、入線写真は左の 16:9 画面に切り替えて映す。
@@ -220,6 +237,7 @@ export class TurfVision {
         uFrameScale: { value: new THREE.Vector2(1, 1) },
         uStill: { value: false },
         uVideoShare: { value: VIDEO_SHARE },
+        uLedDrive: { value: this.drive },
         ...ledModuleUniforms(modules),
       },
     }));
@@ -343,8 +361,17 @@ export class TurfVision {
     renderer.shadowMap.autoUpdate = shadowAuto;
   }
 
+  // Compensate for the light falling on the dark mask. Drive the emitters
+  // in linear light before the lens response, leaving reflections untouched.
+  // The finish photograph, video and standings use the same controller.
+  private adjustDrive() {
+    const cloud = THREE.MathUtils.smoothstep(this.cloudCover.value, CLEAR_SKY.cloudCover, OVERCAST_SKY.cloudCover);
+    this.drive.setScalar(1.34 - 0.34 * cloud);
+  }
+
   /** 変わった所の Canvas を描き直す（毎フレーム呼んでよい） */
   update() {
+    this.adjustDrive();
     if (this.panelDirty) {
       this.panelDirty = false;
       const { ctx } = this.panel;

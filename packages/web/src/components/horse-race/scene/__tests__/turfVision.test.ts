@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { TurfVision } from "../turfVision";
-import { createCourseUniforms } from "../surfaceCommon";
+import { CLEAR_SKY, createCourseUniforms, OVERCAST_SKY } from "../surfaceCommon";
 import { VISION_VIDEO_WIDTH, VISION_WIDTH } from "../visionDimensions";
 
 jest.mock("three/examples/jsm/postprocessing/Pass.js", () => ({
@@ -17,6 +17,44 @@ function leftEdge(mesh: THREE.Mesh) {
   }
   return x + mesh.position.x;
 }
+
+it("raises the LED output in daylight without redrawing the photo or standings", () => {
+  const context = jest.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+    setTransform() {}, fillRect() {},
+  } as unknown as CanvasRenderingContext2D);
+  const daylight = createCourseUniforms(new THREE.Vector3(-0.53, 0.704, -0.47));
+  const board = new TurfVision(daylight);
+  const still = new THREE.Texture();
+  still.image = { width: 1920, height: 1080 };
+  try {
+    const [panel, video] = board.group.children as [
+      THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>,
+      THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>,
+    ];
+    board.setFinishFrame(still);
+    board.setState({ mode: "result" });
+    board.update();
+    const map = panel.material.map!;
+    const version = map.version;
+    const drive = panel.material.color;
+    expect(video.material.uniforms.uLedDrive.value).toBe(drive);
+    const clear = drive.r;
+    daylight.uCloudCover.value = (CLEAR_SKY.cloudCover + OVERCAST_SKY.cloudCover) / 2;
+    board.update();
+    const cloudy = drive.r;
+    expect(cloudy).toBeLessThan(clear);
+    daylight.uCloudCover.value = OVERCAST_SKY.cloudCover;
+    board.update();
+    expect(drive.r).toBeLessThan(cloudy);
+    expect(drive.toArray()).toEqual([1, 1, 1]);
+    expect(map.version).toBe(version);
+    expect(video.material.uniforms.uVideo.value).toBe(still);
+  } finally {
+    board.dispose();
+    still.dispose();
+    context.mockRestore();
+  }
+});
 
 it("keeps the panel out of the picture during live, photo and result, including a late still frame", () => {
   const context = jest.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({} as CanvasRenderingContext2D);
