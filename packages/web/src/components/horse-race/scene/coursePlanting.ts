@@ -44,8 +44,8 @@ export function seatHedge(matrix: THREE.Matrix4, ground: (x: number, z: number) 
     // A longer cut follows the bank. Stretches of younger growth
     // underneath the trees have not yet reached the shearing height.
     const bank = 0.31 * Math.sin(0.022 * x + 0.014 * z) + 0.16 * Math.cos(0.067 * x - 0.041 * z);
-    const gap = 1 - THREE.MathUtils.smoothstep(0.56 * growth + 0.44 * opening, 0.22, 0.53);
-    return Math.max(-0.87, 1.6 * tip - 0.19 + bank - 0.42 * gap);
+    const gap = 1 - THREE.MathUtils.smoothstep(0.56 * growth + 0.44 * opening, 0.22, 0.56);
+    return Math.max(-0.87, 1.92 * tip - 0.13 + bank - 0.50 * gap);
   };
   const left = crest(-3), right = crest(3), embed = Math.abs(right - left) / 2;
   e[1] += (right - left) / 6;
@@ -123,7 +123,11 @@ function hedgeSprays(source: THREE.BufferGeometry, jump: boolean, tall: boolean,
       const breadth = jump ? (skirt ? 1.51 : 1) : (skirt ? 2.42 : tall ? 0.96 - 0.26 * cut : 1.19);
       const width = (0.22 + random() * 0.29) * breadth * Math.min(1, sky);
       const trimmed = jump || skirt ? 1 : 1 - (tall ? 0.38 : 0.65) * cut;
-      const height = width * (0.46 + random() * 0.41) * (tall ? 0.51 : 1) * trimmed;
+      // Most of each sprite is embedded. The short stems on the
+      // shoulder must reach above the cut before the transparent
+      // margin of the atlas starts, even on a freshly trimmed plant.
+      const stemLength = tall ? 0.51 + cut * (0.43 + 0.46 * Math.abs(dz)) : 1;
+      const height = width * (0.46 + random() * 0.41) * stemLength * trimmed;
       const lean = (random() - 0.5) * width * 0.85;
       const roll = (random() - 0.5) * height * (skirt ? 0.29 : 0.96);
       const lift = 0.28 + random() * 0.47;
@@ -133,7 +137,8 @@ function hedgeSprays(source: THREE.BufferGeometry, jump: boolean, tall: boolean,
       const flush = jump ? (crown ? 0.47 : 0.32) * (0.58 + randomLight * 0.76)
         : (0.31 + 0.14 * Math.max(0, n.y)) * (0.74 + 0.49 * randomLight) * sky;
       // Keep low sprays in the same shade as the supporting foliage.
-      const light = flush * (skirt && !jump ? 0.47 : 0.23 + 0.77 * THREE.MathUtils.smoothstep(p.y, 0, jump ? 1.55 : 1.34));
+      const light = flush * (skirt && !jump ? 0.47 : 0.23 + 0.77 * THREE.MathUtils.smoothstep(p.y, 0, jump ? 1.55 : 1.34))
+        * (tall ? 0.80 + 0.21 * cut : 1);
       const start = positions.length / 3;
       const flip = random() < 0.5;
       // Pick a spray from the top edge of the evergreen, keeping its cut
@@ -191,6 +196,22 @@ export function hedgeBatches(
   leaves: THREE.Material, jump: boolean, random: () => number
 ) {
   const batches: THREE.Matrix4[][] = jump ? [[]] : [[], []];
+  // Only ends facing an access opening are exposed. Check the original
+  // row order before grouping by profile; a half-turn swaps the ends.
+  const openEnds = new Map<THREE.Matrix4, [number, number]>();
+  if (!jump) matrices.forEach((matrix, i) => {
+    const e = matrix.elements;
+    if (e[5] <= 1.5) return;
+    let left = 1, right = 1;
+    for (const neighbor of [matrices[i - 1], matrices[i + 1]]) {
+      if (!neighbor || neighbor.elements[5] <= 1.5) continue;
+      const dx = neighbor.elements[12] - e[12], dz = neighbor.elements[14] - e[14];
+      if (dx * dx + dz * dz >= 8 * 8) continue;
+      if (dx * e[0] + dz * e[2] < 0) left = 0;
+      else right = 0;
+    }
+    if (left || right) openEnds.set(matrix, [left, right]);
+  });
   for (const matrix of matrices) {
     const variant = jump ? 0 : Math.floor(random() * batches.length);
     batches[variant].push(matrix);
@@ -208,11 +229,15 @@ export function hedgeBatches(
     const hedge = new THREE.InstancedMesh(crown, body, batch.length);
     if (!jump) {
       const sites = new THREE.InstancedBufferAttribute(new Float32Array(batch.length * 4), 4);
+      const ends = new THREE.InstancedBufferAttribute(new Float32Array(batch.length * 2), 2);
       batch.forEach((matrix, i) => {
         const left = hedgeSite(matrix, -3), right = hedgeSite(matrix, 3);
         sites.setXYZW(i, left.opening, left.growth, right.opening, right.growth);
+        const open = openEnds.get(matrix);
+        if (open) ends.setXY(i, open[0], open[1]);
       });
       crown.setAttribute("hedgeSites", sites);
+      crown.setAttribute("hedgeEnds", ends);
     }
     batch.forEach((matrix, i) => hedge.setMatrixAt(i, matrix));
     hedge.castShadow = hedge.receiveShadow = true;

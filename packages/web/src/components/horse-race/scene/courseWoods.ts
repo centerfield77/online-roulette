@@ -22,8 +22,10 @@ function foliageMaterial(atlas: THREE.Texture, uniforms: CourseUniforms) {
         #include <uv_vertex>
         float lateral = step(4.0, spray.x);
         float tile = spray.x - 4.0 * lateral;
-        float seed = abs(spray.y);
-        vCrown = step(0.0, spray.y);
+        float roadside = step(1.0, abs(spray.y));
+        float seed = abs(spray.y) - roadside;
+        float underwood = roadside * step(spray.y, 0.0);
+        vCrown = max(roadside, step(0.0, spray.y));
         float swing = fract(seed * 41.8);
         float u = mix(uv.x, 1.0 - uv.x, step(0.5, swing));
         // Keep the whole crown on the main stem. Draw lateral sprays from
@@ -47,8 +49,13 @@ function foliageMaterial(atlas: THREE.Texture, uniforms: CourseUniforms) {
         vec2 right = vec2(dir.y, -dir.x);
         vec2 size = vec2(length(world[0].xyz), length(world[1].xyz));
         vec2 c = uv * 2.0 - 1.0;
-        vTip = vec4(c, lateral, seed);
-        vec3 lobe = crownRelief(uv, seed) * (0.83 * vCrown);
+        vTip = vec4(c, lateral, seed + roadside);
+        vec3 lobe = crownRelief(uv, seed) * (0.83 * vCrown - 0.33 * underwood);
+        // Different stems win the light on successive shrubs. Bend the
+        // exposed side in a branch's frame, keeping its roots in place.
+        float leader = sin(4.38 * c.x + 17.3 * seed) + 0.47 * cos(6.4 * c.x + 31.7 * seed);
+        lobe.y += roadside * (0.015 + 0.019 * underwood) * leader * uv.y * uv.y;
+        lobe.z += 0.46 * leader * underwood;
         float mound = max(0.0, 1.0 - dot(c, c) * 0.74) * (1.0 + 0.34 * lobe.z);
         float curl = sin(uv.x * 8.0 + seed * 17.0) * (0.075 - 0.034 * vCrown);
         float taper = (tile == 3.0 ? 0.21 : 0.08) * uv.y * uv.y;
@@ -111,16 +118,26 @@ function foliageMaterial(atlas: THREE.Texture, uniforms: CourseUniforms) {
         vec2 dx = dFdx(vTip.xy), dy = dFdy(vTip.xy);
         float fine = (1.0 - smoothstep(0.006, 0.021, max(length(dx), length(dy))))
           * (1.0 - smoothstep(-0.65, 0.36, vTip.y)) * vCrown;
-        if (fine > 0.0) {
+        // Keep narrow shafts of daylight between roadside trees and
+        // the lower growth. Break up the upper silhouette with larger
+        // sprays which can still be resolved in a wide broadcast shot.
+        float outer = step(1.0, vTip.w);
+        float spraySize = max(length(dx), length(dy));
+        float margin = max(rim, 0.14 + 0.82 * edge);
+        float gaps = outer * smoothstep(0.24, 0.94, margin)
+          * (1.0 - smoothstep(0.046, 0.17, spraySize));
+        if (fine + gaps > 0.0) {
           // Break up the hanging skirt into tapering sprays. The smaller
           // lateral branches cover a shorter width in metres for the
           // same UV span, so keep their individual leaves the same size.
-          mat2 scale = mat2(4.8, 1.4, -1.7, 5.6) * mix(1.0, 0.57, vTip.z);
+          mat2 scale = mat2(4.8, 1.4, -1.7, 5.6) * mix(1.0, 0.57, vTip.z) * (1.0 - 0.69 * outer);
           vec3 needle = textureGrad(uNoise3D, vec3(scale * vTip.xy, vTip.w),
             vec3(scale * dx, 0.0), vec3(scale * dy, 0.0)).rgb;
           float tips = smoothstep(0.26, 0.72, 0.28 * needle.r + 0.55 * needle.g + 0.17 * (1.0 - needle.b));
           diffuseColor.a *= mix(1.0, min(1.0, 0.09 + 1.54 * tips), fine);
           diffuseColor.rgb *= 1.0 + (tips - 0.5) * fine * 0.91;
+          diffuseColor.a *= 1.0 - min(1.0, 1.32 * gaps) * (1.0 - smoothstep(0.12, 0.44, tips));
+          diffuseColor.rgb *= 1.0 + (tips - 0.52) * gaps * 1.08;
         }
         diffuseColor.rgb *= vTint;
         diffuseColor.rgb += vec3(0.005, 0.009, 0.007) * vCrown * (0.48 + 5.0 * fringe);`);
@@ -189,7 +206,8 @@ export function createCourseWoods(
   const stems = new THREE.InstancedMesh(limb, bark, tall * (2 + forks) + roadsideCount * (1 + forks));
   const soilLevel = new Float32Array(stems.count);
   limb.setAttribute("soilLevel", new THREE.InstancedBufferAttribute(soilLevel, 1));
-  const sprays = new THREE.InstancedMesh(crown, foliage, trees.length + tall * forks);
+  const skirts = trees.filter(tree => tree.skirt).length;
+  const sprays = new THREE.InstancedMesh(crown, foliage, trees.length + tall * forks + skirts);
   const variety = new THREE.InstancedBufferAttribute(new Float32Array(sprays.count * 4), 4);
   crown.setAttribute("spray", variety);
   const canopySun = new THREE.InstancedBufferAttribute(new Float32Array(sprays.count * 2), 2);
@@ -210,13 +228,14 @@ export function createCourseWoods(
     stems.setColorAt(index++, wood.clone().multiplyScalar(shade));
   }
   function spray(tree: typeof trees[number], x: number, y: number, z: number, w: number, h: number, tile: number,
-    hue: number, light: number, shelter = 1) {
+    hue: number, light: number, shelter = 1, variation = random()) {
     sprays.setMatrixAt(leaf, matrix.makeScale(w, h, w).setPosition(x, y, z));
     canopySun.setXY(leaf, exposure(tree, x, y + 0.15 * h, z) * shelter,
       exposure(tree, x, y + 0.90 * h, z) * (0.75 + 0.25 * shelter));
-    // Encode the low layer in the sign so it keeps the original
-    // silhouette without another attribute or another draw call.
-    variety.setXYZW(leaf++, tile, tree.shrub ? -random() : random(), hue, light);
+    // Keep the seed, layer (sign) and roadside planting (integer part)
+    // in one attribute. The infield and the paddock keep their own cut.
+    const seed = variation + (tree.roadside || tree.skirt ? 1 : 0);
+    variety.setXYZW(leaf++, tile, tree.shrub ? -seed : seed, hue, light);
   }
   const root = new THREE.Vector3(), fork = new THREE.Vector3(), tip = new THREE.Vector3();
   const elbow = new THREE.Vector3();
@@ -226,8 +245,19 @@ export function createCourseWoods(
     const hue = random(), roll = random();
     if (shrub) {
       // Low, spreading clumps cover the exposed ground between larger trees.
-      spray(tree, x, y - h * 0.24, z, h * (1.24 + random() * 0.63), h * (0.94 + 0.27 * roll),
+      const spread = tree.skirt ? 0.76 + 0.46 * hue : 1;
+      const rise = tree.skirt ? 0.89 + 0.35 * Math.cos(x * 0.17 + z * 0.31) ** 2 : 1;
+      spray(tree, x, y - h * 0.24, z, h * (1.24 + random() * 0.63) * spread, h * (0.94 + 0.27 * roll) * rise,
         roll < 0.8 ? 1 : 3, hue, 0.44 + 0.36 * random());
+      if (tree.skirt) {
+        // Evergreen shoots grow towards the open bank, over the darker
+        // stems. Use the local slope and a separate seed so neither
+        // the base nor the random sequence of other trees can slide.
+        const {x: bx, z: bz} = tree.skirt;
+        const seed = Math.abs(Math.sin(x * 4.13 + z * 1.72));
+        spray(tree, bx, groundAt(bx, bz) - h * 0.048, bz, h * (0.79 + 0.42 * hue),
+          h * (0.39 + 0.32 * seed), roll < 0.3 ? 7 : 5, 0.69 * hue + 0.26 * seed, 0.65, 0.72, seed);
+      }
       continue;
     }
     const tile = roadside ? (roll < 0.18 ? 0 : roll < 0.31 ? 3 : 1) :

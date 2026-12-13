@@ -180,6 +180,17 @@ const DETAIL_VERTEX = /* glsl */ `
     // exposure through a joint in either direction, including the skirt.
     vec2 site = mix(hedgeSites.xy, hedgeSites.zw, 0.5 + position.x / 6.0);
     float tip = smoothstep(0.04, 1.52, position.y);
+    vTallHedge = step(1.5, extraModel[1].y);
+    vOpenEnd = min(3.0 + position.x + 3.0 * (1.0 - hedgeEnds.x),
+                   3.0 - position.x + 3.0 * (1.0 - hedgeEnds.y));
+    // The sheared lip dips gently between plants. Work in world space
+    // across each seam, keeping the clippings embedded in the crest.
+    float dip = sin(dot(vExtraWorld.xz, vec2(1.84, 1.13))) *
+        sin(dot(vExtraWorld.xz, vec2(-1.53, 2.12)));
+    float shoulder = smoothstep(1.20, 1.54, position.y) * vTallHedge;
+    float trim = shoulder * (0.038 * dip - 0.042 * (1.0 - smoothstep(0.0, 0.48, vOpenEnd)));
+    transformed.y += trim;
+    vExtraWorld.y += extraModel[1].y * trim;
     vec3 newLeaf = mix(vec3(0.74, 0.89, 1.06), vec3(1.13, 1.04, 0.89), site.y);
     vColor.rgb *= mix(vec3(0.64, 0.70, 0.75), newLeaf, tip)
       * mix(0.76, 1.17, site.x);
@@ -296,6 +307,29 @@ const FOLIAGE = {
       // Keep recessed branches distinct even after the finest leaves merge.
       float undercut = smoothstep(0.22, 0.61, 0.26 * branch.r + 0.74 * canopy.r);
       leafColor *= 0.63 + 0.56 * undercut + 0.16 * fan - 0.13 * openSky;
+      // Along the outside rail, successive cuts leave a stepped face.
+      // Sunlight reaches the new tips even on the side away from the
+      // sun, while the lower tiers fall back into the woody interior.
+      float browse = 0.43 * branch.b + 0.34 * leafBroad.r + 0.23 * leafFine.r;
+      float shelf = smoothstep(0.19, 0.69, browse + 0.36 * (swell - 0.5));
+      float reach = smoothstep(0.72, 1.56, vExtraHeight + 0.32 * (shelf - 0.5));
+      vec3 fresh = vec3(0.009, 0.013, 0.005) * (0.28 + 0.72 * fan) * reach;
+      // The backlit shoots transmit a little green through the upper
+      // tiers. The thick base remains dark on the shaded side.
+      float thin = (1.0 - smoothstep(0.03, 0.41, light)) * foot * (0.19 + 0.81 * reach);
+      fresh += vec3(0.022, 0.039, 0.008) * thin * (0.34 + 0.66 * shelf) * (0.23 + 0.77 * fan);
+      leafColor += vTallHedge * (fresh + leafColor * (0.50 * shelf - 0.29));
+      // Open the last few centimetres between sprays rather than
+      // cutting a solid horizon across the branches beyond the hedge.
+      float crest = smoothstep(1.46, 1.61, vExtraHeight) * vTallHedge;
+      float thickness = smoothstep(0.09, 0.46, browse + 0.09 * exposed);
+      // The ends beside a gate are clipped on three sides. Smaller
+      // exposed stems catch light and taper around the corner.
+      float outside = 1.0 - smoothstep(0.01, 0.46, vOpenEnd);
+      leafColor += outside * vec3(0.011, 0.017, 0.005) * foot * fan;
+      float fringe = max(crest, outside) * (1.0 - smoothstep(0.051, 0.17, leafSize));
+      diffuseColor.a *= 1.0 - fringe * (1.0 - thickness);
+      diffuseColor.a *= 1.0 - outside * smoothstep(1.30, 1.64, vExtraHeight);
     #endif
     leafColor *= (0.86 + 0.30 * openSky) * (1.0 - 0.21 * uWetness);
     // Preserve the vertex shading baked into the clipped hedge.
@@ -364,9 +398,10 @@ const createDetailMaterial = (
   material.onBeforeCompile = (shader) => {
     if (material.vertexColors) centroidColors(shader);
     Object.assign(shader.uniforms, uniforms, { uDetail: { value: detail } });
-    const varyings = "varying vec3 vExtraWorld;\nvarying vec3 vExtraNormal;\nvarying float vExtraHeight;\n";
+    const varyings = "varying vec3 vExtraWorld;\nvarying vec3 vExtraNormal;\nvarying float vExtraHeight;\n" +
+      "#ifdef USE_COLOR\nvarying float vTallHedge; varying float vOpenEnd;\n#endif\n";
     shader.vertexShader =
-      "#ifdef USE_COLOR\nattribute vec4 hedgeSites;\n#endif\n" + varyings +
+      "#ifdef USE_COLOR\nattribute vec4 hedgeSites; attribute vec2 hedgeEnds;\n#endif\n" + varyings +
       shader.vertexShader.replace("#include <begin_vertex>", DETAIL_VERTEX);
     shader.fragmentShader =
       varyings + "uniform sampler3D uDetail;\n" +
@@ -377,6 +412,12 @@ const createDetailMaterial = (
         .replace("#include <color_fragment>", "#include <color_fragment>\n" + chunks.color)
         .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\n" + chunks.roughness)
         .replace("#include <normal_fragment_maps>", "#include <normal_fragment_maps>\n" + NORMAL_FROM_DETAIL);
+    if (material.vertexColors) {
+      // Finish the derivative-based normal before trimming the outline.
+      shader.fragmentShader = shader.fragmentShader.replace("#include <opaque_fragment>", `
+        if (diffuseColor.a < 0.23) discard;
+        #include <opaque_fragment>`);
+    }
   };
   return material;
 };
@@ -1037,6 +1078,7 @@ export class CourseExtras {
       case "Foliage":
         material = createFoliageMaterial(this.uniforms, this.textures.foliage, this.flowers[0].material.map!);
         material.vertexColors = node === "HedgeSegment";
+        material.alphaToCoverage = material.vertexColors;
         break;
       case "Bamboo":
         material = createDetailMaterial(this.uniforms, null, BAMBOO, { color: "#b7a160", roughness: 0.6 });

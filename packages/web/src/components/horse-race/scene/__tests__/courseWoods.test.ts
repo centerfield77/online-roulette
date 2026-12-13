@@ -9,6 +9,40 @@ jest.mock("../infieldLayout", () => ({
   racePlantings: jest.fn(() => [{ x: 0, z: 0, height: 12 }, { x: 15, z: 0, height: 2, shrub: true }]),
 }));
 
+it("grounds the lower roadside growth without changing subsequent trees or adding draws", () => {
+  const map = new THREE.Texture();
+  const ground = (x: number, z: number) => 0.13 * x + 0.17 * z;
+  const shrub = { x: 4, z: 8, height: 4.1, shrub: true };
+  const skirt = { x: 4.3, z: 9.4 };
+  const tree = { x: 41, z: 12, height: 11 };
+  const make = () => createCourseWoods(map, createCourseUniforms(new THREE.Vector3(0, 1, 0)), true, ground);
+  jest.mocked(racePlantings).mockReturnValueOnce([shrub, tree]).mockReturnValueOnce([{ ...shrub, skirt }, tree]);
+  const base = make(), verge = make();
+  try {
+    expect(verge.group.children).toHaveLength(2);
+    const [wood, foliage] = verge.group.children as THREE.InstancedMesh[];
+    const [trunk, control] = base.group.children as THREE.InstancedMesh[];
+    expect(wood.instanceMatrix.array).toEqual(trunk.instanceMatrix.array);
+    expect(foliage.count).toBe(control.count + 1);
+    expect(foliage.instanceMatrix.array.slice(32)).toEqual(control.instanceMatrix.array.slice(16));
+    const shape = foliage.geometry.getAttribute("spray");
+    expect(shape.array.slice(8)).toEqual(control.geometry.getAttribute("spray").array.slice(4));
+    expect(shape.getY(0)).toBeLessThanOrEqual(-1);
+    expect(shape.getY(1)).toBeLessThanOrEqual(-1);
+    expect(shape.getX(1)).toBeGreaterThanOrEqual(4); // Lateral spray, no second trunk.
+    const lower = new THREE.Matrix4();
+    foliage.getMatrixAt(1, lower);
+    expect(lower.elements[12]).toBeCloseTo(skirt.x);
+    expect(lower.elements[14]).toBeCloseTo(skirt.z);
+    expect(lower.elements[13]).toBeLessThan(ground(skirt.x, skirt.z));
+    expect(lower.elements[13] + lower.elements[5]).toBeGreaterThan(ground(skirt.x, skirt.z));
+  } finally {
+    base.dispose();
+    verge.dispose();
+    map.dispose();
+  }
+});
+
 it.each([true, false])("connects each street tree fork to its own spray above the hedge (detailed=%s)", detailed => {
   const map = new THREE.Texture();
   const ground = 0.38;

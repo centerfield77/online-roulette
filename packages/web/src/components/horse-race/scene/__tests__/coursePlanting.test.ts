@@ -47,6 +47,27 @@ it("高い生け垣でも刈り込み面を越える枝先は小さく、葉先�
   body.dispose();
 });
 
+it("外周の管理通路に面した端だけを刈り込み、隣接する株の境目は閉じたままにする", () => {
+  const row = [0, 6, 12, 30, 36].map((x, i) => new THREE.Matrix4().makeRotationY(i % 2 * Math.PI)
+    .scale(new THREE.Vector3(1, 2.1, 1)).setPosition(x, 0, 0));
+  const source = new THREE.PlaneGeometry(6, 1.37, 20, 1).translate(0, 0.685, 0.6);
+  const body = new THREE.MeshStandardMaterial(), leaves = new THREE.MeshStandardMaterial();
+  const batches = hedgeBatches(source, row, body, leaves, false, () => 0.5);
+  try {
+    const hedge = batches.find(mesh => mesh.material === body)!;
+    const ends = hedge.geometry.getAttribute("hedgeEnds");
+    expect(ends.array).toEqual(new Float32Array([1, 0, 0, 0, 0, 1, 0, 1, 0, 1]));
+  } finally {
+    for (const mesh of batches) {
+      mesh.dispose();
+      mesh.geometry.dispose();
+    }
+    source.dispose();
+    leaves.dispose();
+    body.dispose();
+  }
+});
+
 it.each([1, 2.1])("勾配上で反転した生け垣の輪郭と日当たりが継ぎ目で連続する（高さ倍率 %s）", height => {
   const ground = (x: number, z: number) => 2.3 - x * 0.04 + z * 0.03;
   const row = Array.from({ length: 10 }, (_, i) =>
@@ -63,12 +84,15 @@ it.each([1, 2.1])("勾配上で反転した生け垣の輪郭と日当たりが�
   try {
     const joints = new Map<number, number[]>();
     const openings: number[] = [], growth: number[] = [];
+    const exposed: number[] = [];
     // One body and one leafy skirt per profile, no draw per plant.
     expect(batches).toHaveLength(4);
     for (const mesh of batches) {
       if (mesh.material !== body) continue;
       const sites = mesh.geometry.getAttribute("hedgeSites");
+      const ends = mesh.geometry.getAttribute("hedgeEnds");
       expect(sites.count).toBe(mesh.count);
+      expect(ends.count).toBe(mesh.count);
       for (let i = 0; i < mesh.count; i++) {
         const matrix = new THREE.Matrix4();
         mesh.getMatrixAt(i, matrix);
@@ -76,6 +100,7 @@ it.each([1, 2.1])("勾配上で反転した生け垣の輪郭と日当たりが�
           const base = new THREE.Vector3(end, 0, 0).applyMatrix4(matrix);
           expect(base.y).toBeLessThan(ground(base.x, base.z));
           const crown = new THREE.Vector3(end, 1.6, 0).applyMatrix4(matrix);
+          if (end < 0 ? ends.getX(i) : ends.getY(i)) exposed.push(Math.round(crown.x * 100));
           const light = end < 0 ? sites.getX(i) : sites.getZ(i);
           const young = end < 0 ? sites.getY(i) : sites.getW(i);
           openings.push(light);
@@ -91,6 +116,8 @@ it.each([1, 2.1])("勾配上で反転した生け垣の輪郭と日当たりが�
       }
     }
     expect(joints.size).toBe(row.length + 1);
+    // Both free ends have local x = -3 after reversing the last panel.
+    expect(exposed.sort((a, b) => a - b)).toEqual(height > 1.5 ? [-300, 5700] : []);
     for (const values of [openings, growth]) {
       expect(Math.max(...values) - Math.min(...values)).toBeGreaterThan(0.4);
     }
