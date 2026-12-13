@@ -94,7 +94,16 @@ export const LIVE_RESOLVE = /* glsl */ `
     const vec3 Y = vec3(0.2126, 0.7152, 0.0722);
     float change = abs(dot(old - current, Y)) / (0.025 + dot(current + old, Y));
     float trust = confidence * (1.0 - smoothstep(0.07, 0.32, change));
-    float weight = mix(0.66, 0.22, smoothstep(0.0006, 0.009, motion)) * trust;
+    float fast = smoothstep(0.0006, 0.009, motion);
+    // A tracking pan moves the turf by dozens of pixels, but the camera
+    // transform still maps each blade back to the same spot. Integrate
+    // that exposure when raw HDR samples agree, before the neighbourhood
+    // clamp can hide a newly exposed edge. Keep the shorter history on
+    // runners, and on dirt clods or rails that cross another surface.
+    float difference = dot(abs(previous.rgb - current), Y) / (0.025 + dot(previous.rgb + current, Y));
+    float aligned = (1.0 - runner) * (1.0 - smoothstep(0.02, 0.10, difference))
+                  * (1.0 - smoothstep(0.08, 0.38, delta));
+    float weight = mix(0.66, 0.22 + 0.43 * aligned, fast) * trust;
     return vec4(mix(current, old, weight), viewZ);
   }
 `;
