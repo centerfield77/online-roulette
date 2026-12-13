@@ -85,6 +85,7 @@ const vertex = /* glsl */ `
 const iris = /* glsl */ `
   uniform vec3 uGroom;
   uniform vec3 uLidCoat;
+  uniform vec3 uIrisPigment;
   vec3 irisLight(vec2 uv, float width, float daylight) {
     vec2 oval = uv / vec2(0.021, 0.0091);
     vec4 grain = noise3(vec3(uv * vec2(4.7, 7.2), 0.28) + uGroom);
@@ -98,15 +99,20 @@ const iris = /* glsl */ `
     float lobes = 0.5 + 0.5 * cos(19.0 * oval.x + 3.5 * grain.r + uGroom.x * 6.28);
     // Corpora nigra interrupt the upper edge of the pupil.
     float border = radius + clumps * (0.17 + 0.22 * lobes + 0.23 * grain.b) + 0.09 * fibre;
-    float aa = clamp(fwidth(border) * 0.67, 0.038, 0.62);
+    float aa = clamp(0.063 + fwidth(radius) * 0.54, 0.063, 0.62);
     float pupil = 1.0 - smoothstep(1.0 - aa, 1.0 + aa, border);
-    float rim = 1.0 - smoothstep(0.75, 1.13, length(uv / vec2(0.032, 0.019)));
-    float arc = smoothstep(1.00, 1.31, border) * (1.0 - smoothstep(1.38, 1.88, border));
-    float structure = max(0.2, 0.64 + grain.r * 0.53 + 0.92 * fibre + 0.21 * arc);
-    float light = 0.28 + 0.83 * (1.0 - smoothstep(-0.011, 0.013, uv.y));
-    vec3 umber = mix(vec3(0.023, 0.009, 0.004), vec3(0.057, 0.026, 0.010), uGroom.y);
-    vec3 iris = umber * light * structure * rim * (1.0 - 0.64 * clumps);
-    return vec3(0.0041, 0.0035, 0.0032) + iris * (1.0 - 0.90 * pupil) * daylight;
+    // Pigment gathers at the limbus and along the pupillary ruff. The
+    // broken amber collarette remains visible between the two, even when
+    // the finer radial fibres are below the resolution of the lens.
+    float rim = 1.0 - smoothstep(0.72, 1.09, length(uv / vec2(0.032, 0.019)));
+    float ridge = border + 0.27 * (grain.r - 0.5) + 0.14 * fibre;
+    float amber = smoothstep(1.02, 1.27, ridge) * (1.0 - smoothstep(1.31, 1.68, ridge));
+    float fleck = smoothstep(0.35, 0.74, grain.r + 0.38 * fibre);
+    float structure = max(0.17, 0.52 + 0.57 * grain.r + 0.92 * fibre + 0.35 * fleck);
+    float light = 0.37 + 0.63 * (1.0 - smoothstep(-0.010, 0.011, uv.y));
+    vec3 pigment = uIrisPigment * (1.0 + vec3(0.49,0.69,0.28) * amber);
+    vec3 iris = pigment * light * structure * rim * (1.0 - 0.64 * clumps);
+    return vec3(0.0032, 0.0029, 0.0027) + iris * (1.0 - 0.93 * pupil) * daylight;
   }
 `;
 
@@ -137,23 +143,27 @@ const fragment = /* glsl */ `
       float hotspot = exp((min(1.0, dot(reflect(-view, n), sun)) - 1.0) / spread);
       specularSun = directionalLights[0].color * (0.0020 / spread) * hotspot;
     #endif
-    float cover = noise3(ray * 0.21).r;
-    float treeLine = 0.094 + 0.30 * (cover - 0.5) + 0.054 * sin(18.0 * ray.x + ray.z * 4.0);
-    float sky = smoothstep(treeLine - 0.068 - footprint * 0.27, treeLine + 0.10 + footprint * 0.27, ray.y);
+    vec2 cover = noise3(ray * 0.21).rg;
+    float treeLine = 0.027 + 0.60 * (cover.r - 0.5) + 0.084 * sin(9.0 * ray.x + ray.z * 4.0);
+    float sky = smoothstep(treeLine - 0.12 - footprint * 0.32, treeLine + 0.094 + footprint * 0.32, ray.y);
     // The cornea catches a narrow band of open sky below the upper lashes.
     float brow = 1.0 - smoothstep(0.52, 0.96, ray.y);
-    float bay = sin(18.0 * ray.x - 24.0 * ray.z + 4.3 * cover);
-    float rail = 1.0 - smoothstep(0.01, 0.035 + 0.35 * footprint, abs(ray.y + 0.096));
-    rail *= smoothstep(0.36, 0.78, abs(bay)) * min(1.0, 0.054 / max(0.001, footprint));
-    float turf = smoothstep(0.13, 0.65, -ray.y);
-    vec3 field = vec3(0.09, 0.117, 0.074) * turf + vec3(0.69, 0.72, 0.81) * rail;
+    // Break up the rail behind silhouettes reflected from the apron.
+    // The pale apron and grass also reflect across the dark pupil below it.
+    float bay = sin(12.0 * ray.x - 9.0 * ray.z + 5.7 * cover.r);
+    float rail = 1.0 - smoothstep(0.002, 0.047 + 0.47 * footprint, abs(ray.y + 0.245 + 0.08 * ray.x));
+    float clearing = 0.38 * bay + 1.35 * (cover.r - 0.5) + 0.47 * cover.g;
+    rail *= smoothstep(-0.34, 0.97, clearing) * min(1.0, 0.04 / max(0.001, footprint));
+    float turf = smoothstep(0.19, 0.64, -ray.y);
+    vec3 field = mix(vec3(0.19,0.22,0.27), vec3(0.084,0.094,0.061), turf)
+      * (0.17 + 1.71 * cover.r) + vec3(0.57, 0.62, 0.71) * rail;
     // The clear tear film is much smoother than the environment-lit coat.
     // Resolve bright clouds and compress only the solar disk. A broken
     // second reflection just below the canopy comes from the stand windows.
     vec3 clouds = mix(radiance, vec3(dot(radiance, vec3(0.25, 0.55, 0.20))), 0.52);
     vec3 skylight = min(6.0 * clouds, vec3(9.0)) + vec3(0.39, 0.52, 0.64);
     float windows = 1.0 - smoothstep(0.0, 0.025 + 0.5 * footprint, abs(ray.y - 0.055));
-    field += vec3(1.25, 1.45, 1.51) * windows * smoothstep(0.59, 0.91, abs(bay))
+    field += vec3(1.25, 1.45, 1.51) * windows * smoothstep(0.52, 0.91, -bay)
       * min(1.0, 0.033 / max(0.001, footprint));
     vec3 reflected = mix(field, skylight, sky);
     vec3 reflection = (reflected * fresnel + specularSun) * brow;
@@ -166,6 +176,10 @@ const fragment = /* glsl */ `
     // The lid shades the iris behind the cornea. The wet outer surface
     // already sees the brow in reflection, right up to the moving margin.
     float shade = 0.28 + 0.72 * smoothstep(0.01, 0.48, upper - p.y);
+    // The lower lid screens the iris behind the tear film. Keep the
+    // waterline outside that shadow as it follows the lid through a blink.
+    float lowerGap = p.y - lower;
+    shade *= 0.28 + 0.72 * smoothstep(0.01, 0.32, lowerGap);
     // The lid and the outer fold occlude the wide band of sky towards
     // either corner. Expose the curved central reflection between them.
     float opening = smoothstep(0.0, 0.35, upper - p.y + 0.04);
@@ -174,7 +188,8 @@ const fragment = /* glsl */ `
     // margin. Average over the lid when the eye is only a few pixels.
     float lashes = smoothstep(0.43, 0.74, noise3(vec3(0.81 * p.x + 0.07 * ray.x, 0.035 * ray.y, uGroom.z)).g)
       * smoothstep(0.17, 0.61, ray.y) * (1.0 - smoothstep(0.0004, 0.0024, pixel));
-    float glint = (0.17 + 2.05 * aperture) * (1.0 - 0.35 * lashes);
+    float glint = (0.17 + 2.05 * aperture) * (1.0 - 0.35 * lashes)
+      * (0.28 + 0.72 * smoothstep(0.0, 0.19, lowerGap));
     outgoingLight = irisLight(vIris, pixel, daylight) * shade + reflection * glint;
     float gap = min(upper - p.y, p.y - lower) - 1.5 * max(abs(p.x) - 1.0, 0.0);
     float aa = clamp(fwidth(gap), 0.025, 0.38);
@@ -236,11 +251,19 @@ const fragment = /* glsl */ `
 export function eyeMaterial({ uGroom, uLid, uFlare }: Pick<CoatUniforms, "uGroom" | "uLid" | "uFlare">,
   { body, dapple }: { body: string; dapple: boolean }) {
   const material = new THREE.MeshStandardMaterial({ color: "#16100e", roughness: 0.16 });
+  // Keep the iris brown even on a grey. Copper coats bias it towards
+  // chestnut, with a stable value shared by both eyes of each runner.
+  const coat = new THREE.Color(body);
+  const warm = dapple ? 0 : THREE.MathUtils.smoothstep(coat.r - coat.b, 0.01, 0.27);
+  const pigment = new THREE.Color(0.028, 0.015, 0.0096)
+    .lerp(new THREE.Color(0.055, 0.021, 0.0077), warm)
+    .multiplyScalar(0.83 + 0.41 * uGroom.value.y);
   material.customProgramCacheKey = () => "horse-eye";
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, noise3DUniform(), {
       uGroom, uLid, uFlare, uSilver: { value: dapple ? 1 : 0 },
-      uLidCoat: { value: new THREE.Color(body).multiplyScalar(dapple ? 0.42 : 0.72) },
+      uLidCoat: { value: coat.clone().multiplyScalar(dapple ? 0.42 : 0.72) },
+      uIrisPigment: { value: pigment },
     });
     shader.vertexShader = MOUTH_GLSL + "uniform float uFlare;\n" + orbit +
       shader.vertexShader.replace("#include <begin_vertex>", vertex);
