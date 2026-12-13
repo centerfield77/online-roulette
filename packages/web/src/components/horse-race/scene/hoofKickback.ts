@@ -362,6 +362,94 @@ const CLOUD_FRAGMENT = /* glsl */ `
   }
 `;
 
+// The sole first pushes out a thin muddy sheet. These radial strips sit in
+// the plane of the track, unlike the higher camera-facing spray at toe-off.
+// Extra triangles on the rim detach and fall back under gravity.
+function splashShape() {
+  const spokes = 36;
+  const positions: number[] = [], triangles: number[] = [];
+  for (let i = 0; i < spokes; i++) {
+    const angle = i * 2 * Math.PI / spokes;
+    const j = positions.length / 3, next = ((i + 1) % spokes) * 7;
+    for (const r of [0.03, 0.36, 0.76, 1]) positions.push(Math.cos(angle), Math.sin(angle), r);
+    for (let k = 0; k < 3; k++) triangles.push(j+k, next+k, j+k+1, next+k, next+k+1, j+k+1);
+    for (const tag of [-1, -2, -3]) positions.push(Math.cos(angle), Math.sin(angle), tag);
+    triangles.push(j+4, j+5, j+6);
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setIndex(triangles);
+  return geometry;
+}
+
+const SPLASH_VERTEX = /* glsl */ `
+  ${ATTRIBUTES}
+  varying vec4 wave;
+  varying vec2 detail;
+  void main() {
+    float t = max(0.0, clock - launch.w);
+    if (t >= velocity.w) {
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      return;
+    }
+    bool detached = position.z < 0.0;
+    vec2 axis = position.xy;
+    vec2 seed = fract(sin(vec2(dot(axis, vec2(31.62, 9.14)), dot(axis, vec2(9.25, 11.36))) + particle.x) * 873.34);
+    float r = detached ? 1.0 : position.z;
+    float push = particle.y * (0.80 - 0.31 * axis.x + 0.28 * seed.x);
+    float speed = (1.35 + 1.32 * seed.y) * push;
+    float lift = (0.58 + 0.95 * seed.x) * push;
+    float flight = min(t, 2.0 * lift / 9.81);
+    if (detached) {
+      speed *= 1.04 + 0.33 * seed.x;
+      lift *= 1.06 + 0.51 * seed.y;
+      flight = t;
+    }
+    float h = max(0.0, flight * (lift - 4.905 * flight));
+    if (!detached) h *= 1.0 - 0.58 * smoothstep(0.068, 0.19, t);
+    vec2 q = axis * vec2(0.085, 0.069) * min(1.0, 2.78 * r);
+    q += (axis - vec2(0.29, 0.0)) * speed * r * flight / (1.0 + 2.6 * flight);
+    vec2 d = mat2(velocity.xz, vec2(-velocity.z, velocity.x)) * q;
+    float height = 0.005 + q.x * velocity.y + h * r * r;
+    vec4 mv = viewMatrix * vec4(launch.xyz + vec3(d.x, height, d.y), 1.0);
+    float breakUp = smoothstep(0.032, 0.19, t);
+    float fade = 1.0 - smoothstep(0.16, velocity.w, t);
+    detail = axis * r;
+    if (detached) {
+      detail = position.z == -1.0 ? vec2(-1.73, -1.0) : position.z == -2.0 ? vec2(1.73, -1.0) : vec2(0.0, 2.0);
+      float radius = (0.0022 + 0.0056 * seed.x * seed.x) * particle.y;
+      vec2 motion = (mat3(viewMatrix) * vec3(d.x / max(t, 0.001), lift - 9.81 * t, d.y / max(t, 0.001))).xy;
+      mv.xy += detail * radius + 0.0013 * motion * detail.y;
+      fade *= smoothstep(0.01, 0.045, t) * smoothstep(0.0, 0.02, h);
+    }
+    wave = vec4(detached ? -1.0 : r, seed.y, breakUp, fade * particle.z);
+    gl_Position = projectionMatrix * mv;
+  }
+`;
+
+const SPLASH_FRAGMENT = /* glsl */ `
+  ${NOISE3D_GLSL}
+  varying vec4 wave;
+  varying vec2 detail;
+  void main() {
+    bool bead = wave.x < 0.0;
+    vec4 grain = noise3(vec3(detail * 0.81, wave.y * 0.33));
+    float r = bead ? length(detail) : wave.x;
+    float lip = smoothstep(0.32, 0.89, r);
+    float gaps = smoothstep(0.18 + wave.z * 0.40, 0.61 + wave.z * 0.25, grain.r + grain.g * 0.18);
+    float coverage = bead ? 1.0 : mix(1.0 - wave.z * 0.63, gaps, lip);
+    coverage *= wave.w * (1.0 - smoothstep(0.71, 1.02, r));
+    if (coverage < 0.015) discard;
+    vec3 mud = vec3(0.053, 0.037, 0.026) * (0.46 + 1.15 * grain.g);
+    // Slivers of sky caught along the broken edge of the sheet.
+    float glint = bead ? smoothstep(0.33, 0.83, detail.y) : lip * smoothstep(0.47, 0.79, grain.b);
+    vec3 color = mix(mud, vec3(0.43, 0.49, 0.58), glint * (0.45 + 0.39 * grain.r));
+    gl_FragColor = vec4(color, coverage);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }
+`;
+
 class StampPool {
   readonly mesh: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>;
   private readonly launch: THREE.InstancedBufferAttribute;
@@ -389,11 +477,12 @@ class StampPool {
     this.reset();
   }
 
-  emit(t: number, x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, size: number, appearance: number) {
+  emit(t: number, x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number,
+    size: number, appearance: number, seed = Math.random()) {
     const i = this.cursor;
     this.launch.setXYZW(i, x, y, z, t);
     this.velocity.setXYZW(i, vx, vy, vz, life);
-    this.particle.setXYZ(i, Math.random(), size, appearance);
+    this.particle.setXYZ(i, seed, size, appearance);
     this.launch.needsUpdate = this.velocity.needsUpdate = this.particle.needsUpdate = true;
     this.mesh.geometry.instanceCount = Math.max(this.mesh.geometry.instanceCount, i + 1);
     this.mesh.visible = true;
@@ -447,6 +536,7 @@ export class HoofKickback {
   private readonly clods: StampPool;
   private readonly cloud: StampPool;
   private readonly prints: StampPool;
+  private readonly splash: StampPool;
   private surface: TrackSurface = "turf";
   private readonly wet = { value: 0 };
   private readonly earthColor = new THREE.Color();
@@ -468,11 +558,18 @@ export class HoofKickback {
       vertexShader: PRINT_VERTEX, fragmentShader: PRINT_FRAGMENT, transparent: true, depthWrite: false,
       polygonOffset: true, polygonOffsetUnits: -2, uniforms: { ...shared, wet: this.wet },
     }), 384);
+    const water = new THREE.ShaderMaterial({
+      vertexShader: SPLASH_VERTEX, fragmentShader: SPLASH_FRAGMENT, transparent: true, depthWrite: false,
+      side: THREE.DoubleSide, uniforms: shared,
+    });
+    water.forceSinglePass = true;
+    this.splash = new StampPool(splashShape(), water, 80);
+    this.splash.mesh.name = "hoof-splash";
     this.prints.mesh.name = "hoof-impressions";
     this.clods.mesh.name = "hoof-fragments";
     this.cloud.mesh.name = "sand-plume";
     this.prints.mesh.renderOrder = -2;
-    this.points.add(this.clods.mesh, this.cloud.mesh, this.prints.mesh);
+    this.points.add(this.clods.mesh, this.cloud.mesh, this.prints.mesh, this.splash.mesh);
     this.setStyle("turf", 0);
   }
 
@@ -484,6 +581,18 @@ export class HoofKickback {
     this.sandColor.set("#a78665").lerp(this.wetEarth, wet);
     this.dustColor.set("#e0c8a2").lerp(this.wetEarth, wet * 0.70);
     this.reset();
+  }
+
+  land(x: number, groundY: number, z: number, speed: number, dirX: number, dirZ: number, grade: number, surface: TrackSurface) {
+    if (surface !== "dirt" || this.wet.value <= 0.35 || speed <= 1.5) return;
+    // Fix the variation at the point of contact, independent of frame rate.
+    const seed = THREE.MathUtils.euclideanModulo(12.37 * x + 5.71 * z, 1);
+    const water = THREE.MathUtils.smoothstep(this.wet.value, 0.35, 1);
+    const press = THREE.MathUtils.smoothstep(speed, 1.5, 15) * (0.52 + 0.48 * water);
+    // A short, compact bruise below the sheet. Do not add a long tear until toe-off.
+    this.prints.emit(this.clock.value, x, groundY + 0.006, z, dirX, 0, dirZ, 0.68, 0.089, 0, seed);
+    this.splash.emit(this.clock.value, x, groundY, z, dirX, grade, dirZ, 0.32,
+      press * (0.76 + 0.24 * seed), water * (0.68 + 0.28 * seed), seed);
   }
 
   emit(x: number, groundY: number, z: number, speed: number, dirX: number, dirZ: number, surface = this.surface) {
@@ -534,12 +643,14 @@ export class HoofKickback {
     this.clods.update(this.clock.value);
     this.cloud.update(this.clock.value);
     this.prints.update(this.clock.value);
+    this.splash.update(this.clock.value);
   }
 
   reset() {
     this.clods.reset();
     this.cloud.reset();
     this.prints.reset();
+    this.splash.reset();
     this.clock.value = 0;
   }
 
@@ -547,5 +658,6 @@ export class HoofKickback {
     this.clods.dispose();
     this.cloud.dispose();
     this.prints.dispose();
+    this.splash.dispose();
   }
 }

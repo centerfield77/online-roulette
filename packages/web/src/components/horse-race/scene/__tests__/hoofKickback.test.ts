@@ -64,6 +64,42 @@ it("separates suspended dust from the low spray and suppresses the haze on a wet
   fx.dispose();
 });
 
+it("presses wet dirt at touchdown, independent of the later kick and of adjacent turf", () => {
+  const fx = kickback();
+  const wave = fx.points.getObjectByName("hoof-splash") as THREE.Mesh<THREE.InstancedBufferGeometry>;
+  const land = (surface: "dirt" | "turf", v = 17) => fx.land(4, 1.2, 6, v, 0.6, 0.8, -0.024, surface);
+  for (const wetness of [0, 0.35]) {
+    fx.setStyle("dirt", wetness);
+    land("dirt");
+    expect(fx.points.children.some(mesh => mesh.visible)).toBe(false);
+  }
+  fx.setStyle("dirt", 1);
+  land("turf");
+  land("dirt", 0);
+  expect(wave.visible).toBe(false);
+  land("dirt");
+  expect(wave.geometry.instanceCount).toBe(1);
+  expect(fx.points.getObjectByName("sand-plume")!.visible).toBe(false);
+  const launch = wave.geometry.getAttribute("launch"), slope = wave.geometry.getAttribute("velocity");
+  expect([launch.getX(0), launch.getZ(0)]).toEqual([4, 6]);
+  expect(launch.getY(0)).toBeCloseTo(1.2);
+  expect(slope.getX(0)).toBeCloseTo(0.6);
+  expect(slope.getY(0)).toBeCloseTo(-0.024);
+  expect(slope.getZ(0)).toBeCloseTo(0.8);
+  const strength = wave.geometry.getAttribute("particle").getY(0);
+  fx.update(0.4);
+  expect(wave.visible).toBe(false);
+  expect(fx.points.getObjectByName("hoof-impressions")!.visible).toBe(true);
+  fx.setStyle("dirt", 0.7);
+  land("dirt");
+  expect(wave.visible).toBe(true);
+  expect(wave.geometry.getAttribute("particle").getY(0)).toBeLessThan(strength);
+  fx.reset();
+  expect(wave.geometry.instanceCount).toBe(0);
+  expect(fx.points.children.some(mesh => mesh.visible)).toBe(false);
+  fx.dispose();
+});
+
 it("throws denser, heavier spray on wet sand without a lingering cloud", () => {
   const fx = kickback();
   const particles = (name: string) =>

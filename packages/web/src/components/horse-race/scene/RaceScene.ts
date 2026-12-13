@@ -286,7 +286,7 @@ export class RaceScene {
   /** 旗の布を動かす物理エンジン。WebAssembly を読み込むまでは頂点シェーダーで旗を揺らす */
   private softWorld: SoftBodyWorld | null = null;
   private readonly horseWind = new THREE.Vector3();
-  private readonly hindHoof = new THREE.Vector3();
+  private readonly contactHoof = new THREE.Vector3();
   private clothFlags: ClothFlags | null = null;
   private courseMarks = new THREE.Group();
   private courseDisposables: Array<{ dispose: () => void }> = [];
@@ -798,7 +798,11 @@ export class RaceScene {
     // its shader and texture are resident before the countdown.
     const slips = this.tickets.mesh;
     const visible = slips.visible, count = slips.count;
+    // Prime the airborne debris and wet splash before a turf-to-dirt transition.
+    // The instanced pools are empty at the gate, so this leaves no visible marks.
+    const hiddenPools = this.dust.points.children.filter(mesh => !mesh.visible);
     try {
+      for (const mesh of hiddenPools) mesh.visible = true;
       for (const station of [plan.cuts[plan.cuts.length - 1], plan.winner]) {
         slips.visible = upset && station !== plan.winner;
         slips.count = Math.min(1, slips.instanceMatrix.count);
@@ -816,6 +820,7 @@ export class RaceScene {
     } finally {
       slips.visible = visible;
       slips.count = count;
+      for (const mesh of hiddenPools) mesh.visible = false;
       this.sun.position.copy(sunOrigin);
       this.sun.target.position.copy(targetOrigin);
       this.renderer.setRenderTarget(prev);
@@ -1506,20 +1511,23 @@ export class RaceScene {
       horse.finishAlignment = 1 - THREE.MathUtils.smootherstep(Math.abs(raw - FINISH_X), 0.48, 7.5);
       horse.update(Math.min(dt, 0.12), this.speeds[i], effort, raw > FINISH_X ? undefined : elapsed,
         turnLean, runOut, x - this.startX, elapsed);
-      if (horse.hoofStrikes && this.speeds[i] > 1.5) {
+      const landings = this.surface === "dirt" && GOING_WETNESS[this.going] > 0.35 ? horse.hoofLandings : 0;
+      if (!seek && (horse.hoofStrikes || landings) && this.speeds[i] > 1.5) {
         // 接地影と同じ蹄底を使う。歩幅と進路が変わっても足跡と砂煙の起点を合わせる。
         const dirX = Math.cos(horse.root.rotation.y), dirZ = -Math.sin(horse.root.rotation.y);
-        for (let side = 0; side < 2; side++) {
-          if (!(horse.hoofStrikes & (1 << side))) continue;
-          const sole = horse.getHoofPosition(side, this.hindHoof);
+        for (let leg = 0; leg < 4; leg++) {
+          const bit = 1 << leg;
+          if (!((horse.hoofStrikes | landings) & bit)) continue;
+          const sole = horse.getHoofPosition(leg, this.contactHoof);
           const x0 = p.x + dirX * sole.x - dirZ * sole.z;
           const z0 = p.z + dirZ * sole.x + dirX * sole.z;
-          // Project the actual toe-off into chute coordinates. The two
-          // hind hooves can be on opposite surfaces while changing lanes.
+          // Feet can straddle the turf/dirt boundary in the chute.
           const along = (x0 - p.x) * p.dirX + (z0 - p.z) * p.dirZ;
           const across = (z0 - p.z) * p.dirX - (x0 - p.x) * p.dirZ;
-          this.dust.emit(x0, p.y + horse.groundGrade * along, z0, this.speeds[i], dirX, dirZ,
-            raceSurfaceAt(this.surface, this.path, x + along, z + across));
+          const surface = raceSurfaceAt(this.surface, this.path, x + along, z + across);
+          const y0 = p.y + horse.groundGrade * along;
+          if (landings & bit) this.dust.land(x0, y0, z0, this.speeds[i], dirX, dirZ, horse.groundGrade, surface);
+          if (horse.hoofStrikes & bit) this.dust.emit(x0, y0, z0, this.speeds[i], dirX, dirZ, surface);
         }
       }
     });
@@ -1536,6 +1544,7 @@ export class RaceScene {
 
   /** レース内部時刻 t の位置へ馬を飛ばす（リプレイの始まりと終わり）。速さも t の時点の速さにそろえる */
   private jumpHorsesTo(race: RaceSimulation, t: number) {
+    this.dust.reset();
     const target = race.target;
     const courseLength = FINISH_X - this.startX;
     const step = 1 / 60;

@@ -187,6 +187,27 @@ it.each([30, 60, 120])("holds each planted toe on the actual curved path at %d f
   }
 });
 
+it("detects one landing per hoof without firing on replay cuts or during stance", () => {
+  const contacts = new GallopContacts(), gait = new GallopLeg();
+  const track = new Vector3();
+  const step = (cycles: number[], travel = speed / 60) => {
+    track.x += travel;
+    contacts.advance(track, 0, speed / 60);
+    cycles.forEach((cycle, index) => {
+      gait.sample(index >= 2, index % 2 === 1, cycle, speed, cadence, 0);
+      contacts.correct(index, index >= 2 ? 0.64 : -0.64, 0.23, gait);
+    });
+    return contacts.landings;
+  };
+  expect(step([0.8, 0.9, 0.7, 0.6])).toBe(0);
+  expect(step([0.01, 0.02, 0.94, 0.9])).toBe(0b0011);
+  expect(step([0.05, 0.06, 0.01, 0.94])).toBe(0b0100);
+  expect(step([0.09, 0.1, 0.05, 0.02])).toBe(0b1000);
+  expect(step([0.13, 0.14, 0.09, 0.06])).toBe(0);
+  expect(step([0.8, 0.8, 0.9, 0.9])).toBe(0);
+  expect(step([0, 0, 0, 0], 30)).toBe(0);
+});
+
 it("discards the previous print on a replay seek into the same stance", () => {
   const prints = new GallopContacts(), gait = new GallopLeg();
   const track = new Vector3();

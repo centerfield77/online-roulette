@@ -117,6 +117,8 @@ export class HorseModel {
   private readonly disposables: Array<{ dispose: () => void }> = [];
   /** Bits for left/right hind hoof leaving the turf during this frame. */
   hoofStrikes = 0;
+  /** All four feet, on contact rather than at the end of stance. */
+  hoofLandings = 0;
   /** Local rise per metre along the track. Zero on the paddock floor. */
   groundGrade = 0;
   /** Weight of the timing plane constraint as the horse passes the post. */
@@ -419,6 +421,7 @@ export class HorseModel {
 
   private poseHorse(dt: number, speed: number, raceElapsed: number | undefined, newRacePose: boolean, distance?: number) {
     this.hoofStrikes = 0;
+    this.hoofLandings = 0;
     const previousRaceTime = this.lastRaceTime;
     this.lastRaceTime = raceElapsed ?? -1;
     if (newRacePose) {
@@ -511,6 +514,7 @@ export class HorseModel {
       leg.upper.position.z = z + drift;
       this.placeHoof(leg, gait.target.x, gait.target.y, gait.target.z, 1 - launch, launch);
     }
+    this.hoofLandings = this.contacts.landings;
   }
 
   private poseEars(gallop = 0) {

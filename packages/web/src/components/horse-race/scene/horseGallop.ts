@@ -160,8 +160,11 @@ export class GallopContacts {
   private sin = 0;
   private continuous = false;
   private launch = false;
+  /** Bits for the hooves which first carried weight on this frame. */
+  landings = 0;
 
   advance(position: Vector3, yaw: number, travel: number, launch = false) {
+    this.landings = 0;
     const delta = Math.hypot(position.x - this.x, position.z - this.z);
     // The smoothed speed lags the first strides out of the stalls.
     // Allow acceleration but reject a seek, even into the same stance.
@@ -178,6 +181,7 @@ export class GallopContacts {
     const print = this.prints[index];
     const grounded = this.launch ? leg.target.y < 0.001 : leg.swing === 0;
     if (grounded) {
+      if (this.continuous && !print.planted) this.landings |= 1 << index;
       const toe = hipX + leg.toeX;
       print.hold = 1;
       if (!this.continuous || !print.planted) {
