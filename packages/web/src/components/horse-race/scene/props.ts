@@ -207,15 +207,17 @@ export const LED_MODULE_GLSL = /* glsl */ `
 
 const LED_FRAGMENT = /* glsl */ `
   {
-    // 主に文字の輪郭付近に広がり、一部が離れた暗部にも届く。
-    // 画素の投影幅に応じたミップを使い、ズーム時も輪郭は保つ。
-    vec3 nearLight = texture2D(map, vMapUv, 1.22).rgb;
-    vec3 farLight = texture2D(map, vMapUv, 2.58).rgb;
+    // 文字の縁のにじみは隣の灯まで。広い光暈は明るい灯が集まる所だけに残す。
+    // 縮小時は 1 画素に入る灯の数が増えるため、細い分数の隙間まで埋めないようにする。
+    vec3 nearLight = texture2D(map, vMapUv, 0.84).rgb * diffuse;
+    vec3 farLight = texture2D(map, vMapUv, 2.35).rgb * diffuse;
+    float energy = dot(farLight, vec3(0.2126, 0.7152, 0.0722));
+    vec3 glow = mix(nearLight, farLight, 0.24 * smoothstep(0.06, 0.48, energy));
     // The video may not yet be available. Keep unlit glass across that
     // part of the screen instead of stretching the first column into it.
     float activePanel = step(0.0, vMapUv.x);
-    vec3 surround = mix(nearLight, farLight, 0.46) * activePanel * diffuse;
-    diffuseColor.rgb = applyLedModules(diffuseColor.rgb * activePanel, surround, vScreenUv);
+    vec3 surround = mix(diffuseColor.rgb, glow, 0.54 + 0.20 * uWetness);
+    diffuseColor.rgb = applyLedModules(diffuseColor.rgb * activePanel, surround * activePanel, vScreenUv);
   }
 `;
 

@@ -60,7 +60,8 @@ export function drawVisionBoard(ctx: CanvasRenderingContext2D, info: VisionInfo 
   const text = (value: string, x: number, y: number, size: number, width: number, color = WHITE,
     align: CanvasTextAlign = "center", spacing = 0) => {
     ctx.fillStyle = color;
-    ctx.font = `bold ${size}px ${FONT}`;
+    // 横線が密な「確定」「馬場」や馬名でも、発光後に字の内側がつぶれない太さ。
+    ctx.font = `500 ${size}px ${FONT}`;
     ctx.letterSpacing = `${spacing}px`;
     ctx.textAlign = align;
     ctx.fillText(value, x, y, width);
@@ -135,7 +136,7 @@ export function drawVisionBoard(ctx: CanvasRenderingContext2D, info: VisionInfo 
     ctx.arc(77, y, 35, 0, 2 * Math.PI);
     ctx.fillStyle = "#0a49c2";
     ctx.fill();
-    text(rank, 77, y + 3, 48, 62);
+    text(rank, 77, y + 3, 48, 62, WHITE, "center", 1);
     if (entry) digits(String(entry.number), 226, y, 63, 154);
     if (margin) gap(margin, y + 44);
   });

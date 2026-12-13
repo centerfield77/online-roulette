@@ -44,7 +44,8 @@ export function drawNumerals(
   ctx.lineCap = "square";
   ctx.lineJoin = "round";
   ctx.strokeStyle = color;
-  ctx.lineWidth = 15;
+  // 1 と 7 の上端、6 と 8 の内側がつぶれないよう、大きく映る馬番の線幅を抑える。
+  ctx.lineWidth = height >= 50 ? 12.5 : 13.5;
   let at = 0;
   for (const { char, x } of run.cells) {
     if (!paths.has(char)) paths.set(char, new Path2D(figures[char]));
