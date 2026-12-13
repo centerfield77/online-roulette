@@ -198,6 +198,20 @@ const COAT_RELIEF = /* glsl */ `
   uniform vec3 uGroom;
   uniform sampler2D uNeckImage;
   varying vec3 vNeckUV;
+  // The same volume supplies a clod centre, the size of that particular
+  // splash and the grit that breaks off its rim. Pull the edges along
+  // the guard hairs, less so on woven wraps. Fade to the mean coverage
+  // before the small deposits can sparkle in a tracking shot.
+  vec2 sandMarks(vec4 cell, vec4 grain, float hair, float cloth, float wet, float span) {
+    float resolved = 1.0 - smoothstep(0.004, 0.017, span);
+    float fibres = (0.41 * (grain.g - 0.5) + 0.33 * (hair - 0.5)) * (1.0 - 0.43 * cloth);
+    float grains = 0.62 * (cell.g - 0.5) + fibres;
+    float radius = 0.026 + 0.245 * cell.a * cell.a + 0.076 * wet;
+    float rim = 0.15 - 0.081 * wet + min(0.17, 14.0 * span);
+    float clod = smoothstep(-rim, rim, radius - cell.b + grains + 0.24 * (cell.r - 0.5));
+    float flakes = smoothstep(0.074, 0.265, grains + 0.28 * (cell.r - 0.5));
+    return mix(vec2(0.026 + 0.049 * wet, 0.11), vec2(clod, flakes), resolved);
+  }
   float neckGrain(vec3 p) {
     // Round the change of direction at the base of the neck. A hard
     // corner gives two different tangents on either side of a single hair.
@@ -631,16 +645,17 @@ const COAT_COLOR = /* glsl */ `
       // Use bind coordinates, never the rotating leg's world height.
       if (uSand.x > 0.0) {
         float wet = uSand.y;
-        vec4 spatter = noise3(vCoatPart * vec3(4.6, 3.2, 4.6) + uGroom);
+        vec4 spatter = noise3(vCoatPart * vec3(5.7, 3.7, 5.7) + uGroom);
         float low = 1.0 - smoothstep(0.08, 0.81, vCoatPart.y + 0.28 * (coatCloud.g - 0.5));
         float facing = smoothstep(0.61, 0.93, vCoatPart.x);
         float splash = (0.40 + 0.60 * facing) * (1.0 - smoothstep(0.68, 1.55, vCoatPart.y));
-        float spots = 1.0 - smoothstep(0.08, 0.25, spatter.b + 0.18 * (hair - 0.5) - 0.092 * spatter.a);
-        float dust = low * (0.24 + 0.63 * spatter.r + 0.21 * hair);
-        float stuck = uSand.x * min(0.94, dust + spots * (0.20 + 0.77 * wet) * splash);
+        vec2 marks = sandMarks(spatter, coatGrain, hair, fabric, wet, pixelSpan);
+        float dust = low * (0.20 + 0.61 * spatter.r + 0.21 * hair + 0.35 * marks.y);
+        float spots = marks.x * (0.17 + 0.73 * wet) + 0.18 * marks.y;
+        float stuck = uSand.x * min(0.94, dust + spots * splash);
         vec3 sand = mix(vec3(0.34, 0.232, 0.136), vec3(0.095, 0.058, 0.036), wet);
         diffuseColor.rgb = mix(diffuseColor.rgb, sand * (0.48 + spatter.g), stuck);
-        raisedEdge += 0.0016 * stuck * spots;
+        raisedEdge += 0.00083 * stuck * spots * (1.0 - smoothstep(0.003, 0.012, pixelSpan));
         shine *= 1.0 - stuck * (0.93 - 0.51 * wet);
         sweatFilm += stuck * wet * 0.6;
       }
@@ -904,16 +919,15 @@ const COAT_COLOR = /* glsl */ `
       if (uSpray > 0.0) {
         // Bind the flecks to the face even as the nostrils open. Keep the
         // airway, eyelids and inside of the mouth free of the sand layer.
-        vec4 splash = noise3(vCoatPart * vec3(3.6, 5.6, 5.2) + uGroom);
+        vec4 splash = noise3(vCoatPart * vec3(4.1, 6.1, 6.5) + uGroom);
         float wet = uSand.y;
         float exposed = smoothstep(-0.054, 0.090, vCoatPart.y + 0.32 * (vCoatPart.x - 0.22))
           * smoothstep(0.068, 0.25, vCoatPart.x) * (1.0 - socket) * (1.0 - cavity) * (1.0 - mouth);
-        float fleck = 1.0 - smoothstep(0.06, 0.26, splash.b - 0.072 * splash.a + 0.12 * fibres.g);
-        float fine = smoothstep(0.53, 0.82, coatGrain.b + 0.41 * fibres.r);
-        float deposit = uSpray * exposed * (0.094 * splash.r + 0.22 * fine + (0.34 + 0.49 * wet) * fleck);
+        vec2 marks = sandMarks(splash, coatGrain, hair, fabric, wet, pixelSpan);
+        float deposit = uSpray * exposed * (0.106 * splash.r + 0.19 * marks.y + (0.14 + 0.64 * wet) * marks.x);
         vec3 loam = mix(vec3(0.35, 0.24, 0.135), vec3(0.118, 0.071, 0.041), wet);
         diffuseColor.rgb = mix(diffuseColor.rgb, loam * (0.54 + splash.g), min(deposit, 0.92));
-        raisedEdge += 0.0019 * deposit * wet;
+        raisedEdge += 0.00091 * deposit * wet * (1.0 - smoothstep(0.003, 0.012, pixelSpan));
         shine *= max(0.0, 1.0 - deposit);
       }
     #endif

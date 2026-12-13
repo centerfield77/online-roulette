@@ -106,6 +106,35 @@ it("芦毛の頬と首の境目で同じ座標と毛根の模様を使う", () =
   texture.dispose();
 });
 
+it("脚と顔の泥粒は変形前の座標に固定し、遠くの細粒は画素の大きさに応じて平均化する", () => {
+  const seed = 4077630024, texture = new THREE.DataTexture(), uniforms = createCoatUniforms(texture, seed);
+  const common = {
+    color: racingCoat(seed).body, roughness: 0.64, dapple: false, gear: raceGear(seed), space: "part" as const, neck: texture,
+  };
+  const skin = createCoatMaterial(uniforms, {
+    ...common, skin: { socks: 0, darkPoints: true, webbing: 0, trim: "#fff", coat: texture },
+  });
+  const face = createCoatMaterial(uniforms, { ...common, facePlate: texture });
+  for (const material of [skin, face]) {
+    const shader = { ...THREE.ShaderLib.physical, uniforms: {} } as Parameters<typeof material.onBeforeCompile>[0];
+    material.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
+    expect(shader.uniforms.uSand).toBe(uniforms.uSand);
+    if (material === face) expect(shader.uniforms.uSpray).toBe(uniforms.uSpray);
+    const source = shader.fragmentShader;
+    const field = material === skin ? "spatter" : "splash";
+    expect(source).toContain(`vec4 ${field} = noise3(vCoatPart *`);
+    expect(source).toContain("float pixelSpan = length(fwidth(vCoatPart))");
+    expect(source).toContain(`sandMarks(${field}, coatGrain, hair, fabric, wet, pixelSpan)`);
+    const start = source.indexOf("vec2 sandMarks(");
+    const marks = source.slice(start, source.indexOf("}", start));
+    expect(marks).toMatch(/resolved = 1\.0 - smoothstep\(.+, span\)/);
+    expect(marks).toContain("vec2(clod, flakes), resolved");
+    expect(marks).not.toMatch(/texture|noise3|gl_FragCoord|uTime/);
+    material.dispose();
+  }
+  texture.dispose();
+});
+
 it("パドックの待ち時間に左右されず、リプレイでも同じ地点で同じ汗の量になる", () => {
   const seeds = [2475652791, 4115619848, 3303216448];
   for (const seed of seeds) {
