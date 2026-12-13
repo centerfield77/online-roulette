@@ -29,12 +29,20 @@ export const RACE_FACE = -0.724;
 
 /** Both ears sweep back under drive. One occasionally swivels out,
  * independently of the stride. Use the unwrapped phase for replay cuts. */
-export function gallopEarTurn(phase: number, seed: number, side: number, effort: number, runOut: number) {
+export function gallopEarTurn(phase: number, seed: number, side: number, effort: number, runOut: number, straight = 0) {
   const carriage = (seed >>> 4) % 131 / 130;
   const offset = (seed % 937) * 0.069;
+  // The jockey's drive depends on rank. Even a trailing horse listens
+  // back and then pricks an ear again over several strides in the stretch.
+  const focus = straight > 0 ? straight * (1 - runOut) * (0.67 - 0.15 * Math.cos(0.082 * phase + offset + 0.33 * side)) : 0;
+  const intent = Math.max(effort, focus);
   const listen = MathUtils.smootherstep(Math.cos(phase * (0.115 + 0.013 * side) + offset + side), 0.42, 0.99);
-  const pitch = 0.19 + 0.37 * carriage + 0.42 * effort + 0.047 * Math.sin(phase - 0.49);
-  return MathUtils.clamp(pitch * (1 - 0.8 * runOut) + listen * (0.24 - 0.38 * effort), 0, 1);
+  const pitch = 0.19 + 0.37 * carriage + 0.42 * intent + 0.047 * Math.sin(phase - 0.49);
+  const turn = pitch * (1 - 0.8 * runOut) + listen * (0.24 - 0.38 * intent);
+  // At full drive the ears listen back towards the rider, but the two
+  // cups need not lie equally flat. Release as the horse takes a pull.
+  const drive = MathUtils.smootherstep(intent, 0.28, 0.96) * (1 - runOut);
+  return MathUtils.clamp(MathUtils.lerp(turn, 0.98 - 0.065 * listen, 0.70 * drive), 0, 1);
 }
 
 // Set the long axis first, then swivel the cup about it. With a fixed
@@ -44,8 +52,16 @@ export function poseEar(ear: Object3D, seed: number, side: number, turn: number,
   const pitch = ((seed >>> 17) % 59) / 58;
   const length = ((seed >>> 4) % 41) / 40;
   const bias = ((seed >>> 12) % 23) / 22 - 0.5;
-  const rake = 0.49 + 0.24 * pitch + 0.18 * side * bias + (0.19 + 0.88 * gallop) * turn;
-  const out = 0.128 + 0.084 * spread + turn * (0.215 - 0.125 * gallop);
+  // Sweep the ears either side of the crest, not into the mane. Their
+  // roots are fixed to the skull so the pinnae follow the nod of the poll.
+  // https://www.jra.go.jp/datafile/seiseki/g1/sprint/result/photo/2024-1.jpg
+  const pin = gallop * MathUtils.smootherstep(turn, 0.50, 0.98);
+  const upright = 0.49 + 0.24 * pitch + 0.18 * side * bias + (0.19 + 0.88 * gallop) * turn;
+  // A shorter ear also has a shallower base inside the skull. Limit
+  // its backwards tilt so the buried end stays under the skin.
+  const folded = 1.847 + 0.088 * length + 0.045 * pitch + 0.028 * side * bias + 0.32 * (turn - 1);
+  const rake = MathUtils.lerp(upright, folded, pin);
+  const out = 0.128 + 0.084 * spread + turn * (0.215 - 0.125 * gallop) + 0.228 * pin;
   const swivel = 0.19 + 0.22 * spread + turn * (1.48 + 0.74 * gallop);
   ear.position.set(0.012, 0.132, side * 0.086);
   ear.scale.set(1, 0.91 + 0.16 * length, 0.89 + 0.15 * pitch);
@@ -75,15 +91,21 @@ export class GallopCarriage {
     const p = phase - this.delay;
     const race = MathUtils.smootherstep(fraction, 0.22, 1);
     const extend = effort * race;
+    const drive = race * MathUtils.smootherstep(effort, 0.25, 0.96) * (1 - runOut);
     const settle = MathUtils.lerp(0.88, RACE_NECK + this.height, race);
-    // Peak reach follows the shoulder, with a smaller second pulse as
-    // the leading foot unloads. The trunk rotates under a steadier head.
-    const lift = Math.cos(p - 0.91);
+    // In a sprint the poll drops towards the leading forefoot contact.
+    // The jaw opens as the neck extends, so the muzzle reaches forwards
+    // instead of swinging down with the shoulder. Preserve the rider's
+    // stride clock and the independent high and low carriage of each horse.
+    // https://media.isbweb.org/images/documents/2025/archive_matterials_challis/jyvaskyla1995/abstracts_part_i.pdf#page=165
+    const sweep = p + 0.42 * drive;
+    const lift = Math.cos(sweep - 0.91);
     const reach = race * (1 - runOut) * (1 - lift) * 0.5;
     this.neck = settle + runOut * (0.084 + race * 0.069) - extend * 0.044 - 0.028 * reach + fraction * (
-      (0.073 + 0.025 * extend) * lift - 0.021 * Math.cos(p * 2 + 0.09)
-    );
+      (0.073 + 0.025 * extend) * lift - 0.021 * Math.cos(sweep * 2 + 0.09)
+    ) - drive * (0.060 + 0.24 * this.height + 0.009 * lift);
     const face = RACE_FACE + this.poll + extend * 0.052
+      + drive * (0.012 - 0.068 * lift)
       - fraction * (0.031 * Math.cos(p - 0.41) + 0.045 * Math.sin(p - 0.86));
     this.head = face - this.neck;
   }

@@ -1,5 +1,5 @@
-import { Euler, Vector3 } from "three";
-import { GallopCarriage, gallopPitch } from "../horseGait";
+import { Euler, Object3D, Vector3 } from "three";
+import { GallopCarriage, gallopEarTurn, gallopPitch, poseEar } from "../horseGait";
 import { gallopRoll } from "../horseGallop";
 import { headShape, NECK_LENGTH, NECK_ROOT, noseProjection } from "../horseAnatomy";
 
@@ -37,6 +37,66 @@ it("reaches forward at cruising speed and lifts the poll again in the run-out", 
   }
 });
 
+it.each([0, 3303216448, 4077630024, 2799717662])("追い比べでは前肢の着地に合わせて首を伸ばし、鼻先を前へ送る %i", seed => {
+  const horse = new GallopCarriage(seed);
+  const pose = (stride: number, effort: number) => {
+    const phase = stride * Math.PI * 2;
+    horse.pose(phase, 1, effort, 0);
+    const pitch = gallopPitch(phase, 1);
+    return {
+      face: pitch + horse.neck + horse.head,
+      neck: horse.neck + pitch,
+      nose: noseProjection(pitch, horse.neck, horse.head),
+    };
+  };
+  const high = pose(0.125, 1);
+  const cruise = pose(0.49, 0.2);
+  const drive = pose(0.49, 1);
+  expect(drive.neck).toBeLessThan(high.neck - 0.22);
+  expect(drive.face).toBeGreaterThan(high.face);
+  expect(drive.nose - cruise.nose).toBeGreaterThan(0.06);
+  expect(drive.nose - cruise.nose).toBeLessThan(0.12);
+  expect(pose(0.49, 0.2)).toEqual(cruise);
+});
+
+it("全力時は左右の耳を首の両側に伏せ、入線後に起こす", () => {
+  const ear = new Object3D();
+  const phase = 2 * Math.PI * 164.5;
+  for (const seed of [0, 3303216448, 4077630024, 2799717662]) {
+    const horse = new GallopCarriage(seed);
+    for (const side of [-1, 1]) {
+      const apex = (effort: number, runOut: number) => {
+        horse.pose(phase, 1, effort, runOut);
+        poseEar(ear, seed, side, gallopEarTurn(phase, seed, side, effort, runOut), 1);
+        const face = horse.neck + gallopPitch(phase, 1) + horse.head;
+        return new Vector3(-0.017, 0.17, 0.008).applyMatrix4(ear.matrix).sub(ear.position)
+          .applyEuler(new Euler(0, 0, face));
+      };
+      const drive = apex(1, 0);
+      expect(drive.x).toBeLessThan(-0.102);
+      expect(drive.y).toBeGreaterThan(0);
+      expect(drive.y).toBeLessThan(0.106);
+      expect(side * drive.z).toBeGreaterThan(0.02);
+      expect(apex(0, 1).y).toBeGreaterThan(drive.y);
+    }
+  }
+});
+
+it("後続馬も最終直線では数完歩かけて耳を伏せ、入線後は元の動きに戻る", () => {
+  for (const seed of [0, 2799717662, 0xffffffff]) {
+    for (const side of [-1, 1]) {
+      const turns = Array.from({ length: 360 }, (_, i) => {
+        const phase = 2 * Math.PI * (144 + i / 24);
+        return gallopEarTurn(phase, seed, side, 0, 0, 1);
+      });
+      expect(Math.max(...turns)).toBeGreaterThan(0.81);
+      expect(Math.max(...turns) - Math.min(...turns)).toBeGreaterThan(0.18);
+      expect(Math.max(...turns.slice(1).map((v, i) => Math.abs(v - turns[i])))).toBeLessThan(0.04);
+      expect(gallopEarTurn(1000, seed, side, 0, 1, 1)).toBe(gallopEarTurn(1000, seed, side, 0, 1));
+    }
+  }
+});
+
 it("コーナーでは鼻先を内に向け、胴体よりも両目の傾きを小さく保つ", () => {
   for (const seed of [47, 3303216448, 4115619848]) {
     const horse = new GallopCarriage(seed);
@@ -63,9 +123,9 @@ it("コーナーでは鼻先を内に向け、胴体よりも両目の傾きを�
   }
 });
 
-it("uses the foremost point of the actual lip, even when the head pitches", () => {
-  const mesh = headShape(), p = mesh.getAttribute("position");
-  const horse = new GallopCarriage(3303216448);
+it.each([0, 3303216448, 4077630024, 2799717662])("uses the foremost point of the actual lip, even when the head pitches %i", seed => {
+  const mesh = headShape(seed), p = mesh.getAttribute("position");
+  const horse = new GallopCarriage(seed);
   for (let i = 0; i < 60; i++) {
     const phase = i * Math.PI / 30, pitch = gallopPitch(phase, 1);
     horse.pose(phase, 1, 1, 0);

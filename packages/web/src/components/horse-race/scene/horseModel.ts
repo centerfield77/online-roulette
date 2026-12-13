@@ -541,10 +541,11 @@ export class HorseModel {
 
   private poseEars(gallop = 0) {
     const ear = this.earPose;
+    const straight = THREE.MathUtils.smootherstep(this.phase / (2 * Math.PI) - this.homeStraight.changeAt, 2, 15);
     for (let i = 0; i < 2; i++) {
       const side = i === 0 ? -1 : 1;
       const turn = this.walking.active ? this.walking.ears[i] :
-        gallop * gallopEarTurn(this.phase, this.spec.seed, side, this.riderFrame.effort, this.riderFrame.runOut ?? 0);
+        gallop * gallopEarTurn(this.phase, this.spec.seed, side, this.riderFrame.effort, this.riderFrame.runOut ?? 0, straight);
       poseEar(ear, this.spec.seed, side, turn, gallop);
       this.ears.setMatrixAt(i, ear.matrix);
     }
