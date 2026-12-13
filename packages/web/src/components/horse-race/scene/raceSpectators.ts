@@ -1,4 +1,6 @@
 import * as THREE from "three";
+import { portraitLandmarks as faces } from "./portraitLandmarks";
+import { retainStaffPortraits } from "./staffPortraits";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 import { coats, jacketPanels } from "./paddockSpectators";
 import { raceViewerShape, stance, viewerFoot } from "./raceViewerShape";
@@ -10,20 +12,6 @@ import { assignRaceLooks, gestures, portraitsPerSheet, sampleRaceViewer, type Ge
 import type { CrowdUniforms } from "./stands";
 import type { CourseUniforms } from "./surfaceCommon";
 
-// Eye centre, cheek radius and lip centre on each 1254px portrait sheet.
-// Open mouths sit lower on the smiling faces. Calibrate the hinge
-// separately to avoid moving the nose when a spectator calls out.
-const faces = [
-  [160, 140, 115, 244], [475, 142, 111, 248], [785, 142, 111, 250], [1102, 138, 118, 233],
-  [165, 453, 115, 560], [474, 446, 115, 549], [787, 452, 111, 553], [1102, 436, 110, 556],
-  [163, 764, 113, 866], [475, 766, 110, 877], [787, 756, 108, 878], [1103, 761, 110, 873],
-  [162, 1069, 114, 1182], [472, 1077, 111, 1181], [787, 1080, 111, 1194], [1103, 1075, 112, 1186],
-  // stand-supporter-faces.webp
-  [160, 132, 118, 246], [476, 144, 111, 251], [786, 140, 108, 254], [1102, 133, 119, 228],
-  [164, 453, 109, 568], [477, 443, 112, 551], [786, 454, 109, 561], [1101, 442, 119, 552],
-  [164, 764, 117, 871], [476, 765, 110, 883], [786, 748, 108, 878], [1102, 754, 108, 879],
-  [162, 1067, 119, 1184], [474, 1076, 105, 1180], [787, 1078, 109, 1199], [1105, 1081, 106, 1202],
-] as const;
 const outerwear = [...coats, "#a27a42", "#52685f", "#3c536d", "#694b3e", "#735767",
   "#657788", "#9e5944", "#4f5a51", "#a79c89", "#444446", "#75898b"];
 // In a wide shot a spectator can cover only one MSAA sample. Evaluating
@@ -933,14 +921,12 @@ export function createRaceViewers(
 ) {
   const group = new THREE.Group();
   const resources: { dispose(): void }[] = [];
-  const loadFaces = (sheet: string) => {
-    const texture = new THREE.TextureLoader().load(`${import.meta.env.BASE_URL}textures/race/${sheet}.webp`);
-    texture.colorSpace = THREE.SRGBColorSpace;
-    texture.anisotropy = 4;
-    resources.push(texture);
-    return texture;
-  };
-  const material = makeViewerMaterial(atlas, loadFaces("stand-portraits"), loadFaces("stand-supporter-faces"), uniforms);
+  const portraits = retainStaffPortraits();
+  const supporters = new THREE.TextureLoader().load(`${import.meta.env.BASE_URL}textures/race/stand-supporter-faces.webp`);
+  supporters.colorSpace = THREE.SRGBColorSpace;
+  supporters.anisotropy = 4;
+  resources.push(portraits, supporters);
+  const material = makeViewerMaterial(atlas, portraits.map, supporters, uniforms);
   const shadow = createSceneryShade((viewers.length + infield.length) * 3, 0.78);
   const shade = new THREE.Object3D();
   const shape = new THREE.Object3D(), tint = new THREE.Color();

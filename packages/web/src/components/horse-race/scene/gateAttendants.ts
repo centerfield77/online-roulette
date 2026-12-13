@@ -1,87 +1,25 @@
 import * as THREE from "three";
 import { attendantPhase } from "./gateStaffLayout";
 import { GateContact } from "./gateContact";
-import { gateUniform } from "./gateUniform";
+import { attendantUniform } from "./gateUniform";
+import { dressAttendant } from "./gateGuide";
+import { portraitLandmarks } from "./portraitLandmarks";
 import { GateWalk } from "./gateWalk";
 
 // Cross sections on each 256 x 512 tile, measured from the upper left.
 // The final coordinate is the half-depth in metres. Separate leg volumes
 // let the light reach the grass between the boots under an oblique sun.
 type Section = [row: number, left: number, right: number, depth: number];
-type Uniform = { body: Section[]; legs: [Section[], Section[]]; cuffs: { depth: number; rows: Section[] }[] };
-const uniforms: Uniform[] = [
-  { // Watching the horse in the near stall
-    body: [
-      [11,116,141,0.04], [23,102,153,0.11], [37,99,164,0.138], [46,99,155,0.117],
-      [61,106,155,0.099], [77,111,152,0.088], [83,107,146,0.095], [98,90,165,0.165],
-      [118,71,171,0.215], [150,64,184,0.226], [191,59,186,0.221], [235,68,194,0.215],
-      [246,84,186,0.181], [252,96,175,0.14],
-    ],
-    legs: [
-      [[243,89,138,0.103], [338,88,129,0.092], [406,76,114,0.085], [459,75,104,0.069],
-       [475,75,108,0.063], [492,73,121,0.062], [498,80,120,0.055]],
-      [[241,124,177,0.11], [344,129,174,0.09], [385,132,166,0.087], [409,129,169,0.083], [456,131,164,0.066],
-       [472,131,173,0.063], [486,131,194,0.06], [495,134,194,0.053]],
-    ],
-    cuffs: [
-      {depth:0.145,rows:[[187,83,100,0.016],[220,68,99,0.052],[249,72,98,0.047],[261,78,99,0.038],
-        [282,81,109,0.038],[293,87,104,0.025],[295,93,102,0.014]]},
-      {depth:-0.02,rows:[[190,159,180,0.027],[221,165,194,0.055],[247,173,197,0.041],[263,179,198,0.037],
-        [279,180,194,0.032],[284,185,190,0.014]]},
-    ],
-  },
-  { // Radio, elbow out
-    body: [
-      [11,87,111,0.042], [25,71,127,0.105], [37,58,131,0.14], [46,69,130,0.118],
-      [61,65,124,0.106], [78,69,129,0.089], [88,82,151,0.135], [112,67,186,0.205],
-      [142,58,212,0.232], [170,58,201,0.229], [190,58,179,0.231], [206,54,161,0.219],
-      [232,49,153,0.213], [241,56,153,0.19], [248,63,143,0.141],
-    ],
-    legs: [
-      [[235,59,111,0.11], [337,61,111,0.095], [420,72,115,0.087], [463,79,120,0.062],
-       [476,76,119,0.058], [487,54,115,0.055], [494,56,111,0.054]],
-      [[235,104,152,0.107], [353,103,153,0.093], [423,114,161,0.08], [465,121,160,0.065],
-       [485,92,160,0.06], [497,94,155,0.057]],
-    ],
-    cuffs: [{depth:-0.025,rows:[[193,68,86,0.028],[219,51,75,0.054],[244,42,65,0.041],[257,41,60,0.036],
-      [274,41,59,0.033],[282,47,57,0.021]]}],
-  },
-  { // Back to camera
-    body: [
-      [11,116,144,0.042], [26,102,155,0.111], [38,99,164,0.14], [48,99,157,0.121],
-      [68,109,157,0.101], [83,105,153,0.115], [99,78,173,0.176], [123,61,184,0.223],
-      [150,58,192,0.229], [180,53,195,0.229], [207,60,197,0.22], [245,68,201,0.21],
-      [251,85,179,0.155],
-    ],
-    legs: [
-      [[243,81,130,0.116], [346,79,124,0.102], [410,71,112,0.082], [456,75,105,0.066],
-       [481,77,114,0.058], [498,78,103,0.053]],
-      [[243,125,180,0.113], [358,124,175,0.091], [413,123,171,0.083], [458,123,163,0.064],
-       [481,128,184,0.062], [492,127,194,0.057], [498,127,181,0.054]],
-    ],
-    cuffs: [
-      {depth:-0.04,rows:[[192,77,91,0.031],[222,63,89,0.053],[254,70,88,0.035],[270,73,87,0.028],[281,77,83,0.012]]},
-      {depth:0.06,rows:[[192,162,178,0.027],[221,169,199,0.054],[250,176,199,0.042],[270,181,202,0.039],[286,184,195,0.017]]},
-    ],
-  },
-  { // Looking up at the starter
-    body: [
-      [11,110,134,0.044], [21,96,146,0.096], [38,89,156,0.14], [51,91,155,0.121],
-      [66,98,160,0.103], [79,98,159,0.099], [96,85,161,0.149], [125,67,164,0.203],
-      [163,66,181,0.228], [217,71,190,0.213], [241,77,189,0.211], [257,85,185,0.207],
-      [269,91,177,0.161],
-    ],
-    legs: [
-      [[252,84,130,0.106], [349,89,127,0.095], [422,77,122,0.081], [463,83,122,0.062],
-       [487,85,147,0.064], [498,91,146,0.052]],
-      [[252,114,185,0.113], [358,120,178,0.097], [425,126,166,0.084], [458,130,160,0.066],
-       [477,132,187,0.062], [490,133,192,0.053]],
-    ],
-    cuffs: [{depth:0.187,rows:[[179,100,119,0.017],[212,88,128,0.064],[246,99,132,0.054],[260,108,135,0.044],
-      [276,109,138,0.039],[290,114,135,0.032],[294,123,131,0.012]]}],
-  },
+const legs: [Section[],Section[]] = [
+  [[231,78,134,0.102], [292,76,127,0.099], [337,79,126,0.091], [358,75,122,0.09],
+   [412,73,115,0.081], [451,74,115,0.079], [464,75,111,0.072], [470,76,110,0.07],
+   [481,76,113,0.074],[490,78,111,0.095], [498,78,111,0.093]],
+  [[231,119,174,0.105],[292,128,177,0.094], [342,126,171,0.084], [363,134,175,0.088],
+   [414,138,177,0.088], [451,141,179,0.077], [464,142,181,0.078], [470,144,178,0.07],
+   [481,143,179,0.078], [490,141,178,0.094],[498,141,178,0.093]],
 ];
 
+const faceIndex = [2,9,15,3,9,15,2,3,15,9,3,2,9,15,3,2];
 const sides = 12;
 const hip = 0.89, collar = 1.47;
 interface Rig {
@@ -91,6 +29,9 @@ interface Rig {
   deck: boolean;
   phase: number;
   walk?: GateWalk;
+  hands?: THREE.Bone[];
+  lookout: boolean;
+  yaw: number;
 }
 
 /** One draw call for all attendants at the gate. The sun and the camera
@@ -99,17 +40,21 @@ export class GateAttendants extends THREE.SkinnedMesh<THREE.BufferGeometry, THRE
   private readonly rigs: Rig[] = [];
   private readonly feet: GateContact;
 
-  constructor(atlas: THREE.Texture, stations: THREE.Matrix4[]) {
+  constructor(atlas: THREE.Texture, stations: THREE.Matrix4[], portraits: THREE.Texture = atlas) {
     super(new THREE.BufferGeometry(), new THREE.MeshLambertMaterial({
-      map: atlas, alphaTest: 0.32, vertexColors: true, color: 0xd2d3d5,
+      map: atlas, vertexColors: true, color: 0xd2d3d5,
       shadowSide: THREE.DoubleSide,
     }));
     this.name = "Nakayama gate attendants";
     // White rails bounce light back onto the shaded faces and uniforms.
     // Use the shaded albedo, including the boot and helmet occlusion.
     this.material.onBeforeCompile = shader => {
-      shader.fragmentShader = shader.fragmentShader
-        .replace("#include <map_fragment>",gateUniform)
+      shader.uniforms.uStaffFaces = { value: portraits };
+      const guide = "centroid varying vec4 vGuide;\n";
+      shader.vertexShader = guide + "attribute vec4 guide;\n" + shader.vertexShader
+        .replace("#include <uv_vertex>", "#include <uv_vertex>\nvGuide = guide;");
+      shader.fragmentShader = guide + "uniform sampler2D uStaffFaces;\n" + shader.fragmentShader
+        .replace("#include <map_fragment>",attendantUniform)
         .replace("#include <aomap_fragment>", `
         #include <aomap_fragment>
         reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(0.37, 0.38, 0.40);
@@ -118,6 +63,7 @@ export class GateAttendants extends THREE.SkinnedMesh<THREE.BufferGeometry, THRE
     this.feet = new GateContact(stations.length * 3);
     this.add(this.feet);
     const pos: number[] = [], uv: number[] = [], faces: number[] = [], colors: number[] = [];
+    const guide: number[] = [];
     const boneIds: number[] = [], weights: number[] = [];
     const root = new THREE.Bone();
     const bones = [root];
@@ -127,113 +73,104 @@ export class GateAttendants extends THREE.SkinnedMesh<THREE.BufferGeometry, THRE
       const deck = origin.y > 0.1;
       const sign = origin.z >= 0 ? 1 : -1;
       const rear = origin.x < -2.6 && !deck;
-      const tile = deck ? 3 : rear ? [0,3,1,0][i % 4] : sign > 0 ? 0 : origin.x > 0 ? 1 : 2;
-      const mirror = (tile === 1 ? -1 : 1) * (rear ? -sign : sign);
+      const radio = !deck && !rear && sign < 0 && origin.x > 0;
       const phase = attendantPhase(i);
       const scale = 1 + 0.037 * Math.sin(phase);
-      const width = 0.00346 * (1 + 0.055 * Math.cos(phase));
+      const widthScale = 1 + 0.055 * Math.cos(phase);
+      const width = 0.00346 * widthScale;
       const height = 0.0035 * scale;
-      const side = new THREE.Vector3().setFromMatrixColumn(station, 0);
-      const out = new THREE.Vector3().setFromMatrixColumn(station, 2);
-      const yaw = Math.atan2(out.x, out.z);
+      const yaw = Math.atan2(station.elements[8],station.elements[10]);
+      // Start with the handlers' feet already pointing to their wing.
+      // In gate space this leaves two separate tracks for their boots.
+      const facing = rear ? Math.PI*0.5-sign*1.128 + 0.071*Math.sin(phase) : yaw;
+      const side = new THREE.Vector3(Math.cos(facing),0,-Math.sin(facing));
+      const out = new THREE.Vector3(Math.sin(facing),0,Math.cos(facing));
       const walk = rear ? new GateWalk(this.feet,this.feet.count,sign,phase) : undefined;
-      this.feet.place(origin.x, origin.z, 1.25, 0.87, 0.27, 0, yaw, origin.y);
+      this.feet.place(origin.x, origin.z, 1.25, 0.87, 0.27, 0, facing, origin.y);
       const waist = new THREE.Bone(), neck = new THREE.Bone();
       waist.position.copy(origin);
       waist.position.y += hip * scale;
-      waist.rotation.set(0, yaw, 0, "YXZ");
+      waist.rotation.set(0, facing, 0, "YXZ");
       neck.position.y = (collar - hip) * scale;
       (walk?.body ?? root).add(waist);
       waist.add(neck);
-      this.rigs.push({ waist, neck, sign, deck, phase, walk });
+
       const first = bones.length;
       bones.push(waist, neck);
       if (walk) {
         root.add(...walk.bones);
         bones.push(...walk.bones);
       }
-      const shape = uniforms[tile];
-      // Finish the coat at the belt. Give the hanging gloves their own
-      // volume so the coat doesn't bridge two moving thighs.
-      for (const [part, rows] of [shape.body, ...shape.legs, ...shape.cuffs.map(c => c.rows)].entries()) {
-        const start = pos.length / 3;
-        const leg = part === 1 || part === 2;
-        const base = leg ? rows[rows.length - 1][0] : 502;
-        const depthOffset = leg ? (part === 1 ? 0.088 : -0.088) * mirror : shape.cuffs[part-3]?.depth ?? 0;
-        if (leg) {
-          const [, left, right] = rows[rows.length - 1];
-          point.copy(origin).addScaledVector(side, ((left + right) / 2 - 128) * width * mirror)
-            .addScaledVector(out, depthOffset);
-          this.feet.place(point.x, point.z, 0.49, 0.32, 0.8, 0.13, yaw, origin.y);
+      const hands = walk ? undefined : [new THREE.Bone(), new THREE.Bone()];
+      if (hands) {
+        hands.forEach((arm,id) => arm.position.set((id ? 0.19 : -0.19), 0.44*scale,0));
+        waist.add(...hands);
+        bones.push(...hands);
+      }
+      this.rigs.push({ waist, neck, sign, deck, phase, walk, hands, yaw, lookout: radio });
+      const scaleColor = rear ? 0.87 : 1;
+      const [cx,cy,rx,lip] = portraitLandmarks[faceIndex[i % faceIndex.length]];
+      dressAttendant((x,y,z,tint,bone,weight,u,v,surface,row) => {
+        point.copy(origin).addScaledVector(side,x * widthScale).addScaledVector(out,z * scale);
+        pos.push(point.x,origin.y + y*scale,point.z);
+        colors.push(tint.r*scaleColor,tint.g*scaleColor,tint.b*scaleColor);
+        guide.push(u,v,row,surface);
+        if (surface === 2) {
+          // Keep the silhouette inside the actual photo of the jaw. The
+          // neutral background just outside it must never touch the cheek.
+          const jaw = 0.39 + 0.56*THREE.MathUtils.smoothstep(y,1.486,1.555);
+          uv.push((cx+jaw*rx*u)/1254,1-(cy+Math.min(148,(1.597-y)*(lip-cy)/0.066))/1254);
+        } else {
+          uv.push((121+u*39)/512,1-THREE.MathUtils.clamp(232-(y-0.93)*231,122,225)/1024);
         }
-        for (const [row, left, right, depth] of rows) {
-          const y = (base - row) * height;
-          const centreDepth = part > 2 ? depthOffset * (0.64 + 0.36*THREE.MathUtils.smoothstep(row,186,248)) : depthOffset;
-          const rise = THREE.MathUtils.smoothstep(y / scale, 0.68, 1.04);
-          const turn = THREE.MathUtils.smoothstep(y / scale, 1.39, 1.54);
-          const tone = row < 82 ? 1 : 0.91 + 0.12 * Math.cos(phase);
-          // The helmet brim, trouser cuffs and overhanging jacket shade
-          // their neighbours even when the sun is behind a cloud.
-          const shade = !leg
-            ? 1 - 0.26 * Math.max(0, 1 - Math.abs(row - 48) / 21)
-            : (0.49 + 0.51 * THREE.MathUtils.smoothstep(y, 0, 0.15))
-              * (1 - 0.33 * THREE.MathUtils.smoothstep(y, 0.53, 0.81));
-          // Project the reference obliquely onto the actual elliptical
-          // section. Reserve enough cheek for the turn towards the field.
-          const angle = Math.PI / 2 - yaw + sign * turn * 0.15;
-          const radius = (right - left) / 2;
-          const projected = Math.atan2(depth * Math.sin(angle), radius * width * Math.cos(angle));
-          for (let j = 0; j < sides; j++) {
-            const a = j * 2 * Math.PI / sides;
-            const u = (left + right) * 0.5 + (right - left) * 0.5 * Math.sin(a) * mirror;
-            point.copy(origin).addScaledVector(side, (u - 128) * width * mirror)
-              .addScaledVector(out, depth * Math.cos(a) + centreDepth);
-            pos.push(point.x, origin.y + y, point.z);
-            const inward = !leg ? 0 : Math.max(0, -Math.sign(depthOffset) * Math.cos(a));
-            const light = tone * shade * (1 - 0.29 * inward) * (rear ? 0.82 : 1);
-            colors.push(light, light, light);
-            // Keep the silhouette in the geometry. Sampling across the
-            // transparent atlas edge cuts slits in a sleeve as it turns.
-            const margin = row < 82 ? 2 : part === 0 ? 6 : leg ? 5 : Math.min(4,radius*0.6);
-            const texel = (left + right) / 2 + (radius - margin) * Math.sin(a - projected) * mirror;
-            const v = leg ? THREE.MathUtils.clamp(row,299,494) : row;
-            uv.push((texel + (tile % 2) * 256) / 512, 1 - (v + Math.floor(tile/2) * 512) / 1024);
-            if (walk && leg) {
+        boneIds.push(bone,first,0,0);
+        weights.push(weight,1-weight,0,0);
+      },faces,pos.length/3,first,walk ? first+7 : first+2,i,phase,deck,radio);
+      // Anchor each heel to the corresponding patch. Vary the separation
+      // and offset of the boots without spreading the hips with them.
+      for (const [id,rows] of legs.entries()) {
+        const start = pos.length/3;
+        const stance = id ? 1 : -1;
+        const stride = stance*(walk ? 0.018 : 0.056 + 0.029*Math.sin(phase));
+        const spread = stance*(walk ? -0.012 : 0.027 + 0.025*Math.cos(phase));
+        for (const [row,left,right,depth] of rows) {
+          const y = (498-row) * height;
+          const planted = 1 - THREE.MathUtils.smoothstep(y/scale,0.07,0.78);
+          const toe = THREE.MathUtils.smoothstep(row,477,489);
+          const gather = THREE.MathUtils.smoothstep(y/scale,0.715,0.9);
+          const x = ((left+right)*0.5-128)*width*(1-0.17*gather) + planted*spread + stance*toe*0.012;
+          const z = planted*stride + 0.048*toe;
+          const p = origin.clone().addScaledVector(side,x).addScaledVector(out,z);
+          if (row === 498) this.feet.place(p.x,p.z,0.49,0.32,0.8,0.13,facing,origin.y);
+          const [l,r] = id ? [133,157] : [87,108];
+          for (let j=0; j<sides; j++) {
+            const a = j * Math.PI * 2 / sides, u = Math.sin(a),v = Math.cos(a);
+            point.copy(p).addScaledVector(side,(right-left)*0.5*u*width*(1-0.18*gather)).addScaledVector(out,v*depth);
+            pos.push(point.x,origin.y+y,point.z);
+            const edge = 1 - 0.26*Math.max(0,-u*stance);
+            const hem = 1 - 0.54*THREE.MathUtils.smoothstep(y/scale,0.75,0.906);
+            const light = edge*hem*scaleColor*(row===470 ? 0.65 : 1);
+            colors.push(light,light,light);
+            guide.push(u,v,y/scale,4);
+            uv.push((l+(r-l)*(u*0.5+0.5))/512,1-THREE.MathUtils.clamp(row,302,487)/1024);
+            if (walk) {
               const shin = THREE.MathUtils.smoothstep(y/scale,0.15,0.47);
               const thigh = THREE.MathUtils.smoothstep(y/scale,0.48,0.79);
-              const knee = first + 3 + (part-1)*2;
+              const knee = first + 3 + id*2;
               boneIds.push(knee+1,knee,first+2,0);
               weights.push(1-shin,shin-thigh,thigh,0);
-            } else if (walk && part > 2) {
-              const hand = THREE.MathUtils.smoothstep(row,202,269);
-              boneIds.push(first+7+(part-3),first,0,0);
-              weights.push(hand,1-hand,0,0);
             } else {
-              boneIds.push(walk ? first+2 : 0, first, first + 1, 0);
-              weights.push(1 - rise, rise - turn, turn, 0);
+              const rise = THREE.MathUtils.smoothstep(y/scale,0.68,1.04);
+              boneIds.push(0,first,0,0);
+              weights.push(1-rise,rise,0,0);
             }
           }
         }
-        for (let ring = 0; ring < rows.length - 1; ring++) {
-          for (let j = 0; j < sides; j++) {
-            const a = start + ring * sides + j, b = start + ring * sides + (j + 1) % sides;
-            faces.push(a, a + sides, b, b, a + sides, b + sides);
+        for(let ring=0; ring<rows.length-1; ring++) {
+          for(let j=0; j<sides; j++) {
+            const a = start + ring*sides+j, b = start+ring*sides+(j+1)%sides;
+            faces.push(a,a+sides,b,b,a+sides,b+sides);
           }
-        }
-        if (part === 0) {
-          // Close the shell above its first section. Elevated long
-          // lenses can otherwise see through a flat cut at the crown.
-          const [row,left,right] = rows[0];
-          const u = (left+right)/2;
-          point.copy(origin).addScaledVector(side,(u-128)*width*mirror);
-          const apex = pos.length/3;
-          pos.push(point.x,origin.y + (base-row)*height + 0.012,point.z);
-          uv.push((u+(tile%2)*256)/512,1-(row+Math.floor(tile/2)*512)/1024);
-          boneIds.push(first+1,0,0,0);
-          weights.push(1,0,0,0);
-          const light = rear ? 0.82 : 1;
-          colors.push(light,light,light);
-          for (let j=0;j<sides;j++) faces.push(apex,start+j,start+(j+1)%sides);
         }
       }
       walk?.bind();
@@ -241,6 +178,7 @@ export class GateAttendants extends THREE.SkinnedMesh<THREE.BufferGeometry, THRE
     this.geometry.setIndex(faces)
       .setAttribute("position", new THREE.Float32BufferAttribute(pos, 3))
       .setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2))
+      .setAttribute("guide", new THREE.Float32BufferAttribute(guide,4))
       .setAttribute("color", new THREE.Float32BufferAttribute(colors, 3))
       .setAttribute("skinIndex", new THREE.Uint16BufferAttribute(boneIds, 4))
       .setAttribute("skinWeight", new THREE.Float32BufferAttribute(weights, 4));
@@ -255,18 +193,40 @@ export class GateAttendants extends THREE.SkinnedMesh<THREE.BufferGeometry, THRE
   }
 
   watchStart(time: number, elapsed: number) {
-    for (const { waist, neck, sign, deck, phase, walk } of this.rigs) {
+    for (const { waist, neck, sign, deck, phase, walk, hands, yaw, lookout } of this.rigs) {
       walk?.update(elapsed);
-      const watch = Math.sin(1.64 * time + phase);
-      const delay = 0.10 + 0.044 * Math.sin(phase);
-      const follow = THREE.MathUtils.smootherstep(elapsed - delay, 0, 0.73);
-      const recoil = Math.sin(Math.PI * THREE.MathUtils.smootherstep(elapsed - delay, 0, 0.41));
-      // Hold position until the field has cleared. The spine pulls
-      // away first and then the head turns to follow the runners.
-      waist.rotation.z = sign * ((deck ? -0.015 : -0.054) + 0.018 * watch + 0.064 * recoil + 0.039 * follow);
-      waist.rotation.x = 0.02 * Math.sin(phase) + 0.018 * follow;
-      neck.rotation.y = -sign * (0.094 * Math.sin(0.91 * time + phase) + 0.37 * follow);
-      neck.rotation.z = sign * ((deck ? 0.033 : -0.072) + 0.046 * watch - 0.113 * recoil + (deck ? -0.22 : 0.075) * follow);
+      const roll = Math.sin(phase), beat = Math.sin(1.28*time+phase);
+      const delay = 0.134 + 0.065*roll + (walk ? 0.08 : 0);
+      const recoil = Math.sin(Math.PI*THREE.MathUtils.smootherstep(elapsed-delay,0,0.46+0.07*roll));
+      const follow = THREE.MathUtils.smootherstep(elapsed-delay,0,0.8+0.166*roll);
+      const turn = THREE.MathUtils.smootherstep(elapsed-delay-0.16,0,0.96+0.092*roll);
+      const glance = THREE.MathUtils.smootherstep(Math.sin(1.11*time + phase),0.12,0.93);
+      const inward = sign*(walk ? 0.034 : deck ? 0.02 : 0.074);
+      waist.rotation.z = -inward + sign*(0.017*beat+0.056*recoil+0.066*turn);
+      waist.rotation.x = 0.052+0.042*roll + 0.03*turn-0.036*recoil;
+      // Check the nearest stall first, then follow the field down the track.
+      // The eyes and chin lead. The shoulders stay behind through the first
+      // stride. Rear handlers look toward their own wing before stepping out.
+      if (walk) {
+        const step = THREE.MathUtils.smootherstep(elapsed,1.21+0.09*roll,2.14+0.12*roll);
+        waist.rotation.y = yaw - sign*(0.45+0.83*step);
+        neck.rotation.y = 0.43*(glance-0.5) + sign*(0.46 - 0.08*turn - 0.62*step);
+      } else {
+        const towards = Math.PI/2 - yaw;
+        const start = deck ? 0.29 : lookout ? 0.47 : 0.5;
+        const check = deck ? 0.61 : lookout ? 1.16 : 0.96 + 0.17*roll;
+        const glanceYaw = 0.33*(glance-0.5)*(1-follow);
+        waist.rotation.y = yaw + 0.72*towards + sign*(start - (start-0.037)*turn);
+        neck.rotation.y = Math.PI/2 - waist.rotation.y + sign*(check + glanceYaw - (check-0.102-0.065*roll)*follow);
+      }
+      neck.rotation.x = (deck ? 0.095 : -0.081) - 0.056*beat + 0.075*recoil + (deck ? -0.11 : 0.04)*follow;
+      neck.rotation.z = sign*(0.024*beat-0.052*recoil+0.017*follow);
+      hands?.forEach((arm,id)=>{
+        if (id && lookout) return;
+        const side = id ? 1 : -1;
+        arm.rotation.x = -0.136*sign*side + 0.038*beat + 0.086*recoil - 0.106*turn;
+        arm.rotation.z = side*(0.006+0.021*roll+0.056*recoil+0.022*beat);
+      });
     }
   }
 

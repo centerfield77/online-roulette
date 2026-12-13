@@ -61,6 +61,11 @@ it("moves rear handlers clear of the stalls with alternating supports and matchi
     expect(Math.max(...points.map(p => Math.abs(p.z)))).toBeLessThan(13.4);
     expect(Math.max(...points.map(p => p.x))).toBeLessThan(-3.68);
     for (const [i,station] of stations.entries()) {
+      // Both feet now face the wing, on parallel tracks. The trailing boot
+      // must be clear of the planted one when the legs pass each other.
+      const leadX = patch.instanceMatrix.getComponent(3*i+1,12);
+      const rearX = patch.instanceMatrix.getComponent(3*i+2,12);
+      expect(Math.abs(leadX - rearX)).toBeGreaterThan(0.135);
       let supports = 0;
       for (let foot=0;foot<2;foot++) {
         const a = (i*2 + foot)*ring;
@@ -114,4 +119,45 @@ it("keeps the boots planted and the crew out of the path of the horses and wheel
     expect(wheel).toBeGreaterThan(0.08);
     crew.dispose();
   }
+});
+
+it("follows the launch with the head first, then the shoulders, without sliding the boots", () => {
+  const stations = gateStaffLayout([0.85,-0.85],1.7,13.5).slice(0,4);
+  const crew = new GateAttendants(new THREE.Texture(),stations);
+  const guide = crew.geometry.getAttribute("guide");
+  const skin = crew.geometry.getAttribute("skinIndex");
+  const faces = new Set<number>();
+  // Identify the four independent head bones by the portrait vertices.
+  for (let i=0; i<guide.count; i++) {
+    if(guide.getW(i)===2) faces.add(skin.getX(i));
+  }
+  expect(faces.size).toBe(stations.length);
+  const pose = (time: number) => {
+    const points = vertices(crew,time);
+    const look = Array.from(faces, bone => {
+      const head = crew.skeleton.bones[bone];
+      const shoulder = head.parent!;
+      const yaw = (object: THREE.Object3D) => {
+        const dir = object.getWorldDirection(new THREE.Vector3());
+        return Math.atan2(dir.z,dir.x);
+      };
+      return [yaw(head),yaw(shoulder)];
+    });
+    return {points,look};
+  };
+  const ready = pose(0), first = pose(0.59), away = pose(1.54);
+  for (let i=0; i<stations.length; i++) {
+    const side = Math.sign(stations[i].elements[14]);
+    expect(ready.look[i][0]*side).toBeLessThan(-0.34);
+    expect(Math.abs(away.look[i][0])).toBeLessThan(0.19);
+    const motion = (axis:number) => Math.abs((ready.look[i][axis]-first.look[i][axis])/
+      (ready.look[i][axis]-away.look[i][axis]));
+    expect(motion(0)).toBeGreaterThan(motion(1));
+  }
+  // The helmet and the face both follow the skull, even after a replay seek.
+  const again = pose(0).points;
+  expect(Math.max(...again.map((v,i)=> v.distanceTo(ready.points[i])))).toBeLessThan(0.0001);
+  expect(crew.geometry.groups).toHaveLength(0);
+  expect(crew.material.alphaTest).toBe(0);
+  crew.dispose();
 });
