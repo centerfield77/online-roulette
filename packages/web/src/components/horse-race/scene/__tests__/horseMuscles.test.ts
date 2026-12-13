@@ -45,6 +45,53 @@ it("slides the shoulder skin on protraction and resets it on the very next walki
   expect(skin.matrix.equals(new THREE.Matrix4())).toBe(true);
 });
 
+it.each([true, false])("carries the blade across the baked arm boundary without dragging the crest (packed = %s)", packed => {
+  const skin = new THREE.BufferGeometry();
+  const points: number[] = [], ids: number[] = [];
+  for (const side of [-1, 1]) {
+    for (const [x, y, z] of [[0.59, 1.519, 0.37], [0.59, 1.521, 0.37], [0.54, 1.64, 0.34],
+      [0.74, 1.42, 0.38], [0.55, 1.76, 0.065], [0.92, 1.71, 0.20]]) {
+      points.push(x, y, side * z);
+      ids.push(0, y >= 1.52 ? 1 : side < 0 ? 8 : 11, 0, 0);
+    }
+  }
+  const p = new THREE.Float32BufferAttribute(points, 3);
+  const n = new THREE.Float32BufferAttribute(points.length, 3);
+  const joints = new THREE.Uint8BufferAttribute(ids, 4);
+  const w = packed ? new THREE.Uint8BufferAttribute(ids.length, 4, true) : new THREE.Float32BufferAttribute(ids.length, 4);
+  for (let i = 0; i < p.count; i++) {
+    n.setZ(i, Math.sign(p.getZ(i)));
+    const neck = i % 6 === 5 ? 0.25 : 0;
+    w.setXYZW(i, 1 - neck, neck, 0, 0);
+  }
+  skin.setAttribute("position", p).setAttribute("normal", n).setAttribute("skinIndex", joints).setAttribute("skinWeight", w);
+  shapeRacehorse(skin);
+  for (const start of [0, 6]) {
+    const side = start === 0 ? 0 : 1;
+    expect(w.getW(start + 1)).toBeGreaterThan(0.14);
+    expect(Math.abs(w.getW(start) - w.getW(start + 1))).toBeLessThan(0.005);
+    for (let i = start; i < start + 4; i++) {
+      expect(joints.getW(i)).toBe(16 + side);
+      expect(w.getX(i) + w.getY(i) + w.getZ(i) + w.getW(i)).toBeCloseTo(1, 6);
+    }
+    for (const i of [start + 4, start + 5]) expect(w.getW(i)).toBe(0);
+    expect(w.getY(start + 5)).toBeCloseTo(0.25, 2);
+    const shift = skin.morphAttributes.position!, turn = skin.morphAttributes.normal!;
+    // As the arm reaches, the upper end travels back. Reverse on recovery.
+    expect(shift[4 + side].getX(start + 2)).toBeLessThan(-0.018);
+    expect(shift[6 + side].getX(start + 2)).toBeGreaterThan(0.014);
+    expect(shift[6 + side].getX(start + 3)).toBeLessThan(-0.008);
+    for (const target of [2, 4, 6]) {
+      const i = start + 2;
+      expect(shift[target + 1 - side].getX(i)).toBe(0);
+      const tilt = new THREE.Vector3().fromBufferAttribute(turn[target + side], i);
+      expect(tilt.length()).toBeGreaterThan(0.02);
+      expect(tilt.add(new THREE.Vector3().fromBufferAttribute(n, i)).length()).toBeCloseTo(1, 6);
+    }
+  }
+  skin.dispose();
+});
+
 it("samples both the crest and sides of the hock on the close mesh", () => {
   const skin = new THREE.BufferGeometry().setIndex([0, 1, 2])
     .setAttribute("position", new THREE.Float32BufferAttribute([

@@ -443,7 +443,13 @@ const COAT_COLOR = /* glsl */ `
       vec2 flank = (vCoatPart.xy - vec2(-0.39, 1.31)) / vec2(0.43, 0.30);
       float copper = exp(-dot(flank, flank));
       float hollow = ridge(vCoatPart.xy - vec2(0.47, 1.53), vec2(0.119, 0.243), -0.40);
-      diffuseColor.rgb *= (1.0 - 0.15 * hollow) * mix(vec3(1.0), vec3(1.22, 1.10, 1.03), copper);
+      // Hair turns into the shallow hollows on either side of the
+      // moving blade. As the shoulder rolls, less light reaches the
+      // roots on the downturned side, especially under a pale coat.
+      float leadingHollow = ridge(vCoatPart.xy - vec2(0.746, 1.59), vec2(0.097, 0.192), -0.53);
+      float shadeRoll = (1.0 - smoothstep(-0.29, 0.58, vCoatUp)) * smoothstep(0.12, 0.27, abs(vCoatPart.z));
+      float bladeShade = 0.12 * hollow + shadeRoll * (0.29 * hollow + 0.24 * leadingHollow);
+      diffuseColor.rgb *= (1.0 - bladeShade) * mix(vec3(1.0), vec3(1.22, 1.10, 1.03), copper);
       // Separate photographed relief from studio light. A local low pass
       // follows the shoulder and hip but leaves veins and hair in the detail
       // band. The horse keeps its own pigment and the scene supplies the sun.
