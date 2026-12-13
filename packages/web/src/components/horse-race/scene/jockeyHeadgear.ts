@@ -68,30 +68,48 @@ export function fitRiderContact(face: THREE.Mesh, fittings: THREE.Mesh[]) {
   face.geometry.setAttribute("contact", contact);
 }
 
-/** Six fabric panels meet at the top button. The seam runs along a
- * longitude of the shell so it stays flush as the sides curve in. */
-export function helmetCover() {
-  const shell = new THREE.SphereGeometry(1, 96, 15, 0, 2 * Math.PI, 0, 1.654);
+/** Fit a six-panel cover to the shell. The small amount of slack above
+ * the elastic changes with each fit, but the button and rim stay put. */
+export function helmetCover(seed = 0) {
+  const { smoothstep } = THREE.MathUtils;
+  const sides = 96, rows = 15;
+  const shell = new THREE.SphereGeometry(1, sides, rows, 0, 2 * Math.PI, 0, 1.654);
   const p = shell.getAttribute("position");
+  const bias = ((seed >>> 10) % 257) / 257 * Math.PI * 2;
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
     const a = Math.atan2(z, x);
-    const seam = Math.pow(Math.abs(Math.cos(a * 3)), 80);
-    // The cover is held down by the band. The loose cloth just above it
-    // gathers into uneven pleats, leaving the fitted edge and button fixed.
-    const nearBand = THREE.MathUtils.smoothstep(y, 0, 0.12) * (1 - THREE.MathUtils.smoothstep(y, 0.15, 0.65));
-    const tension = Math.sin(a * 19 + 1.5 * Math.cos(5 * a + 3 * y) + 2 * y) * nearBand;
-    // Bias-cut cloth tightens across the crown. Each seam has a soft
-    // raised fold either side of the pressed join near the elastic.
-    const flank = Math.cos(3 * a) ** 32;
-    const gather = 0.56 + 0.44 * (1 - THREE.MathUtils.smoothstep(y, 0.18, 0.96));
-    // Ease the crown above the temples and flatten the dome a little.
+    const crown = smoothstep(y, 0.12, 1);
+    const rim = smoothstep(y, 0.025, 0.144);
+    // Thin nylon pulls diagonally at the sides of the bill. Uneven
+    // intervals keep the silhouette from reading like a fluted shell.
+    const pull = 13 * a + 1.15 * Math.sin(4 * a + bias + 2 * y) + y * (1.3 + 3 * Math.sin(a));
+    const slack = rim * (1 - smoothstep(y, 0.16, 0.72)) * (0.72 + 0.28 * Math.cos(5 * a - bias));
+    const pucker = (0.5 + 0.5 * Math.cos(pull)) ** 3;
+    const lip = (0.5 + 0.5 * Math.cos(pull - 1.85)) ** 2;
+    const fold = Math.cos(3 * a) ** 12;
+    const seam = (0.017 * fold - 0.032 * fold ** 6) * (1 - crown);
+    // The sides are steeper than a sphere. Round the back over the
+    // nape and ease the cloth back under the elastic, including at the peak.
     const rise = Math.max(0, y) * (1 - y);
-    const radius = 1 + 0.023 * tension + (0.021 * flank - 0.044 * seam) * gather + 0.124 * rise;
-    p.setXYZ(i, x * radius * 0.132 - 0.014 * rise, 0.139 * y + 0.015 * x - 0.005 * z * z + 0.010 * rise,
-      z * radius * 0.119);
+    const radius = 1 + 0.198 * rise - 0.023 * (1 - rim)
+      + slack * (0.018 * lip - 0.031 * pucker) + seam;
+    p.setXYZ(i, x * radius * 0.132 - 0.026 * rise,
+      0.139 * y + 0.015 * x * (1 - 0.85 * crown) - 0.005 * z * z + 0.022 * rise
+        + slack * (0.0018 * lip - 0.0022 * pucker),
+      z * radius * (0.119 + 0.004 * rise));
   }
   shell.computeVertexNormals();
+  // SphereGeometry splits the UVs along the back and at the pole. Blend
+  // the duplicate vertices so they do not cast a false line of specular.
+  const n = shell.getAttribute("normal");
+  const normal = new THREE.Vector3(), other = new THREE.Vector3();
+  for (let i = 0; i <= sides; i++) n.setXYZ(i, 0, 1, 0);
+  for (let i = sides + 1; i < p.count; i += sides + 1) {
+    normal.fromBufferAttribute(n, i).add(other.fromBufferAttribute(n, i + sides)).normalize();
+    n.setXYZ(i, normal.x, normal.y, normal.z);
+    n.setXYZ(i + sides, normal.x, normal.y, normal.z);
+  }
   return shell;
 }
 

@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { fitRiderContact, goggleStud, helmetElastic, poseRiderFace } from "../jockeyHeadgear";
+import { fitRiderContact, goggleStud, helmetCover, helmetElastic, poseRiderFace } from "../jockeyHeadgear";
 
 const racing = { phase: 3, speed: 16, effort: 1, bodyLift: 0, bodyPitch: 0, neckPitch: 0.9, raceElapsed: 1.7 };
 
@@ -86,6 +86,42 @@ it("shades the skin symmetrically only near the fitted headgear in head space", 
   expect(Array.from(face.geometry.getAttribute("contact").array)).toEqual([1, 1, 0]);
   face.geometry.dispose();
   rim.geometry.dispose();
+});
+
+it("lets the cover gather differently without shifting the button or exposing cloth below the elastic", () => {
+  const shell = helmetCover(34765), other = helmetCover(164 << 10);
+  const {position, uv} = shell.attributes;
+  const p = new THREE.Vector3(), q = new THREE.Vector3();
+  let gather = 0, fixed = 0, underBand = 0;
+  for (let i = 0; i < position.count; i++) {
+    p.fromBufferAttribute(position, i);
+    const delta = q.fromBufferAttribute(other.attributes.position, i).distanceTo(p);
+    if (uv.getY(i) < 0.07) underBand = Math.max(underBand, Math.hypot(p.x / 0.132, p.z / 0.119));
+    if (uv.getY(i) > 0.75 || uv.getY(i) < 0.05) fixed = Math.max(fixed, delta);
+    else gather = Math.max(gather, delta);
+  }
+  expect(underBand).toBeLessThan(1);
+  expect(fixed).toBe(0);
+  expect(gather).toBeGreaterThan(0.002);
+  expect(gather).toBeLessThan(0.008);
+  shell.dispose();
+  other.dispose();
+});
+
+it("lights both sides of the cover's rear UV split as one surface", () => {
+  const shell = helmetCover(34765);
+  const {position, normal} = shell.attributes;
+  const stride = shell.parameters.widthSegments + 1;
+  const start = new THREE.Vector3(), end = new THREE.Vector3();
+  for (let i = 0; i < position.count; i += stride) {
+    for (const attribute of [position, normal]) {
+      start.fromBufferAttribute(attribute, i);
+      end.fromBufferAttribute(attribute, i + stride - 1);
+      expect(start.distanceTo(end)).toBeLessThan(1e-6);
+    }
+    expect(start.length()).toBeCloseTo(1);
+  }
+  shell.dispose();
 });
 
 it("keeps the woven band joined across the peak and facing outwards", () => {
