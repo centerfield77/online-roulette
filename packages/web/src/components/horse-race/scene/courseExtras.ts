@@ -17,6 +17,7 @@ import { createGateCrew } from "./gateCrew";
 import { gateStaffLayout } from "./gateStaffLayout";
 import { cullStaticBatch } from "./staticBatch";
 import { horseTransport, seatHorseTransport, transportContacts } from "./horseTransport";
+import { fitMaintenanceVehicle, maintenanceContacts, tankerGlass } from "./maintenanceVehicle";
 import { loadModel, takeNode, type ModelNode, type ModelPart } from "./models";
 import { createConcreteMaterial } from "./props";
 import { createRustyMetalMaterial } from "./rust";
@@ -120,6 +121,7 @@ export const loadCourseExtraModels = async (): Promise<CourseExtraModels> => {
     }
     const node = takeNode(gltf, name);
     if (!node || node.parts.length === 0) throw new Error(`course-extras.glb: ${name} not found`);
+    if (name === "HarrowTractor" || name === "WaterTruck") fitMaintenanceVehicle(name, node);
     for (const part of node.parts) {
       if (part.materialName === "Foliage" && (name === "HedgeSegment" || name === "SteepleHedge")) {
         const flat = part.geometry;
@@ -530,6 +532,22 @@ function createCourseShadows() {
           for (const wheel of ambulanceContacts) {
             patch(matrix, wheel, 1.17, 0.87, 0.46, 1);
             patch(matrix, wheel, 0.53, 0.49, 0.74, 1);
+          }
+        }
+        return;
+      }
+      if (name === "HarrowTractor" || name === "WaterTruck") {
+        const wheels = maintenanceContacts(name);
+        for (const matrix of transforms) {
+          patch(matrix, center, size.x + 3, size.z + 1.7, 0.62, 5);
+          if (name === "HarrowTractor") {
+            patch(matrix, new THREE.Vector3(-3.3, 0, 0), 4.5, 8.9, 0.45, 5);
+            patch(matrix, new THREE.Vector3(-4.47, 0, 0), 0.94, 8.1, 0.58, 3);
+            for (const z of [-3.1, 3.1]) patch(matrix, new THREE.Vector3(-3.7, 0, z), 0.69, 0.59, 0.71, 1);
+          }
+          for (const wheel of wheels) {
+            patch(matrix, wheel, 1.7, 1.5, 0.64, 2);
+            patch(matrix, wheel, 0.79, 0.65, 0.83, 1);
           }
         }
         return;
@@ -1020,7 +1038,8 @@ export class CourseExtras {
     const isHorseAmbulance = node === "HorseAmbulance";
     const ambulanceGlass = node === "Ambulance" && name === "Glass";
     const coach = isHorseAmbulance || node === "Ambulance";
-    const specific = name.startsWith("Livery") || coach || node === "HedgeSegment"
+    const waterGlass = node === "WaterTruck" && name === "Glass";
+    const specific = name.startsWith("Livery") || coach || waterGlass || node === "HedgeSegment"
       || (node === "FlowerBed" && name === "Concrete");
     const key = specific ? `${node}:${name}` : vehicle ? `vehicle:${name}` : name;
     const cached = this.materials.get(key);
@@ -1043,7 +1062,7 @@ export class CourseExtras {
         material = createRustyMetalMaterial({ paint: "#9ea3a8", rust: 0.2, scale: 1.2, roughness: 0.5, metalness: 0.4 });
         break;
       case "Glass":
-        material = new THREE.MeshStandardMaterial({
+        material = waterGlass ? tankerGlass() : new THREE.MeshStandardMaterial({
           color: ambulanceGlass ? "#ffffff" : vehicle ? "#293d48" : "#3e5266",
           map: ambulanceGlass ? this.textures.ambulanceLivery : null, roughness: 0.12, metalness: 0.1,
         });
@@ -1128,7 +1147,7 @@ export class CourseExtras {
     if (vehicle && material instanceof THREE.MeshStandardMaterial) {
       if (isHorseAmbulance && name.startsWith("Livery")) material.color.set("#dde0db");
       // Leave the seat silhouette visible through the tinted windows.
-      const glass = ambulanceGlass ? 0.39 : name === "Glass" || name === "CabGlass" ? 1 : 0;
+      const glass = ambulanceGlass || waterGlass ? 0.39 : name === "Glass" || name === "CabGlass" ? 1 : 0;
       reflectVehicleSky(material, this.uniforms, glass);
       this.vehicleMaterials.add(material);
     }
