@@ -19,6 +19,13 @@ describe("手綱を握る手袋", () => {
         }
       }
       const bounds = parts.map(part => new THREE.Box3().setFromBufferAttribute(part.getAttribute("position") as THREE.BufferAttribute));
+      // The fist must read from the rail as well as from head-on. The
+      // little finger curls sooner, with its knuckle below the index.
+      const [, index, middle, ring, pinky] = bounds;
+      expect(index.max.y - pinky.max.y).toBeGreaterThan(0.012);
+      expect(middle.max.x).toBeGreaterThan(index.max.x);
+      expect(ring.max.x).toBeGreaterThan(pinky.max.x + 0.006);
+      expect(pinky.max.x).toBeGreaterThan(bounds[0].max.x + 0.005);
       for (const digit of bounds.slice(1, 5)) {
         expect(digit.intersectsBox(bounds[0])).toBe(true);
         expect(digit.min.y).toBeLessThan(-0.015);
