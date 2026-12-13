@@ -859,8 +859,13 @@ const COAT_COLOR = /* glsl */ `
       // orbit. Keep the sculpted folds above and below the globe from
       // joining into a second dark ring at either corner.
       float arch = smoothstep(0.001, 0.023, abs(orbit.y));
-      float crease = arch * (1.0 - smoothstep(0.025, 0.19, abs(lid - 1.24 + 0.21 * uLid)));
-      float browLine = (1.0 - smoothstep(0.03, 0.27, abs(lid - 1.63))) * smoothstep(0.009, 0.026, orbit.y);
+      // Continue the shorter hairs into the orbital fold. Move the
+      // upper crease with the resting lid, leaving the lower rim in place.
+      float browLift = smoothstep(0.002, 0.022, orbit.y);
+      float browSet = (uGroom.x - 0.5) * browLift;
+      float orbitFold = lid + 0.11 * browSet + 0.042 * (hair - 0.5);
+      float crease = arch * (1.0 - smoothstep(0.025, 0.19, abs(orbitFold - 1.24 + 0.21 * uLid * browLift)));
+      float browLine = (1.0 - smoothstep(0.03, 0.27, abs(orbitFold - 1.63))) * smoothstep(0.009, 0.026, orbit.y);
       float tear = exp(-pow(abs(orbit.y - 0.003 + 0.33 * orbit.x) / 0.006, 2.0))
         * smoothstep(0.023, 0.037, orbit.x) * (1.0 - smoothstep(0.046, 0.091, orbit.x));
       // Short pale hair returns below the orbital rim before it does
@@ -879,7 +884,14 @@ const COAT_COLOR = /* glsl */ `
       // the sky. Leave the dark tear duct and lower rim in place.
       float unfold = uLid * smoothstep(0.003, 0.025, orbit.y) * (1.0 - smoothstep(0.022, 0.048, abs(orbit.x)));
       pigmentation *= 1.0 - 0.30 * unfold;
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.018, 0.014, 0.013), pigmentation);
+      // Shade the moist edge below the eye separately from the pale
+      // hairs. Keep a narrow dark transition under strong side light.
+      float eyelashShadow = (1.0 - smoothstep(0.88, 1.29 + 0.13 * down + 0.08 * uGroom.z, lid))
+        * smoothstep(0.073, 0.12, abs(vCoatPart.z));
+      socket = max(socket, eyelashShadow);
+      pigmentation = mix(pigmentation, 0.96, eyelashShadow);
+      vec3 eyeSkin = vec3(0.018, 0.014, 0.013) * (0.63 + 0.59 * uGroom.z);
+      diffuseColor.rgb = mix(diffuseColor.rgb, eyeSkin, pigmentation);
       diffuseColor.rgb *= 1.0 - (0.36 - 0.21 * down - 0.16 * unfold) * crease * socket - 0.08 * browLine - 0.20 * tear;
       raisedEdge = (0.0010 * crease - 0.0011 * browLine) * socket - 0.0012 * tear;
       raisedEdge += 0.00055 * masseter * sideMask * (softPlate.g - 1.0);

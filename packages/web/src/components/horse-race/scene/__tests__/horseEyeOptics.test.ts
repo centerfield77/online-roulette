@@ -1,19 +1,46 @@
 import * as THREE from "three";
+import { lidProfile } from "../horseAnatomy";
 import { eyeMaterial } from "../horseEyeOptics";
 
 jest.mock("../noise3d", () => ({ NOISE3D_GLSL: "", noise3DUniform: () => ({}) }));
 
-function optics(body: string, dapple = false, variation = 0.5) {
+function optics(body: string, dapple = false, variation = 0.5, x = 0.2, z = 0.8) {
   const controls = {
-    uGroom: { value: new THREE.Vector3(0.2, variation, 0.8) }, uLid: { value: 0 }, uFlare: { value: 0 }, uJaw: { value: 0 },
+    uGroom: { value: new THREE.Vector3(x, variation, z) }, uLid: { value: 0 }, uFlare: { value: 0 }, uJaw: { value: 0 },
   };
   const track = new THREE.Vector4(0, 0, 0, 0), ring = track.clone();
   const material = eyeMaterial(controls, { body, dapple }, track, ring);
   const shader = { ...THREE.ShaderLib.standard, uniforms: {} } as Parameters<typeof material.onBeforeCompile>[0];
   material.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
   material.dispose();
-  return { shader, controls, track, ring, pigment: shader.uniforms.uIrisPigment.value as THREE.Color };
+  return { shader, controls, track, ring, pigment: shader.uniforms.uIrisPigment.value as THREE.Color,
+    resting: shader.uniforms.uRestingEye.value as THREE.Vector4 };
 }
+
+it("varies the resting lids and pupil without altering the lash roots at full closure", () => {
+  const open = optics("#77432a", false, 0, 0, 0);
+  const narrow = optics("#77432a", false, 1, 1, 1);
+  expect(open.resting.x).toBeLessThan(narrow.resting.x);
+  expect(open.resting.z).toBeLessThan(narrow.resting.z);
+  expect(open.resting.w).toBeLessThan(narrow.resting.w);
+  expect(open.resting).toEqual(optics("#77432a", false, 0, 0, 0).resting);
+  expect(open.shader.uniforms.uFlare).toBe(open.controls.uFlare);
+  expect(open.shader.vertexShader).toContain("upperTravel(vOrbit.x / 0.036)");
+  for (const x of [0,1]) for (const y of [0,1]) for (const z of [0,1]) {
+    const { resting, pigment } = optics("#cac8be", true, y, x, z);
+    expect(pigment.r).toBeGreaterThan(pigment.g);
+    expect(pigment.g).toBeGreaterThan(pigment.b);
+    for (const u of [-0.96,-0.5,0,0.5,0.96]) {
+      const { upper, lower, closed } = lidProfile(u);
+      const tension = resting.x*(1+resting.y*u)+0.031;
+      const arch = THREE.MathUtils.lerp(upper,closed,tension);
+      const bowl = lower+resting.z*(1-0.55*u*u)*(1-u*u);
+      expect(arch-bowl).toBeGreaterThan((upper-lower)*0.73);
+      expect(closed).toBeGreaterThan(bowl);
+      expect(closed).toBeLessThan(arch);
+    }
+  }
+});
 
 it("keeps the eyes brown on a silver coat and varies pigment across chestnut and black runners", () => {
   const grey = optics("#c4c2bb",true).pigment;
