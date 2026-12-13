@@ -23,3 +23,30 @@ it("keeps adjoining hedge sections and roots fixed while varying the upper folia
   }
   expect(crowns[0].attributes.position.array).not.toEqual(crowns[1].attributes.position.array);
 });
+
+it("shapes a second tier of branches without folding the bevel or changing the mesh budget", () => {
+  // One face of the clipped row, with its two original bevel rings.
+  const face = new THREE.PlaneGeometry(6, 1.6, 20, 3);
+  const levels = [[1.6, 0.264], [1.55, 0.48], [1.37, 0.60], [0, 0.60]];
+  const p = face.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const [y, z] = levels[Math.floor(i / 21)];
+    p.setXYZ(i, p.getX(i), y, z);
+  }
+  for (const variant of [0, 1]) {
+    const crown = clippedHedge(face, variant);
+    const q = crown.attributes.position;
+    expect(crown.index!.count).toBe(face.index!.count);
+    expect(q.count).toBe(p.count);
+    // Order along and across the branches must survive the stagger.
+    for (let i = 0; i < q.count; i++) {
+      if (i % 21) expect(q.getX(i)).toBeGreaterThan(q.getX(i - 1));
+      if (i >= 21) expect(q.getY(i)).toBeLessThan(q.getY(i - 21));
+      expect(q.getZ(i)).toBeLessThan(0.75);
+    }
+    const middle = 2 * 21 + 10;
+    expect(q.getY(middle)).toBeGreaterThan(0.55);
+    expect(q.getY(middle)).toBeLessThan(1.15);
+    expect(q.getX(middle)).not.toBeCloseTo(q.getX(middle - 21), 3);
+  }
+});

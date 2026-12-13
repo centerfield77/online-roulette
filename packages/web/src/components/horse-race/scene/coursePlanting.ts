@@ -49,32 +49,44 @@ function hedgeSprays(source: THREE.BufferGeometry, jump: boolean, tall: boolean,
   // The jump has an 18 cm wide timber on either side at x = ±0.96 m.
   const insideRail = (x: number) => jump ? THREE.MathUtils.clamp(x, -0.86, 0.86) : x;
   const pos = source.getAttribute("position"), index = source.index;
+  const tint = source.getAttribute("color");
   const count = index?.count ?? pos.count;
   for (let i = 0; i < count; i += 3) {
-    triangle.a.fromBufferAttribute(pos, index?.getX(i) ?? i);
-    triangle.b.fromBufferAttribute(pos, index?.getX(i + 1) ?? i + 1);
-    triangle.c.fromBufferAttribute(pos, index?.getX(i + 2) ?? i + 2);
+    const a = index?.getX(i) ?? i, b = index?.getX(i + 1) ?? i + 1, c = index?.getX(i + 2) ?? i + 2;
+    triangle.a.fromBufferAttribute(pos, a);
+    triangle.b.fromBufferAttribute(pos, b);
+    triangle.c.fromBufferAttribute(pos, c);
     triangle.getNormal(n);
     if (n.y < -0.12) continue;
     const crown = n.y > 0.24;
-    const density = (tall ? 2.6 : jump ? 9 : 5) * (crown ? 1.4 : 1);
+    // The end caps mostly face the next module. Redistribute their
+    // shoots among the outer shoulders where the light reaches them.
+    const exposed = jump ? 1 : Math.abs(n.x) > 0.96 ? 0.22 : 1;
+    const density = (tall ? 2.6 : jump ? 9 : 5) * (crown ? 1.4 : 1) * exposed;
     const clusters = Math.floor(triangle.getArea() * density + random());
     for (let j = 0; j < clusters; j++) {
       const u = Math.sqrt(random()), v = random();
       p.copy(triangle.a).multiplyScalar(1 - u)
         .addScaledVector(triangle.b, u * (1 - v)).addScaledVector(triangle.c, u * v);
+      // Continue the shadow of a recessed branch through its cutout
+      // leaves. Independent bright clippings stand out as dots on a pan.
+      const sky = tint ? (1 - u) * tint.getY(a) + u * ((1 - v) * tint.getY(b) + v * tint.getY(c)) : 1;
       // Let the lowest branches fan out over the foot of the clipped face.
       // The taller verge modules are sunk another 20 cm into the terrain.
       const skirt = p.y < (tall ? 0.24 : 0.16);
       const phase = Math.atan2(-n.x, n.z) + (random() - 0.5) * (crown ? Math.PI : 1.56);
       const dx = Math.cos(phase), dz = Math.sin(phase);
-      const width = (0.22 + random() * 0.29) * (skirt ? 1.51 : tall ? 1.14 : 1);
+      const breadth = skirt ? (jump ? 1.51 : 1.40) : tall ? 1.14 : 1;
+      const width = (0.22 + random() * 0.29) * breadth * Math.min(1, sky);
       const height = width * (0.46 + random() * 0.41) * (tall ? 0.51 : 1);
       const lean = (random() - 0.5) * width * 0.85;
       const roll = (random() - 0.5) * height * (skirt ? 0.29 : 0.96);
       const lift = 0.28 + random() * 0.47;
       const warmth = random();
-      const light = (crown ? 0.47 : 0.32) * (0.58 + random() * 0.76) * Math.min(1, 0.43 + p.y * 0.65);
+      const randomLight = random();
+      const flush = jump ? (crown ? 0.47 : 0.32) * (0.58 + randomLight * 0.76)
+        : (0.19 + 0.16 * Math.max(0, n.y)) * (0.81 + 0.35 * randomLight) * sky;
+      const light = flush * Math.min(1, 0.43 + p.y * 0.65);
       const start = positions.length / 3;
       const flip = random() < 0.5;
       // Pick a spray from the top edge of the evergreen, keeping its cut
