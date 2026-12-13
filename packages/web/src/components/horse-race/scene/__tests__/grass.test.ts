@@ -15,13 +15,13 @@ function inspect(material: THREE.Material) {
   return shader.uniforms;
 }
 
-function createField(stripePeriod = 16) {
+function createField(stripePeriod = 16, count = 64) {
   const contact = new GroundContact();
   const weather = createCourseUniforms(new THREE.Vector3(0, 1, 0));
   const height = { value: 0.068 };
   const wear = new THREE.Texture();
   const field = new GrassField(weather, {
-    count: 64, contact, wear, period: 112, stripePeriod,
+    count, contact, wear, period: 112, stripePeriod,
     bladeWidth: 0.01, bladeHeight: height, color: "#68763d",
   });
   const material = field.mesh.material as THREE.MeshStandardMaterial;
@@ -31,6 +31,26 @@ function createField(stripePeriod = 16) {
     contact.dispose();
   } };
 }
+
+it("keeps the same tufts on compact screens when batching nearby roots", () => {
+  const compact = createField(16, 2091);
+  const full = createField(16, 5934);
+  try {
+    const roots = ({ field }: ReturnType<typeof createField>) => {
+      const blade = field.mesh.geometry.getAttribute("aBlade");
+      return Array.from({ length: blade.count }, (_, i) => new THREE.Vector4().fromArray(blade.array, i * 4));
+    };
+    const plants = roots(full);
+    const cells = plants.map(p => Math.floor(p.x / 112 * 64) * 16 + Math.floor((1 + p.y) * 8));
+    expect(cells).toEqual([...cells].sort((a, b) => a - b));
+    const seeds = new Set(plants.map(p => p.toArray().join()));
+    expect(seeds.size).toBe(5934);
+    expect(roots(compact).every(p => seeds.has(p.toArray().join()))).toBe(true);
+  } finally {
+    compact.dispose();
+    full.dispose();
+  }
+});
 
 it("keeps the mowing passes, wear and daylight aligned on the blade tips and the cut surface", () => {
   const stripePeriod = 12;

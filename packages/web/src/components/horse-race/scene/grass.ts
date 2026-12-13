@@ -465,6 +465,36 @@ export interface GrassFieldOptions {
   color: THREE.ColorRepresentation;
 }
 
+// Adjacent instances are likely to run in the same SIMD group. Keep
+// them close in space so the frustum test in BLADE_VERTEX can skip
+// growth and wear sampling for the entire group. Preserve the draw
+// order within each patch because leaves do not write depth.
+function groupTufts(blades: Float32Array, period: number) {
+  const columns = 64, rows = 16;
+  const offsets = new Uint32Array(columns * rows);
+  const patch = (i: number) => {
+    // The very last root can round up to the end of the strip in float32.
+    const x = Math.min(columns - 1, Math.floor(blades[i] * columns / period));
+    const y = Math.min(rows - 1, Math.floor((1 + blades[i + 1]) * rows * 0.5));
+    return x * rows + y;
+  };
+  for (let i = 0; i < blades.length; i += 4) offsets[patch(i)] += 4;
+  let next = 0;
+  for (let i = 0; i < offsets.length; i++) {
+    const size = offsets[i];
+    offsets[i] = next;
+    next += size;
+  }
+  const grouped = new Float32Array(blades.length);
+  for (let i = 0; i < blades.length; i += 4) {
+    const cell = patch(i);
+    const start = offsets[cell];
+    for (let j = 0; j < 4; j++) grouped[start + j] = blades[i + j];
+    offsets[cell] += 4;
+  }
+  return grouped;
+}
+
 /**
  * カメラの近くだけに生やす芝の葉。コース全長に生やすと本数が膨大になるので、
  * 一定の周期で並べた帯を頂点シェーダーで注視点の近くへ折り返す。
@@ -514,7 +544,7 @@ export class GrassField {
       blades[i * 4 + 2] = random();
       blades[i * 4 + 3] = random();
     }
-    this.geometry.setAttribute("aBlade", new THREE.InstancedBufferAttribute(blades, 4));
+    this.geometry.setAttribute("aBlade", new THREE.InstancedBufferAttribute(groupTufts(blades, options.period), 4));
     this.geometry.instanceCount = options.count;
 
     this.material = new THREE.MeshStandardMaterial({
