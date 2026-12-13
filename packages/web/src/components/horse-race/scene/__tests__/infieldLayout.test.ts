@@ -39,6 +39,35 @@ it("keeps the folded covers low on a slope and leaves the course crossings clear
   }
 });
 
+it("bridges the three-metre survey steps under the rolled covers on the home climb", () => {
+  const ground = (x: number) => 0.06 * Math.round(x / 3);
+  const infield = createInfield(ground, createCourseUniforms(new THREE.Vector3(0, 1, 0)));
+  try {
+    const covers = infield.group.getObjectByName("Dirt verge") as THREE.Mesh;
+    const { position } = covers.geometry.attributes;
+    // The straight runs along X. Read the upper silhouette of each
+    // cross-section, excluding the two ends tucked below the surface.
+    const crest = new Map<number, number>();
+    for (let i = 0; i < position.count; i++) {
+      const x = position.getX(i);
+      if (x < 111.3 || x > 152.7) continue;
+      crest.set(x, Math.max(crest.get(x) ?? -Infinity, position.getY(i)));
+    }
+    const profile = [...crest].sort(([a], [b]) => a - b);
+    expect(profile.length).toBeGreaterThan(40);
+    for (let i = 1; i < profile.length; i++) {
+      const [x, y] = profile[i], [lastX, lastY] = profile[i - 1];
+      expect(y - ground(x)).toBeGreaterThan(0.02);
+      expect(y - ground(x)).toBeLessThan(0.17);
+      // Leave room for the ties to pinch the roll, without reproducing
+      // the six-centimetre vertical jumps of the scenery lookup.
+      expect(Math.abs(y - lastY)).toBeLessThan(0.12 * (x - lastX));
+    }
+  } finally {
+    infield.dispose();
+  }
+});
+
 it("grounds the covers beside the dirt rail without shading gaps or racing lanes", () => {
   const pixels = infieldMap([], { x: 0.4, y: 1, z: 0.3 });
   const shade = (s: number, offset: number) => {

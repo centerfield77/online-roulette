@@ -220,51 +220,62 @@ export function createInfield(groundAt: (x: number, z: number) => number, unifor
 }
 
 // The covers between the two home rails lie on the grade with one edge
-// rolled back. Build a single strip mesh with scalloped folds and dark
+// rolled back. Build a single strip mesh with strapped folds and dark
 // contact edges, allowing for gaps at the course crossings.
 function createVergeCovers(groundAt: (x: number, z: number) => number, uniforms: CourseUniforms) {
   // The unused covers are tied up in narrow rolls against the back of
   // the rail. Turn the edges under to meet the sloping turf on both sides.
   const profile = [
     [0.81, -0.085, 0.21], [0.855, 0.027, 0.36], [0.892, 0.127, 0.61],
-    [0.936, 0.195, 0.84], [1.015, 0.220, 1.37], [1.076, 0.211, 1.17],
+    [0.936, 0.195, 0.84], [1.015, 0.220, 1.09], [1.076, 0.211, 1.01],
     [1.151, 0.124, 0.91], [1.18, 0.037, 0.46], [1.247, 0.050, 0.80],
     [1.38, 0.045, 0.98], [1.41, 0.022, 0.58], [1.44, -0.081, 0.29],
   ];
   const positions: number[] = [], colors: number[] = [], indices: number[] = [];
   const rows = profile.length;
-  const cloth = new THREE.Color("#4b5043"), faded = new THREE.Color("#7b7c6d");
-  const webbing = new THREE.Color("#8f8e76"), panel = new THREE.Color();
+  const cloth = new THREE.Color("#4b5043"), faded = new THREE.Color("#737462");
+  const webbing = new THREE.Color("#67634d"), panel = new THREE.Color();
   for (const [from, to] of vergeCoverRuns) {
     const sections = Math.ceil((to - from) / 2.7);
     // Keep the openings fixed but allow for slack between hand-tied
     // straps. Closely spaced rings keep each belt a few centimetres wide.
     const knots = Array.from({ length: sections + 1 }, (_, i) => {
-      const s = THREE.MathUtils.lerp(from, to, i / sections);
-      return i === 0 || i === sections ? s : s + 0.19 * Math.sin(s * 1.41) + 0.08 * Math.cos(s * 2.29);
+      const station = THREE.MathUtils.lerp(from, to, i / sections);
+      const s = i === 0 || i === sections ? station
+        : station + 0.19 * Math.sin(station * 1.41) + 0.08 * Math.cos(station * 2.29);
+      // The scenery lookup uses the nearest three-metre survey point.
+      // Draping each fold onto that sample creates visible steps on the
+      // uphill straight. Seat both sides at each tie, then span the grade.
+      const p = NAKAYAMA_DIRT.pointAt(s, -DIRT_HALF_WIDTH - vergeCoverOffset);
+      const near = groundAt(p.x - 0.3 * p.dirZ, p.z + 0.3 * p.dirX);
+      const far = groundAt(p.x + 0.3 * p.dirZ, p.z - 0.3 * p.dirX);
+      return { s, y: (near + far) / 2, slope: (far - near) / 0.6 };
     });
     const section = [0, 0.011, 0.017, 0.057, 0.17, 0.34, 0.51, 0.68, 0.84, 0.943, 0.983, 0.989];
     const count = sections * section.length;
     for (let i = 0; i <= count; i++) {
       const segment = Math.min(sections - 1, Math.floor(i / section.length));
       const t = i === count ? 1 : section[i % section.length];
-      const s = THREE.MathUtils.lerp(knots[segment], knots[segment + 1], t);
+      const a = knots[segment], b = knots[segment + 1];
+      const s = THREE.MathUtils.lerp(a.s, b.s, t);
+      const bed = THREE.MathUtils.lerp(a.y, b.y, t);
+      const slope = THREE.MathUtils.lerp(a.slope, b.slope, t);
       const p = NAKAYAMA_DIRT.pointAt(s, -DIRT_HALF_WIDTH);
       const end = THREE.MathUtils.smoothstep(Math.min(to - s, s - from), 0, 0.19);
       const slack = Math.min(t, 1 - t);
       const tie = slack < 0.013;
-      const roll = (0.74 + 0.26 * THREE.MathUtils.smoothstep(slack, 0, 0.12))
-        * (0.94 + 0.10 * Math.sin(s * 2.72) + 0.11 * Math.cos(s * 3.4));
+      const roll = (0.80 + 0.10 * THREE.MathUtils.smoothstep(slack, 0, 0.12))
+        * (0.94 + 0.038 * Math.sin(s * 0.76) + 0.025 * Math.cos(s * 2.1));
       // The upper folds bleach in the sun. The tied ends and lower
       // pleats gather dust, leaving a darker edge against the grass.
       const exposure = 0.52 + 0.29 * Math.sin(s * 0.87) + 0.19 * Math.cos(s * 2.19);
       const base = positions.length / 3;
       profile.forEach(([d, height, light], j) => {
         const fold = Math.sin(s * 7.86 + d * 3.1) * Math.cos(s * 1.3 + d * 4.5);
-        const offset = vergeCoverOffset + 0.69 * (d - 1.015) + 0.038 * Math.sin(s * 0.88) + 0.016 * fold;
+        const offset = vergeCoverOffset + 0.69 * (d - 1.015) + 0.023 * Math.sin(s * 0.88) + 0.006 * fold;
         const x = p.x + p.dirZ * offset, z = p.z - p.dirX * offset;
-        const rise = (height * roll * 0.62 + 0.016 * fold) * end - 0.078 * (1 - end) - 0.014;
-        positions.push(x, groundAt(x, z) + rise, z);
+        const rise = (height * roll * 0.62 + 0.004 * fold) * end - 0.078 * (1 - end) - 0.014;
+        positions.push(x, bed + (offset - vergeCoverOffset) * slope + rise, z);
         const raised = THREE.MathUtils.smoothstep(rise, 0.004, 0.084);
         const shade = light * (0.91 + 0.33 * fold + 0.17 * Math.sin(s * 1.55))
           * THREE.MathUtils.lerp(0.34, 1, raised);
@@ -280,7 +291,7 @@ function createVergeCovers(groundAt: (x: number, z: number) => number, uniforms:
   geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
   geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
   geometry.computeVertexNormals();
-  const fabric = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.86 });
+  const fabric = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.94 });
   fabric.onBeforeCompile = shader => {
     centroidColors(shader);
     Object.assign(shader.uniforms, noise3DUniform(), { uWetness: uniforms.uWetness });
