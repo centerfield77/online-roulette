@@ -22,8 +22,9 @@ const gloveCentre = new THREE.Vector3(-0.027, 0.014, 0);
 // Max half-widths in metres: undercoat, locks and sub-mm flyaways.
 const HALF_SPAN = [0.04, 0.02, 0.004] as const;
 const ARC_SCALE = 0.004;
+const WAVE_X = 0.021, WAVE_Y = 0.040, WAVE_Z = 0.024;
 
-// Bake both frames and the swept arc once, in sixteen bytes per vertex.
+// Bake both frames, the swept arc and flutter slopes once, in eighteen bytes per vertex.
 // The flutter and crosswind offsets are shared across each row, so the
 // edges move with the centre even as the lock lifts away from the crest.
 function fitHairFrames(g: THREE.BufferGeometry) {
@@ -34,7 +35,7 @@ function fitHairFrames(g: THREE.BufferGeometry) {
   const bend = new THREE.Int8BufferAttribute(position.count * 4, 4, true);
   const bow = new THREE.Vector3();
   for (const swept of [false, true]) {
-    const along = new THREE.Int8BufferAttribute(position.count * 3, 3, true);
+    const along = new THREE.Int8BufferAttribute(position.count * 4, 4, true);
     const span = new THREE.Int8BufferAttribute(position.count * 3, 3, true);
     const point = (p: THREE.Vector3, i: number) => {
       p.fromBufferAttribute(position, i);
@@ -66,7 +67,20 @@ function fitHairFrames(g: THREE.BufferGeometry) {
         for (let i = first; i <= last; i++) bend.setXYZW(i, bow.x, bow.y, bow.z, odd);
         odd = 1 - odd;
       }
-      next.sub(prev).normalize();
+      next.sub(prev);
+      if (swept) {
+        // Two quadrature waves drive the bend. Store their height
+        // derivatives per metre of swept lock in the tangent bytes.
+        // Each centre above is a sum, so its chord is twice as long.
+        const x = poses[1].getY(first + after) - poses[1].getY(first + before);
+        const y = poses[2].getY(first + after) - poses[2].getY(first + before);
+        const scale = 2 / Math.sqrt(next.lengthSq() + 16 * (x * x + y * y) + 1e-6);
+        for (let i = first; i <= last; i++) {
+          g.attributes.lockTangent.setW(i, x * scale);
+          along.setW(i, y * scale);
+        }
+      }
+      next.normalize();
       const scale = HALF_SPAN[hairRibbon.getZ(first) + 1];
       point(a, last).sub(point(b, first)).multiplyScalar(0.5 / scale).clampScalar(-1, 1);
       for (let i = first; i <= last; i++) {
@@ -104,7 +118,8 @@ export function groomedMane(color: string, body: string, map: THREE.Texture, con
       uniform float uHairHeight;
       attribute float freeHair;
       attribute vec3 hairRibbon;
-      attribute vec3 lockSpan, sweptSpan, lockTangent, sweptTangent;
+      attribute vec3 lockSpan, sweptSpan;
+      attribute vec4 lockTangent, sweptTangent;
       attribute vec4 sweptBend;
     ` +
       shader.vertexShader.replace("#include <morphtarget_vertex>", `
@@ -129,11 +144,16 @@ export function groomedMane(color: string, body: string, map: THREE.Texture, con
         float draft = morphTargetInfluences[0];
         float scale = hairRibbon.z < 0.0 ? ${HALF_SPAN[0]} : hairRibbon.z > 0.0 ? ${HALF_SPAN[2]} : ${HALF_SPAN[1]};
         vec3 span = mat3(modelViewMatrix) * mix(lockSpan, sweptSpan, draft) * scale;
-        vec3 lengthwise = mat3(modelViewMatrix) * mix(lockTangent, sweptTangent, draft);
+        vec3 lengthwise = mat3(modelViewMatrix) * mix(lockTangent.xyz, sweptTangent.xyz, draft);
         vec3 center = mvPosition.xyz - span * hairRibbon.x;
         vec3 lateral = cross(lengthwise, center);
         lateral *= inversesqrt(max(dot(lateral, lateral), 1e-12));
-        vStrand = lengthwise;
+        // Let the glint follow the bending fibre without rolling the
+        // coverage ribbon edge-on. Match the two wave shapes below.
+        vec2 beat = vec2(morphTargetInfluences[1], morphTargetInfluences[2]);
+        float liftSlope = dot(beat, vec2(lockTangent.w, sweptTangent.w));
+        float swaySlope = dot(beat, vec2(sweptTangent.w, -lockTangent.w));
+        vStrand = lengthwise + mat3(modelViewMatrix) * vec3(${WAVE_X / WAVE_Y} * liftSlope, liftSlope, ${WAVE_Z / WAVE_Y} * swaySlope);
         float projected = dot(lateral, span);
         // A swept lock turns almost edge-on to a tracking camera.
         // Keep the thickness of the shared core until its fibres part.
@@ -379,6 +399,10 @@ function locks(seed: number, brow?: number) {
       const waveFront = Math.sin(38 * u + parting + 0.33 * side) + 0.36 * Math.sin(61 * u - parting);
       const looseGroup = under ? 0 : THREE.MathUtils.smoothstep(waveFront, 0.39, 1.05);
       const lifted = looseGroup * (forelock ? span : crest) * (0.81 + 0.19 * lay);
+      // Centred behind the browband, a few fine neighbours sweep back
+      // between the ears instead of following the part down the forehead.
+      const whorlLift = forelock && wisps ? span * span
+        * THREE.MathUtils.smoothstep(Math.cos(24.3 * u - parting), 0.18, 0.85) : 0;
       // Carry the hair from behind the poll, over the forehead and past
       // the browband. The centre grows longer and sweeps to one side.
       const whorl = -0.054 + 0.006 * group;
@@ -440,9 +464,13 @@ function locks(seed: number, brow?: number) {
             const y = crown + loft * arch - (4.1 - 1.9 * t) * z * z + ridge + 0.19 * ripple;
             positions.push(x, y + (under ? 0.011 : 0.004) * band + (wisps ? 0.022 : 0.008) * free, z);
             const blown = free * (under ? 0.13 : 1);
-            flight = wisps ? lifted * (free + 0.56 * t * arch) : 0;
-            draft.push(-(0.029 + 0.042 * loose) * blown - 0.094 * flight,
-              (0.009 + 0.027 * loose) * blown + 0.045 * flight, -0.017 * blown * comb);
+            // The browband pins the short underlayer. Neighbouring
+            // locks lift at the whorl, then peel off towards the part.
+            flight = lifted * (free + 0.56 * t * arch) * (wisps ? 1.16 : 0.58);
+            const looseEnd = whorlLift * t * t * (1 - 0.30 * lifted);
+            draft.push(-(0.029 + 0.042 * loose) * blown - 0.094 * flight - 0.112 * looseEnd,
+              (0.009 + 0.027 * loose) * blown + 0.058 * flight + 0.056 * looseEnd,
+              (0.037 * flight - 0.017 * blown) * comb - 0.52 * z * looseEnd);
           } else {
             const root = 0.214 + 0.765 * u + across;
             // At rest the weight of a lock pulls its free end back along
@@ -469,7 +497,9 @@ function locks(seed: number, brow?: number) {
             // Lift only the outer ridge. The crest falls away beneath
             // the sweep, so the free ends can separate from the shoulder
             // without pulling their roots out of the skin.
-            flight = lifted * clear * t * (0.68 + 0.78 * arch);
+            // Air carries a loose end on past the high point instead
+            // of curling it sharply back down towards the withers.
+            flight = lifted * clear * t * (0.98 + 0.50 * arch);
             draft.push(dx - 0.036 * flight, raised - y + (wisps ? 0.071 : 0.094) * flight,
               side * (spread - z + flight * (0.013 * arch - 0.034 * t)));
             // As a lock trails aft its ribbon would become edge-on to a
@@ -487,10 +517,12 @@ function locks(seed: number, brow?: number) {
             shoulderCos.push(trunk * x, trunk * y, 0);
           }
           const sway = flutter * freedom + 0.52 * flight;
-          const wave = phase + 3.38 * t + 0.24 * group - flight * (0.76 + 0.57 * t);
+          // The two wave channels sum to cos(beat - wave). Keep
+          // increasing the delay all the way to the end of each lock.
+          const wave = phase + 0.24 * group + (2.16 + 0.86 * loose + 0.62 * lifted + 0.36 * t) * t;
           const tilt = Math.sin(wave) * sway, roll = Math.cos(wave) * sway;
-          waveA.push(0.021 * tilt, 0.040 * tilt, 0.024 * roll);
-          waveB.push(0.021 * roll, 0.040 * roll, -0.024 * tilt);
+          waveA.push(WAVE_X * tilt, WAVE_Y * tilt, WAVE_Z * roll);
+          waveB.push(WAVE_X * roll, WAVE_Y * roll, -WAVE_Z * tilt);
           wind.push(0, 0.008 * side * free, (forelock ? 0.029 : 0.037) * free);
           const light = (under ? 0.68 : 1) * tint * (0.47 + 0.87 * t + 0.36 * arch) * (1 - 0.61 * edge * edge);
           colors.push(light, light * 0.98, light * 0.95);

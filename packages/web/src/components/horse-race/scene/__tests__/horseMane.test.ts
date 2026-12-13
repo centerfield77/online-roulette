@@ -143,6 +143,35 @@ function maxMotion(a: THREE.Vector3[], b: THREE.Vector3[]) {
   return Math.max(...a.map((p, i) => p.distanceTo(b[i])));
 }
 
+it.each(["crest", "forelock"] as const)("%sの毛先の曲がりと光沢が同じ方向に動き、隣の毛束には伝わらない", part => {
+  const material = new THREE.MeshPhysicalMaterial();
+  const mane = new HorseMane(47, material);
+  const { geometry } = mane[part];
+  const { lockTangent: a, sweptTangent: b, uv } = geometry.attributes;
+  const [, waveA, waveB] = geometry.morphAttributes.position!;
+  let count = 0, error = 0, mismatch = 0, peak = 0;
+  for (let i = 0; i < uv.count; i += 2) {
+    const from = uv.getY(i) === 1 ? i : i - 2;
+    const to = uv.getY(i) === 0 ? i : i + 2;
+    const x = waveA.getY(to) - waveA.getY(from), y = waveB.getY(to) - waveB.getY(from);
+    const length = Math.hypot(x, y);
+    const u = a.getW(i), v = b.getW(i);
+    peak = Math.max(peak, Math.hypot(u, v));
+    mismatch = Math.max(mismatch, Math.abs(u - a.getW(i + 1)), Math.abs(v - b.getW(i + 1)));
+    if (length < 0.0001) continue;
+    count++;
+    error = Math.max(error, Math.abs(u * y - v * x) / length, -(u * x + v * y) / length);
+  }
+  expect(count).toBeGreaterThan(120);
+  expect(error).toBeLessThan(0.006);
+  expect(mismatch).toBe(0);
+  expect(peak).toBeGreaterThan(0.15);
+  expect(peak).toBeLessThan(0.51);
+  mane.crest.geometry.dispose();
+  mane.forelock.geometry.dispose();
+  material.dispose();
+});
+
 it("follows each hand in the nodding neck frame and releases it in the paddock", () => {
   const neck = new THREE.Group(), contact = new ManeContact();
   neck.position.set(0.78, 1.58, 0);
