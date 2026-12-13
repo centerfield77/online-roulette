@@ -54,9 +54,13 @@ const contours: Relief[] = [
   [1.204, 2.118, 0.082, 0.138, 0.95, 0.009],
   [0.840, 1.712, 0.099, 0.119, 0.80, 0.010],
   [0.980, 1.960, 0.130, 0.210, 0.81, 0.015],
-  [1.143, 1.876, 0.093, 0.216, 0.92, 0.020],
-  [1.218, 1.864, 0.058, 0.215, 0.89, -0.016],
-  [1.277, 1.851, 0.070, 0.172, 0.79, 0.014],
+  // Between the brachiocephalicus and sternocephalicus the jugular
+  // groove rises towards the cheek. Keep the lower belly off the
+  // midline, where the neck rounds into the windpipe.
+  // https://pressbooks.umn.edu/largeanimalanatomy/chapter/thorax/
+  [1.120, 1.905, 0.080, 0.219, 0.904, 0.017],
+  [1.205, 1.907, 0.045, 0.223, 0.807, -0.019],
+  [1.255, 1.889, 0.056, 0.220, 0.794, 0.026],
   [1.033, 1.793, 0.071, 0.178, 0.93, -0.007],
   [0.929, 1.834, 0.070, 0.189, 0.31, 0.014],
 ];
@@ -76,7 +80,8 @@ const forequarter: Relief[] = [
   [0.806, 1.506, 0.104, 0.144, 0.69, 0.009],
   [0.910, 1.764, 0.121, 0.116, 0.40, 0.013],
   [1.067, 1.900, 0.092, 0.115, 0.81, 0.014],
-  [1.151, 1.875, 0.068, 0.121, 0.63, -0.007],
+  [1.158, 1.870, 0.056, 0.140, 0.916, -0.006],
+  [1.218, 1.848, 0.063, 0.135, 0.778, 0.009],
 ];
 const hindquarter: Relief[] = [
   [-0.695, 1.563, 0.15, 0.16, 0.23, 0.022],
@@ -89,8 +94,10 @@ const hindquarter: Relief[] = [
 // Start and span along the neck, then displacement below it in metres.
 // Each smooth transition contributes both height and normal to the skin.
 const throatProfile = [
-  [0.22, 0.27, 0.022], // chest
-  [0.510, 0.414, 0.106], // flare into the jaw
+  // Lift the hollow between the chest and the jaw. The two rises
+  // still add up to 128 mm at 0.924 m, inside the moving cheek.
+  [0.22, 0.27, 0.006], // chest
+  [0.550, 0.374, 0.122], // flare into the jaw
   [0.83, 0.23, -0.054], // taper inside the cheek
 ] as const;
 
@@ -805,6 +812,7 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
     // coordinates so all three skins still meet the same mane and poll.
     const along = (x - NECK_ROOT[0]) * cos + (y - NECK_ROOT[1]) * sin;
     const height = (y - NECK_ROOT[1]) * cos - (x - NECK_ROOT[0]) * sin;
+    let reliefX = x, reliefY = y;
     if (along > throatProfile[0][0] && height < 0.118) {
       let throat = 0, slope = 0;
       for (const [start, span, depth] of throatProfile) {
@@ -815,7 +823,11 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
       const v = THREE.MathUtils.clamp((0.118 - height) / 0.27, 0, 1);
       const lower = v * v * (3 - 2 * v);
       const drop = throat * lower;
-      p.setXY(i, x + sin * drop, y - cos * drop);
+      // Sample the side muscles in the same frame as the new normal.
+      // Otherwise a highlight cuts across the groove where the jaw turns.
+      reliefX += sin * drop;
+      reliefY -= cos * drop;
+      p.setXY(i, reliefX, reliefY);
       const tangent = n.getX(i) * cos + n.getY(i) * sin;
       const up = (n.getY(i) * cos - n.getX(i) * sin) / (1 + throat * 6 * v * (1 - v) / 0.27);
       const forward = tangent + up * slope * lower;
@@ -864,17 +876,27 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
     const gz = sx * sy * 6 * t * (1 - t) / 0.174;
     const leg = (x > 0 ? 2 : 0) + (z > 0 ? 1 : 0);
     const nx = n.getX(i), ny = n.getY(i), nz = n.getZ(i);
-    let lift = 0, dx = 0, dy = 0;
+    let lift = 0, restLift = 0, dx = 0, dy = 0;
+    // Release the shoulder's pull before it reaches the throatlash.
+    // The distance along the neck is unchanged by the drop above.
+    const release = THREE.MathUtils.clamp((along - 0.60) / 0.22, 0, 1);
+    const tension = 1 - release * release * (3 - 2 * release);
+    const falloff = -6 * release * (1 - release) / 0.22;
     // Integrate the active fibres on top of the resting contour. Write
     // only the delta to this leg's target so its opposite stays still.
     for (let pose = 0; pose < 2; pose++) {
       const shapes = pose === 0 ? contours : x > 0 ? forequarter : hindquarter;
       for (const [cx, cy, width, height, slope, depth] of shapes) {
-        const v = (y - cy) / height;
+        const v = (reliefY - cy) / height;
         if (Math.abs(v) > 3) continue;
-        const u = (x - cx - slope * (y - cy)) / width;
+        const u = (reliefX - cx - slope * (reliefY - cy)) / width;
         if (Math.abs(u) > 3) continue;
-        const value = depth * Math.exp(-u * u - v * v);
+        let value = depth * Math.exp(-u * u - v * v);
+        if (pose === 1 && release > 0) {
+          dx += value * falloff * cos;
+          dy += value * falloff * sin;
+          value *= tension;
+        }
         lift += value;
         dx -= 2 * value * u / width;
         dy -= 2 * value * (v / height - slope * u / width);
@@ -882,10 +904,12 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
       const up = nz / (1 + gz * lift);
       normal.set(nx - up * (scale * dx + lift * gx), ny - up * (scale * dy + lift * gy), up).normalize();
       if (pose === 0) {
+        restLift = lift;
         p.setZ(i, z + lift * scale);
         n.setXYZ(i, normal.x, normal.y, normal.z);
       } else {
-        bulge[leg].setZ(i, z + lift * scale - p.getZ(i));
+        // Subtract before the Float32 position rounds the resting shape.
+        bulge[leg].setZ(i, (lift - restLift) * scale);
         turn[leg].setXYZ(i, normal.x - n.getX(i), normal.y - n.getY(i), normal.z - n.getZ(i));
       }
     }

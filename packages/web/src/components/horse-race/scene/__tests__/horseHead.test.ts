@@ -337,9 +337,40 @@ it("gives the throat a continuous line into the cheek without moving the mane", 
     throw new Error(`Missing neck section at ${along}`);
   };
   const hollow = underside(0.66), jaw = underside(0.84);
-  expect(hollow).toBeGreaterThan(underside(0.38) + 0.035);
-  expect(jaw).toBeLessThan(hollow - 0.02);
+  expect(hollow).toBeGreaterThan(underside(0.38) + 0.05);
+  expect(jaw).toBeLessThan(hollow - 0.035);
   expect(underside(0.99)).toBeGreaterThan(jaw + 0.03);
+  geometry.dispose();
+});
+
+it.each([-1, 1])("喉を持ち上げても頸静脈溝の法線が踏み込み時の皮膚の傾きと一致する（%i）", side => {
+  const delta = 0.0002;
+  const points: number[] = [];
+  // Two small patches, one on each bank of the groove as it rises to the jaw.
+  for (const [along, height] of [[0.64, -0.11], [0.72, -0.05]]) {
+    const centre = new THREE.Vector3(along, height, side * 0.121)
+      .applyAxisAngle(new THREE.Vector3(0, 0, 1), NECK_ANGLE).add(new THREE.Vector3(...NECK_ROOT));
+    for (const [x, y] of [[0, 0], [-delta, 0], [delta, 0], [0, -delta], [0, delta]]) {
+      points.push(centre.x + x, centre.y + y, centre.z);
+    }
+  }
+  const p = new THREE.Float32BufferAttribute(points, 3), n = new THREE.Float32BufferAttribute(points.length, 3);
+  for (let i = 0; i < p.count; i++) n.setZ(i, side);
+  const geometry = new THREE.BufferGeometry().setAttribute("position", p).setAttribute("normal", n)
+    .setAttribute("skinIndex", new THREE.Uint8BufferAttribute(p.count * 4, 4))
+    .setAttribute("skinWeight", new THREE.Float32BufferAttribute(p.count * 4, 4));
+  shapeRacehorse(geometry);
+  const leg = side < 0 ? 2 : 3;
+  for (const load of [0, 1]) {
+    const point = (i: number) => new THREE.Vector3().fromBufferAttribute(p, i)
+      .addScaledVector(new THREE.Vector3().fromBufferAttribute(geometry.morphAttributes.position![leg], i), load);
+    for (const i of [0, 5]) {
+      const expected = point(i + 2).sub(point(i + 1)).cross(point(i + 4).sub(point(i + 3))).normalize().multiplyScalar(side);
+      const normal = new THREE.Vector3().fromBufferAttribute(n, i)
+        .addScaledVector(new THREE.Vector3().fromBufferAttribute(geometry.morphAttributes.normal![leg], i), load);
+      expect(normal.distanceTo(expected)).toBeLessThan(0.001);
+    }
+  }
   geometry.dispose();
 });
 
