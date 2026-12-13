@@ -563,8 +563,8 @@ export function printZekken(
   ctx.fillStyle = design.ink;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.font = '900 124px "Arial Black", "Helvetica Neue", Arial, sans-serif';
-  ctx.fillText(String(number), avatar ? 138 : 128, 78, avatar ? 137 : 158);
+  ctx.font = '900 116px "Arial Black", "Helvetica Neue", Arial, sans-serif';
+  ctx.fillText(String(number), avatar ? 138 : 128, 84, avatar ? 137 : 158);
   ctx.font = `800 36px ${SYSTEM_FONT_FAMILY}`;
   ctx.fillText(name, 128, 153, 225);
   if (avatar) drawAvatarBadge(ctx, avatar, 36, 69, 24);

@@ -141,6 +141,43 @@ describe("race saddlecloth", () => {
     }
   });
 
+  it("鞍の下面が左右のゼッケンに沿い、鐙革の両端が前輪の内側に収まる", () => {
+    const body = new THREE.Group();
+    const mat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
+    fitSaddle(body, (g, m) => new THREE.Mesh(g, m), mat, mat);
+    const panels = [-1, 1].map(side => new THREE.Mesh(boundPanel(side), mat));
+    const ray = new THREE.Raycaster(new THREE.Vector3(), new THREE.Vector3(0, -1, 0));
+    const seat = body.children[0];
+    for (const x of [-0.30, -0.26, -0.22, -0.13, -0.04, 0.08]) {
+      for (const z of [0.002, 0.08, 0.135, 0.153]) {
+        for (const side of [-1, 1]) {
+          ray.ray.origin.set(x, 2, side * z);
+          const bed = ray.intersectObjects(panels, false)[0].point.y;
+          const hits = ray.intersectObject(seat, false);
+          const gap = hits[hits.length - 1].point.y - bed;
+          expect(gap).toBeGreaterThan(-0.001);
+          expect(gap).toBeLessThan(0.012);
+        }
+      }
+    }
+    const straps = body.children.filter((m): m is THREE.Mesh => m instanceof THREE.Mesh
+      && m.geometry.attributes.uv.getX(0) === 5);
+    expect(straps).toHaveLength(2);
+    for (const strap of straps) {
+      const p = strap.geometry.attributes.position;
+      for (const i of [0, p.count - 8]) {
+        const end = new THREE.Vector3().fromBufferAttribute(p, i)
+          .lerp(new THREE.Vector3().fromBufferAttribute(p, i + 4), 0.5);
+        ray.ray.origin.set(end.x, 2, end.z);
+        const hits = ray.intersectObject(seat, false);
+        expect(hits[0].point.y).toBeGreaterThan(end.y);
+        expect(hits[hits.length - 1].point.y).toBeLessThan(end.y);
+      }
+    }
+    for (const part of [...body.children, ...panels]) if (part instanceof THREE.Mesh) part.geometry.dispose();
+    mat.dispose();
+  });
+
   it("鞍の座面と左右の玉縁を同じ革で仕立て、騎手の腰と脚で空からの光を遮る", () => {
     const shade = new CoatShade();
     shade.bind(new JockeyArticulation(new THREE.Group(), 18).sides);

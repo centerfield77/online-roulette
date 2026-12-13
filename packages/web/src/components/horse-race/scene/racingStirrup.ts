@@ -41,9 +41,9 @@ export function racingStirrup() {
   // the saddle. Run down the front of the shin and double back around
   // the upper bar of the eye, clear of the shaft of the boot.
   const strap = bow([
-    [-0.209, 0.155, 0.035, 0.003, 0.014],
-    [-0.165, 0.153, 0.008, 0.003, 0.014],
-    [-0.125, 0.125, -0.041, 0.003, 0.014],
+    [-0.213, 0.132, 0.055, 0.003, 0.014],
+    [-0.165, 0.127, 0.012, 0.003, 0.014],
+    [-0.125, 0.119, -0.041, 0.003, 0.014],
     [-0.070, 0.111, -0.055, 0.0026, 0.014],
     [-0.019, 0.108, -eyeOffset, 0.0024, 0.012],
     [0, 0.107, -eyeOffset, 0.0022, 0.012],
@@ -52,9 +52,9 @@ export function racingStirrup() {
     [-0.003, 0.1175, -eyeOffset, 0.0022, 0.012],
     [-0.020, 0.117, -eyeOffset, 0.0024, 0.012],
     [-0.070, 0.119, -0.057, 0.0026, 0.014],
-    [-0.125, 0.133, -0.043, 0.003, 0.014],
-    [-0.165, 0.161, 0.006, 0.003, 0.014],
-    [-0.209, 0.163, 0.035, 0.003, 0.014],
+    [-0.125, 0.127, -0.043, 0.003, 0.014],
+    [-0.165, 0.135, 0.010, 0.003, 0.014],
+    [-0.213, 0.140, 0.055, 0.003, 0.014],
   ]);
   // Keep stitch spacing constant through the tight fold around the eye.
   const { uv, position } = strap.attributes;

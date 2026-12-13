@@ -280,24 +280,70 @@ function cutSaddle() {
     ray.intersectObjects(surface, false, hits);
     return hits.length ? hits[0].point.z : 0;
   }
+  // Only the top profile and half-width are specified. The underside
+  // is fitted below, using the same cross-section on both sides.
+  const quarter = 6, sides = quarter * 4, weltIndex = quarter - 1;
   const seat = contour([
-    [-0.404, 1.882, 1.85, 0.035], [-0.370, 1.896, 1.815, 0.144],
-    [-0.302, 1.873, 1.794, 0.195], [-0.21, 1.85, 1.774, 0.199],
-    [-0.046, 1.839, 1.766, 0.188], [0.106, 1.86, 1.777, 0.175],
-    [0.22, 1.900, 1.791, 0.185], [0.29, 1.874, 1.8, 0.11],
-  ], 24);
+    [-0.404, 1.882, 0, 0.035], [-0.370, 1.896, 0, 0.128],
+    [-0.302, 1.873, 0, 0.163], [-0.21, 1.85, 0, 0.170],
+    [-0.046, 1.839, 0, 0.165], [0.106, 1.86, 0, 0.175],
+    [0.22, 1.900, 0, 0.185], [0.29, 1.874, 0, 0.11],
+  ], sides);
+  // Bend the seat down onto the actual number panels before cutting
+  // the welt. The cantle turns up at the back, with a narrow channel
+  // above the spine and weight on the panels to either side.
+  const leather = seat.getAttribute("position");
+  ray.ray.direction.set(0, -1, 0);
+  function backHeight(x: number, z: number) {
+    ray.ray.origin.set(x, 2, Math.max(z, 0.0001));
+    hits.length = 0;
+    ray.intersectObjects(surface, false, hits);
+    return hits[0].point.y;
+  }
+  for (let row = 0; row < leather.count; row += sides) {
+    const x = leather.getX(row);
+    const cantle = 1 - THREE.MathUtils.smoothstep(x, -0.405, -0.350);
+    const bed = (z: number) => {
+      let back = backHeight(x, z);
+      // Bridge the cut edge of the number cloth under the pommel.
+      if (x > 0.126) {
+        const arch = (x - 0.126) * 0.088 - 0.023 * THREE.MathUtils.smoothstep(x, 0.16, 0.231);
+        back = Math.max(back, backHeight(0.126, z) + arch);
+      }
+      return back + 0.002 + 0.012 * cantle + 0.004 * Math.exp(-((z / 0.052) ** 2));
+    };
+    const centre = bed(0);
+    const thickness = leather.getY(row) - centre;
+    for (let j = 0; j <= quarter; j++) {
+      const angle = j * 2 * Math.PI / sides;
+      const z = leather.getZ(row + j);
+      const support = j ? bed(z) : centre;
+      const round = Math.cos(angle);
+      const edge = 0.008 * (1 - round) ** 2;
+      const height = thickness * round * (0.63 + 0.37 * round);
+      for (const side of [1, -1]) {
+        leather.setY(row + (sides + side * j) % sides, support + edge + height);
+        leather.setY(row + sides / 2 - side * j, support + edge);
+      }
+    }
+  }
+  seat.computeVertexNormals();
   // Raised welt around the cantle. Sample the seat itself so both sides
   // continue to agree with its rolled rear edge.
   const seatEdge: Point[] = [];
   const seatOrigin = 9.404; // Start the pattern at U=9 on the rear edge (x=-0.404).
-  const leather = seat.getAttribute("position");
-  for (let i = 5; i < leather.count; i += 24) {
-    seatEdge.push([leather.getX(i), leather.getY(i) + 0.002, leather.getZ(i) + 0.002]);
-    for (let j = 0; j < 24; j++) {
-      const k = i - 5 + j;
+  for (let i = weltIndex; i < leather.count; i += sides) {
+    // Turn the open ends of the piping into the seat.
+    const inset = i < sides || i + sides >= leather.count ? -0.009 : 0.002;
+    seatEdge.push([leather.getX(i), leather.getY(i) + 0.002, leather.getZ(i) + inset]);
+    // Measure across the curve, not by height. The underside now
+    // crosses the elevation of the welt twice on either side.
+    for (let j = 0; j < sides; j++) {
+      const k = i - weltIndex + j;
       const dy = leather.getY(k) - leather.getY(i);
       const dz = Math.abs(leather.getZ(k)) - leather.getZ(i);
-      seat.attributes.uv.setXY(k, seatOrigin + leather.getX(i), Math.sign(dy) * Math.hypot(dy, dz));
+      const v = Math.sign(weltIndex - Math.min(j, sides - j)) * Math.hypot(dy, dz);
+      seat.attributes.uv.setXY(k, seatOrigin + leather.getX(i), v);
     }
   }
   const welt = piping(seatEdge, 0.0053, 5);
@@ -322,7 +368,7 @@ function cutSaddle() {
     const mantle = Math.max(width(x, y), width(x - 0.022, y) - 0.004,
       width(x, y - 0.016) - 0.012);
     const edge = Math.max(mantle + 0.009, (0.150 + 0.019 * Math.sin(Math.PI * u)) * t ** 2);
-    const z = THREE.MathUtils.lerp(edge, 0.108, THREE.MathUtils.smoothstep(t, 0.86, 1));
+    const z = THREE.MathUtils.lerp(edge, 0.088, THREE.MathUtils.smoothstep(t, 0.76, 1));
     flap.attributes.uv.setXY(i, 8 + 0.31 * u, t * 0.23);
     p.setXYZ(i, x, y, z);
   }
