@@ -47,7 +47,11 @@ const FOG_FRAGMENT = /* glsl */ `
     float sampleZ = 1.0 / (uProjectionInverse[2][3] * (2.0 * d - 1.0) + uProjectionInverse[3][3]);
     float dz = z - sampleZ;
     float angle = dz * inversesqrt(span * span + dz * dz);
-    return mix(angle, -1.0, smoothstep(0.32, 0.75, abs(dz)));
+    // A lifted hoof can be within the distance cutoff but many sampling
+    // radii above the dirt in a close-up. Suppress that near-vertical
+    // depth step before it stamps a second shoe at the sampling offset.
+    float discontinuity = max(smoothstep(0.32, 0.75, abs(dz)), smoothstep(0.69, 0.96, abs(angle)));
+    return mix(angle, -1.0, discontinuity);
   }
 
   float valley(vec2 offset, vec2 pixel, float z, float scale) {
