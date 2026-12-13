@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { COURSE_SECTIONS, DIRT_CHUTE, FINISH_S, NAKAYAMA_DIRT, dirtEntryAt, raceSurfaceAt } from "../../../../utils/trackPath";
-import { createTrackRibbon, markSandVerge } from "../trackRibbon";
+import { createTrackRibbon, markSandVerge, vergeDrop, vergeSlope } from "../trackRibbon";
 
 it("confines sand deposits to the dirt shoulders, leaving the shared infield and turf start green", () => {
   const terrain = new THREE.PlaneGeometry();
@@ -76,7 +76,8 @@ it("aligns the verge with the posts without changing the racing surface UVs", ()
     const { widthSegments: steps } = verge.parameters;
     expect(uv.getY(0)).toBe(-3);
     expect(uv.getY(steps + 1)).toBe(0);
-    expect(uv.getY(uv.count - steps - 2)).toBe(1);
+    const rowsBeyond = section.path === NAKAYAMA_DIRT ? 2 : 1;
+    expect(uv.getY(uv.count - rowsBeyond * (steps + 1) - 1)).toBe(1);
     expect(uv.getY(uv.count - 1)).toBe(4);
     const postCount = Math.ceil((section.end - section.start) / 3);
     if (section.path === DIRT_CHUTE) {
@@ -100,6 +101,28 @@ it("aligns the verge with the posts without changing the racing surface UVs", ()
     verge.dispose();
     track.dispose();
   }
+});
+
+it("keeps the inner dirt rail's supports and their shadows above the infield slope", () => {
+  const section = COURSE_SECTIONS.find(s => s.path === NAKAYAMA_DIRT)!;
+  const verge = createTrackRibbon(section, true, () => -0.22).geometry;
+  const { position, uv } = verge.attributes;
+  const columns = verge.parameters.widthSegments + 1;
+  const edge = position.count - 3 * columns;
+  const rail = edge + columns;
+  const outer = rail + columns;
+  const margin = uv.getY(rail) - 1;
+  expect(margin).toBeGreaterThan(1.3);
+  expect(margin).toBeLessThan(3);
+  expect(position.getZ(rail) - position.getZ(edge)).toBeCloseTo(margin, 5);
+  expect(position.getY(rail)).toBeCloseTo(-vergeDrop(section), 5);
+  expect(position.getY(outer)).toBeCloseTo(-0.235, 5);
+  for (const offset of [0, 0.6, 1.2, margin, 2.3, 3]) {
+    const k = vergeSlope(section, section.halfWidth + offset, offset);
+    expect(k).toBeCloseTo(Math.max(0, offset - margin) / (3 - margin), 5);
+    expect(vergeSlope(section, -section.halfWidth - offset, offset)).toBeCloseTo(offset / 3, 5);
+  }
+  verge.dispose();
 });
 
 it("joins both turf edges without covering the racing line, even at the dirt crossing", () => {

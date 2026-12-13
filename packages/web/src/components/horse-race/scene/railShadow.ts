@@ -22,7 +22,7 @@ export class RailShadow {
   // Work on the plane perpendicular to world up at y=0. Projecting
   // the caster AND receiver along the same ray also handles the hill,
   // the sloping shoulders and a change of level at a chute.
-  private tube(a: THREE.Vector3, b: THREE.Vector3, radius: number) {
+  private tube(a: THREE.Vector3, b: THREE.Vector3, radius: number, socket = false) {
     const { x: sx, y: sz } = this.slope;
     const x = (a.x + sx * a.y) * RESOLUTION;
     const z = (a.z + sz * a.y) * RESOLUTION;
@@ -55,7 +55,10 @@ export class RailShadow {
             }
             const index = (j - oz) * STRIDE + i - ox;
             // A subpixel diagonal brace cannot shade an entire texel.
-            const coverage = Math.min(1, 2 * r, overlap);
+            // The low collars, soil and tufts at a fixing occlude more
+            // light than the tube itself. Fade that contact out radially.
+            const coverage = socket ? 0.91 * THREE.MathUtils.smoothstep(overlap, 0.5, r + 0.1)
+              : Math.min(1, 2 * r, overlap);
             tile.mask[index] = Math.max(tile.mask[index], Math.round(255 * coverage));
           }
         }
@@ -63,25 +66,32 @@ export class RailShadow {
     }
   }
 
-  add(inner: boolean, matrices: THREE.Matrix4[], stays: THREE.Matrix4[]) {
+  add(inner: boolean, matrices: THREE.Matrix4[], stays: THREE.Matrix4[], ground?: (x: number, z: number) => number) {
     // Local profiles match tools/blender/rails.py. Use the actual clipped
     // transforms: there are no modules across an open start or merge.
     const a = new THREE.Vector3(), b = new THREE.Vector3();
     const height = inner ? 1.037 : 1.045;
     for (const m of matrices) {
       this.tube(a.set(0, height, 0).applyMatrix4(m), b.set(3, height, 0).applyMatrix4(m), inner ? 0.06 : 0.055);
+      // The origin is the survey height at the rail, not the foot of
+      // the embedded post. Project from the slope where it emerges.
+      a.set(0, 0, inner ? -0.45 : 0).applyMatrix4(m);
+      if (ground) a.y = ground(a.x, a.z);
+      this.tube(a, a, 0.34, true);
       if (inner) {
-        this.tube(a.set(0, 0, -0.45).applyMatrix4(m), b.set(0, 0.59, -0.45).applyMatrix4(m), 0.041);
+        this.tube(a, b.set(0, 0.59, -0.45).applyMatrix4(m), 0.041);
         this.tube(b, a.set(0, 0.84, -0.31).applyMatrix4(m), 0.041);
         this.tube(a, b.set(0, 1.017, 0).applyMatrix4(m), 0.041);
       } else {
+        this.tube(a, b.set(0, 1.08, 0).applyMatrix4(m), 0.043);
         this.tube(a.set(0, 0.55, 0).applyMatrix4(m), b.set(3, 0.55, 0).applyMatrix4(m), 0.034);
-        this.tube(a.set(0, 0, 0).applyMatrix4(m), b.set(0, 1.08, 0).applyMatrix4(m), 0.043);
       }
     }
     const { top, heel, toe } = railStayProfile(inner);
     for (const m of stays) {
-      this.tube(a.set(0, 0, toe).applyMatrix4(m), b.set(0, top, heel).applyMatrix4(m), 0.026);
+      a.set(0, 0, toe).applyMatrix4(m);
+      this.tube(a, a, 0.25, true);
+      this.tube(a, b.set(0, top, heel).applyMatrix4(m), 0.026);
     }
   }
 

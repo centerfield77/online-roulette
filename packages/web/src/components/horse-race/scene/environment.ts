@@ -8,7 +8,7 @@ import { createDirtMaterial } from "./dirt";
 import { WetMirror } from "./wetMirror";
 import { createTurfMaterial, GrassField } from "./grass";
 import { createTurfWear } from "./courseRelief";
-import { createTrackRibbon, markSandVerge, TURF_STRIPE_PERIOD, vergeDrop } from "./trackRibbon";
+import { createTrackRibbon, markSandVerge, TURF_STRIPE_PERIOD, vergeDrop, vergeSlope } from "./trackRibbon";
 import type { GroundContact } from "./groundContact";
 import { loadGroundDetail } from "./groundTextures";
 import { createFarGroundMaterial } from "./landscape";
@@ -145,7 +145,8 @@ export function sceneryGroundY(x: number, z: number, skip?: TrackSurface) {
   const ground = terrainHeightAt(x, z);
   const near = nearestCoursePoint(x, z, skip);
   if (near.clearance > 3) return ground;
-  return Math.max(ground, THREE.MathUtils.lerp(near.y - vergeDrop(near.section), ground - 0.015, Math.max(0, near.clearance) / 3));
+  const slope = vergeSlope(near.section, near.lateral, near.clearance);
+  return Math.max(ground, THREE.MathUtils.lerp(near.y - vergeDrop(near.section), ground - 0.015, slope));
 }
 
 export function placeTrackside(object: THREE.Object3D, path: CoursePath, s: number, preferred: number, turn: number, radius: number,

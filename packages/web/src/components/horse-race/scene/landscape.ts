@@ -183,6 +183,11 @@ export const createFarGroundMaterial = (
           vec3 grassNormal = vec3(0.0, 1.0, 0.0);
           if (uPaddockFloor.z == 0.0) {
             vec3 up = normalize(cross(dFdx(vLandWorld), dFdy(vLandWorld)));
+            // Use the interpolated grade through the rounded shoulder.
+            // A face normal makes the break below the rail a second stripe.
+            if (vSandVerge > 0.5 && vMapUv.y > 1.0) {
+              up = normalize(mix(normal * mat3(viewMatrix), vec3(0.0, 1.0, 0.0), smoothstep(2.65, 4.0, vMapUv.y)));
+            }
             float detail = 1.0 - smoothstep(0.085, 0.30, length(fwidth(vLandWorld.xz)));
             grassNormal = normalize(mix(up, bumpNormal(vLandWorld, up, grassHeight), detail * 0.66));
             normal = normalize(mix(normal, mat3(viewMatrix) * grassNormal, grassMask));

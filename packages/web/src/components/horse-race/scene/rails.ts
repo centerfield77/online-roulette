@@ -481,8 +481,9 @@ export const createModelRails = (gltf: GLTF, uniforms: CourseUniforms, layout: R
     disposables.push(stayGeometry);
     for (const { matrices, parent } of sectors.values()) {
       const skip = parent === turf ? "dirt" : parent === dirt ? "turf" : undefined;
-      const supports = railStayTransforms(inner, matrices, (x, z) => groundLevel(x, z, skip), skip);
-      (parent === turf ? turfShade : parent === dirt ? dirtShade : projection).add(inner, matrices, supports);
+      const verge = (x: number, z: number) => groundLevel(x, z, skip);
+      const supports = railStayTransforms(inner, matrices, verge, skip);
+      (parent === turf ? turfShade : parent === dirt ? dirtShade : projection).add(inner, matrices, supports, verge);
       if (!supports.length) continue;
       const mesh = new THREE.InstancedMesh(stayGeometry, stay.paint, supports.length);
       mesh.customDepthMaterial = stay.depth;

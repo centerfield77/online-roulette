@@ -81,3 +81,20 @@ it("switches the turf inserts without dropping permanent shadows in the same cel
   }
   baked.dispose();
 });
+
+it("seats the bent post below survey height and fades contact outside the narrow brace", () => {
+  const u = createCourseUniforms(new THREE.Vector3(-1.2, 1, -1));
+  const shade = new RailShadow(u.uSunDir.value);
+  const upright = new THREE.Matrix4().makeTranslation(5, 0.32, 0.45);
+  const brace = new THREE.Matrix4().makeTranslation(5, 0, 0);
+  shade.add(true, [upright], [brace], () => 0);
+  const baked = shade.bind(u)!;
+  // The pole's base is at (5,0,0). A ray from the survey height would
+  // slide this mark by almost forty centimetres along the course.
+  expect(coverage(u, 5, 0)).toBeGreaterThan(0.65);
+  expect(coverage(u, 4.82, 0)).toBeGreaterThan(0.24);
+  expect(coverage(u, 4.53, 0)).toBe(0);
+  expect(coverage(u, 5, -1.167)).toBeGreaterThan(0.56);
+  expect(coverage(u, 4.65, -1.167)).toBe(0);
+  baked.dispose();
+});

@@ -10,6 +10,15 @@ export const TURF_STRIPE_PERIOD = 16;
 /** The grass runs flush to the verge. Only the built-up sand has a raised edge. */
 export const vergeDrop = (section: CourseSection) => section.surface === "turf" ? 0 : 0.045;
 
+// Keep a level strip under the inner dirt rail and its kickers. An
+// immediate drop to the lower terrain hides the feet behind the sand
+// from both the finish tower and the low head-on camera.
+const insideShelf = 1.62;
+export function vergeSlope(section: CourseSection, lateral: number, clearance: number) {
+  const start = section.path === NAKAYAMA_DIRT && lateral > 0 ? insideShelf : 0;
+  return Math.max(0, clearance - start) / (3 - start);
+}
+
 /** The ground material is shared by the infield and all shoulder strips. */
 export function markSandVerge(geometry: THREE.BufferGeometry, sand: boolean) {
   const mask = new Uint8Array(geometry.attributes.position.count);
@@ -69,7 +78,8 @@ export function createTrackRibbon(
   const rows = turfVerge ? 1 : canCross ? 8 : (verge ? 2 : 1);
   const drop = verge ? vergeDrop(section) : 0;
   const segments = Math.ceil(length / 2);
-  const geometry = new THREE.PlaneGeometry(length, width * 2, segments, rows + (verge ? 2 : 0));
+  const shelf = verge && path === NAKAYAMA_DIRT;
+  const geometry = new THREE.PlaneGeometry(length, width * 2, segments, rows + (verge ? 2 : 0) + Number(shelf));
   if (turfVerge) {
     // Only draw the two shoulder strips. The centre is already covered
     // by the running surface, now meeting the verge at the same height.
@@ -88,8 +98,10 @@ export function createTrackRibbon(
   for (let i = 0; i < positions.count; i++) {
     let s = positions.getX(i);
     const row = Math.floor(i / (segments + 1)) - (verge ? 1 : 0);
-    const edge = row < 0 || row > rows;
-    const lateral = edge ? (row < 0 ? -width : width) : (2 * row / rows - 1) * halfWidth;
+    const shoulder = shelf && row === rows + 1;
+    const edge = row < 0 || (row > rows && !shoulder);
+    const lateral = shoulder ? halfWidth + insideShelf :
+      edge ? (row < 0 ? -width : width) : (2 * row / rows - 1) * halfWidth;
     // Shear both adjoining edges by exactly the same amount. Sample
     // elevation *after* the shear so the hoof stays on the downhill grade.
     if (path === DIRT_CHUTE) {
@@ -104,7 +116,7 @@ export function createTrackRibbon(
       // metres outside the running surface. Ordinary terrain remains
       // entirely inside [0,1] and can share the same ground material.
       const station = (s - start) / length * Math.ceil(length / 3);
-      const v = edge ? (row < 0 ? -3 : 4) : row / rows;
+      const v = shoulder ? 1 + insideShelf : edge ? (row < 0 ? -3 : 4) : row / rows;
       geometry.attributes.uv.setXY(i, station, v);
     } else {
       geometry.attributes.uv.setX(i, (s - NAKAYAMA_INNER.straightStart) / TURF_STRIPE_PERIOD);
