@@ -62,18 +62,21 @@ const SWARD_GLSL = /* glsl */ `
   // Mow along the rail, overlapping return passes by slightly different
   // amounts. Tip lean and reflected light must reverse at the same place.
   vec2 finishingPass(float lateral, float roots, float wear, vec3 runs, float facing) {
-    float across = lateral + 0.58 * (runs.r - 0.5) + 0.11 * (runs.b - 0.5);
+    float across = lateral + 0.35 * (runs.r - 0.5) + 0.07 * (runs.b - 0.5);
     float swath = across * (2.5 / uStripePeriod);
-    float drift = 0.13 * abs(fract(swath * 0.62) - 0.5);
+    float drift = 0.22 * abs(fract(swath * 0.62) - 0.5);
     float lay = 1.0 - 4.0 * abs(fract(swath + 0.25 + drift) - 0.5);
     float roller = 2.0 * smoothstep(-0.16, 0.16, lay) - 1.0;
-    float pressure = (1.0 - 0.83 * wear) * (0.41 + 0.59 * roots) * (0.55 + 0.71 * runs.r);
+    float pressure = (1.0 - 0.77 * wear) * (0.65 + 0.35 * roots) * (0.52 + 0.74 * runs.r);
     // A narrow strip cut twice exposes a darker root with pale ends on
     // one shoulder. Break it where the runner has already lifted the sod.
-    float overlap = 1.0 - smoothstep(0.01, 0.09, abs(lay));
-    float lip = 1.0 - smoothstep(0.01, 0.08, abs(lay - 0.08));
-    float bounce = roller * (0.024 + 0.24 * clamp(facing, -1.0, 1.0)) * (1.0 - 0.41 * uCloudCover);
-    float light = bounce + (0.11 * lip - 0.17 * overlap) * (0.28 + runs.g);
+    float overlap = 1.0 - smoothstep(0.01, 0.16, abs(lay));
+    float lip = 1.0 - smoothstep(0.01, 0.10, abs(lay - 0.14));
+    // A head-on lens sees both the dark sides and the pale cut ends.
+    // Keep the pressure change legible without a solid dark stripe.
+    float aligned = clamp(facing, -1.0, 1.0);
+    float bounce = roller * (0.045 + aligned * (0.31 - 0.13 * abs(aligned))) * (1.0 - 0.41 * uCloudCover);
+    float light = bounce + (0.13 * lip - 0.22 * overlap) * (0.28 + runs.g);
     return pressure * vec2(roller, light);
   }
 
@@ -90,7 +93,7 @@ const SWARD_GLSL = /* glsl */ `
 const TURF_COLOR = /* glsl */ `
   vec2 xz = vTurfWorld.xz;
   vec2 track = vRaceCoord.xy;
-  TurfCover cover = cutTurf(map, xz);
+  TurfCover cover = cutTurf(map, xz, vRaceCoord.z);
   // A hoof leaves a narrow trail of flattened, reflective stems. Follow
   // the course through turns but let successive runners drift off line.
   vec3 runs = hoofRuns(xz, track.y, cover.patchiness);
@@ -137,7 +140,8 @@ const TURF_COLOR = /* glsl */ `
     + 0.29 * (1.0 - cover.crown) + 0.27 * runs.g);
 
   vec3 base = cover.color * (1.0 + grain * (0.38 + 0.32 * closeDetail));
-  vec2 eye = normalize(cameraPosition.xz - xz + vec2(0.0001, 0.0));
+  vec3 sight = normalize(cameraPosition - vTurfWorld);
+  vec2 eye = sight.xz;
   // Flattened leaves point down the course. The highlight changes sign
   // between the approaching field and a camera following it away.
   float nap = dot(eye, vRaceTangent);
@@ -192,7 +196,7 @@ const TURF_COLOR = /* glsl */ `
   float clipped = wear * frayed * smoothstep(0.41, 0.57, scuff) * (1.0 - smoothstep(0.57, 0.71, scuff));
   // Seen across the course, the next row of leaves hides most of a
   // scuff. Retain the separate, deeper holes punched out by the hooves.
-  float viewHeight = normalize(cameraPosition - vTurfWorld).y;
+  float viewHeight = sight.y;
   float exposedArea = max(rubbed, cut) * mix(0.55, 0.93, smoothstep(0.0, 0.51, viewHeight));
   base = mix(base, exposed, exposedArea);
   base = mix(base, vec3(0.265, 0.231, 0.081), clipped * (0.56 - 0.29 * uWetness));
@@ -353,7 +357,7 @@ const BLADE_VERTEX = /* glsl */ `
     float traffic = laneLoad(root.y, patchGrowth.r, forward, runs) * edgeCover;
     strikes = oldStrikes(anchor.xz, root.y, forward, patchGrowth.rg) * traffic;
     worn = traffic * (0.08 + 0.92 * pressedLane(runs, clump));
-    pass = finishingPass(root.y, clump, worn, runs, dot(eye.xz - 0.52 * uSunDir.xz, forward)) * margin;
+    pass = finishingPass(root.y, clump, worn, runs, dot(eye.xz - 0.52 * uSunDir.xz, forward)) * edgeCover;
   } else {
     worn = racingTraffic(root.y, patchGrowth.r) * edgeCover * (0.22 + 0.78 * (1.0 - clump));
   }
@@ -394,7 +398,8 @@ const BLADE_VERTEX = /* glsl */ `
   float light = mix(0.49, 1.43 + transmitted * 0.69, t) * (0.76 + 0.48 * fract(aBlade.z * 7.0));
   // GroundContact will shade both the turf and the leaf tips. Its map
   // is only needed here to bend the stems underneath a planted hoof.
-  float fieldLight = mix(1.0, 0.74, uWetness) * mowingLight(anchor.xz) * (1.0 - 0.44 * pressed);
+  float lawn = mix(mowingLight(anchor.xz, patchGrowth), 1.0, edgeCover);
+  float fieldLight = mix(1.0, 0.74, uWetness) * lawn * (1.0 - 0.44 * pressed);
   fieldLight *= tuftLight(patchGrowth) * (1.0 + pass.y);
   vBladeShade = mix(1.0, light, coverage) * fieldLight * (0.89 + 0.26 * clump - 0.22 * worn);
   // The shoe holds the leaves flat. As each tip springs up it flashes

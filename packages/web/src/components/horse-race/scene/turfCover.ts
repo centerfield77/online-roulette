@@ -26,19 +26,27 @@ export const MOWING_GLSL = /* glsl */ `
     float rise = 0.78 * patchGrowth.g + 0.22 * patchGrowth.b;
     return 1.0 + (0.44 - 0.17 * uCloudCover) * (rise - 0.5);
   }
-  float mowingLight(vec2 xz) {
-    float across = xz.x + 0.106 * xz.y + 0.48 * sin(xz.y * 0.039);
-    float band = sin(across * 6.283185 / uStripePeriod);
-    float nap = 1.0 - 2.0 * smoothstep(-0.27, 0.27, band);
-    float overlap = 1.0 - smoothstep(0.0, 0.13, abs(band));
-    vec2 eye = cameraPosition.xz - xz + vec2(0.0001, 0.0);
-    float fade = 1.0 - 0.85 * smoothstep(145.0, 310.0, length(eye));
+  // The lawn is rolled across the infield, nearly perpendicular to the
+  // home straight. Keep the coordinates continuous across track strips.
+  vec2 lawnAxes(vec2 xz) {
+    return vec2(xz.x + 0.106 * xz.y, xz.y - 0.106 * xz.x);
+  }
+  float mowingLight(vec2 xz, vec3 roots) {
+    vec2 lane = lawnAxes(xz);
+    float across = lane.x + 0.48 * sin(lane.y * 0.039) + 0.23 * (roots.r - 0.5);
+    float phase = across / uStripePeriod;
+    float band = sin(6.283185 * phase + 0.45 * abs(fract(0.35 * phase) - 0.5));
+    float nap = 1.0 - 2.0 * smoothstep(-0.16, 0.16, band);
+    float overlap = 1.0 - smoothstep(0.0, 0.11, abs(band));
+    vec2 eye = cameraPosition.xz - xz;
+    float distanceToEye = length(eye);
+    float fade = 1.0 - 0.85 * smoothstep(145.0, 310.0, distanceToEye);
     // The roller lays the fibres down in alternating directions. At
     // grazing angles one pass catches more sky and the other more sun.
-    float direction = dot(normalize(eye), vec2(0.994, 0.106));
+    float direction = dot(eye, vec2(-0.106, 0.994)) / max(8.0, distanceToEye);
     float sunward = 1.0 - uCloudCover;
-    float pass = nap * (0.022 + direction * 0.055 + 0.014 * sunward);
-    return 1.0 + (pass - overlap * 0.026) * fade;
+    float pass = nap * (0.016 + direction * (0.082 + 0.035 * sunward));
+    return 1.0 + (pass - overlap * 0.074) * (0.35 + roots.r + 0.30 * roots.b) * fade;
   }
 `;
 
@@ -81,11 +89,11 @@ export const TURF_COVER_GLSL = MOWING_GLSL + CUT_PIGMENT_GLSL + /* glsl */ `
     vec2 lay;
   };
 
-  TurfCover cutTurf(sampler2D grassMap, vec2 xz) {
-    // Keep both sides of each rail continuous. The third coordinates
-    // drift across the 3D texture, so the meadow does not repeat every
-    // 11.6 m even in a long tracking shot.
-    vec2 growth = noise3(vec3(xz * 0.017, 0.58 + dot(xz, vec2(0.003, -0.006)))).rg;
+  TurfCover cutTurf(sampler2D grassMap, vec2 xz, float lateralFraction) {
+    // A swath dries together along the roll. Drift through the third
+    // dimension so the same patch does not return on the next pass.
+    vec2 lane = lawnAxes(xz);
+    vec2 growth = noise3(vec3(lane * vec2(0.032, 0.008), 0.58 + dot(lane, vec2(0.009, -0.003)))).rg;
     vec3 patchGrowth = turfPatch(xz);
     float cover = rootCover(patchGrowth);
     vec2 patchiness = patchGrowth.rg;
@@ -129,7 +137,10 @@ export const TURF_COVER_GLSL = MOWING_GLSL + CUT_PIGMENT_GLSL + /* glsl */ `
     // straw without turning every small thin tuft yellow.
     float fading = smoothstep(0.33, 0.74, 1.0 - growth.r * 0.71 - patchiness.r * 0.29);
     base *= mix(vec3(0.92, 0.96, 1.04), vec3(1.08, 1.04, 0.94), fading);
-    base *= (0.85 + 0.25 * stand) * mowingLight(xz) * tuftLight(patchGrowth);
+    // On the running lanes the last cut follows the rail. Blend it back
+    // into the cross-cut lawn at the verge without stacking both stripes.
+    float running = turfMargin(lateralFraction, patchGrowth.g);
+    base *= (0.84 + 0.27 * stand) * mix(mowingLight(xz, patchGrowth), 1.0, running) * tuftLight(patchGrowth);
     // Short cut fibres catch the sun when viewed against the nap. Scatter
     // light along the local lay of the grass on both sides of the rail.
     vec2 lay = (stubble.rg - 0.5) + 0.46 * (patchGrowth.gr - 0.5);
@@ -139,6 +150,10 @@ export const TURF_COVER_GLSL = MOWING_GLSL + CUT_PIGMENT_GLSL + /* glsl */ `
     base *= 1.0 + 0.14 * (stubble.g - 0.5) + 0.09 * dot(lay, uSunDir.xz);
     base += vec3(0.026, 0.036, 0.018) * (0.32 + dry) * (sheen + 0.21 * rim) * (1.0 - uCloudCover);
     return TurfCover(cutPigment(base), growth, patchiness, dry, height, cover, crown, lay);
+  }
+
+  TurfCover cutTurf(sampler2D grassMap, vec2 xz) {
+    return cutTurf(grassMap, xz, 1.0);
   }
 
   vec3 wetTurf(vec3 color, float moisture) {

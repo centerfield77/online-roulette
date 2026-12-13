@@ -56,6 +56,29 @@ it("keeps the mowing passes, wear and daylight aligned on the blade tips and the
   }
 });
 
+it("keeps the cut direction fixed on a bend when the camera recentres the grass strip", () => {
+  const { field, material, dispose } = createField();
+  try {
+    const { uTrackSamples, uTrackTangent, uStripStart } = inspect(material);
+    const sample = (centre: number) => {
+      field.setCenter(centre, NAKAYAMA_OUTER, Infinity);
+      // Sample the same 48 m on both sides of a cut and again on replay.
+      return Array.from({ length: 13 }, (_, i) => {
+        const s = -384 + 4 * i;
+        const j = (s - uStripStart.value) / 4;
+        const point = NAKAYAMA_OUTER.pointAt(s);
+        expect(uTrackTangent.value[j].toArray()).toEqual([point.dirX, point.dirZ]);
+        return [...uTrackSamples.value[j].toArray(), ...uTrackTangent.value[j].toArray()];
+      });
+    };
+    const before = sample(-381);
+    expect(sample(-337)).toEqual(before);
+    expect(sample(-381)).toEqual(before);
+  } finally {
+    dispose();
+  }
+});
+
 it("leaves the short dirt start at its original cut and restores the full turf without rebuilding the field", () => {
   const { field, material, height, dispose } = createField();
   try {
