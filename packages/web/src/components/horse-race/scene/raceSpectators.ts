@@ -143,15 +143,15 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, unif
             vColor.rgb *= 0.56 + 0.57 * high;
           }
         }
-        if (part == 11.0) {
+        if (part == 11.0 || part == 16.0) {
           // Only the front group extends. The ring held by the supporting
           // hand stays put, even on the longer telephoto lenses.
-          float zoom = smoothstep(0.416,0.55,position.z);
-          transformed.z += zoom * (style.y * 0.146 - 0.063);
+          float zoom = smoothstep(0.43,0.531,position.z);
+          transformed.z += zoom * (style.y * 0.113 - 0.035);
           transformed.xy += zoom * (style.x - 0.5) * 0.33 * (position.xy - vec2(0.0,1.177));
           float ivory = step(0.62,style.x);
           float enamel = step(0.339,position.z) * (1.0-step(0.487,position.z));
-          vColor.rgb = mix(vColor.rgb, vec3(0.59,0.56,0.5), ivory * enamel);
+          vColor.rgb = mix(vColor.rgb, vec3(0.47,0.445,0.395), ivory * enamel);
         }
         float panRatio = fract(style.w);
         bool camera = panRatio > 0.92;
@@ -290,9 +290,19 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, unif
         // held object with its grip, irrespective of its unraised height.
         bool held = arm || lift.y != 0.0;
         if (camera && held) {
+          if (part == 9.0) vCloth.w = -1.0;
           float reach = smoothstep(0.016,0.29,lift.y);
-          transformed.y += reach * pose.z * (0.015 + 0.010 * traits.y);
-          transformed.z -= reach * pose.z * 0.016;
+          // Lift the finder to the right eye. A slight roll follows
+          // the shoulder as the photographer pans with the field.
+          float raise = reach * pose.z;
+          float roll = raise * (0.078 * pose.x + 0.083 * (traits.y - 0.5));
+          vec2 pivot = vec2(0.0,1.177+0.371*pose.z);
+          mat2 bank = mat2(cos(roll),sin(roll),-sin(roll),cos(roll));
+          transformed.xy = pivot + bank * (transformed.xy-pivot);
+          n.xy = bank * n.xy;
+          transformed.x -= 0.029 * raise;
+          transformed.y += raise * (-0.011 + 0.010 * traits.y);
+          transformed.z -= raise * 0.016;
         }
         float pelvis = smoothstep(0.15,0.81,position.y);
         float upper = held ? 1.0 : smoothstep(0.79, 1.28, position.y);
@@ -577,6 +587,15 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, unif
         } else if (part == 9.0) {
           float skin = 0.92 + 0.16 * noise3(vCloth.xyz * 29.0).r;
           diffuseColor.rgb *= vec3(1.025,0.991,1.038) * skin;
+          if (vCloth.w < 0.0) {
+            // The supporting hand is shaded beneath the barrel. The
+            // other fingertips curl into the shadow of the grip.
+            float radial = length(vCloth.xy-vec2(0.0,1.177));
+            float contact = 1.0 - smoothstep(0.042,0.062,radial);
+            float grip = 1.0 - smoothstep(0.31,0.342,vCloth.z);
+            diffuseColor.rgb *= (0.74 + 0.19 * smoothstep(1.127,1.206,vCloth.y))
+              * (1.0 - 0.45 * max(contact,grip));
+          }
           if (vFace.y < 0.0) {
             // Follow the fingers along the grip. The two fine joint
             // creases fade out before they become subpixel stripes.
@@ -634,19 +653,41 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, unif
           float camera = length((vCloth.xy - vec2(centre-0.019,1.299)) * vec2(1.15, 1.0));
           diffuseColor.rgb *= mix(0.08,1.0,smoothstep(0.006,0.009,camera));
           diffuseColor.rgb += vec3(0.014,0.018,0.023) * smoothstep(1.19,1.34,vCloth.y);
+        } else if (part == 15.0) {
+          // A textured rubber grip and the seam under the top plate.
+          float rubber = 1.0 - smoothstep(-0.061,-0.037,vCloth.x);
+          float seam = 1.0 - smoothstep(0.001,0.003,abs(vCloth.y-1.201));
+          float stipple = noise3(vCloth.xyz*12.1).g;
+          diffuseColor.rgb *= (0.81 + 0.54 * stipple * rubber) * (1.0 - 0.79 * seam);
+          diffuseColor.rgb += vec3(0.028,0.031,0.037) * smoothstep(1.205,1.22,vCloth.y);
         } else if (part == 11.0) {
+          float depth = vCloth.z;
+          float rubber = smoothstep(0.348,0.354,depth) * (1.0-smoothstep(0.418,0.422,depth));
+          float groove = 0.5 + 0.5 * cos(depth * 1590.0);
+          float rib = mix(0.5,groove,1.0-smoothstep(0.001,0.004,fwidth(depth)));
+          diffuseColor.rgb = mix(diffuseColor.rgb,vec3(0.011,0.014,0.02)*(0.69+rib),rubber);
+          float collar = 1.0 - smoothstep(0.001,0.003,abs(depth-0.333));
+          float stripe = 1.0 - smoothstep(0.001,0.003,abs(depth-0.461));
+          diffuseColor.rgb += collar*vec3(0.27,0.29,0.31) + stripe*vec3(0.39,0.053,0.031);
+          float hood = smoothstep(0.484,0.491,depth);
+          diffuseColor.rgb *= 1.0 - 0.63 * hood;
+          diffuseColor.rgb += vec3(0.037,0.04,0.046) * smoothstep(0.546,0.55,depth);
+          diffuseColor.rgb *= 1.0-0.51*(1.0-smoothstep(0.001,0.004,abs(depth-0.501)));
+        } else if (part == 16.0) {
+          // The hood occludes the edge of a recessed glass element.
+          // Reflect the sky, dark terrace and a second coated surface.
           vec2 lens = vFace.xz;
           float radius = length(lens);
-          float grip = smoothstep(0.348,0.355,vCloth.z) * (1.0-smoothstep(0.414,0.42,vCloth.z));
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.024), grip);
-          diffuseColor.rgb += vec3(0.27,0.23,0.19) * (1.0-smoothstep(0.002,0.006,abs(vCloth.z-0.459)));
-          if (vCloth.z > 0.51 && radius < 0.96) {
-            float sky = smoothstep(-0.04,0.45,-lens.y);
-            vec3 glass = mix(vec3(0.008,0.012,0.017),vec3(0.064,0.105,0.13),sky);
-            vec2 glint = vec2(0.08+0.024*vPortrait.w,0.33);
-            glass += vec3(0.15,0.22,0.25) * (1.0-smoothstep(0.03,0.25,length(lens+glint)));
-            diffuseColor.rgb = glass * (1.0-smoothstep(0.63,0.96,radius));
-          }
+          float horizon = lens.y + 0.12 - 0.31*radius*radius + 0.11*vMood.w*lens.x;
+          float sky = 1.0-smoothstep(-0.13,0.06,horizon);
+          vec3 glass = mix(vec3(0.006,0.009,0.016),vec3(0.052,0.102,0.151),sky);
+          float rail = 1.0-smoothstep(0.016,0.081,abs(horizon-0.21));
+          glass += vec3(0.028,0.036,0.058) * rail * smoothstep(-0.54,0.46,lens.x);
+          vec2 glint = vec2(0.22+0.23*vMood.w,0.28);
+          glass += vec3(0.46,0.58,0.69) * (1.0-smoothstep(0.015,0.17,length(lens+glint)));
+          glass += vec3(0.074,0.139,0.13) * (1.0-smoothstep(0.02,0.117,length(lens-0.61*glint)));
+          glass += vec3(0.022,0.018,0.047) * (1.0-smoothstep(0.012,0.074,abs(radius-0.72)));
+          diffuseColor.rgb = glass * (1.0-0.94*smoothstep(0.53,0.98,radius));
         }
         diffuseColor.rgb *= vLight;
       `);
