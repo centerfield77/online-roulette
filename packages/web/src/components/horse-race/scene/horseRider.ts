@@ -564,7 +564,7 @@ export function dressJockey(jockey: THREE.Group, mat: Materials, mesh: MeshFacto
   // standing rider's crease into the neutral shape.
   rig.pose({phase: 0, speed: 11, effort: 0.45, bodyLift: 0, bodyPitch: 0, neckPitch: 0.78});
   const torso = makeJacket(rig, mat, mesh, seed);
-  shadeClothes(rig, torso, mat.silk, mat.breeches);
+  const knees = shadeClothes(rig, torso, mat.silk, mat.breeches);
   const expression = fitHead(rig, mat, mesh, seed);
   const glove = gloveLeather(mat.silk);
   const clothes = rig.sides.map(limb => {
@@ -573,14 +573,17 @@ export function dressJockey(jockey: THREE.Group, mat: Materials, mesh: MeshFacto
   });
   jockey.updateWorldMatrix(true, true);
   const skeleton = new THREE.Skeleton(rig.bones);
-  let sleeveShape: number[];
+  let sleeveShape: number[], breechesShape: number[];
   for (const [key, material] of [["thigh", mat.breeches], ["shaft", mat.shaft], ["arm", mat.silk]] as const) {
     const halves = clothes.map(side => side[key]);
     const g = key === "thigh" ? makeBreeches(rig, torso, halves, seed) : mergeGeometries(halves)!;
     halves.forEach(part => part.dispose());
     const skin = new THREE.SkinnedMesh(g, material);
     if (key === "arm") sleeveShape = skin.morphTargetInfluences!;
-    if (key === "thigh") skin.name = "rider-breeches";
+    if (key === "thigh") {
+      skin.name = "rider-breeches";
+      breechesShape = skin.morphTargetInfluences!;
+    }
     skin.castShadow = skin.receiveShadow = true;
     // A runner can be seeking directly into a different gait on the next frame.
     // Bound the garment to the full jockey instead of the bind-pose limb.
@@ -591,6 +594,7 @@ export function dressJockey(jockey: THREE.Group, mat: Materials, mesh: MeshFacto
   rig.pose({phase: 0, speed: 0, effort: 0, bodyLift: 0, bodyPitch: 0, neckPitch: 0.95});
   function pose(input: JockeyPoseInput) {
     rig.pose(input);
+    knees.value.toArray(breechesShape);
     // With both hands on the reins, the shoulder-to-wrist span measures
     // how much slack has returned to the sleeves. No frame history needed.
     for (let i = 0; i < rig.sides.length; i++) {
@@ -681,8 +685,7 @@ export function wovenFabric(
       #elif defined(WEAVE_BREECHES)
         fold = 0.0;
         pinch = 0.0;
-        threads *= 0.63;
-        twill *= 0.75;
+        threads *= 0.84;
       #elif defined(WEAVE_SADDLECLOTH)
         // Leave room for the two deep folds cut into the number panel.
         // The tight weave averages out when following the whole pack.
@@ -955,6 +958,22 @@ export function wovenFabric(
           - smoothstep(vec3(0.0), extent, abs(rolls));
         float seatFold = flank.x * behind * (0.91 - 0.36 * ease);
         float pleats = flex * (flank.y + flank.z * (0.57 + 0.31 * ease));
+        // The two broad bias folds and their turnbacks share the flat
+        // cutting pattern with tailorBreeches. Let the crease deepen
+        // under load rather than sliding a texture across the thigh.
+        float drag = vPanel.x - 0.191 + 0.52 * vPanel.y + 0.014 * ease - 1.8 * vPanel.y * vPanel.y;
+        vec2 clothPull = vec2(drag - 0.027, vBreech.y + 0.058);
+        vec2 slack = vec2(vPanel.y + 0.026, vPanel.y + 0.066) / vec2(0.061, 0.045);
+        vec2 gathered = exp(-slack * slack) * panel * (0.62 + 0.59 * compression);
+        gathered.y *= 1.0 - smoothstep(0.01, 0.15, abs(vPanel.x - 0.086));
+        vec2 lineWidth = vec2(0.014, 0.012) + 0.65 * legAA;
+        vec2 shaded = 1.0 - smoothstep(vec2(0.0), lineWidth, abs(clothPull));
+        vec2 raised = 1.0 - smoothstep(vec2(0.0), lineWidth + 0.008, abs(clothPull + vec2(0.027, 0.026)));
+        float biasFold = dot(gathered, shaded - 0.41 * raised);
+        float tucked = rear * (1.0 - smoothstep(0.018, 0.094, abs(cp.z))) * smoothstep(0.084, 0.215, vHem);
+        float seatTurn = vHem - 0.180 + (0.29 + 0.06 * ease) * abs(cp.z);
+        float drape = rear * (1.0 - smoothstep(0.004, 0.083, abs(abs(cp.z) - 0.155)))
+          * (1.0 - smoothstep(0.0, 0.016 + hemAA, abs(seatTurn + 0.023)));
         // The stitch and the narrow fold-over catch alternate bands of
         // light. The flat portion between hip and knee stays taut.
         float thread = 0.5 + 0.5 * cos(vPanel.x * 1640.0);
@@ -967,13 +986,14 @@ export function wovenFabric(
           * (1.0 - 0.36 * (1.0 - outside)) * (1.0 - knee * (0.10 + 0.14 * threads.g));
         diffuseColor.rgb *= (1.0 - 0.25 * binding - 0.15 * hem - 0.17 * centre - 0.076 * turned)
           * (1.0 - 0.29 * opening)
-          * (1.0 - 0.18 * pull - 0.22 * diagonal + 0.14 * crest - 0.21 * (seatFold + pleats));
+          * (1.0 - 0.22 * pull - 0.26 * diagonal + 0.14 * crest - 0.23 * (seatFold + pleats))
+          * (1.0 - 0.30 * biasFold - 0.14 * tucked - 0.21 * drape);
         diffuseColor.rgb *= mix(vec3(1.0), vec3(0.86, 0.84, 0.81), sit);
         ridge = 0.81 * tuck - 0.21 * piping + 0.19 * sewn * welt + 0.68 * dart - 0.40 * turn
           + 0.30 * hem + 0.53 * centre + 0.27 * turned
           + 0.53 * pull + 0.18 * pressed + 0.67 * diagonal - 0.46 * crest + 0.84 * returnShadow
-          + 0.77 * seatFold + 0.27 * pleats;
-        finish = -0.105 + 0.13 * sit + 0.062 * pleats;
+          + 0.77 * seatFold + 0.27 * pleats + 0.81 * biasFold + 0.66 * drape;
+        finish = 0.03 + 0.09 * sit + 0.062 * pleats;
       #endif
       // Accumulated kickback is shared with the muzzle. Sample the fabric
       // before skinning so the flecks remain on the same folds in replays.
@@ -1091,10 +1111,13 @@ export function wovenFabric(
         outgoingLight *= mix(vec3(1.0), 0.70 + 0.22 * diffuseColor.rgb / max(0.01, peakDye),
           smoothstep(0.09, 0.41, saturation) * smoothstep(0.31, 0.94, peakLight));
       #elif defined(WEAVE_BREECHES)
-        // A diffuse white panel beside an iron can be much brighter
-        // than the horse. Retain the folds in sun without greying the shade.
+        // Compress only the light above the level of shaded cotton.
+        // Keep a positive slope even in the deepest crease so a bright
+        // rim never turns into a dark line as the rider turns in the sun.
         float clothLight = dot(outgoingLight, vec3(0.213, 0.715, 0.072));
-        outgoingLight *= 1.0 - 0.21 * smoothstep(0.48, 1.48, clothLight);
+        float litCloth = max(0.0, 1.0 - 0.265 / max(0.001, clothLight));
+        float cavities = clamp(ridge + 0.32 * tucked + 0.30 * binding, -0.32, 1.0);
+        outgoingLight *= 1.0 - litCloth * (0.68 + 0.25 * cavities);
       #elif defined(WEAVE_CAP)
         // Direct sun can wash the stretched cover almost white. Keep
         // its brightest fibres tinted by the original dye, leaving

@@ -23,7 +23,9 @@ function kneeCompression(rig: JockeyArticulation) {
       for (let i = 0; i < 2; i++) {
         const { hip, ankle } = rig.sides[i];
         const span = hip.position.distanceToSquared(ankle.position);
-        pressure.setComponent(i, 1 - MathUtils.smoothstep(span, 0.247, 0.386));
+        // Slack first accumulates quickly, then packs against the boot.
+        const taut = MathUtils.smoothstep(span, 0.247, 0.386);
+        pressure.setComponent(i, 1 - taut * taut);
       }
       return pressure;
     },
@@ -107,4 +109,5 @@ export function shadeClothes(rig: JockeyArticulation, jacket: Mesh, silk: Materi
         `);
     };
   }
+  return knees;
 }

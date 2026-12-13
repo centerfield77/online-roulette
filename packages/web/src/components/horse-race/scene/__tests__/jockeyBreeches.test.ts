@@ -96,6 +96,32 @@ const poses: [string, JockeyPoseInput][] = [
 describe("騎手の上着とキュロットの縫い目", () => {
   const { rider, rig, torso, trousers } = dressedRider();
 
+  it("鐙に荷重した脚だけが腿と膝でたわみ、上着とブーツに接する縫い目は動かない", () => {
+    const { position, normal, hemDistance, cuffDistance, uv } = trousers.geometry.attributes;
+    const { position: pressed, normal: shading } = trousers.geometry.morphAttributes;
+    expect(pressed).toHaveLength(2);
+    expect(shading).toHaveLength(2);
+    const a = new THREE.Vector3(), b = new THREE.Vector3();
+    for (const [side, target] of pressed!.entries()) {
+      let locked = 0, knee = 0, thigh = 0, turn = 0;
+      for (let i = 0; i < position.count; i++) {
+        const height = a.fromBufferAttribute(position, i).distanceTo(b.fromBufferAttribute(target, i));
+        const opposite = (position.getZ(i) < 0 ? 0 : 1) !== side;
+        if (opposite || hemDistance.getX(i) <= 0 || cuffDistance.getX(i) === 0) locked = Math.max(locked, height);
+        if (cuffDistance.getX(i) < 0.18) knee = Math.max(knee, height);
+        if (uv.getX(i) > 0.10 && uv.getX(i) < 0.29) {
+          thigh = Math.max(thigh, height);
+          turn = Math.max(turn, a.fromBufferAttribute(normal, i).angleTo(b.fromBufferAttribute(shading![side], i)));
+        }
+      }
+      expect(locked).toBe(0);
+      expect(knee).toBeGreaterThan(0.001);
+      expect(thigh).toBeGreaterThan(0.002);
+      expect(Math.max(knee, thigh)).toBeLessThan(0.009);
+      expect(turn).toBeGreaterThan(0.025);
+    }
+  });
+
   it("脇縫いは腰の後ろを横断せず、裁断ごとに腰のひだの位置が変わる", () => {
     const cuts = [4077630024, 3303216448].map(dressedRider);
     const [first, second] = cuts.map(cut => cut.trousers.geometry.attributes.breechPattern);

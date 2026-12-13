@@ -313,6 +313,7 @@ function tailorBreeches(g: THREE.BufferGeometry, seatRows: number[][], overlap: 
   g.setAttribute("cuffDistance", cuff);
   const bump = (d: number, width: number) => Math.exp(-((d / width) ** 2));
   const smooth = THREE.MathUtils.smoothstep;
+  const pressed = [position.clone(), position.clone()];
   for (let i = 0; i < position.count; i++) {
     if (band[i] <= 0) continue;
     p.fromBufferAttribute(position, i);
@@ -343,10 +344,40 @@ function tailorBreeches(g: THREE.BufferGeometry, seatRows: number[][], overlap: 
       * (0.0045 * bump(fan, 0.022) - 0.0027 * bump(fan + 0.021, 0.014));
     const hemFold = bump(b + 0.042, 0.043)
       * (0.0049 * bump(crease + 0.024, 0.021) - 0.0037 * bump(crease + 0.006, 0.012));
-    const height = welt + smooth(band[i], 0.018, 0.052) * shape
-      + taut * (gathered + outer * (hip + hemFold + thigh + pinch + knee));
+    // The turned centre seam holds the two sides of the seat slightly
+    // lower than the cloth stretching over each hip. Keep the top taut.
+    const rear = bump(a + 0.086, 0.082) * bump(b + 0.014, 0.086);
+    const seat = rear * (0.009 * bump(Math.abs(p.z) - 0.086, 0.061) - 0.005 * bump(p.z, 0.041));
+    const tuck = band[i] - 0.180 + (0.29 + 0.06 * ease) * Math.abs(p.z);
+    const waist = bump(Math.abs(p.z) - 0.155, 0.057) * (1 - smooth(a, 0.02, 0.10))
+      * (0.0038 * bump(tuck, 0.020) - 0.0021 * bump(tuck + 0.023, 0.017));
+    // Bias folds sweep back from the outseam under the seat, dying
+    // out over the taut front. Distances match the shader's pattern.
+    const drag = a - 0.191 + 0.52 * b + 0.014 * ease - 1.8 * b * b;
+    const across = bump(b + 0.026, 0.061) * (1 - smooth(a, 0.264, 0.324));
+    const biasFold = across * (0.0056 * bump(drag, 0.025) - 0.0041 * bump(drag - 0.027, 0.018));
+    const grip = bump(a - 0.086, 0.087) * bump(b + 0.066, 0.045);
+    const underSeat = grip * (0.005 * bump(crease + 0.084, 0.024) - 0.004 * bump(crease + 0.058, 0.018));
+    // A deep crouch returns slack to the side of the thigh and knee.
+    // Pin the overlap, patella and boot opening in both shapes.
+    const slack = taut * smooth(cuff.getX(i), 0.006, 0.038)
+      * (gathered + outer * (hip + hemFold + pinch + knee + biasFold + underSeat));
+    const height = welt + smooth(band[i], 0.018, 0.052) * shape + taut * (seat + waist + outer * thigh) + 0.86 * slack;
     p.addScaledVector(prev.fromBufferAttribute(normal, i), height);
     position.setXYZ(i, p.x, p.y, p.z);
+    const side = p.z < 0 ? 0 : 1;
+    pressed[1 - side].setXYZ(i, p.x, p.y, p.z);
+    p.addScaledVector(prev, 0.81 * slack);
+    pressed[side].setXYZ(i, p.x, p.y, p.z);
   }
+  // A rider can load one iron through the turn. Only that leg's
+  // folds change, including the normals and the cast shadow.
+  g.morphAttributes.position = pressed;
+  g.morphAttributes.normal = pressed.map(shape => {
+    g.setAttribute("position", shape);
+    g.computeVertexNormals();
+    return normal.clone();
+  });
+  g.setAttribute("position", position);
   g.computeVertexNormals();
 }
