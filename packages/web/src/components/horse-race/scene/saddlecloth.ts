@@ -15,6 +15,19 @@ const classic = { cloth: violet, ink: yellow };
 
 export interface Saddlecloth { cloth: string; ink: string; piping?: string }
 
+/** 256 × 192 の型紙。馬番の高さでは鞍のあおりが前側の約 1/4 を覆う。
+ * 裾には鞍がかからないので、長い馬名だけは横幅を全部使える。 */
+export function panelLettering(side: number, number: number, avatar: boolean, nameWidth: number) {
+  const nameLimit = 223;
+  const nameOffset = Math.min(12, Math.max(0, (nameLimit - nameWidth) / 2));
+  const [offset, width] = avatar ? [11, 117] : number < 10 ? [17, 106] : [24, 148];
+  return {
+    numberX: 128 - side * offset, numberY: 89, numberWidth: width,
+    nameX: 128 - side * nameOffset, nameY: 155, nameWidth: nameLimit,
+    badgeX: 128 - side * 94, badgeY: 81, badgeRadius: 20,
+  };
+}
+
 export function saddleclothFor(grade: RaceGrade, name: string): Saddlecloth {
   if (grade === "G1") {
     if (/東京優駿|日本ダービー/.test(name)) return derby;

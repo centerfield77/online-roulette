@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { barrel, contour, drapedCloth, looseHem, sweptForm } from "../horseAnatomy";
-import { saddleclothFor } from "../saddlecloth";
+import { panelLettering, saddleclothFor } from "../saddlecloth";
 import { boundPanel, saddleContact, shadeSaddle } from "../saddleFabric";
 import { CoatShade } from "../coatShade";
 import { JockeyArticulation } from "../jockeyPose";
@@ -47,6 +47,44 @@ describe("boot leather", () => {
 });
 
 describe("race saddlecloth", () => {
+  it.each([-1, 1])("両側とも2桁の馬番とアバターが鞍に隠れず、長い馬名は裾に収まる（%i）", side => {
+    const body = new THREE.Group(), mat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
+    fitSaddle(body, (g, m) => new THREE.Mesh(g, m), mat, mat);
+    const panel = boundPanel(side);
+    const { position, uv, uv1 } = panel.attributes;
+    const ray = new THREE.Raycaster();
+    const half = side === 1 ? 1 : 0;
+    let error = 0;
+    for (let i = 0; i < position.count; i++) {
+      error = Math.max(error, Math.abs(uv1.getX(i) * 2 - half - uv.getX(i)), Math.abs(uv1.getY(i) - uv.getY(i)));
+    }
+    expect(error).toBeLessThan(0.00002);
+    for (const avatar of [false, true]) {
+      const layout = panelLettering(side, 18, avatar, 288);
+      expect(layout.nameX - layout.nameWidth / 2).toBeGreaterThan(8);
+      expect(layout.nameX + layout.nameWidth / 2).toBeLessThan(248);
+      if (avatar) expect((layout.numberX - layout.badgeX) * side)
+        .toBeGreaterThan(layout.numberWidth / 2 + layout.badgeRadius);
+      let samples = 0, blocked = 0;
+      for (let i = 0; i < position.count; i++) {
+        const x = 256 * (uv1.getX(i) * 2 - half), y = 192 * (1 - uv1.getY(i));
+        const onNumber = Math.abs(x - layout.numberX) <= layout.numberWidth / 2 && Math.abs(y - layout.numberY) < 45;
+        const onBadge = avatar && Math.hypot(x - layout.badgeX, y - layout.badgeY) <= layout.badgeRadius;
+        if (!onNumber && !onBadge) continue;
+        samples++;
+        ray.ray.origin.set(position.getX(i), position.getY(i), side);
+        ray.ray.direction.set(0, 0, -side);
+        ray.far = 1 - side * position.getZ(i);
+        if (ray.intersectObjects(body.children, false).length) blocked++;
+      }
+      expect(samples).toBeGreaterThan(40);
+      expect(blocked).toBe(0);
+    }
+    for (const part of body.children) if (part instanceof THREE.Mesh) part.geometry.dispose();
+    mat.dispose();
+    panel.dispose();
+  });
+
   it("samples both moving bindings from the free corner to the girth without a frame of lag", () => {
     const panels = [-1, 1].map(boundPanel);
     const joined = new THREE.BufferGeometry();
@@ -95,6 +133,13 @@ describe("race saddlecloth", () => {
         if (uv.getY(i) === 1) {
           expect(z).toBeCloseTo(0);
           seam.push([x, y]);
+          if (x < -0.54) {
+            ray.ray.origin.set(x, 2, 0);
+            ray.ray.direction.set(0, -1, 0);
+            const gap = y - ray.intersectObject(body)[0].point.y;
+            expect(gap).toBeGreaterThan(0);
+            expect(gap).toBeLessThan(0.012);
+          }
         }
         if (uv.getX(i) === (side > 0 ? 0 : 1)) {
           ray.ray.origin.set(x, y, side);
@@ -126,6 +171,27 @@ describe("race saddlecloth", () => {
       expect(peak).toBeGreaterThan(0.02);
       expect(peak).toBeLessThan(0.03);
     }
+  });
+
+  it.each([-1, 1])("裾の巻き上がりが外への膨らみに先行し、波は後ろへ伝わる（%i）", side => {
+    const panel = looseHem(boundPanel(side));
+    const { position, uv } = panel.attributes;
+    const [, sin, cos] = panel.morphAttributes.position!;
+    const phases: { x: number; angle: number }[] = [];
+    for (let i = 0; i < position.count; i++) {
+      const x = position.getX(i);
+      if (uv.getY(i) !== 0 || x > -0.30 || x < -0.49) continue;
+      const lateral = Math.atan2(side * cos.getZ(i), side * sin.getZ(i));
+      const vertical = Math.atan2(cos.getY(i), sin.getY(i));
+      expect(Math.sin(vertical - lateral)).toBeGreaterThan(0.25);
+      phases.push({ x, angle: lateral });
+    }
+    phases.sort((a, b) => a.x - b.x);
+    expect(phases.length).toBeGreaterThan(5);
+    for (let i = 1; i < phases.length; i++) {
+      expect(Math.sin(phases[i].angle - phases[i - 1].angle)).toBeGreaterThan(0);
+    }
+    panel.dispose();
   });
 
   it("keeps the printed coordinates while subdividing the rolled edges", () => {

@@ -718,12 +718,18 @@ export function looseHem(panel: THREE.BufferGeometry) {
     for (let i = 0; i < p.count; i++) {
       const x = position.getX(i), y = position.getY(i), z = position.getZ(i);
       const side = Math.sign(z), v = uv.getY(i);
-      const free = (1 - THREE.MathUtils.smoothstep(v, 0, 0.63))
-        * THREE.MathUtils.smoothstep(-x, -0.06, 0.48);
-      const phase = x * 21 - 4 * v + side * 0.71;
-      const wave = mode === 0 ? 1 : 0.69 * (mode === 1 ? Math.cos(phase) : Math.sin(phase));
-      const lift = free * wave;
-      p.setXYZ(i, x - 0.003 * lift, y + 0.008 * lift, z + 0.017 * side * lift);
+      // The free edge trails the pressure wave coming from the rider's
+      // boot. Change its wavelength across the bias and let the loose
+      // corner curl upward before the gust actually lifts the skirt.
+      const reach = THREE.MathUtils.smoothstep(-x, -0.073, 0.46);
+      const hem = 1 - THREE.MathUtils.smoothstep(v, 0, 0.29);
+      const free = (1 - THREE.MathUtils.smoothstep(v, 0.047, 0.63)) * reach;
+      const phase = x * (26 + 8 * v) + 3.4 * v + 0.7 * Math.sin(x * 8 + side) + side * 0.71;
+      const wave = mode === 1 ? Math.cos(phase) : Math.sin(phase);
+      const lead = mode === 1 ? -Math.sin(phase) : Math.cos(phase);
+      const lift = free * (mode === 0 ? 1 : (0.56 + 0.24 * hem) * wave);
+      const curl = free * hem * (mode === 0 ? 0.010 : 0.008 * wave + 0.006 * lead);
+      p.setXYZ(i, x - 0.002 * lift, y + 0.003 * lift + curl, z + 0.016 * side * lift);
     }
     shape.computeVertexNormals();
     const delta = (posed: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, base: typeof position) =>

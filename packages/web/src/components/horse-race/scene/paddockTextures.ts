@@ -1,4 +1,4 @@
-import type { Saddlecloth } from "./saddlecloth";
+import { panelLettering, type Saddlecloth } from "./saddlecloth";
 import * as THREE from "three";
 import { drawAvatarBadge } from "./githubAvatar";
 
@@ -32,9 +32,8 @@ import { drawAvatarBadge } from "./githubAvatar";
  *    - kind = "jockeyRoom": 1600x192（10 x 1.2 単位）「騎手控室 JOCKEYS' ROOM」。
  *    - kind = "saddlingGate": 1600x240（6 x 0.9 単位）「装鞍所 SADDLING PADDOCK」。
  *    - UV: 0..1（正面から読める向き）。濃緑地に白文字、金色の二重縁取り。
- * 5. createZekkenTexture(number, name, design): 馬番・馬名入りゼッケン（512x384、CanvasTexture、sRGB）。
- *    - UV: 0..1（馬体側面に貼付、右側面はモデル側で UV 反転）。
- *    - 内容: 枠色ベース、縁のステッチ縫い目、布の綾織り目、中央上の白四角＆太字馬番、下部のカタカナ馬名。
+ * 5. createZekkenTexture(number, name, design): 馬番・馬名入りゼッケン（768x288、CanvasTexture、sRGB）。
+ *    - uv1 で左右の印刷を選ぶ。馬番とアバターは鞍の後ろに、馬名は裾の中央に置く。
  *
  * 【共通設計方針】
  * - 外部画像・Web フォントには一切依存せず、Three.js と Canvas 2D API、決定的乱数（mulberry32）のみで完全自己完結。
@@ -527,10 +526,11 @@ export const createPaddockSignTexture = (
 // 5. 馬番・馬名入りゼッケン (createZekkenTexture)
 // =============================================================================
 
-/** 両側の布に同じ印刷を使う。競走条件やアバターが変わったときもテクスチャを再利用する。 */
+/** 左右の版を1枚に収め、競走条件やアバターが変わったときもテクスチャを再利用する。 */
 export function createZekkenTexture(number: number, name: string, design: Saddlecloth) {
-  const { canvas } = makeCanvas(512, 384);
+  const { canvas } = makeCanvas(768, 288);
   const texture = toPaddockCanvasTexture(canvas);
+  texture.channel = 1;
   texture.anisotropy = 4;
   printZekken(texture, number, name, design);
   return texture;
@@ -542,7 +542,16 @@ export function printZekken(
   const ctx = (texture.image as HTMLCanvasElement).getContext("2d");
   if (!ctx) return;
   ctx.save();
-  ctx.scale(2, 2);
+  ctx.scale(1.5, 1.5);
+  printPanel(ctx, -1, number, name, design, avatar);
+  ctx.translate(256, 0);
+  printPanel(ctx, 1, number, name, design, avatar);
+  ctx.restore();
+  texture.needsUpdate = true;
+}
+
+function printPanel(ctx: CanvasRenderingContext2D, side: number, number: number, name: string,
+  design: Saddlecloth, avatar?: CanvasImageSource) {
   ctx.fillStyle = design.cloth;
   ctx.fillRect(0, 0, 256, 192);
 
@@ -559,15 +568,16 @@ export function printZekken(
     ctx.strokeRect(inset, inset + 0.5, 256 - inset * 2, 192 - inset * 2);
   }
   ctx.setLineDash([]);
-  // 鞍の影を避けて少し下に印字。2 桁とアバターの組み合わせでも左右に余白を残す。
+  // 文字は反転させず、バッジは左右とも尻側に入れる。
   ctx.fillStyle = design.ink;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.font = '900 116px "Arial Black", "Helvetica Neue", Arial, sans-serif';
-  ctx.fillText(String(number), avatar ? 138 : 128, 84, avatar ? 137 : 158);
-  ctx.font = `800 36px ${SYSTEM_FONT_FAMILY}`;
-  ctx.fillText(name, 128, 153, 225);
-  if (avatar) drawAvatarBadge(ctx, avatar, 36, 69, 24);
+  ctx.font = `800 32px ${SYSTEM_FONT_FAMILY}`;
+  const print = panelLettering(side, number, !!avatar, ctx.measureText(name).width);
+  ctx.fillText(name, print.nameX, print.nameY, print.nameWidth);
+  ctx.font = '900 130px "Arial Black", "Helvetica Neue", Arial, sans-serif';
+  ctx.fillText(String(number), print.numberX, print.numberY, print.numberWidth);
+  if (avatar) drawAvatarBadge(ctx, avatar, print.badgeX, print.badgeY, print.badgeRadius);
 
   // 織物の陰影は文字にも連続する。鞍の下から裾へ向かって反射光が増える。
   const shade = ctx.createLinearGradient(121, 0, 128, 192);
@@ -578,14 +588,4 @@ export function printZekken(
   shade.addColorStop(1, "rgba(9,5,14,0.24)");
   ctx.fillStyle = shade;
   ctx.fillRect(0, 0, 256, 192);
-  ctx.strokeStyle = "rgba(13,8,20,0.053)";
-  ctx.lineWidth = 0.5;
-  ctx.beginPath();
-  for (let x = -192; x < 256; x += 1.5) {
-    ctx.moveTo(x, 0);
-    ctx.lineTo(x + 192, 192);
-  }
-  ctx.stroke();
-  ctx.restore();
-  texture.needsUpdate = true;
 }
