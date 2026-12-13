@@ -287,12 +287,17 @@ export function goggleMaterial(color: string, { uGroom, uSand, uSpray }: RiderSp
       outgoingLight += vec3(0.050, 0.065, 0.079) * sky + vec3(0.032, 0.032, 0.028) * rail;
       float turf = smoothstep(-0.74, -0.24, ray.y) * (1.0 - smoothstep(-0.18, -0.086, ray.y));
       float canopy = 1.0 - smoothstep(0.012, 0.066, abs(ray.y - 0.18 - 0.022 * sin(6.0 * ray.z)));
-      // Broad breaks in the reflected sky separate the two curved
-      // lenses even when the race camera can no longer resolve the eyes.
-      float cloud = noise3(ray * 0.17).r;
-      float window = smoothstep(0.065, 0.30, ray.y + 0.21 * cloud)
-        * (1.0 - smoothstep(0.30, 0.69, ray.y));
-      outgoingLight += vec3(0.16, 0.24, 0.32) * window * (0.13 + cloud + 0.35 * edge);
+      // Use the same world-space sky as the eyes and the wet track.
+      // The helmet peak cuts off the upper part of the reflected sky.
+      float footprint = min(1.0, length(fwidth(ray)));
+      vec3 clouds = vec3(0.38, 0.52, 0.68);
+      #ifdef ENVMAP_TYPE_CUBE_UV
+        clouds = getIBLRadiance(normalize(vViewPosition), normal, 0.075 + 0.21 * footprint);
+      #endif
+      float window = smoothstep(0.01, 0.18 + footprint * 0.32, ray.y)
+        * (1.0 - smoothstep(0.32, 0.74, ray.y));
+      vec3 daylight = min(1.6 * clouds, vec3(2.4)) + vec3(0.085, 0.116, 0.15);
+      outgoingLight += daylight * window * (0.12 + 0.22 * fresnel);
       // A dark smoked lens, with near-vertical supports breaking up
       // the glints from the stand and the second, lower rail.
       float bay = 31.0 * ray.z + 16.0 * ray.x;
@@ -302,13 +307,17 @@ export function goggleMaterial(color: string, { uGroom, uSand, uSpray }: RiderSp
       outgoingLight += vec3(0.016, 0.021, 0.010) * turf + vec3(0.12, 0.15, 0.17) * canopy * bays + vec3(0.019) * rail2;
       // A clear glint from the skylight and broken highlights off the
       // inner rail travel across each half as the head turns.
-      float glint = pow(max(0.0, dot(ray, normalize(vec3(0.35, 0.72, -0.61)))), 76.0);
       float line = 1.0 - smoothstep(0.006, 0.015 + fwidth(ray.y), abs(ray.y + 0.098));
       float width = min(1.0, 0.036 / max(0.001, fwidth(ray.y)));
-      outgoingLight += fresnel * (vec3(0.51, 0.61, 0.71) * glint + vec3(0.29,0.25,0.19) * line * width * bays);
+      outgoingLight += fresnel * vec3(0.29,0.25,0.19) * line * width * bays;
       #if NUM_DIR_LIGHTS > 0
         vec3 sun = inverseTransformDirection(directionalLights[0].direction, viewMatrix);
-        outgoingLight += vec3(0.97, 0.99, 1.0) * pow(max(0.0, dot(ray, sun)), 84.0);
+        // Conserve the energy of a narrow glint as the lens shrinks
+        // to a few pixels. In overcast light there is no distinct disk.
+        float spread = 0.005 + 0.17 * footprint * footprint;
+        float disk = exp((min(dot(ray, sun), 1.0) - 1.0) / spread);
+        vec3 beam = directionalLights[0].color;
+        outgoingLight += beam * smoothstep(1.1, 3.4, beam.r) * disk * (0.0023 / spread);
       #endif
       // The visor masks the sky directly below its edge. A slim
       // crescent of light survives near the inside of each lens.
