@@ -1,62 +1,6 @@
 import * as THREE from "three";
 import { createCourseHousing } from "./courseHousing";
-
-// Distant housing belts around the course. A repeating bay includes recessed glazing,
-// balcony rails and weathered render. Roofs and penthouses give the skyline depth.
-function createFacade() {
-  const canvas = document.createElement("canvas");
-  canvas.width = 256;
-  canvas.height = 512;
-  const ctx = canvas.getContext("2d")!;
-  const wall = ctx.createLinearGradient(0, 0, 0, 128);
-  wall.addColorStop(0, "#655e59");
-  wall.addColorStop(0.19, "#b8b2a8");
-  wall.addColorStop(0.87, "#d6cebe");
-  wall.addColorStop(1, "#938f80");
-  // Keep the columns aligned but vary curtains, blinds and balcony
-  // shadows between flats, even when the lens can't resolve the railings.
-  for (let bay = 0; bay < 16; bay++) {
-    const column = bay % 4, left = column * 64;
-    ctx.setTransform(1, 0, 0, 1, 0, Math.floor(bay / 4) * 128);
-    ctx.fillStyle = wall;
-    ctx.fillRect(left, 0, 64, 128);
-    const inset = [5, 11, 9, 14][column];
-    ctx.fillStyle = "#655e56";
-    ctx.fillRect(left + inset - 2, 12, 68 - 2*inset, 86);
-    const glass = ctx.createLinearGradient(0, 16, 0, 92);
-    glass.addColorStop(0, "#343b40");
-    glass.addColorStop(0.29, "#899798");
-    glass.addColorStop(0.68, "#465556");
-    glass.addColorStop(1, "#24303a");
-    ctx.fillStyle = glass;
-    ctx.fillRect(left + inset, 16, 64 - 2*inset, 80);
-    const drawn = ((bay * 7) % 11) / 11;
-    ctx.fillStyle = ["#c4baab", "#64676b", "#68645a", "#a19e8b", "#ddd4c4"][bay % 5];
-    ctx.fillRect(left + inset + 1, 19, (62 - 2*inset) * drawn, 69);
-    if (bay % 5 === 1) {
-      ctx.fillStyle = "#818383";
-      ctx.fillRect(left + inset, 16, 64 - 2*inset, 34 + bay * 2);
-    }
-    ctx.fillStyle = "#b9bab1";
-    ctx.fillRect(left + 33, 16, 2, 80);
-    ctx.fillStyle = "#494f50";
-    ctx.fillRect(left, 71, 64, 3);
-    for (let k = 3; k < 64; k += 7) ctx.fillRect(left + k, 73, 2, 29);
-    ctx.fillStyle = column === 3 ? "#bbb5aa" : "#8f9590";
-    ctx.fillRect(left, 87, 64, 20);
-    ctx.fillStyle = "#dfded1";
-    ctx.fillRect(left, 106, 64, 6);
-    ctx.fillStyle = "#595952";
-    ctx.fillRect(left, 112, 64, 9);
-    ctx.fillStyle = "#181c2292";
-    ctx.fillRect(left, 0, 64, 31);
-    ctx.fillRect(left, 31, 8, 75);
-  }
-  const map = new THREE.CanvasTexture(canvas);
-  map.colorSpace = THREE.SRGBColorSpace;
-  map.wrapS = map.wrapT = THREE.RepeatWrapping;
-  return map;
-}
+import { residentialFacade } from "./residentialFacade";
 
 interface Block {
   x: number; z: number; radius: number; yaw: number;
@@ -101,24 +45,7 @@ export function distantBlocks() {
   return plots;
 }
 
-export function createNeighborhood() {
-  const group = new THREE.Group();
-  const map = createFacade();
-  const facade = new THREE.MeshStandardMaterial({ map, roughness: 0.84 });
-  facade.onBeforeCompile = (shader) => {
-    shader.vertexShader = shader.vertexShader.replace(
-      "#include <uv_vertex>",
-      `
-      #include <uv_vertex>
-      vec3 size = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
-      float width = abs(normal.z) > 0.5 ? size.x : size.z;
-      // Always end at a full storey and vary the spacing of the balconies.
-      float block = fract(instanceMatrix[3].x * 0.7253 + instanceMatrix[3].z * 0.4124);
-      vMapUv *= floor(vec2(width / (2.36 + block), size.y / 3.0) + 0.5) * 0.25;
-      vMapUv += floor(vec2(block, fract(block * 9.3)) * 4.0) * 0.25;
-    `,
-    );
-  };
+export function residentialBlocks(facade: THREE.Material) {
   const box = new THREE.BoxGeometry(1, 1, 1);
   const roofMaterial = new THREE.MeshStandardMaterial({ roughness: 0.87 });
   const gable = new THREE.Shape();
@@ -129,35 +56,56 @@ export function createNeighborhood() {
   const roofShape = new THREE.ExtrudeGeometry(gable, { depth: 1, bevelEnabled: false });
   roofShape.translate(0, 0, -0.5);
   const plots = distantBlocks();
-  const housing = createCourseHousing();
   const flats = plots.filter(p => p.floors > 2).length;
-  const walls = new THREE.InstancedMesh(box, facade, plots.length + flats);
+  // A block can have a setback and a glazed stairwell. All elevations
+  // share one atlas and one draw, even at oblique camera angles.
+  const capacity = plots.length + 2 * flats;
+  const frontage = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 4), 4);
+  box.setAttribute("frontage", frontage);
+  const walls = new THREE.InstancedMesh(box, facade, capacity);
   const roofs = new THREE.InstancedMesh(roofShape, roofMaterial, plots.length - flats);
-  // At most six balcony slabs, two parapets and three stairwell / lift pieces.
-  const penthouses = new THREE.InstancedMesh(box, roofMaterial, 11 * flats);
+  // Slabs, uprights, roof caps, a stairwell, plant and a TV aerial.
+  // Give the undersides and the lower edge of the concrete a little
+  // occlusion even beyond the distance covered by the shadow camera.
+  const concrete = new THREE.BoxGeometry(1, 1, 1);
+  const vertex = concrete.getAttribute("position");
+  const tones: number[] = [];
+  for (let i = 0; i < vertex.count; ++i) {
+    const shade = vertex.getY(i) < 0 ? 0.53 : 0.92;
+    tones.push(shade, shade, shade);
+  }
+  concrete.setAttribute("color", new THREE.Float32BufferAttribute(tones, 3));
+  const trimMaterial = new THREE.MeshStandardMaterial({ roughness: 0.91, vertexColors: true });
+  const penthouses = new THREE.InstancedMesh(concrete, trimMaterial, 32 * flats);
   const transform = new THREE.Object3D();
   const roofColors = ["#585e60", "#666f72", "#7c716b", "#626865", "#6c7782"];
-  const cladding = ["#e2d6c4", "#e2e2dc", "#bcb4a4", "#ba8972"];
-  const parapets = ["#d6c9af", "#737e80", "#efe9d7", "#986f5d"];
+  const cladding = ["#e7daca", "#deded9", "#c6beb1", "#bd8e79"];
+  const parapets = ["#c9b196", "#c7c6bb", "#ded4bd", "#9c7059"];
+  const shadow = new THREE.Color("#474546"), tin = new THREE.Color("#9a9b97");
+  const steel = new THREE.Color("#494f51");
   let roofCount = 0;
   let wallCount = 0;
   let penthouseCount = 0;
   for (const { x, z, yaw, height, floors, width, depth, style, side, finish, pitch, roof } of plots) {
     const cos = Math.cos(yaw), sin = Math.sin(yaw);
     transform.rotation.y = yaw;
-    const part = (u: number, y: number, w: number, h: number, d: number) => {
-      transform.position.set(x + cos * u, y, z - sin * u);
+    const part = (u: number, y: number, w: number, h: number, d: number, v = 0) => {
+      transform.position.set(x + cos * u + sin * v, y, z - sin * u + cos * v);
       transform.scale.set(w, h, d);
       transform.updateMatrix();
       return transform.matrix;
     };
     const paint = new THREE.Color(cladding[style]).multiplyScalar(0.74 + 0.47 * finish);
-    const body = (u: number, y: number, w: number, h: number, d: number) => {
-      walls.setMatrixAt(wallCount, part(u, y + h / 2, w, h, d));
-      walls.setColorAt(wallCount++, paint);
+    const storey = height / floors;
+    const bays = (w: number) => Math.max(1, Math.round(w / (2.66 + 0.86 * finish)));
+    const body = (u: number, floor: number, w: number, levels: number, d: number, row = 0) => {
+      const h = levels * storey;
+      walls.setMatrixAt(wallCount, part(u, floor * storey + h / 2, w, h, d));
+      frontage.setXYZW(wallCount, bays(w), levels, row, Math.floor(8 * finish) + floor);
+      walls.setColorAt(wallCount++, row === 7 ? tin : paint);
     };
     if (floors === 2) {
-      body(0, 0, width, height, depth);
+      body(0, 0, width, floors, depth, 5);
       roofs.setMatrixAt(roofCount, part(0, height, width + 0.8, pitch, depth + 1.0));
       roofs.setColorAt(roofCount++, new THREE.Color(roofColors[roof]));
       continue;
@@ -165,27 +113,43 @@ export function createNeighborhood() {
 
     // The top one or two levels can step back to leave an open terrace.
     // End the slab at the corresponding wall, including the exposed deck.
-    const storey = height / floors;
     const step = style === 3 ? 2 : style === 0 ? 1 : 0;
     const base = floors - step;
     const cut = step ? width * (0.18 + 0.26 * finish) : 0;
     const shift = side * cut / 2;
     const upperWidth = width - cut, upperDepth = depth - step * 0.68;
-    body(0, 0, width, base * storey, depth);
-    if (step) body(shift, base * storey, upperWidth, step * storey, upperDepth);
-    const trim = new THREE.Color(parapets[style]);
+    body(0, 0, width, base, depth);
+    if (step) body(shift, base, upperWidth, step, upperDepth);
+    const trim = new THREE.Color(parapets[style]).multiplyScalar(0.74 + 0.36 * finish);
     const slab = trim.clone().lerp(paint, 0.32);
-    const detail = (u: number, y: number, w: number, h: number, d: number, color: THREE.Color) => {
-      penthouses.setMatrixAt(penthouseCount, part(u, y, w, h, d));
+    const detail = (u: number, y: number, w: number, h: number, d: number, color: THREE.Color, v = 0) => {
+      penthouses.setMatrixAt(penthouseCount, part(u, y, w, h, d, v));
       penthouses.setColorAt(penthouseCount++, color);
     };
+    // Project the balconies over the recessed sliding doors and run
+    // party walls between neighbouring flats, every two window bays.
+    const apron = style === 3 ? 0.97 : 0.49 + 0.32 * finish;
     for (let i = 1; i < floors; i++) {
       const top = i > base;
-      detail(top ? shift : 0, i * storey - 0.12, (top ? upperWidth : width) + 0.28,
-        step && i === base ? 0.53 : 0.25, (top ? upperDepth : depth) + 1.08, slab);
+      const h = step && i === base ? 1.02 : apron;
+      detail(top ? shift : 0, i * storey - 0.16 + h / 2, (top ? upperWidth : width) - 0.46,
+        h, (top ? upperDepth : depth) + 1.68, slab);
     }
-    detail(shift, height - 0.53, upperWidth + 0.36, 0.42, upperDepth + 0.43, new THREE.Color("#535755"));
-    detail(shift, height - 0.07, upperWidth + 0.68, 0.53, upperDepth + 0.71, trim);
+    const piers = (u: number, lower: number, w: number, h: number, d: number) => {
+      const count = bays(w);
+      for (let j = 0; j <= count; ++j) {
+        const corner = j === 0 || j === count;
+        if (!corner && j % 2 !== 0) continue;
+        // Leave the service windows visible on the gable ends.
+        const pos = u + (j / count - 0.5) * (corner ? w - 0.92 : w);
+        detail(pos, lower + h / 2, corner ? 0.46 : 0.19, h, d + 2.04, corner ? paint : trim);
+      }
+    };
+    piers(0, 0, width, base * storey, depth);
+    if (step) piers(shift, base * storey, upperWidth, step * storey, upperDepth);
+    detail(shift, height - 0.31, upperWidth + 0.38, 0.26, upperDepth + 2.24, shadow);
+    const coping = trim.clone().lerp(steel, 0.62);
+    detail(shift, height - 0.04, upperWidth + 0.54, 0.37, upperDepth + 2.46, coping);
 
     // Recessed lift rooms alternate with projecting stairwells and plain
     // rooflines. The landing windows run down both long elevations.
@@ -193,23 +157,64 @@ export function createNeighborhood() {
       const tower = side * width * (step ? 0.18 : floors > 5 ? 0.32 : -0.25);
       const top = height + (style === 1 && floors > 5 ? 2.7 : 0.83);
       const span = 3.4 + 1.4 * finish;
-      detail(tower, top / 2, span, top, depth + 1.82, slab);
-      detail(tower + side * 0.52, top / 2, 1.16, top - 1.75, depth + 1.96, new THREE.Color("#4c5558"));
-      detail(tower, top, span + 0.34, 0.34, depth + 2.1, trim);
+      // Build an actual opening. At 600 m a pane overlaid just a few
+      // centimetres in front of the wall flickers on a long-lens pan.
+      const landing = tower + side * 0.33;
+      const reveal = 1.65;
+      for (const sign of [-1, 1]) {
+        const edge = tower + sign * span / 2;
+        const jamb = landing + sign * reveal / 2;
+        detail((edge + jamb) / 2, top / 2, Math.abs(edge - jamb), top, depth + 3.45, slab);
+      }
+      detail(landing, (top + height) / 2, reveal, top - height, depth + 3.45, slab);
+      body(landing, 0, reveal, floors, depth + 3.06, 7);
+      detail(tower, top - 0.2, span + 0.18, 0.26, depth + 3.62, shadow);
+      detail(tower, top, span + 0.36, 0.19, depth + 3.78, coping);
+      detail(tower - side * (span / 2 - 0.28), top / 2, 0.17, top, depth + 3.89, tin);
+      if (top - height > 1.2) detail(tower, top - 1.38, 1.36, 0.60, depth + 3.94, steel);
     } else if (style === 0) {
-      detail(shift, height + 1.22, 4.2, 2.1, depth * 0.52, paint);
+      detail(shift, height + 1.12, 4.2, 2.1, depth * 0.52, paint);
+    }
+
+    // Small utility housings, exhaust stacks and shared TV aerials cut
+    // the silhouette of the existing blocks without adding more storeys.
+    const vent = shift - side * upperWidth * 0.23;
+    const top = height + 0.1;
+    const ventWidth = 1.52 + 1.63 * finish;
+    detail(vent, top + 0.42, ventWidth, 0.88, 2.25, tin, 1.35);
+    detail(vent, top + 0.92, ventWidth + 0.18, 0.14, 2.56, steel, 1.35);
+    detail(vent + 0.23 * ventWidth, top + 0.48, 0.53, 0.48, 2.73, steel, 1.35);
+    detail(vent - 0.28 * ventWidth, top + 1.24, 0.33, 0.54, 0.38, steel, 1.35);
+    if (finish > 0.34 && (style !== 1 || floors > 5)) {
+      const pole = shift - side * upperWidth * 0.34;
+      const mast = 1.68 + 1.87 * finish;
+      detail(pole, top + 0.20, 0.57, 0.47, 0.57, tin, -2.1);
+      detail(pole, top + mast / 2, 0.09, mast, 0.09, steel, -2.1);
+      detail(pole, top + mast - 0.18, 1.47, 0.075, 0.13, steel, -2.1);
+      detail(pole, top + mast - 0.54, 0.91, 0.084, 0.09, tin, -2.1);
     }
   }
   walls.count = wallCount;
   roofs.count = roofCount;
   penthouses.count = penthouseCount;
-  group.add(walls, roofs, penthouses, housing.mesh);
+  return { walls, roofs, penthouses, dispose() {
+    for (const resource of [walls, roofs, penthouses, box, roofShape, roofMaterial, concrete, trimMaterial]) resource.dispose();
+  } };
+}
+
+export function createNeighborhood() {
+  const group = new THREE.Group();
+  const { material, map } = residentialFacade();
+  const district = residentialBlocks(material);
+  const housing = createCourseHousing();
+  group.add(district.walls, district.roofs, district.penthouses, housing.mesh);
   return {
     group,
     dispose() {
       housing.dispose();
-      for (const resource of [walls, roofs, penthouses, box, roofShape, facade, roofMaterial, map])
-        resource.dispose();
+      district.dispose();
+      material.dispose();
+      map.dispose();
     },
   };
 }
