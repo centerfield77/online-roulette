@@ -1,13 +1,16 @@
 import * as THREE from "three";
 import { barrel, drapedCloth, looseHem } from "../horseAnatomy";
 import { saddleclothFor } from "../saddlecloth";
+import { boundPanel, saddleContact, shadeSaddle } from "../saddleFabric";
+import { CoatShade } from "../coatShade";
+import { JockeyArticulation } from "../jockeyPose";
 
 describe("race saddlecloth", () => {
   it("joins at the spine and keeps both rear bindings outside the croup", () => {
     const body = new THREE.Mesh(barrel(), new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
     const ray = new THREE.Raycaster();
     const spine = [-1, 1].map(side => {
-      const panel = drapedCloth(side);
+      const panel = boundPanel(side);
       const { position, uv } = panel.attributes;
       const seam: number[][] = [];
       for (let i = 0; i < position.count; i++) {
@@ -31,7 +34,7 @@ describe("race saddlecloth", () => {
 
   it("holds the saddle still while the hem billows outwards on either side", () => {
     for (const side of [-1, 1]) {
-      const cloth = looseHem(drapedCloth(side));
+      const cloth = looseHem(boundPanel(side));
       const [lift, a, b] = cloth.morphAttributes.position!;
       let peak = 0, backwards = 0, underSaddle = 0;
       for (let i = 0; i < lift.count; i++) {
@@ -45,6 +48,53 @@ describe("race saddlecloth", () => {
       expect(backwards).toBeGreaterThanOrEqual(0);
       expect(peak).toBeGreaterThan(0.02);
       expect(peak).toBeLessThan(0.03);
+    }
+  });
+
+  it("keeps the printed coordinates while subdividing the rolled edges", () => {
+    for (const side of [-1, 1]) {
+      const pattern = drapedCloth(side), cloth = boundPanel(side);
+      const { uv, normal } = cloth.attributes;
+      const coords = (p: typeof uv) => new Set(Array.from({ length: p.count }, (_, i) =>
+        p.getX(i).toFixed(6) + "," + p.getY(i).toFixed(6)));
+      const sewn = coords(uv), flat = coords(pattern.attributes.uv);
+      expect(sewn.size).toBeGreaterThan(flat.size);
+      expect([...flat].filter(point => !sewn.has(point))).toEqual([]);
+      const n = new THREE.Vector3();
+      let min = 1;
+      for (let i = 0; i < normal.count; i++) min = Math.min(min, n.fromBufferAttribute(normal, i).length());
+      expect(min).toBeCloseTo(1);
+      cloth.dispose();
+      pattern.dispose();
+    }
+  });
+
+  it("occludes both panels under the seat and flap but leaves the hanging hem open to light", () => {
+    const points = (...p: number[]) => new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(p, 3));
+    const seat = points(-0.31, 1.80, 0.196), flap = points(0.07, 1.61, 0.307);
+    const cloth = points(-0.31, 1.80, 0.19, -0.31, 1.80, -0.19, 0.07, 1.61, -0.30, 0.07, 1.54, 0.30, 0.07, 1.42, 0.30);
+    saddleContact(cloth, seat, flap);
+    const { contact } = cloth.attributes;
+    expect(Array.from(contact.array).slice(0, 3)).toEqual([1, 1, 1]);
+    expect(contact.getX(3)).toBeGreaterThan(0);
+    expect(contact.getX(3)).toBeLessThan(0.5);
+    expect(contact.getX(4)).toBe(0);
+    for (const g of [seat, flap, cloth]) g.dispose();
+  });
+
+  it("shares the mounted state and ankle joints between leather and cloth", () => {
+    const pose = new JockeyArticulation(new THREE.Group(), 37), shade = new CoatShade();
+    shade.bind(pose.sides);
+    for (const cloth of [false, true]) {
+      const shader = { ...THREE.ShaderLib.standard, uniforms: {} } as Parameters<typeof shadeSaddle>[0];
+      shadeSaddle(shader, shade, cloth);
+      shade.uMounted.value = false;
+      expect(shader.uniforms.uMounted.value).toBe(false);
+      shade.uMounted.value = true;
+      expect(shader.uniforms.uMounted.value).toBe(true);
+      expect(shader.uniforms.uRider.value[2]).toBe(pose.sides[0].ankle.position);
+      expect(shader.uniforms.uRider.value[8]).toBe(pose.sides[1].ankle.position);
+      expect(shader.vertexShader.includes("attribute float contact")).toBe(cloth);
     }
   });
 

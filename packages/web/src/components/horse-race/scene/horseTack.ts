@@ -1,7 +1,9 @@
 import * as THREE from "three";
 import { centroidColors } from "./centroidColors";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { barrel, contour, drapedCloth, type headSurface, looseHem, piping, sweptForm } from "./horseAnatomy";
+import { barrel, contour, type headSurface, looseHem, piping, sweptForm } from "./horseAnatomy";
+import type { CoatShade } from "./coatShade";
+import { boundPanel, saddleContact, shadeSaddle } from "./saddleFabric";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 import { BIT_RING } from "./horseReins";
 import { STIRRUP_TREAD } from "./jockeyPose";
@@ -11,8 +13,9 @@ type Point = [x: number, y: number, z: number];
 export { BIT_RING, Reins } from "./horseReins";
 
 /** Creases in worked leather follow the material through a stride. */
-export function workedLeather(color: string, roughness: number) {
+export function workedLeather(color: string, roughness: number, saddle?: CoatShade) {
   const leather = new THREE.MeshStandardMaterial({ color, roughness });
+  if (saddle) leather.customProgramCacheKey = () => "saddle-leather";
   leather.onBeforeCompile = shader => {
     centroidColors(shader);
     Object.assign(shader.uniforms, noise3DUniform());
@@ -20,6 +23,7 @@ export function workedLeather(color: string, roughness: number) {
     // metres (offset 2 for reins, 4 for headbands, 6 for cheekpieces) and
     // V is the signed distance across the webbing in half widths. Offset 8
     // reserves the saddle flap's own flat cutting pattern in metres.
+    // Offset 9 follows the saddle seat, with V measured from the welt.
     const varyings = "centroid varying vec3 vHide; centroid varying vec2 vStrap;\n";
     shader.vertexShader = varyings + shader.vertexShader.replace("#include <begin_vertex>", `
       #include <begin_vertex>
@@ -35,7 +39,18 @@ export function workedLeather(color: string, roughness: number) {
         float detail = 1.0 - smoothstep(0.001, 0.013, footprint);
         diffuseColor.rgb *= 0.61 + 0.78 * wax + 0.53 * pores.g;
         float relief = 0.0, polish = 0.0, fastener = 0.0;
-        if (vStrap.x > 7.9) {
+        if (vStrap.x > 8.9) {
+          float arc = vStrap.x - 9.0;
+          float top = smoothstep(-0.006, 0.018, vStrap.y);
+          float seam = 1.0 - smoothstep(0.0008, 0.003 + footprint * 0.5, abs(vStrap.y - 0.011));
+          float stitch = mix(0.36, smoothstep(-0.18, 0.64, cos(866.0 * arc)),
+            1.0 - smoothstep(0.001, 0.004, footprint));
+          float wear = top * (1.0 - smoothstep(0.08, 0.29, abs(arc - 0.33)));
+          diffuseColor.rgb *= 0.66 + 0.42 * top + wear * (0.23 + 0.19 * wax) - 0.56 * seam * detail;
+          diffuseColor.rgb += vec3(0.090, 0.060, 0.034) * seam * stitch * detail;
+          polish = 0.11 * wear - 0.05 * seam + 0.05 * top;
+          relief = -0.0008 * seam;
+        } else if (vStrap.x > 7.9) {
           vec2 cut = vStrap - vec2(8.0, 0.0);
           // A recessed seam and burnished binding around the skirt.
           float dist = min(cut.y, min(cut.x, 0.31 - cut.x));
@@ -96,6 +111,7 @@ export function workedLeather(color: string, roughness: number) {
         float h = ((pores.r + 0.56 * pores.g) * 0.00057 + relief) * detail;
         normal = normalize(max(abs(det), 1e-12) * normal - sign(det) * (tx * dFdx(h) + ty * dFdy(h)));
       `);
+    if (saddle) shadeSaddle(shader, saddle, false);
   };
   return leather;
 }
@@ -233,7 +249,8 @@ export function fitBridle(head: THREE.Group, face: Face, mesh: MeshFactory, leat
  * right fittings share it, and each horse owns the copies that get batched. */
 function cutSaddle() {
   const material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
-  const surface = [barrel(), drapedCloth(1), drapedCloth(-1).scale(1, 1, -1)]
+  const left = boundPanel(-1), right = boundPanel(1);
+  const surface = [barrel(), right, left.clone().scale(1, 1, -1)]
     .map(geometry => new THREE.Mesh(geometry, material));
   const ray = new THREE.Raycaster();
   const hits: THREE.Intersection[] = [];
@@ -257,6 +274,12 @@ function cutSaddle() {
   const leather = seat.getAttribute("position");
   for (let i = 5; i < leather.count; i += 24) {
     seatEdge.push([leather.getX(i), leather.getY(i) + 0.002, leather.getZ(i) + 0.002]);
+    for (let j = 0; j < 24; j++) {
+      const k = i - 5 + j;
+      const dy = leather.getY(k) - leather.getY(i);
+      const dz = Math.abs(leather.getZ(k)) - leather.getZ(i);
+      seat.attributes.uv.setXY(k, 9 + leather.getX(i) + 0.404, Math.sign(dy) * Math.hypot(dy, dz));
+    }
   }
   const welt = piping(seatEdge, 0.0053, 5);
   // On the inside the flap lies on the number cloth; ahead of the cloth it
@@ -313,16 +336,17 @@ function cutSaddle() {
     [-0.015, 0, -0.010, 0.062], [0.016, 0, -0.010, 0.062],
     [0.022, 0, -0.008, 0.058], [0.026, -0.002, -0.006, 0.040],
   ], 16).applyQuaternion(orientation).translate(x, y, z);
+  const cloth = looseHem(mergeGeometries([left, right]));
+  saddleContact(cloth, seat, flap);
+  left.dispose();
   surface.forEach(piece => piece.geometry.dispose());
   material.dispose();
-  return { seat, welt, flap, binding, strap, branches, tread };
+  return { seat, welt, flap, binding, strap, branches, tread, cloth };
 }
 let saddlePattern: ReturnType<typeof cutSaddle> | undefined;
-let numberPattern: THREE.BufferGeometry | undefined;
 
 export function numberCloth() {
-  numberPattern ??= looseHem(mergeGeometries([drapedCloth(-1), drapedCloth(1)]));
-  return numberPattern.clone();
+  return (saddlePattern ??= cutSaddle()).cloth.clone();
 }
 
 function cutForSide(pattern: THREE.BufferGeometry, side: number) {

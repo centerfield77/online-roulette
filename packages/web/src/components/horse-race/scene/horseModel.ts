@@ -155,7 +155,7 @@ export class HorseModel {
     const hairCards = this.track(groomedMane(coat.mane, coat.body, portraits.hair, this.maneContact));
     const earMat = this.track(earMaterial(this.coatUniforms.uHorseFur));
     const hoofMat = this.track(hoofMaterial(socks, this.coatUniforms.uSand, this.coatUniforms.uSweat, seed));
-    const leatherMat = this.track(workedLeather("#332018", 0.53));
+    const leatherMat = this.track(workedLeather("#332018", 0.53, this.coatUniforms.shade));
     const eyeMat = this.track(polishedGlass("#16100e", "eye", this.coatUniforms.uLid, this.coatUniforms.uFlare));
     const silks = racingColours(spec.color, seed);
     const silkTex = this.track(createSilkTexture(silks, seed >>> 3));
