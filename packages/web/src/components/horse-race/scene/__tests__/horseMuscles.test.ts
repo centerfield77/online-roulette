@@ -184,6 +184,45 @@ it("lifts the back of the thigh towards a folded hock, releasing it on reach or 
   }
 });
 
+it("lifts the rear fold on forward reach without moving the femur or changing a walk", () => {
+  const thigh = new THREE.Bone(), tendon = new THREE.Bone();
+  thigh.rotation.z = 0.38;
+  thigh.add(tendon);
+  const fold = new THREE.Vector3(-0.13, -0.24, 0);
+  const relaxed = tendon.localToWorld(fold.clone());
+  gatherHamstring(tendon, 0.48, 0.38, 1);
+  const shift = tendon.localToWorld(fold.clone()).sub(relaxed);
+  expect(shift.x).toBeGreaterThan(0.019);
+  expect(shift.y).toBeGreaterThan(0.047);
+  expect(shift.length()).toBeLessThan(0.09);
+  expect(thigh.rotation.z).toBe(0.38);
+  gatherHamstring(tendon, 0.48, 0.38, 0);
+  expect(tendon.localToWorld(fold.clone()).distanceTo(relaxed)).toBeLessThan(1e-8);
+});
+
+it("separates the hamstrings below the dock and follows the new contour with the surface normal", () => {
+  const p = new THREE.Float32BufferAttribute([
+    -1.05, 1.53, 0, -0.81, 1.018, 0, -0.965, 1.245, 0,
+    -0.965, 1.245, -0.193, -0.965, 1.245, 0.193,
+    -0.965, 1.2445, 0.084, -0.965, 1.245, 0.084, -0.965, 1.2455, 0.084,
+    -0.965, 1.245, 0.0835, -0.965, 1.245, 0.0845,
+  ], 3);
+  const n = new THREE.Float32BufferAttribute(p.count * 3, 3);
+  for (let i = 0; i < p.count; i++) n.setX(i, -1);
+  const skin = new THREE.BufferGeometry().setAttribute("position", p).setAttribute("normal", n)
+    .setAttribute("skinIndex", new THREE.Uint8BufferAttribute(p.count * 4, 4))
+    .setAttribute("skinWeight", new THREE.Float32BufferAttribute(p.count * 4, 4));
+  shapeRacehorse(skin);
+  const point = (i: number) => new THREE.Vector3().fromBufferAttribute(p, i);
+  expect(point(0).distanceTo(new THREE.Vector3(-1.05, 1.53, 0))).toBeLessThan(1e-6);
+  expect(p.getY(1)).toBeGreaterThan(1.07);
+  expect(p.getX(2) - p.getX(3)).toBeGreaterThan(0.045);
+  expect(point(3).multiply(new THREE.Vector3(1, 1, -1)).distanceTo(point(4))).toBeLessThan(1e-6);
+  const geometric = point(9).sub(point(8)).cross(point(7).sub(point(5))).normalize();
+  expect(geometric.distanceTo(new THREE.Vector3().fromBufferAttribute(n, 6))).toBeLessThan(0.002);
+  skin.dispose();
+});
+
 it.each([true, false])("isolates the hamstring weights from stifle, croup and lower leg (packed = %s)", packed => {
   const points: number[] = [], joints: number[] = [];
   for (const side of [-1, 1]) {
@@ -579,6 +618,32 @@ it("moves the near side of the neck under foreleg load without pulling the mane 
     expect(push).toBeLessThan(0.019);
     expect(new THREE.Vector3().fromBufferAttribute(tilt, side).length()).toBeGreaterThan(0.01);
     for (const anchored of [1 - side, 2, 3]) expect(delta.getZ(anchored)).toBeCloseTo(0, 8);
+  }
+  skin.dispose();
+});
+
+it("胸骨に沿って首の下端の張り出しが収まり、陰影にも段差が残らない", () => {
+  const points = [1, 1.206, 0, 1.019, 1.236, 0, 1.034, 1.28, 0];
+  const step = 0.0002;
+  for (const [x, y, z] of [[0.995, 1.202, 0.012], [1.015, 1.247, -0.02], [1.088, 1.402, 0.012]]) {
+    points.push(x, y, z, x, y - step, z, x, y + step, z, x, y, z - step, x, y, z + step);
+  }
+  const p = new THREE.Float32BufferAttribute(points, 3);
+  const n = new THREE.Float32BufferAttribute(points.length, 3);
+  for (let i = 0; i < p.count; i++) n.setX(i, 1);
+  const skin = new THREE.BufferGeometry().setAttribute("position", p).setAttribute("normal", n)
+    .setAttribute("skinIndex", new THREE.Uint8BufferAttribute(p.count * 4, 4))
+    .setAttribute("skinWeight", new THREE.Float32BufferAttribute(p.count * 4, 4));
+  shapeRacehorse(skin);
+  const slope = (i: number) => (p.getX(i + 1) - p.getX(i)) / (p.getY(i + 1) - p.getY(i));
+  expect(p.getX(1)).toBeLessThan(0.99);
+  expect(slope(0)).toBeGreaterThan(0.5);
+  expect(Math.abs(slope(0) - slope(1))).toBeLessThan(0.08);
+  const at = (i: number) => new THREE.Vector3().fromBufferAttribute(p, i);
+  for (let i = 3; i < p.count; i += 5) {
+    const dy = at(i + 2).sub(at(i + 1));
+    const dz = at(i + 4).sub(at(i + 3));
+    expect(dy.cross(dz).normalize().distanceTo(new THREE.Vector3().fromBufferAttribute(n, i))).toBeLessThan(0.002);
   }
   skin.dispose();
 });

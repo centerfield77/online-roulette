@@ -9,10 +9,11 @@ import { fitCoronet } from "./hoofSupport";
 type Relief = [x: number, y: number, width: number, height: number, slope: number, depth: number];
 const contours: Relief[] = [
   // Gluteus medius, biceps femoris and the channel beside the hamstrings.
-  [-0.734, 1.675, 0.19, 0.123, 0.34, 0.026],
-  [-0.625, 1.434, 0.124, 0.20, 0.41, 0.031],
-  [-0.749, 1.383, 0.079, 0.235, -0.30, -0.016],
-  [-0.852, 1.417, 0.107, 0.237, -0.28, 0.017],
+  [-0.734, 1.675, 0.186, 0.128, 0.53, 0.022],
+  [-0.771, 1.574, 0.106, 0.127, 0.86, -0.009],
+  [-0.625, 1.434, 0.124, 0.20, 0.41, 0.026],
+  [-0.761, 1.378, 0.081, 0.216, -0.41, -0.018],
+  [-0.852, 1.387, 0.105, 0.222, -0.39, 0.016],
   // The lower head of the biceps turns towards the patella, with a
   // shallower groove running down to the head of the gastrocnemius.
   [-0.588, 1.248, 0.103, 0.140, -0.72, 0.010],
@@ -84,10 +85,10 @@ const forequarter: Relief[] = [
   [1.218, 1.848, 0.063, 0.135, 0.778, 0.009],
 ];
 const hindquarter: Relief[] = [
-  [-0.695, 1.563, 0.15, 0.16, 0.23, 0.022],
-  [-0.564, 1.284, 0.090, 0.19, -0.39, 0.024],
-  [-0.67, 1.254, 0.077, 0.171, -0.32, -0.007],
-  [-0.793, 1.222, 0.094, 0.208, -0.31, 0.021],
+  [-0.713, 1.595, 0.155, 0.153, 0.52, 0.026],
+  [-0.581, 1.296, 0.108, 0.192, -0.43, 0.018],
+  [-0.67, 1.254, 0.077, 0.171, -0.32, -0.010],
+  [-0.801, 1.231, 0.085, 0.194, -0.41, 0.017],
   [-0.733, 1.025, 0.056, 0.112, 0.48, -0.011],
 ];
 
@@ -161,8 +162,11 @@ export function glideThigh(bone: THREE.Bone, sweep: number, gallop: number) {
 export function gatherHamstring(bone: THREE.Bone, sweep: number, bend: number, gallop: number) {
   const { smoothstep } = THREE.MathUtils;
   const recovery = gallop * smoothstep(-sweep, 0.12, 0.84) * smoothstep(bend, 0.15, 1.10);
-  bone.rotation.z = -0.303 * recovery;
-  bone.position.set(-0.057 * recovery, 0.008 * recovery, 0);
+  // On forward reach the lower end of the hamstring travels with the
+  // stifle. Lift the fold under the buttock as the hock opens again.
+  const reach = gallop * smoothstep(sweep, -0.28, 0.48) * (1 - smoothstep(bend, 0.48, 1.03));
+  bone.rotation.z = -0.303 * recovery - 0.064 * reach;
+  bone.position.set(-0.057 * recovery + 0.068 * reach, 0.008 * recovery + 0.042 * reach, 0);
 }
 
 /** The folded shafts squeeze the skin on the inside of the hinge.
@@ -445,11 +449,19 @@ const braceFlank: Fibre[] = [
   [-0.139, 1.145, 0.233, 0.218, 0.131, 0.150, 1.39, -0.008, 0.014, -0.004],
   [-0.205, 1.220, 0.240, 0.192, 0.114, 0.143, 1.21, 0, 0.005, -0.004],
 ];
+// Tuck the underside between the two legs. The tail root stays on
+// the midline above the cleft, with a hamstring column on either side.
+const rumpProfile: Fibre[] = [
+  [-0.927, 1.177, 0, 0.255, 0.292, 0.146, -0.42, 0.060, 0.038, 0],
+  [-0.745, 1.057, 0, 0.247, 0.206, 0.173, -0.39, 0.053, 0.065, 0],
+  [-0.951, 1.329, 0.193, 0.208, 0.274, 0.151, -0.34, -0.031, 0.011, 0],
+  [-0.831, 1.109, 0.220, 0.163, 0.217, 0.145, -0.41, 0.004, 0.020, 0],
+];
 const driveHip: Fibre[] = [
   // Draw the outer thigh up and back while the forward head pulls
   // towards the stifle. Leave the root of the tail stationary.
   [-0.677, 1.482, 0.342, 0.192, 0.240, 0.163, 0.16, -0.014, 0.019, 0.009],
-  [-0.861, 1.277, 0.250, 0.181, 0.281, 0.178, -0.25, -0.025, 0.012, 0.013],
+  [-0.861, 1.277, 0.250, 0.191, 0.281, 0.178, -0.36, -0.022, 0.024, 0.011],
   // Continue the separation of biceps and semitendinosus towards
   // the gluteal mass. The widest point sits high on the outer thigh.
   [-0.716, 1.294, 0.381, 0.119, 0.263, 0.145, -0.34, 0.003, 0.015, -0.013],
@@ -638,11 +650,11 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
     // Lift the shallow arch between the forelimbs. The two bellies of
     // the descending pectorals continue down either side of the sternum.
     if (x > 0.2 && x < 1.18 && y > 0.53 && y < 1.38) {
-      const u = (x - 0.716) / 0.224, v = (y - 0.959) / 0.176, w = z / 0.147;
-      const rise = 0.074 * Math.exp(-u * u - v * v - w * w);
+      const u = (x - 0.768) / 0.224, v = (y - 0.99) / 0.176, w = z / 0.161;
+      const rise = 0.089 * Math.exp(-u * u - v * v - w * w);
       p.setY(i, y + rise);
       const ny = n.getY(i) / (1 - 2 * rise * v / 0.176);
-      normal.set(n.getX(i) + ny * 2 * rise * u / 0.224, ny, n.getZ(i) + ny * 2 * rise * w / 0.147).normalize();
+      normal.set(n.getX(i) + ny * 2 * rise * u / 0.224, ny, n.getZ(i) + ny * 2 * rise * w / 0.161).normalize();
       n.setXYZ(i, normal.x, normal.y, normal.z);
     }
     if (y < 0.81) {
@@ -769,7 +781,10 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
       const joint = baked >= 2 ? baked : restZ < 0 ? 8 : 11;
       // Anchor the underside to the barrel, gradually handing off
       // to the swinging limb on each side and to the neck above.
-      const spread = smoothstep(Math.abs(restZ), 0.009, x > 0 ? 0.148 : 0.222);
+      // Spread the forearm's pull across the lower breast so a
+      // raised knee cannot pinch the skin against the sternum.
+      const span = x > 0 ? 0.236 - 0.088 * smoothstep(y, 1.13, 1.37) : 0.222;
+      const spread = smoothstep(Math.abs(restZ), 0.009, span);
       const chest = smoothstep(y, 0.82, 0.94);
       const girth = smoothstep(Math.abs(x), 0.16, 0.605);
       // The semitendinosus runs up the back of the thigh to the pelvis.
@@ -825,24 +840,23 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
       normal.set(nx, n.getY(i) - nx * dy, n.getZ(i)).normalize();
       n.setXYZ(i, normal.x, normal.y, normal.z);
     }
-    // Follow the long hamstring down the back of each thigh. Keep the
-    // root of the tail and the groove between both thighs stationary.
-    if (x < -0.52 && y < 1.58) {
-      const u = (x + 0.866) / 0.142, v = (y - 1.16) / 0.158;
-      const w = (Math.abs(z) - 0.206) / 0.126;
-      const bulk = 0.024 * Math.exp(-u * u - v * v - w * w);
-      p.setX(i, p.getX(i) - bulk);
-      const nx = n.getX(i) / (1 + 2 * u * bulk / 0.142);
-      normal.set(nx, n.getY(i) - nx * 2 * v * bulk / 0.158,
-        n.getZ(i) - nx * 2 * Math.sign(z) * w * bulk / 0.126).normalize();
-      n.setXYZ(i, normal.x, normal.y, normal.z);
+    let reliefX = x, reliefY = y;
+    if (x < -0.44 && y < 1.61) {
+      jointPoint.set(x, y, z);
+      normal.fromBufferAttribute(n, i);
+      if (contractFibre(jointPoint, normal, rumpProfile)) {
+        reliefX = jointPoint.x;
+        reliefY = jointPoint.y;
+        p.setXY(i, reliefX, reliefY);
+        normal.normalize();
+        n.setXYZ(i, normal.x, normal.y, normal.z);
+      }
     }
 
     // Fill the throat up to the masseter. Work below the crest in neck
     // coordinates so all three skins still meet the same mane and poll.
     const along = (x - NECK_ROOT[0]) * cos + (y - NECK_ROOT[1]) * sin;
     const height = (y - NECK_ROOT[1]) * cos - (x - NECK_ROOT[0]) * sin;
-    let reliefX = x, reliefY = y;
     if (along > throatProfile[0][0] && height < 0.118) {
       let throat = 0, slope = 0;
       for (const [start, span, depth] of throatProfile) {
@@ -867,29 +881,49 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
 
     // Paired pectorals flank a shallow groove on the front of the chest.
     if (x > 0.73 && y < 1.88) {
-      const front = THREE.MathUtils.clamp((x - 0.73) / 0.19, 0, 1);
+      const front = THREE.MathUtils.clamp((p.getX(i) - 0.73) / 0.19, 0, 1);
       const fade = front * front * (3 - 2 * front);
-      const h = (y - 1.237) / 0.170;
+      const height = p.getY(i);
+      const h = (height - 1.237) / 0.170;
       // Splay the fibres towards the inside of the forearms. Recess
       // their outer edge so the shoulder point rolls over the chest.
       // Round the transition across the sternum so the opposing
       // slopes meet with a common tangent even at the lowest LOD.
       const radius = Math.sqrt(z * z + 0.022 ** 2);
-      const lateral = radius - 0.135 + 0.335 * (y - 1.237);
+      const lateral = radius - 0.135 + 0.335 * (height - 1.237);
       const side = lateral / 0.089, edge = (lateral - 0.104) / 0.054;
       const pec = 0.044 * Math.exp(-side * side - h * h);
       const crease = -0.015 * Math.exp(-edge * edge - h * h);
       const groove = -0.022 * Math.exp(-((z / 0.064) ** 2) - h * h);
       // Fill out the hollow above the pectorals so the underside of
       // the neck meets the chest without a step at the breast collar.
-      const join = 0.016 * Math.exp(-(((y - 1.415) / 0.146) ** 2) - (z / 0.18) ** 2);
-      const lift = pec + groove + crease + join;
+      const join = 0.016 * Math.exp(-(((height - 1.415) / 0.146) ** 2) - (z / 0.18) ** 2);
+      let lift = pec + groove + crease + join;
       const slope = side * pec / 0.089 + edge * crease / 0.054;
-      const dy = -2 * (h * (pec + groove + crease) / 0.170 + 0.335 * slope + join * (y - 1.415) / (0.146 ** 2));
-      const dz = -2 * (z / radius * slope + z * groove / (0.064 ** 2) + z * join / (0.18 ** 2));
+      let dy = -2 * (h * (pec + groove + crease) / 0.170 + 0.335 * slope + join * (height - 1.415) / (0.146 ** 2));
+      let dz = -2 * (z / radius * slope + z * groove / (0.064 ** 2) + z * join / (0.18 ** 2));
+      // The neck's round base in the bind mesh protrudes between
+      // the pectorals. Compress only the excess on the front of the
+      // sternum. The quadratic join keeps the tangent continuous.
+      const depth = height - 1.22;
+      const sternum = 0.971 + 0.638 * depth - 0.83 * depth * depth - 0.53 * z * z;
+      const dist = p.getX(i) - sternum;
+      const blend = THREE.MathUtils.clamp((dist + 0.03) / 0.06, 0, 1);
+      const excess = dist > 0.03 ? dist : 0.03 * blend * blend;
+      const span = THREE.MathUtils.clamp((0.23 - Math.abs(z)) / 0.118, 0, 1);
+      const top = THREE.MathUtils.clamp((0.26 - Math.abs(height - 1.23)) / 0.13, 0, 1);
+      const width = 0.92 * span * span * (3 - 2 * span);
+      const extent = top * top * (3 - 2 * top);
+      const compress = extent * width;
+      lift -= compress * excess;
+      dy += compress * blend * (0.638 - 1.66 * depth)
+        + width * excess * 6 * top * (1 - top) * Math.sign(height - 1.23) / 0.13;
+      dz += -compress * blend * 1.06 * z
+        + 0.92 * extent * excess * 6 * span * (1 - span) * Math.sign(z) / 0.118;
       p.setX(i, p.getX(i) + fade * lift);
-      const nx = n.getX(i) / (1 + 6 * front * (1 - front) * lift / 0.19);
-      normal.set(nx, n.getY(i) - nx * fade * dy, n.getZ(i) - nx * fade * dz).normalize();
+      const dx = 1 + 6 * front * (1 - front) * lift / 0.19 - fade * compress * blend;
+      const nx = n.getX(i);
+      normal.set(nx, n.getY(i) * dx - nx * fade * dy, n.getZ(i) * dx - nx * fade * dz).normalize();
       n.setXYZ(i, normal.x, normal.y, normal.z);
     }
     if (Math.abs(z) < 0.04 || Math.abs(x) < 0.26) continue;
