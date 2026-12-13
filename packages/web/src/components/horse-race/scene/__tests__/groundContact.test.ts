@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { MAX_HORSES } from "@tainakanchu/roulette-core";
-import type { CoursePath } from "../../../../utils/trackPath";
+import { type CoursePath, FINISH_S } from "../../../../utils/trackPath";
 import { GroundContact } from "../groundContact";
 import { SOLE_CENTER, SOLE_DEPTH, supportHoof } from "../hoofSupport";
 import type { UpperBodyPose } from "../limbMotion";
@@ -88,6 +88,32 @@ it("shades more of the diffuse sky under a loaded leg without changing the turf 
   expect(cloudy.sole).toBe(clear.sole);
   expect(cloudy.pressure).toEqual(clear.pressure);
   expect(capture(1, true)).toEqual(capture(0, true));
+  contact.dispose();
+});
+
+it("blocks skylight toward the stand, independently of travel direction and hoof pressure", () => {
+  const contact = new GroundContact();
+  const horse = runner(0);
+  const { shade, strength } = contact.mesh.geometry.attributes;
+  function sample(x: number, yaw: number, paddock = false) {
+    horse.root.position.set(x, 0, 6);
+    horse.root.rotation.y = yaw;
+    contact.update([horse], slope, [x], [6], paddock);
+    return {
+      body: shade.getX(0), leg: shade.getX(3), sole: shade.getX(4),
+      across: shade.getW(0), along: shade.getZ(0), pressure: strength.array.slice(),
+    };
+  }
+  const sun = sample(45, 0), roof = sample(FINISH_S, 0);
+  expect(sun.across).toBe(0);
+  expect(roof.across).toBeGreaterThan(0);
+  expect(roof.body).toBeGreaterThan(sun.body);
+  expect(roof.leg).toBeGreaterThan(sun.leg);
+  expect(roof.sole).toBe(sun.sole);
+  expect(roof.pressure).toEqual(sun.pressure);
+  expect(sample(FINISH_S, Math.PI).across).toBeCloseTo(-roof.across);
+  expect(sample(FINISH_S, Math.PI / 2).along).toBeCloseTo(-roof.across);
+  expect(sample(FINISH_S, 0, true)).toEqual(sample(45, 0, true));
   contact.dispose();
 });
 

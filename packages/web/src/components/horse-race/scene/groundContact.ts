@@ -4,6 +4,7 @@ import type { CoursePath } from "../../../utils/trackPath";
 import type { HorseModel } from "./horseModel";
 import { gradeAt, HEEL, TOE } from "./hoofSupport";
 import { UpperBodyPose } from "./limbMotion";
+import { standShadeMargin } from "./standCanopy";
 
 type ContactSource = Pick<HorseModel, "root" | "getHoofPosition" | "getUpperBodyPose">;
 
@@ -19,7 +20,7 @@ export class GroundContact {
     .setUsage(THREE.DynamicDrawUsage);
   // The turf also uses strength as pressure. Vary the shading profile
   // without changing which feet leave prints or which stems bend.
-  private readonly shade = new THREE.InstancedBufferAttribute(new Float32Array(CAPACITY * 3), 3)
+  private readonly shade = new THREE.InstancedBufferAttribute(new Float32Array(CAPACITY * 4), 4)
     .setUsage(THREE.DynamicDrawUsage);
   private readonly bearing = new THREE.InstancedBufferAttribute(new Float32Array(CAPACITY * 4), 4)
     .setUsage(THREE.DynamicDrawUsage);
@@ -27,6 +28,7 @@ export class GroundContact {
   private readonly hoof = new THREE.Vector3();
   private readonly axis = new THREE.Vector3();
   private readonly joint = new THREE.Vector3();
+  private readonly receiver = new THREE.Vector3();
   private readonly pose = new UpperBodyPose();
   private readonly matrix = new THREE.Matrix4();
   private readonly sample = { x: 0, y: 0, z: 0, dirX: 1, dirZ: 0 };
@@ -36,7 +38,7 @@ export class GroundContact {
       transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetUnits: -2,
       vertexShader: `
         attribute float strength;
-        attribute vec3 shade;
+        attribute vec4 shade;
         attribute vec4 bearing;
         varying vec2 p;
         varying vec2 opacity;
@@ -46,7 +48,7 @@ export class GroundContact {
           p = position.xz * 2.0;
           // A diagonal cannon blocks more sky at its lower end. Let
           // the rasterizer interpolate this gradient across the patch.
-          opacity = vec2(strength * shade.x * (1.0 - p.x * shade.z), shade.y);
+          opacity = vec2(strength * shade.x * (1.0 - dot(p, shade.zw)), shade.y);
           // The 14 cm sole is much smaller than the soft shadow around
           // it. By toe-off only the leading rim can exclude all skylight.
           shoe.xy = (p - bearing.yz) * mix(vec2(2.95, 2.71), vec2(6.6, 3.93), bearing.w);
@@ -96,7 +98,7 @@ export class GroundContact {
   /** Both axes must follow the ground when the limb angles across a slope. */
   ellipse(
     x: number, y: number, z: number, c: number, s: number, length: number, width: number,
-    opacity: number, grade = 0, crossGrade = 0, gain = 1, spread = 0, taper = 0,
+    opacity: number, grade = 0, crossGrade = 0, gain = 1, spread = 0, taper = 0, crossTaper = 0,
   ) {
     if (this.mesh.count >= CAPACITY) return -1;
     this.matrix.set(
@@ -108,7 +110,7 @@ export class GroundContact {
     const index = this.mesh.count++;
     this.mesh.setMatrixAt(index, this.matrix);
     this.strength.setX(index, opacity);
-    this.shade.setXYZ(index, gain, spread, taper);
+    this.shade.setXYZW(index, gain, spread, taper, crossTaper);
     this.bearing.setXYZW(index, 0, 0, 0, 0);
     return index;
   }
@@ -129,10 +131,18 @@ export class GroundContact {
     const scale = THREE.MathUtils.clamp(1 + 0.55 * (height - x * grade - 1.6), 0.80, 1.55);
     // A clouded sky lights the track from all directions. Under the
     // rib cage this leaves a wide penumbra rather than two dark spots.
-    this.ellipse(origin.x + c * x + s * z, y + grade * x, origin.z - s * x + c * z,
+    const p = this.receiver.set(origin.x + c * x + s * z, y + grade * x, origin.z - s * x + c * z);
+    // Under the roof the track receives mostly skylight from the open
+    // infield (+Z). Each part of the barrel obscures more of that light
+    // on the stand side. Average over its footprint as it crosses the lip.
+    const roof = paddock ? 0 : THREE.MathUtils.smoothstep(standShadeMargin(p), -1.1, 1.1);
+    const sky = this.overcast + (1 - this.overcast) * roof;
+    const skew = roof * (0.66 - 0.23 * this.overcast);
+    this.ellipse(p.x, p.y, p.z,
       c, s, length * scale, width * scale * (paddock ? 1 : 1.24),
       Math.min(0.48, strength / (scale * scale)), grade, 0,
-      paddock ? 1 : 0.77 + 0.23 * this.overcast, paddock ? 0 : 0.94);
+      paddock ? 1 : 0.77 + 0.23 * sky + 0.19 * roof, paddock ? 0 : 0.94,
+      -s * skew, c * skew);
   }
 
   update(horses: readonly ContactSource[], path: CoursePath, along: readonly number[], lateral: readonly number[], paddock: boolean) {
@@ -185,10 +195,13 @@ export class GroundContact {
         // projected axis can reverse from one frame to the next.
         const taper = (jointLift - lift) / (0.13 + jointLift + lift)
           * THREE.MathUtils.smoothstep(span, 0.015, 0.32);
-        this.ellipse(position.x + c * mid + s * side, y + grade * mid, position.z - s * mid + c * side,
+        const patch = this.receiver.set(position.x + c * mid + s * side, y + grade * mid, position.z - s * mid + c * side);
+        const roof = paddock ? 0 : THREE.MathUtils.smoothstep(standShadeMargin(patch), -0.58, 0.58);
+        const sky = this.overcast + (1 - this.overcast) * roof;
+        this.ellipse(patch.x, patch.y, patch.z,
           c * alongX + s * alongZ, s * alongX - c * alongZ,
           0.4 + 1.38 * span + height, 0.4 + height, 0.26 * occluded, grade * alongX, -grade * alongZ,
-          paddock ? 1 : 0.38 + low * (1.12 + 0.49 * this.overcast), paddock ? 0 : 0.73,
+          paddock ? 1 : 0.38 + low * (1.12 + 0.49 * sky), paddock ? 0 : 0.73,
           paddock ? 0 : taper);
         const reach = paddock ? 0.38 : 0.58;
         if (lift >= reach) continue;
