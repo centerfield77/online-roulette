@@ -32,7 +32,7 @@ it.each(["cap", "coat", "camera"] as const)("keeps the fingers against the raise
   geometry.dispose();
 });
 
-it.each(gestures)("keeps rounded fingertips on nearby %s viewers and people holding cameras or papers", gesture => {
+it.each(gestures)("keeps rounded fingertips on nearby %s viewers and people holding props", gesture => {
   for (const detailed of [true, false]) {
     const geometry = raceViewerShape(gesture,detailed);
     const surface = geometry.getAttribute("surface");
@@ -44,13 +44,40 @@ it.each(gestures)("keeps rounded fingertips on nearby %s viewers and people hold
     const digits = gesture === "coat" ? 5 : 10;
     const sides = tips.length / digits;
     if (detailed) expect(sides).toBeGreaterThanOrEqual(6);
-    else if (gesture === "camera" || gesture === "paper") expect(sides).toBe(5);
+    else if (gesture === "camera" || gesture === "paper" || gesture === "cap" || gesture === "coat") expect(sides).toBe(5);
     else expect(tips).toHaveLength(0);
     for (let i = 0; i < tips.length; i += sides) {
       const diameter = (a: number) => new Vector3().fromBufferAttribute(position,a)
         .distanceTo(new Vector3().fromBufferAttribute(position,a+Math.floor(sides/2)));
       expect(diameter(tips[i])).toBeLessThan(0.008);
       expect(diameter(tips[i]-2*sides)).toBeGreaterThan(0.013);
+    }
+    geometry.dispose();
+  }
+});
+
+it.each(["cap","coat"] as const)("holds both faces of the %s phone throughout the lift", gesture => {
+  for (const detailed of [true,false]) {
+    const geometry = raceViewerShape(gesture,detailed);
+    const {position, lift, surface} = geometry.attributes;
+    for (const phase of [0,0.5,1]) {
+      const depths: number[] = [], pads: number[] = [];
+      const centre = gesture === "cap" ? 0 : 0.063;
+      for (let i=0;i<position.count;i++) {
+        const part = surface.getW(i);
+        if (part !== 10 && !(part === 9 && surface.getY(i) === -2)) continue;
+        const p = new Vector3().fromBufferAttribute(position,i)
+          .addScaledVector(new Vector3().fromBufferAttribute(lift,i),phase);
+        expect(Math.abs(p.x - centre)).toBeLessThan(0.043);
+        const depth = p.z - 0.04*(p.y - 1.255);
+        (part === 10 ? depths : pads).push(depth);
+      }
+      const front = Math.min(...depths), back = Math.max(...depths);
+      expect(back-front).toBeCloseTo(0.012,5);
+      const thumbs = pads.filter(d=>Math.abs(d-front)<0.006);
+      const fingers = pads.filter(d=>Math.abs(d-back)<0.006);
+      expect(thumbs.length).toBe((gesture === "cap" ? 2 : 1) * (detailed ? 7 : 5));
+      expect(fingers.length).toBe(4*thumbs.length);
     }
     geometry.dispose();
   }

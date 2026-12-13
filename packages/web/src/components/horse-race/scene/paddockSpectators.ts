@@ -28,7 +28,8 @@ export function spectatorGeometry(style: Outfit | "cheer" | "clap", detailed = f
   const atRail = setting === "race" && detailed;
   const photographer = setting === "race" && style === "camera";
   const reader = setting === "race" && style === "paper";
-  const shapedCuff = atRail || photographer || reader;
+  const filming = setting === "race" && (style === "cap" || style === "coat");
+  const shapedCuff = atRail || photographer || reader || filming;
   const positions: number[] = [], colors: number[] = [], indices: number[] = [];
   const surface: number[] = [], lift: number[] = [];
   const tint = new THREE.Color();
@@ -86,7 +87,7 @@ export function spectatorGeometry(style: Outfit | "cheer" | "clap", detailed = f
       }
     });
   }
-  // The elevated hands holding cameras and papers are visible several rows
+  // The elevated hands holding cameras, phones and papers are visible several rows
   // back. Keep the same rounded joint and pad profile with fewer rings.
   function finger(color: string, sides: number, ...path: Ring[]) {
     if (!shapedCuff) return sweep(color, 9, sides, ...path);
@@ -251,7 +252,7 @@ export function spectatorGeometry(style: Outfit | "cheer" | "clap", detailed = f
     if (supporting) wrist.set(0.039, 1.107, 0.375);
     else if (photographer) wrist.set(-0.086, 1.139, 0.271);
     else if (reader) wrist.set(side*0.196, 1.217, 0.323);
-    if (atRail && style === "cap") wrist.y += side * 0.014;
+    if (filming && style === "cap") wrist.y += side * 0.014;
     const elbow = new THREE.Vector3(side * 0.222, paper ? 1.139 : 1.088, camera || phone ? 0.107 : 0.066);
     const elbowMove = camera ? new THREE.Vector3(0.019 * side, 0.202, 0.167)
       : paper ? new THREE.Vector3(0, -0.066, 0.012) : new THREE.Vector3(0.02 * side, 0.115, 0.106);
@@ -290,7 +291,7 @@ export function spectatorGeometry(style: Outfit | "cheer" | "clap", detailed = f
         finger("#cd9673", 5, [x,y+0.011,z,0.019,0.015],
           [side*0.171,y+0.03,0.343,0.014,0.013], [side*0.155,y+0.052,0.358,0.011,0.011],
           [side*0.143,y+0.067,0.375,0.006,0.006]);
-      } else if (!detailed && !photographer) {
+      } else if (!detailed && !photographer && !filming) {
         form("#bf8865", 0, 5, [x,base,z,0.027,0.037], [x,base+0.056,z+0.015,0.039,0.045],
           [x,base+0.099,z+0.019,0.024,0.032]);
       } else if (supporting) {
@@ -331,13 +332,13 @@ export function spectatorGeometry(style: Outfit | "cheer" | "clap", detailed = f
             const f = z - 0.018 + 0.019 * j;
             finger("#cf9474", 5, [x+side*0.009,y-0.039,f,0.012,0.01],
               [x,y-0.096,f,0.01,0.009], [x-side*0.017,y-0.129+0.006*j,f,0.007,0.007]);
-          } else if (photographer || (atRail && phone)) {
+          } else if (photographer || (filming && phone)) {
             // Curl around the case, following its face with the finger pads.
             // Leave the opposite index higher and free of the camera lens.
             const shutter = camera && j === 3;
             const end = u + side * (long ? -0.006 : shutter ? 0.014 : camera ? 0.004 : 0.006 + side * 0.002);
             const spread = phone ? (j-1.5) * (0.003 - side*0.001) : -0.002;
-            const depth = shutter ? z+0.041 : d+(photographer ? 0.011 : 0.004);
+            const depth = shutter ? z+0.041 : phone ? 0.354 + 0.04*(h-1.255) : d+0.011;
             finger("#d8a081", 5, [x+side*0.011,h-(shutter ? 0.011 : 0),z+0.017,0.012,0.011],
               [x+side*0.014,h+(shutter ? 0.001 : 0.006),depth-0.017,0.011,0.01],
               [x-side*0.003,h+0.011,depth,0.01,0.009],
@@ -355,6 +356,13 @@ export function spectatorGeometry(style: Outfit | "cheer" | "clap", detailed = f
           finger("#d8a282", 6, [x,y+0.013,z,0.019,0.018],
             [-0.084,1.169,0.247,0.014,0.014], [-0.071,1.191,0.234,0.012,0.012],
             [-0.053,1.2,0.237,0.007,0.008]);
+        } else if (filming && phone) {
+          // The pollex rests against the glass opposite the four pads.
+          const inner = long ? 0.064 : side * 0.014;
+          finger("#d8a282", 6, [x,y+0.013,z+0.004,0.019,0.018],
+            [x-side*0.013,y+0.036,z+0.016,0.014,0.013],
+            [inner+side*0.007,y+0.061,0.324,0.011,0.012],
+            [inner,y+0.069,0.332,0.006,0.006]);
         } else finger("#d8a282", 6, [x,y+0.021*v,z,0.019,0.018],
           [x-side*0.014,y+0.062*v,z-0.001,0.014,0.012],
           [x-side*0.03,y+0.089*v,z+0.009,0.009,0.009]);
@@ -535,7 +543,24 @@ export function spectatorGeometry(style: Outfit | "cheer" | "clap", detailed = f
     }
   } else if (style === "cap" || long) {
     const x = long ? 0.063 : 0;
-    if (detailed) {
+    if (filming) {
+      // Extrude a rounded rectangle along the screen normal, with a
+      // narrow bevel. Keep both faces parallel to the fingertips.
+      const samples = atRail ? 5 : 3;
+      const sides = samples * 4;
+      form("#434954", 10, sides, [0,0.334,0,0.007,0.007,0.58],
+        [0,0.336,0,0.01,0.01], [0,0.344,0,0.01,0.01,1.35], [0,0.346,0,0.008,0.008]);
+      for (let i = prop; i < positions.length; i += 3) {
+        const vertex = (i - prop) / 3 % sides;
+        const arc = Math.floor(vertex / samples);
+        const angle = (arc + (vertex % samples) / (samples - 1)) * Math.PI / 2;
+        const radius = Math.hypot(positions[i], positions[i+2]);
+        const dy = (arc < 2 ? -0.066 : 0.066) - radius * Math.sin(angle);
+        positions[i] = x + (arc === 0 || arc === 3 ? 0.031 : -0.031) + radius * Math.cos(angle);
+        positions[i+2] = positions[i+1] + 0.04 * dy;
+        positions[i+1] = 1.255 + dy;
+      }
+    } else if (detailed) {
       form("#434954", 10, 8, [x,1.181,0.333,0.043,0.012], [x,1.329,0.339,0.043,0.012]);
     } else form("#384048", 0, 6, [x,1.181,0.333,0.052,0.021], [x,1.329,0.339,0.052,0.021]);
   } else if (paper) {

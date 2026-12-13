@@ -712,9 +712,25 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, supp
           diffuseColor.rgb *= texture2D(uGuide,page).rgb * (1.0 - 0.23*crease - 0.27*grip);
         } else if (part == 10.0) {
           float centre = vTraits.w > 0.5 ? 0.0 : 0.063;
-          float camera = length((vCloth.xy - vec2(centre-0.019,1.299)) * vec2(1.15, 1.0));
-          diffuseColor.rgb *= mix(0.08,1.0,smoothstep(0.006,0.009,camera));
-          diffuseColor.rgb += vec3(0.014,0.018,0.023) * smoothstep(1.19,1.34,vCloth.y);
+          vec2 p = vCloth.xy - vec2(centre,1.255);
+          float depth = vCloth.z - 0.04*p.y;
+          float back = smoothstep(0.343,0.346,depth);
+          float screen = 1.0 - smoothstep(0.334,0.337,depth);
+          float metal = 1.0 - screen - back;
+          vec3 finish = mix(vec3(0.38,0.54,0.72),vec3(1.63,1.38,1.26),vTraits.y);
+          diffuseColor.rgb *= finish * (0.16*screen + back + 1.51*metal);
+          diffuseColor.rgb += vec3(0.048,0.061,0.078) * smoothstep(-0.06,0.1,p.y + 0.6*p.x);
+          // Two small optical elements, softened below one screen pixel.
+          vec2 lens = p - vec2(-0.025,0.052);
+          lens.y = abs(lens.y) - 0.009;
+          float r = length(lens);
+          float aa = max(0.0004,0.48*length(fwidth(p)));
+          float rim = 1.0 - smoothstep(0.007-aa,0.008+aa,r);
+          float glass = 1.0 - smoothstep(0.005-aa,0.006+aa,r);
+          float spot = 1.0 - smoothstep(0.0005,0.002+aa,length(lens-vec2(0.002,0.002)));
+          vec3 optics = mix(vec3(0.16,0.17,0.19),vec3(0.006,0.012,0.022),glass)
+            + vec3(0.13,0.23,0.32) * spot * min(1.0,0.001/aa);
+          diffuseColor.rgb = mix(diffuseColor.rgb, optics, rim * back * min(1.0,0.006/aa));
         } else if (part == 15.0) {
           // A textured rubber grip and the seam under the top plate.
           float rubber = 1.0 - smoothstep(-0.061,-0.037,vCloth.x);
