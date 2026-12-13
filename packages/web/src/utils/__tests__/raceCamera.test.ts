@@ -1,10 +1,11 @@
 import { PerspectiveCamera, Vector3 } from "three";
+import { DISTANCE_STEP, MAX_DISTANCE, MIN_DISTANCE } from "@tainakanchu/roulette-core";
 import { cutAt, frameBroadcast, planBroadcast } from "../raceCamera";
 import { FINISH_S, nearestCoursePoint, racePathFor } from "../trackPath";
 
 describe("中山の中継カメラ", () => {
   it.each(["turf", "dirt"] as const)("%sの発馬を正面寄りから捉え、走路外の別の撮影台へ一度だけ切り替える", surface => {
-    for (const meters of [1200, 1600, 2000, 2400, 3000, 3200]) {
+    for (let meters = MIN_DISTANCE; meters <= MAX_DISTANCE; meters += DISTANCE_STEP) {
       const course = racePathFor(surface, meters);
       const { cuts } = planBroadcast(course, meters);
       const start = FINISH_S - meters;
@@ -21,6 +22,13 @@ describe("中山の中継カメラ", () => {
       }
       const dx = gate.position.x - p.x, dz = gate.position.z - p.z;
       expect((dx * p.dirX + dz * p.dirZ) / Math.hypot(dx, dz)).toBeGreaterThan(0.95);
+      if (meters === 1200) {
+        // 手前の木立よりゲート側から撮り、発馬直後に奥行きが分かる角度を保つ。
+        const forward = dx * p.dirX + dz * p.dirZ;
+        const outside = dx * p.dirZ - dz * p.dirX;
+        expect(forward).toBeLessThan(65);
+        expect(Math.atan2(outside, forward)).toBeGreaterThan(Math.PI / 12);
+      }
     }
   });
 

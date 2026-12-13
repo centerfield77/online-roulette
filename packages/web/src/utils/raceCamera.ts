@@ -44,15 +44,20 @@ function tripod(course: CoursePath, s: number, lateral: number, height: number):
   return { x: p.x, y: p.y + height, z: p.z };
 }
 
-// Look down the stalls, even when the first bend is already turning
-// away. A small offset separates the helmets from the horses' ears.
-// Try both sides before widening the angle across the stall partitions.
+// Sight the stalls along the launch tangent, not the first bend. A
+// short tripod position outside the rail leaves the plates readable
+// and lets the field open into a three-quarter view as it runs past.
 function startCamera(course: CoursePath, start: number): Point3 {
   const p = course.pointAt(start);
-  for (const offset of [15, -18, 22, -27]) {
-    const x = p.x + 86 * p.dirX - offset * p.dirZ;
-    const z = p.z + 86 * p.dirZ + offset * p.dirX;
-    if (nearestCoursePoint(x, z).clearance > 2) return { x, y: p.y + 7.7, z };
+  const stations = [
+    [58, -18, 6], [58, 18, 6],
+    // At a junction the near positions can both land on a second track.
+    [86, -27, 7.7], [86, 27, 7.7], [86, 15, 7.7], [86, -18, 7.7], [86, 22, 7.7],
+  ];
+  for (const [ahead, offset, height] of stations) {
+    const x = p.x + ahead * p.dirX - offset * p.dirZ;
+    const z = p.z + ahead * p.dirZ + offset * p.dirX;
+    if (nearestCoursePoint(x, z).clearance > 2) return { x, y: p.y + height, z };
   }
   return tripod(course, start + 86, tracksideOffset(course, start + 86, -23, 2), 7.7);
 }
