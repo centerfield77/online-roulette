@@ -50,7 +50,7 @@ export const CUT_PIGMENT_GLSL = /* glsl */ `
   vec3 canopyLight(vec3 light, vec3 specular, vec3 world, float flattened) {
     vec3 eye = normalize(cameraPosition - world);
     float low = 1.0 - smoothstep(0.02, 0.20, eye.y);
-    float through = low * (1.0 - uWetness * 0.76) * (1.0 - 0.54 * flattened);
+    float through = low * (1.0 - uWetness * 0.24) * (1.0 - 0.54 * flattened);
     float backlight = max(0.0, -dot(eye, uSunDir)) * (1.0 - uCloudCover);
     vec3 filtered = light - specular * through * 0.72;
     return filtered * (1.0 - vec3(0.29, 0.22, 0.23) * through * (0.35 + backlight));

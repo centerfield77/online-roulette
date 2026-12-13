@@ -112,14 +112,19 @@ export const SKY_GLSL = /* glsl */ `
 `;
 
 /**
- * 濡れた面に空を映す（フレネル反射）。gloss は 0..1。
+ * 濡れた芝に空を映す（フレネル反射）。gloss は 0..1。
  * 環境マップを用意せず、空のドームと同じ式で反射方向の空の色を求める
  */
 export const WET_REFLECTION_GLSL = /* glsl */ `
   vec3 wetReflection(vec3 color, vec3 worldPos, vec3 worldNormal, float gloss) {
     vec3 viewDir = normalize(worldPos - cameraPosition);
     float fresnel = 0.02 + 0.98 * pow(1.0 - max(dot(-viewDir, worldNormal), 0.0), 5.0);
-    return mix(color, skyColor(reflect(viewDir, worldNormal)), fresnel * gloss);
+    // Along the turf, the next row of leaves screens the horizon.
+    // Keep sky glints from the upward-facing facets of the wet blades.
+    vec3 reflected = reflect(viewDir, worldNormal);
+    float openSky = smoothstep(-0.02, 0.29, reflected.y);
+    vec3 incoming = mix(color * vec3(0.76, 0.95, 0.70), skyColor(reflected), 0.16 + 0.84 * openSky);
+    return mix(color, incoming, fresnel * gloss);
   }
 `;
 
