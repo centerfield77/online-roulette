@@ -54,18 +54,16 @@ export function createPondBank(
     }
   }
   // Pruned evergreen crowns have a short flat skirt, broad shoulders and
-  // small protruding sprays. Avoid a line of identical ellipsoids.
-  const skirt = [[-0.21, 0.54, 0.21], [0.055, 0.82, 0.43], [0.25, 0.96, 0.74],
-    [0.53, 1, 0.94], [0.78, 0.86, 1.11], [0.92, 0.61, 1.29], [0.98, 0.33, 1.22]];
-  const sides = 18;
-  function shrub(x: number, z: number, radius: number, h: number, ground: number) {
+  // small protruding sprays.
+  const skirt = [[-0.28, 0.68, 0.21], [0.055, 0.93, 0.43], [0.24, 1.04, 0.76],
+    [0.48, 1, 0.92], [0.74, 0.88, 1.10], [0.90, 0.68, 1.21], [0.98, 0.36, 1.16]];
+  function branch(x: number, z: number, radius: number, h: number, ground: number, sides: number) {
     const base = positions.length / 3;
     const maturity = Math.sin(x * 1.61 + z);
     const green = maturity > 0.45 ? 0x53612b : maturity < -0.53 ? 0x324d33 : 0x40572c;
     // A main stem and two or three spreading limbs. Keep the same lobes
     // through successive rings so the recesses read as gaps between limbs.
-    const lean = 0.27 * Math.sin(1.41 * x - z);
-    const reach = 0.13 + 0.16 * Math.cos(0.73 * x);
+    const lean = -0.18 * maturity;
     for (let j = 0; j < skirt.length; j++) {
       const [up, width, light] = skirt[j];
       for (let i = 0; i < sides; i++) {
@@ -74,12 +72,15 @@ export function createPondBank(
         const shoot = Math.sin(7 * a + x + j * 1.35);
         // Fan the oldest branches over the ground and keep a younger
         // upright tuft on the opposite shoulder of each crown.
-        const fan = Math.cos(a + z) * maturity;
-        const r = radius * width * (1 + 0.22 * limb + 0.07 * shoot + 0.15 * fan * (1 - up));
-        const lift = up + 0.055 * shoot + (0.04 + 0.11 * up) * limb - 0.12 * up * fan;
-        vertex(x + r * Math.cos(a) * (1 + reach) + radius * lean * up,
-          ground + h * lift, z + 0.92 * r * Math.sin(a),
-          green, light * (1 + 0.50 * limb + 0.22 * shoot - 0.12 * fan));
+        const fan = Math.cos(a) * maturity;
+        const r = radius * width * (1 + 0.17 * limb + 0.05 * shoot);
+        // The lower branch reaches beyond the upright leader. Carry a
+        // continuous hollow up to the fork instead of pinching the root.
+        const fork = 0.5 + 0.5 * Math.cos(3 * a + z * 1.39);
+        const lift = up * (1 - 0.16 * fan + 0.14 * limb - 0.14 * fork) + 0.035 * shoot;
+        const dx = r * Math.cos(a) * (1 + 0.12 * fan) + radius * lean * up;
+        vertex(x + dx, ground + h * lift, z + 0.92 * r * Math.sin(a),
+          green, light * (1 + 0.42 * limb + 0.17 * shoot - 0.25 * fork - 0.10 * fan));
         const k = base + j * sides + i, l = base + j * sides + (i + 1) % sides;
         if (j + 1 < skirt.length) indices.push(k, k + sides, l, l, k + sides, l + sides);
         else indices.push(k, base + skirt.length * sides, l);
@@ -90,27 +91,35 @@ export function createPondBank(
     // same nodes as the canopy. Keep the silhouette in world space.
     for (let j = 1; j < skirt.length; j++) {
       for (let i = 0; i < sides; i++) {
-        // Move some of the tips to the base without adding triangles.
-        if ((i + 5 * j) % 6 === 0) continue;
+        // The secondary branch needs fewer tips below the main canopy.
+        if ((i + 5 * j) % (sides === 12 ? 6 : 2) === 0) continue;
         const k = 3 * (base + j * sides + i);
         const px = positions[k], py = positions[k + 1], pz = positions[k + 2];
         const a = 2 * Math.PI * i / sides + 0.43 * Math.sin(k * 2.31);
-        const spread = 0.13 + 0.066 * Math.sin(k * 2.31);
+        const breadth = 0.17 + 0.084 * Math.sin(k * 2.31);
         const rise = 0.084 + 0.074 * Math.cos(k * 1.87);
-        const out = j < 3 ? 0.21 : 0.115;
+        const out = j < 3 ? 0.33 : 0.14;
         const rx = Math.cos(a), rz = Math.sin(a);
         const first = positions.length / 3;
         const light = (0.86 + 0.38 * Math.cos(x + k)) * skirt[j][2];
         sprays.push(k / 3, first);
         vertex(px - rx*0.054, py - 0.072, pz - rz*0.054, green, 0.52);
-        vertex(px + rx*0.035 + rz*spread, py, pz + rz*0.035 - rx*spread, green, light);
+        vertex(px + rx*0.035 + rz*breadth, py, pz + rz*0.035 - rx*breadth, green, light);
         vertex(px + rx*out, py + rise, pz + rz*out, maturity > 0 ? 0x738531 : 0x617638, light);
-        vertex(px + rx*0.021 - rz*spread, py + 0.04, pz + rz*0.021 + rx*spread, green, 0.88);
+        vertex(px + rx*0.021 - rz*breadth, py + 0.04, pz + rz*0.021 + rx*breadth, green, 0.88);
         indices.push(first, first+1, first+2, first, first+2, first+3);
       }
     }
   }
-  for (const { x, z, radius, height } of chaseShrubs) shrub(x, z, radius, height, groundAt(x, z));
+  function shrub(x: number, z: number, radius: number, h: number, ground: number, spread: number) {
+    // Split the original ring budget between the upright growth and a
+    // lower branch. The latter overlaps the root but has its own crest.
+    const side = Math.sign(Math.sin(x * 1.61 + z));
+    const offset = side * radius * (spread - 1);
+    branch(x - offset * 0.59, z, radius, h, ground, 12);
+    branch(x + offset, z - 0.28 * radius, radius * 0.79, h * (0.56 + 0.15 * Math.cos(z + x)), ground, 8);
+  }
+  for (const { x, z, radius, height, spread } of chaseShrubs) shrub(x, z, radius, height, groundAt(x, z), spread);
   for (let i = 0; i < 60; i++) {
     const a = 2 * Math.PI * i / 60;
     const x = pond.x + pond.radiusX * Math.cos(a), z = pond.z + pond.radiusZ * Math.sin(a);
@@ -118,7 +127,25 @@ export function createPondBank(
     // on the shoulders, leaving the service corridor clear.
     const patch = Math.sin(5 * a + 0.53) + 0.38 * Math.cos(12 * a);
     if (patch < -0.15 || (Math.sin(a) < -0.35 && patch < 0.52)) continue;
-    shrub(x, z, 1.38 + 0.47 * Math.sin(i * 3.76), 0.72 + 0.58 * patch, 0.18);
+    // Mature crowns on the long banks run together along the shoreline.
+    // Keep the narrower ends inside the earthwork by shortening the limbs.
+    const spread = 1.04 + 0.76 * Math.sin(a) ** 2;
+    const radius = 1.41 + 0.33 * Math.sin(i * 3.76);
+    shrub(x, z, radius, 0.81 + 0.43 * patch, 0.01, spread);
+    // The pond lip has its own geometry above the course shadow texture.
+    // Bake the contact into the grass rings, excluding the cut by the water.
+    for (let j = 0; j < count; j++) {
+      for (let row = 4; row < rows; row++) {
+        const k = 3 * (rows * j + row);
+        const dx = (positions[k] - x) / spread, dz = positions[k + 2] - z;
+        const distance = (dx * dx + dz * dz) / (radius * radius);
+        if (distance > 2.9) continue;
+        const shade = 0.28 + 0.72 * THREE.MathUtils.smoothstep(distance, 0.22, 2.9);
+        colors[k] *= shade;
+        colors[k + 1] *= shade;
+        colors[k + 2] *= shade;
+      }
+    }
   }
   const geometry = new THREE.BufferGeometry();
   geometry.setIndex(indices);

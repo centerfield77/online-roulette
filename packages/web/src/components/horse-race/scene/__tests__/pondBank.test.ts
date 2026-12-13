@@ -8,7 +8,7 @@ it("keeps the wet bank inside the water disc and beds the outside into the slopi
   const pond = { x: 117, z: 90.5, radiusX: 55, radiusZ: 16 };
   const ground = (x: number, z: number) => 0.001 * x - 0.003 * z;
   const bank = createPondBank(pond, ground, createCourseUniforms(new THREE.Vector3(1, 1, 0)));
-  const { position, normal } = bank.geometry.attributes;
+  const { position, normal, color } = bank.geometry.attributes;
   const minRadius = Math.cos(Math.PI / 128); // Water disc chord midpoints
   for (let i = 0; i < 320; ++i) {
     const angle = i * Math.PI * 2 / 320;
@@ -26,6 +26,11 @@ it("keeps the wet bank inside the water disc and beds the outside into the slopi
   }
   expect(bank.geometry.index!.count / 3).toBeLessThan(30000);
   expect(normal.array.every(Number.isFinite)).toBe(true);
+  // The outer grass ring crosses a planted shoulder at the east end and
+  // a clear sightline at the near bank. Only the grass receives contact.
+  const shoulder = 0, clearing = 240 * 8;
+  expect(color.getY(shoulder + 6)).toBeLessThan(0.5 * color.getY(clearing + 6));
+  expect(color.getY(shoulder + 3)).toBeGreaterThan(0.7 * color.getY(clearing + 3));
   bank.geometry.dispose();
   bank.material.dispose();
 });
@@ -46,6 +51,15 @@ it("keeps the vehicle entrances clear and shades the clipped shrubs at their act
     const p = NAKAYAMA_DIRT.pointAt(s, chaseOffset);
     for (const spur of serviceSpurs) expect(Math.abs(p.x - spur)).toBeGreaterThan(3.5);
   }
+});
+
+it("groups spreading crowns on the bank without closing the clearings between them", () => {
+  const gaps = chaseShrubs.slice(1).map(({ x, radius, spread }, i) => {
+    const prev = chaseShrubs[i];
+    return x - radius * spread - (prev.x + prev.radius * prev.spread);
+  });
+  expect(gaps.filter(gap => gap < 0).length).toBeGreaterThan(gaps.length / 3);
+  expect(gaps.filter(gap => gap > 3)).toHaveLength(2);
 });
 
 it("beds the spreading crowns into both sides of a sloping bank", () => {

@@ -23,13 +23,18 @@ export const chaseShrubs = [[82, 9], [116, 13], [159, 5]].flatMap(([start, count
     const station = start + 2.98 * i;
     // Older plants spread sideways. Keep the ends of the rows clear of
     // the gates while breaking up the regular gaps in the middle.
-    const spread = Math.sin(station * 1.39 + Math.cos(station * 2.38));
-    const inset = i === 0 || i === count - 1 ? 0 : 0.41 * Math.cos(station * 0.86);
+    const age = Math.sin(station * 1.39 + Math.cos(station * 2.38));
+    const end = i === 0 || i === count - 1;
+    const inset = end ? 0 : 0.68 * Math.cos(station * 0.86);
+    // The hedge grows along the bank. Older crowns overlap in groups,
+    // with a low shoulder where a group meets the next clearing.
+    const patch = Math.sin(0.38 * station + 0.71 * Math.cos(0.57 * station));
     return {
       x: station + inset,
-      z: 70.5 + 0.33 * Math.sin(station * 0.65),
-      radius: 0.92 + 0.16 * spread + 0.08 * Math.cos(station * 1.84),
-      height: 1.09 - 0.13 * spread + 0.19 * Math.sin(station * 1.43),
+      z: 70.68 + 0.47 * Math.sin(station * 0.65),
+      radius: 0.93 + 0.10 * age + 0.08 * Math.cos(station * 1.84),
+      spread: end ? 1.22 : 1.73 + 0.20 * patch + 0.14 * age,
+      height: 0.89 - 0.12 * age + 0.13 * Math.sin(station * 1.43) + 0.22 * patch,
     };
   })
 );
@@ -184,13 +189,15 @@ export function infieldMap(trees: readonly Planting[], sun: { x: number; y: numb
   // Keep the fine contact near the roots. Project overlapping lobes of the
   // crown in the same direction as the real-time shadows near the runners.
   const dx = -sun.x / sun.y, dz = -sun.z / sun.y;
-  for (const { x, z, radius, height } of chaseShrubs) {
+  for (const { x, z, radius, height, spread } of chaseShrubs) {
     mark(x, z, radius * 1.5, 1, 0.96, 0.49);
     // The older, spreading side of the crown casts a shorter shadow.
     for (const side of [-1, 1]) {
-      const reach = side * Math.cos(z) * Math.sin(x * 1.61 + z);
-      const h = height * (0.73 - 0.17 * reach);
-      mark(x + dx * h + side * radius * 0.49, z + dz * h, radius * 1.03, 1, 0.66, 0.55);
+      const reach = side * Math.sin(x * 1.61 + z);
+      const h = height * (0.67 - 0.23 * reach);
+      const limb = side * radius * spread * 0.61;
+      mark(x + limb, z, radius * 1.12, 1, 0.79, 0.49);
+      mark(x + dx * h + limb, z + dz * h, radius * 1.03, 1, 0.66, 0.55);
     }
   }
   for (let s = bankRail.from; s <= bankRail.to; s += chaseSegment) {
