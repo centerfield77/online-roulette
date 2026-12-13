@@ -356,6 +356,8 @@ export interface CourseSection {
   halfWidth: number;
   surface: TrackSurface;
 }
+// The turf start of the dirt sprint remains part of the dirt route.
+export const isDirtSection = (section: CourseSection) => section.surface === "dirt" || section.path === DIRT_CHUTE;
 const chuteSection = (path: StartChute, surface: TrackSurface, halfWidth: number): CourseSection => ({
   path,
   start: path.mergeS - path.length,
@@ -393,13 +395,14 @@ const sampledSections = COURSE_SECTIONS.map((section) => {
   });
 });
 /** Used at construction time to keep rails open at junctions and place scenery outside the racing strips. */
-export function nearestCoursePoint(x: number, z: number, skip?: CourseSection) {
+export function nearestCoursePoint(x: number, z: number, skip?: CourseSection | "dirt") {
   let best = Infinity;
   let clearance = Infinity;
   let index = 0;
   let closest = sampledSections[0][0];
   for (let i = 0; i < sampledSections.length; i++) {
-    if (skip === COURSE_SECTIONS[i]) continue;
+    const section = COURSE_SECTIONS[i];
+    if (skip === section || (skip === "dirt" && isDirtSection(section))) continue;
     let sectionBest = Infinity;
     for (const p of sampledSections[i]) {
       const d2 = (x - p.x) ** 2 + (z - p.z) ** 2;
@@ -423,12 +426,12 @@ export function nearestCoursePoint(x: number, z: number, skip?: CourseSection) {
 }
 
 /** Keep signs at the marked distance. Move them laterally past any intersecting racing strips. */
-export function tracksideOffset(path: CoursePath, s: number, preferred: number, radius: number) {
+export function tracksideOffset(path: CoursePath, s: number, preferred: number, radius: number, skip?: "dirt") {
   const side = Math.sign(preferred) || 1;
   let lateral = preferred;
   for (let step = 0; step < 80; step++) {
     const p = path.pointAt(s, lateral);
-    const { clearance } = nearestCoursePoint(p.x, p.z);
+    const { clearance } = nearestCoursePoint(p.x, p.z, skip);
     if (clearance >= radius + 0.15) break;
     lateral += side * Math.max(1, radius + 0.25 - clearance);
   }

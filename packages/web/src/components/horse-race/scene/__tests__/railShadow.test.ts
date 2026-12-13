@@ -60,3 +60,19 @@ it("only shades a brace that survived clipping and tolerates an empty layout", (
   expect(coverage(u, 3, -0.9)).toBe(0);
   baked.dispose();
 });
+
+it("switches the turf inserts without dropping permanent shadows in the same cell", () => {
+  const u = createCourseUniforms(new THREE.Vector3(0, 1, 0));
+  const shade = new RailShadow(u.uSunDir.value), turf = new RailShadow(u.uSunDir.value);
+  shade.add(true, [new THREE.Matrix4().makeTranslation(1, 0, 1)], []);
+  turf.add(true, [new THREE.Matrix4().makeTranslation(2, 0, 2)], []);
+  const baked = shade.bind(u, turf)!;
+  const atlas = u.uRailAtlas.value;
+  for (const active of [false, true, true, false]) {
+    baked.setTurf(active);
+    expect(coverage(u, 3, 1)).toBeGreaterThan(0.47);
+    for (const x of [3, 4, 4.5]) expect(coverage(u, x, 2) > 0.47).toBe(active);
+    expect(u.uRailAtlas.value).toBe(atlas);
+  }
+  baked.dispose();
+});

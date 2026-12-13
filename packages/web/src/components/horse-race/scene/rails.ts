@@ -422,6 +422,7 @@ const createRailPaintMaterial = (uniforms: CourseUniforms, detail: THREE.Data3DT
 export interface RailLayout {
   inner: THREE.Matrix4[];
   outer: THREE.Matrix4[];
+  turf?: THREE.Matrix4[];
 }
 
 /**
@@ -429,12 +430,15 @@ export interface RailLayout {
  * glb の区間は「走路が +Z 側」で作ってあるので、走路が -Z 側にある内ラチは Y 軸まわりに半回転させて置く
  */
 export const createModelRails = (gltf: GLTF, uniforms: CourseUniforms, layout: RailLayout,
-  groundLevel: (x: number, z: number) => number, bladeAtlas: THREE.Texture) => {
+  groundLevel: (x: number, z: number, skip?: "dirt") => number, bladeAtlas: THREE.Texture) => {
   const group = new THREE.Group();
+  const temporary = new THREE.Group();
+  if (layout.turf?.length) group.add(temporary);
   const detail = createRailDetail();
   const disposables: Array<{ dispose: () => void }> = [detail];
   const stay = createStayMaterials(uniforms, bladeAtlas, detail.texture);
   const projection = new RailShadow(uniforms.uSunDir.value);
+  const turfShade = new RailShadow(uniforms.uSunDir.value);
   disposables.push(stay.paint, stay.depth);
   const sides = [
     { node: "InnerRailSegment", matrices: layout.inner },
@@ -445,21 +449,26 @@ export const createModelRails = (gltf: GLTF, uniforms: CourseUniforms, layout: R
     if (!segment?.parts.length) throw new Error(`rails.glb: ${side.node} not found`);
     // A camera covering ten metres of home straight must not submit every
     // post on the far side of the oval, or draw their shadows again.
-    const sectors = new Map<string, THREE.Matrix4[]>();
-    for (const matrix of side.matrices) {
-      const x = Math.floor(matrix.elements[12] / 195), z = Math.floor(matrix.elements[14] / 195);
-      const key = `${x},${z}`;
-      let sector = sectors.get(key);
-      if (!sector) sectors.set(key, sector = []);
-      sector.push(matrix);
-    }
     const inner = side.node === "InnerRailSegment";
+    const sectors = new Map<string, { parent: THREE.Group; matrices: THREE.Matrix4[] }>();
+    function addSectors(matrices: THREE.Matrix4[], parent: THREE.Group) {
+      for (const matrix of matrices) {
+        const x = Math.floor(matrix.elements[12] / 195), z = Math.floor(matrix.elements[14] / 195);
+        const key = `${parent.id},${x},${z}`;
+        let sector = sectors.get(key);
+        if (!sector) sectors.set(key, sector = { parent, matrices: [] });
+        sector.matrices.push(matrix);
+      }
+    }
+    addSectors(side.matrices, group);
+    if (inner && layout.turf) addSectors(layout.turf, temporary);
     const top = inner ? 1.037 : 1.045;
     const stayGeometry = createRailStay(inner);
     disposables.push(stayGeometry);
-    for (const matrices of sectors.values()) {
-      const supports = railStayTransforms(inner, matrices, groundLevel);
-      projection.add(inner, matrices, supports);
+    for (const { matrices, parent } of sectors.values()) {
+      const skip = parent === temporary ? "dirt" : undefined;
+      const supports = railStayTransforms(inner, matrices, (x, z) => groundLevel(x, z, skip), skip);
+      (skip ? turfShade : projection).add(inner, matrices, supports);
       if (!supports.length) continue;
       const mesh = new THREE.InstancedMesh(stayGeometry, stay.paint, supports.length);
       mesh.customDepthMaterial = stay.depth;
@@ -467,7 +476,7 @@ export const createModelRails = (gltf: GLTF, uniforms: CourseUniforms, layout: R
       mesh.receiveShadow = mesh.castShadow = true;
       mesh.computeBoundingSphere();
       cullStaticBatch(mesh, 0.14);
-      group.add(mesh);
+      parent.add(mesh);
       disposables.push(mesh);
     }
     for (const part of segment.parts) {
@@ -504,7 +513,7 @@ export const createModelRails = (gltf: GLTF, uniforms: CourseUniforms, layout: R
       disposables.push(part.geometry, material);
       // The embedded feet extend below the bounds in the original GLB.
       part.geometry.computeBoundingBox();
-      for (const matrices of sectors.values()) {
+      for (const { matrices, parent } of sectors.values()) {
         const mesh = new THREE.InstancedMesh(part.geometry, material, matrices.length);
         mesh.castShadow = true;
         mesh.receiveShadow = true;
@@ -512,12 +521,17 @@ export const createModelRails = (gltf: GLTF, uniforms: CourseUniforms, layout: R
         mesh.computeBoundingSphere();
         if (mesh.boundingSphere) mesh.boundingSphere.radius += 0.10;
         cullStaticBatch(mesh, 0.14);
-        group.add(mesh);
+        parent.add(mesh);
         disposables.push(mesh);
       }
     }
   }
-  const shade = projection.bind(uniforms);
+  const shade = projection.bind(uniforms, turfShade);
   if (shade) disposables.push(shade);
-  return { group, dispose: () => disposables.forEach((d) => d.dispose()) };
+  const setTurf = (active: boolean) => {
+    temporary.visible = active;
+    shade?.setTurf(active);
+  };
+  setTurf(false);
+  return { group, setTurf, dispose: () => disposables.forEach((d) => d.dispose()) };
 };

@@ -1,6 +1,6 @@
 import { createCourseRails } from "../courseRails";
 import {
-  COURSE_SECTIONS, DIRT_CHUTE, DIRT_HALF_WIDTH, FINISH_S, MILE_CHUTE, NAKAYAMA_INNER, runningPathFor,
+  COURSE_SECTIONS, DIRT_CHUTE, DIRT_HALF_WIDTH, FINISH_S, MILE_CHUTE, NAKAYAMA_INNER, runningPathFor, tracksideOffset,
   TURF_2200_CHUTE, TURF_HALF_WIDTH, type CourseSection,
 } from "../trackPath";
 
@@ -14,16 +14,50 @@ const straight = (from: number, to: number, z: number, halfWidth: number): Cours
 });
 
 describe("中山の走路とラチ", () => {
+  it("芝の日だけダートと重なる内ラチを補い、両側の固定ラチと同じ高さでつなぐ", () => {
+    const turf: typeof rails = [];
+    const fixed = createCourseRails(COURSE_SECTIONS, turf);
+    expect(fixed).toEqual(rails);
+    const joints = new Set(fixed.flatMap(({a, b}) => [a, b]));
+    const joined = new Set(turf.flatMap(({a, b}) => [a, b]).filter(p => joints.has(p)));
+    expect(joined.size).toBe(4); // 両コーナーの入口と出口
+    expect(turf.every(({a, b, inner}) => inner && a !== b)).toBe(true);
+    const all = fixed.concat(turf);
+    for (const [from, to] of [[555, 805], [1110, 1310]]) {
+      let gap = 0;
+      for (let remaining = from; remaining <= to; remaining += 0.5) {
+        const p = NAKAYAMA_INNER.pointAt(FINISH_S - remaining, TURF_HALF_WIDTH + 0.15);
+        let nearest = Infinity;
+        for (const {a, b} of all) {
+          if (Math.abs(p.x - a.x) > 4 || Math.abs(p.z - a.z) > 4) continue;
+          const x = b.x - a.x, z = b.z - a.z;
+          const t = Math.max(0, Math.min(1, ((p.x-a.x)*x + (p.z-a.z)*z) / (x*x + z*z)));
+          nearest = Math.min(nearest, Math.hypot(p.x - a.x - t*x, p.y - a.y - t*(b.y-a.y), p.z - a.z - t*z));
+        }
+        gap = Math.max(gap, nearest);
+      }
+      expect(gap).toBeLessThan(0.02);
+    }
+    for (const remaining of [600, 1200]) {
+      const offset = tracksideOffset(NAKAYAMA_INNER, FINISH_S - remaining, TURF_HALF_WIDTH + 1.1, 1.1, "dirt");
+      expect(offset - TURF_HALF_WIDTH).toBeGreaterThan(1);
+      expect(offset - TURF_HALF_WIDTH).toBeLessThan(2.5);
+    }
+  });
+
   it("合流時は内ラチ沿いも外枠も馬体の幅を残して柵を通過する", () => {
+    const inserts: typeof rails = [];
+    const turf = createCourseRails(COURSE_SECTIONS, inserts).concat(inserts);
     const junction = NAKAYAMA_INNER.pointAt(FINISH_S - 740);
-    const nearby = rails.filter(({ a }) => Math.hypot(a.x - junction.x, a.z - junction.z) < 110);
+    const nearby = turf.filter(({ a }) => Math.hypot(a.x - junction.x, a.z - junction.z) < 110);
     expect(nearby.length).toBeGreaterThan(0);
-    for (const meters of [1200, 2500, 2600]) {
+    for (const meters of [1200, 2500, 2600, 3200]) {
       const path = runningPathFor("turf", meters);
       const start = FINISH_S - meters;
       let clearance = Infinity;
       for (const lane of [-12.7, -9, -4, 0, 5, 9, 12]) {
-        for (let s = start + (meters === 1200 ? 390 : 0); s <= start + (meters === 1200 ? 505 : 140); s++) {
+        const from = meters === 1200 ? 390 : meters === 3200 ? 730 : 0;
+        for (let s = start + from; s <= start + from + 140; s++) {
           const p = path.pointAt(s, lane);
           for (const { a, b } of nearby) {
             const x = b.x - a.x, z = b.z - a.z;

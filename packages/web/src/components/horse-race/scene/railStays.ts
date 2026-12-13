@@ -13,7 +13,7 @@ export const railStayProfile = (inner: boolean) => inner
 
 /** Both glTF rail types face the runners along +Z. Keep the attachment
  * on the post as the ground drops away on its field side. */
-export function railStayTransforms(inner: boolean, matrices: THREE.Matrix4[], groundLevel: GroundLevel) {
+export function railStayTransforms(inner: boolean, matrices: THREE.Matrix4[], groundLevel: GroundLevel, skip?: "dirt") {
   const { top, heel, toe } = railStayProfile(inner);
   const cos = Math.cos(sweep(inner)), sin = Math.sin(sweep(inner));
   const foot = new THREE.Vector3();
@@ -28,7 +28,7 @@ export function railStayTransforms(inner: boolean, matrices: THREE.Matrix4[], gr
     // tight curve has shortened the rail's longitudinal basis.
     const zx = cos * e[8] + sin * e[10], zz = cos * e[10] - sin * e[8];
     const x = foot.x + (toe - heel) * zx, z = foot.z + (toe - heel) * zz;
-    if (nearestCoursePoint(x, z).clearance < 0.25) continue;
+    if (nearestCoursePoint(x, z, skip).clearance < 0.25) continue;
     const toeY = groundLevel(x, z);
     const jointY = e[13] + e[5] * top;
     if (jointY - Math.max(toeY, heelY) < 0.16) continue;

@@ -16,7 +16,7 @@ import { loadModel } from "./models";
 import { createNeighborhood } from "./neighborhood";
 import { createConcreteMaterial } from "./props";
 import { createModelRails, RAIL_POST_COLOR } from "./rails";
-import { createCourseRails } from "../../../utils/courseRails";
+import { createCourseRails, type RailSegment } from "../../../utils/courseRails";
 import { createRustyMetalMaterial } from "./rust";
 import { createGrandstand } from "./grandstand";
 import { receiveStandShadow } from "./standCanopy";
@@ -57,7 +57,8 @@ export const TRACK = NAKAYAMA_INNER;
 export const COURSE_START = TRACK.straightStart;
 export const COURSE_END = TRACK.straightStart + TRACK.circumference;
 
-let courseRails: ReturnType<typeof createCourseRails> | undefined;
+let courseRails: RailSegment[] | undefined;
+const turfInserts: RailSegment[] = [];
 const trackScratch = { x: 0, y: 0, z: 0, dirX: 1, dirZ: 0 };
 const trackUp = new THREE.Vector3(0, 1, 0);
 const trackQuat = new THREE.Quaternion();
@@ -140,18 +141,19 @@ function terrainHeightAt(x: number, z: number) {
 }
 
 /** Sample the actual terrain beneath the course-side structures. */
-export function sceneryGroundY(x: number, z: number) {
+export function sceneryGroundY(x: number, z: number, skip?: "dirt") {
   const ground = terrainHeightAt(x, z);
-  const near = nearestCoursePoint(x, z);
+  const near = nearestCoursePoint(x, z, skip);
   if (near.clearance > 3) return ground;
   return Math.max(ground, THREE.MathUtils.lerp(near.y - vergeDrop(near.section), ground - 0.015, Math.max(0, near.clearance) / 3));
 }
 
-export function placeTrackside(object: THREE.Object3D, path: CoursePath, s: number, preferred: number, turn: number, radius: number) {
-  const lateral = tracksideOffset(path, s, preferred, radius);
+export function placeTrackside(object: THREE.Object3D, path: CoursePath, s: number, preferred: number, turn: number, radius: number,
+  skip?: "dirt") {
+  const lateral = tracksideOffset(path, s, preferred, radius, skip);
   const y = object.position.y;
   placeOnTrack(object, s, lateral, turn, path);
-  object.position.y = y + sceneryGroundY(object.position.x, object.position.z);
+  object.position.y = y + sceneryGroundY(object.position.x, object.position.z, skip);
 }
 
 /** スタンドが建つ x の範囲（スタンド側 = -Z） */
@@ -342,8 +344,10 @@ export const createEnvironment = (sunDirection: THREE.Vector3, options: Environm
   courseOnly.add(grass.mesh);
 
   let raceSurface: TrackSurface = "turf";
+  let setTurfRails: (active: boolean) => void;
   const setCourse = (surface: TrackSurface, wetness: number) => {
     raceSurface = surface;
+    setTurfRails(surface === "turf");
     grass.mesh.visible = surface === "turf";
     grass.setZone(0, surface === "turf" ? TRACK_HALF_WIDTH : DIRT_HALF_WIDTH);
     // The only grass rendered for dirt is the short start strip. Keep its
@@ -356,7 +360,6 @@ export const createEnvironment = (sunDirection: THREE.Vector3, options: Environm
     courseUniforms.uSkyHorizon.value.set(CLEAR_SKY.horizon).lerp(new THREE.Color(OVERCAST_SKY.horizon), overcast);
     courseUniforms.uCloudCover.value = THREE.MathUtils.lerp(CLEAR_SKY.cloudCover, OVERCAST_SKY.cloudCover, overcast);
   };
-  setCourse("turf", 0);
 
   // ----- ラチ（白い柵） -----
   // 白い塗装がうっすら錆びた鉄柵
@@ -366,20 +369,21 @@ export const createEnvironment = (sunDirection: THREE.Vector3, options: Environm
   // Blender で作った柵（rails.glb）を読み込めるまでの仮の柵
   const proceduralRails = new THREE.Group();
   const postGeo = track(new THREE.CylinderGeometry(0.06, 0.06, 1.0, 6));
-  const railLayout: { inner: THREE.Matrix4[], outer: THREE.Matrix4[] } = {inner: [], outer: []};
+  const railLayout: { inner: THREE.Matrix4[], outer: THREE.Matrix4[], turf: THREE.Matrix4[] } = {inner: [], outer: [], turf: []};
   const forward = new THREE.Vector3();
   const across = new THREE.Vector3();
   const localUp = new THREE.Vector3();
-  courseRails ??= createCourseRails();
-  for (const {a, b, inner} of courseRails) {
+  courseRails ??= createCourseRails(COURSE_SECTIONS, turfInserts);
+  const railMatrix = ({a, b, inner}: RailSegment) => {
     forward.set(b.x - a.x, b.y - a.y, b.z - a.z);
     across.crossVectors(forward, trackUp).normalize();
     const tubeHeight = inner ? 1.037 : 1.045;
     localUp.set(0, 1 + (a.y - a.ground) / tubeHeight, 0);
-    const matrix = new THREE.Matrix4().makeBasis(forward.divideScalar(3), localUp, across);
-    railLayout[inner ? "inner" : "outer"].push(matrix.setPosition(a.x, a.ground, a.z));
-  }
-  const railCount = railLayout.inner.length + railLayout.outer.length;
+    return new THREE.Matrix4().makeBasis(forward.divideScalar(3), localUp, across).setPosition(a.x, a.ground, a.z);
+  };
+  for (const section of courseRails) railLayout[section.inner ? "inner" : "outer"].push(railMatrix(section));
+  railLayout.turf = turfInserts.map(railMatrix);
+  const railCount = courseRails.length + railLayout.turf.length;
   const postMat = track(new THREE.MeshStandardMaterial({ color: RAIL_POST_COLOR, roughness: 0.55 }));
   const posts = new THREE.InstancedMesh(postGeo, postMat, railCount);
   const railBars = new THREE.InstancedMesh(track(new THREE.BoxGeometry(3, 0.12, 0.12)), railMat, railCount);
@@ -388,10 +392,18 @@ export const createEnvironment = (sunDirection: THREE.Vector3, options: Environm
   const m4 = new THREE.Matrix4();
   const postOffset = new THREE.Matrix4().makeTranslation(0, 0.5, 0);
   const barOffset = new THREE.Matrix4().makeTranslation(1.5, 1, 0);
-  [...railLayout.inner,...railLayout.outer].forEach((matrix, i) => {
+  [...railLayout.inner, ...railLayout.outer, ...railLayout.turf].forEach((matrix, i) => {
     posts.setMatrixAt(i, m4.multiplyMatrices(matrix, postOffset));
     railBars.setMatrixAt(i, m4.multiplyMatrices(matrix, barOffset));
   });
+  // Keep the full bounding volumes when a dirt race starts before the
+  // glTF arrives. The final matrices are the removable turf sections.
+  posts.computeBoundingSphere();
+  railBars.computeBoundingSphere();
+  setTurfRails = active => {
+    posts.count = railBars.count = active ? railCount : railCount - railLayout.turf.length;
+  };
+  setCourse("turf", 0);
   proceduralRails.add(posts, railBars);
   courseOnly.add(proceduralRails);
   disposables.push({ dispose: () => posts.dispose() }, { dispose: () => railBars.dispose() });
@@ -411,6 +423,8 @@ export const createEnvironment = (sunDirection: THREE.Vector3, options: Environm
     .then((gltf) => {
       if (disposed) return;
       const modelRails = createModelRails(gltf, courseUniforms, railLayout, sceneryGroundY, grass.atlas);
+      setTurfRails = modelRails.setTurf;
+      setTurfRails(raceSurface === "turf");
       receiveStandShadow(modelRails.group);
       courseOnly.remove(proceduralRails);
       courseOnly.add(modelRails.group);

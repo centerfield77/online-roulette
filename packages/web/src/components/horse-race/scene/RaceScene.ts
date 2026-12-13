@@ -1278,7 +1278,8 @@ export class RaceScene {
     // 発走位置も含めて200mごとに置く。備品の読み込み前後で標識を同じ位置に保つ。
     for (const { remaining, face } of furlongLayout(this.path, this.surface, distanceMeters)) {
       const pole = this.furlongs.pole(remaining, face);
-      placeTrackside(pole, this.path, FINISH_X - remaining * WORLD_PER_METER, this.halfWidth + 1.1, Math.PI, 1.1);
+      placeTrackside(pole, this.path, FINISH_X - remaining * WORLD_PER_METER, this.halfWidth + 1.1, Math.PI, 1.1,
+        this.surface === "turf" ? "dirt" : undefined);
       this.courseMarks.add(pole);
     }
     if (this.courseProps) {
