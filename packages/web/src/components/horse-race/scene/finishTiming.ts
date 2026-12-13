@@ -15,10 +15,10 @@ function timingFaces() {
     ctx.fill();
   };
   const casePaint = ctx.createLinearGradient(0, -192, 0, 192);
-  casePaint.addColorStop(0, "#585f5d");
-  casePaint.addColorStop(0.22, "#a3a397");
-  casePaint.addColorStop(0.64, "#8c9188");
-  casePaint.addColorStop(1, "#686f65");
+  casePaint.addColorStop(0, "#bfc4ba");
+  casePaint.addColorStop(0.22, "#eeeadd");
+  casePaint.addColorStop(0.64, "#d4d7cb");
+  casePaint.addColorStop(1, "#a7afa5");
   disc(188, casePaint);
   // Quarter-turn fasteners, outside the lettering.
   for (let i = 0; i < 8; i++) {
@@ -33,28 +33,29 @@ function timingFaces() {
     ctx.restore();
     ctx.rotate(Math.PI / 4);
   }
-  ctx.fillStyle = "#811f23";
-  ctx.font = "bold 25px sans-serif";
+  ctx.fillStyle = "#ab2224";
+  ctx.font = "bold 30px sans-serif";
   ctx.textAlign = "center";
   ctx.save();
-  ctx.rotate(-0.525);
+  ctx.rotate(-0.595);
   for (const letter of "NAKAYAMA") {
     ctx.fillText(letter, 0, -153);
-    ctx.rotate(0.15);
+    ctx.rotate(0.17);
   }
   ctx.restore();
   disc(147, "#72786d");
   disc(142, "#172426");
   const dial = ctx.createLinearGradient(0, -138, 0, 138);
-  dial.addColorStop(0, "#55615e");
-  dial.addColorStop(0.17, "#89918d");
-  dial.addColorStop(0.56, "#9c9c90");
-  dial.addColorStop(1, "#79807a");
+  dial.addColorStop(0, "#939b98");
+  dial.addColorStop(0.17, "#d2d7cd");
+  dial.addColorStop(0.56, "#e8e8dc");
+  dial.addColorStop(1, "#c7c9bc");
   disc(137, dial);
   ctx.fillStyle = "#132630";
   for (let i = 0; i < 60; i++) {
     const major = i % 5 === 0;
-    ctx.fillRect(major ? -4 : -1, -132, major ? 8 : 2, major ? 26 : 10);
+    const width = i % 15 === 0 ? 14 : major ? 10 : 3;
+    ctx.fillRect(-width / 2, -132, width, major ? 27 : 11);
     ctx.rotate(Math.PI / 30);
   }
   disc(15, "#243b45");
@@ -206,15 +207,15 @@ function dialFinish(map: THREE.Texture, direction: THREE.Vector4) {
           float relief = max(
             handShade(under,uPointers.xy,${handsSpec[0].length},${handsSpec[0].width},soft),
             handShade(under,uPointers.zw,${handsSpec[1].length},${handsSpec[1].width},soft+0.013));
-          outgoingLight *= (0.79-0.45*recess)*(1.0-max(0.56*shade,0.34*plate*relief));
-          outgoingLight += glazing * (0.152 + 0.36*pow(1.0-max(eye.z,0.0),3.0));
+          outgoingLight *= (0.84-0.48*recess)*(1.0-max(0.62*shade,0.38*plate*relief));
+          outgoingLight += glazing * (0.18 + 0.36*pow(1.0-max(eye.z,0.0),3.0));
         } else if (vCase.z > 0.16) {
           // Each turned lip darkens the printed band below it. The
           // camera platform above the case shelters the upper crescent.
           float gap = min(radius-0.624,0.778-radius);
           float trim = 1.0-smoothstep(0.0,0.038+blur,gap);
           float hood = smoothstep(0.57,0.82,vCase.y);
-          outgoingLight *= (1.0-0.30*trim*(1.0-chrome))*(1.0-0.26*hood);
+          outgoingLight *= (1.0-0.36*trim*(1.0-chrome))*(1.0-0.19*hood);
         }
         #include <opaque_fragment>
       `);
@@ -287,6 +288,15 @@ export function createFinishTiming() {
         [leg, height / 2, z - 0.17, 0.09, 0.051, 0.52, "#758183"],
         [leg, 0.13, z, 0.21, 0.42, 0.52, "#586466"],
         [leg, height - 0.139, z - 0.17, 0.13, 0.15, 0.56, "#41494b"],
+        [leg, height - 0.14, z + 0.126, 0.165, 0.164, 0.036, "#aab5b7"],
+        [leg, height - 0.144, z + 0.155, 0.042, 0.042, 0.032, "#596367", Math.PI / 6],
+      );
+      // Folded sides on the sun hood clear the front element. The
+      // camera pivots in a fork rather than resting on a single pedestal.
+      pieces.push(
+        [x + side * 0.237, height + 0.541, z + 0.418, 0.031, 0.11, 0.30, "#b5bfbd"],
+        [x + side * 0.209, height + 0.249, z - 0.051, 0.073, 0.255, 0.154, "#697976"],
+        [x + side * 0.25, height + 0.334, z - 0.051, 0.043, 0.077, 0.077, "#a2aaa8"],
       );
       if (x === mountX) {
         // Four saddle clamps meet the flat back, inside the rolled rim.
@@ -319,7 +329,8 @@ export function createFinishTiming() {
       [x, height + 0.256, z, 0.355, 0.043, 0.46, "#313a3e"],
       [x, height + 0.42, z - 0.02, 0.46, 0.31, 0.79, "#939c99"],
       [x, height + 0.572, z, 0.48, 0.023, 0.83, "#4a555b"],
-      [x, height + 0.608, z + 0.069, 0.52, 0.053, 1.02, "#9fa6a6"],
+      [x, height + 0.608, z + 0.069, 0.52, 0.053, 1.02, "#b8c3c2"],
+      [x, height + 0.601, z + 0.584, 0.523, 0.037, 0.024, "#d0d4cf"],
       [x, height + 0.425, z + 0.39, 0.375, 0.245, 0.089, "#343b3e"],
     );
     lenses.setMatrixAt(index, new THREE.Matrix4().makeTranslation(x, height + 0.423, z + 0.47));

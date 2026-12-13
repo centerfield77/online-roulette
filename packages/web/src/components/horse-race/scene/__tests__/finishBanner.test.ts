@@ -52,8 +52,20 @@ it("switches the G1 surround without hiding the mirror or repainting on each odd
       }
     }
     expect(hits(0, 4.8)[0]).toBeGreaterThan(0.5);
+    // The curved crown keeps its central headline but steps down at
+    // the shoulders. The bead must stand proud all around the opening.
+    expect(hits(0, 5.3)).not.toHaveLength(0);
+    expect(hits(1.06, 5.3)).toEqual([]);
+    const panel = hits(0.94, 2)[0];
+    for (let i = 0; i <= 8; i++) {
+      const theta = Math.PI * i / 8;
+      const trim = hits(0.77 * Math.cos(theta), 3.53 + 0.77 * Math.sin(theta));
+      expect(trim[0]).toBeGreaterThan(panel + 0.04);
+    }
     for (const side of [-1, 1]) {
       for (const y of [1.1, 2.2, 3.48]) {
+        expect(hits(side * 1.04, y)[0]).toBeGreaterThan(panel + 0.04);
+        expect(hits(side * 0.77, y)[0]).toBeGreaterThan(panel + 0.04);
         expect(hits(side * 0.45, y)).toEqual([]);
         expect(hits(side * 0.94, y)[0]).toBeGreaterThan(0.5);
       }

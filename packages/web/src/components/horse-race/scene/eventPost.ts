@@ -15,21 +15,47 @@ function surround() {
   // Top of the opening clears the lip of the mirror at 4.16 m.
   const profile = new THREE.Shape();
   profile.moveTo(-1.14, 0.37);
-  profile.lineTo(-1.14, 5.18);
-  profile.quadraticCurveTo(-1.14, 5.38, -0.94, 5.38);
-  profile.lineTo(0.94, 5.38);
-  profile.quadraticCurveTo(1.14, 5.38, 1.14, 5.18);
+  // Round the shoulders into a shallow crown. Keep the centre at the
+  // old height so the lettering and the timing sightline stay put.
+  profile.lineTo(-1.14, 4.97);
+  profile.quadraticCurveTo(-1.14, 5.18, -0.92, 5.24);
+  profile.quadraticCurveTo(0, 5.52, 0.92, 5.24);
+  profile.quadraticCurveTo(1.14, 5.18, 1.14, 4.97);
   profile.lineTo(1.14, 0.37);
   profile.lineTo(0.724, 0.37);
   profile.lineTo(0.724, 3.53);
   profile.absarc(0, 3.53, 0.724, 0, Math.PI, false);
   profile.lineTo(-0.724, 0.37);
   profile.closePath();
-  const geometry = new THREE.ExtrudeGeometry(profile, {
-    depth: 0.32, bevelThickness: 0.025, bevelSize: 0.022, bevelSegments: 3, curveSegments: 32,
+  // The pressed surround and two folded returns share the artwork
+  // and draw call with the fascia. The arch follows its gold stripe.
+  const bead = new THREE.Shape();
+  bead.moveTo(-0.795, 0.43);
+  bead.lineTo(-0.795, 3.53);
+  bead.absarc(0, 3.53, 0.795, Math.PI, 0, true);
+  bead.lineTo(0.795, 0.43);
+  bead.lineTo(0.748, 0.43);
+  bead.lineTo(0.748, 3.53);
+  bead.absarc(0, 3.53, 0.748, 0, Math.PI, false);
+  bead.lineTo(-0.748, 0.43);
+  bead.closePath();
+  const rails = [-1.04, 1.04].map(x => {
+    const rail = new THREE.Shape();
+    rail.moveTo(x - 0.037, 0.43);
+    rail.lineTo(x - 0.037, 5.026);
+    rail.lineTo(x + 0.037, 5.026);
+    rail.lineTo(x + 0.037, 0.43);
+    rail.closePath();
+    return rail;
+  });
+  const geometry = new THREE.ExtrudeGeometry([profile, bead, ...rails], {
+    depth: 0.32, bevelThickness: 0.025, bevelSize: 0.022, bevelSegments: 3, curveSegments: 18,
   });
   const { position, uv } = geometry.attributes;
+  // ExtrudeGeometry emits two groups per shape (ends and sides).
+  const firstTrim = geometry.groups[2].start;
   for (let i = 0; i < position.count; i++) {
+    if (i >= firstTrim) position.setZ(i, position.getZ(i) + 0.052);
     uv.setXY(i, 0.5 + position.getX(i) / 2.34, (position.getY(i) - 0.34) / 5.07);
   }
   return geometry;
@@ -61,8 +87,8 @@ function paint(ctx: CanvasRenderingContext2D, title: string) {
   // Raised edging follows the cutout. The inner lip turns into the
   // recess, catching less skylight than the rolled edge of the face.
   for (const [radius, tint, weight] of [
-    [162, "rgba(9,21,37,0.71)", 21], [168, "#554a3c", 10], [167, "#d1b778", 7],
-    [169, "#f9edc0", 2], [164, "#998574", 2],
+    [172, "rgba(9,21,37,0.76)", 26], [169, "#715c36", 18], [168, "#e4c884", 13],
+    [171, "#fff2bd", 4], [164, "#927856", 3],
   ] as const) {
     ctx.strokeStyle = tint;
     ctx.lineWidth = weight;
@@ -119,7 +145,7 @@ function paint(ctx: CanvasRenderingContext2D, title: string) {
     ctx.fillStyle = "rgba(12,24,41,0.45)";
     ctx.fillRect(x - 5, 40, 7, height - 58);
     ctx.fillStyle = "#eed692";
-    ctx.fillRect(x - 2, 38, 4, height - 58);
+    ctx.fillRect(x - 4, 71, 8, height - 99);
     for (let y = 57; y < height; y += 153) {
       ctx.fillStyle = "#0d242e";
       ctx.fillRect(x - 6, y - 1, 11, 14);
@@ -145,18 +171,23 @@ export function createEventPost() {
         // the printed trim. Its highlight stays attached on angled pans.
         vec2 art = vec2(vMapUv.x,1.0-vMapUv.y)*vec2(512.0,1104.0);
         float arch = length(vec2(art.x-256.0,min(0.0,art.y-409.0))) - 167.0;
-        float beading = 1.0 - smoothstep(2.0,6.0,abs(arch));
+        float beading = 1.0 - smoothstep(5.0,9.0,abs(arch));
+        float rail = 1.0 - smoothstep(7.0,13.0, abs(abs(art.x-256.0)-228.0));
+        float bevel = min(abs(arch-14.0),abs(abs(art.x-256.0)-212.0));
+        float lip = (1.0-smoothstep(0.0,12.0,bevel))*smoothstep(70.0,94.0,art.y);
+        diffuseColor.rgb *= 1.0 - 0.53 * lip;
+        beading = max(beading,rail*smoothstep(68.0,89.0,art.y));
         roughnessFactor = mix(roughnessFactor,0.23,beading);
       `).replace("#include <metalnessmap_fragment>", `
         #include <metalnessmap_fragment>
-        metalnessFactor = mix(metalnessFactor,0.64,beading);
+        metalnessFactor = mix(metalnessFactor,0.41,beading);
       `).replace("#include <normal_fragment_maps>", `
         #include <normal_fragment_maps>
         float fine = 1.0 - smoothstep(1.0,5.0,fwidth(arch));
         // Break up the broad reflection with shallow ripples in the
         // sheet. Only the narrow raised rim needs near-field relief.
         float ripple = 0.0014*sin(art.y*0.052 + sin(art.x*0.039)) + 0.0012*sin(art.y*0.023 + art.x*0.017);
-        vec2 relief = vec2(dFdx(ripple), dFdy(ripple)) + 0.011*fine*vec2(dFdx(beading),dFdy(beading));
+        vec2 relief = vec2(dFdx(ripple), dFdy(ripple)) + 0.003*fine*vec2(dFdx(beading),dFdy(beading));
         vec3 dx = dFdx(-vViewPosition), dy = dFdy(-vViewPosition);
         vec3 u = cross(dy,normal), v = cross(normal,dx);
         float det = dot(dx,u);

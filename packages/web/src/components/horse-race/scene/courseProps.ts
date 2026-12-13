@@ -334,6 +334,28 @@ export class CourseProps {
     const glass = new THREE.MeshStandardMaterial({
       vertexColors: true, metalness: 0.78, roughness: 0.12, envMapIntensity: 0.67,
     });
+    // The environment map lacks the opposite rail and shaded grandstand.
+    // Project the local viewing ray onto those two planes. The very narrow
+    // mirror needs no second scene render or offscreen texture.
+    glass.onBeforeCompile = shader => {
+      const varying = "varying vec3 vSlit;\n";
+      shader.vertexShader = varying + shader.vertexShader.replace("#include <begin_vertex>", `
+        #include <begin_vertex>
+        vec3 localView = -(modelViewMatrix * vec4(position, 1.0)).xyz * mat3(modelViewMatrix);
+        vSlit = vec3(position.y + 2.295, localView.y, localView.z);
+      `);
+      shader.fragmentShader = varying + shader.fragmentShader.replace("#include <opaque_fragment>", `
+        float slope = -vSlit.y / max(1.0, vSlit.z);
+        float rail = vSlit.x + 1.5 * slope - 1.05;
+        float gallery = vSlit.x + 42.0 * slope;
+        float canopy = smoothstep(0.15, 0.75, gallery) * (1.0 - smoothstep(2.0, 3.2, gallery));
+        outgoingLight *= 1.0 - 0.38 * canopy;
+        outgoingLight += vec3(0.042, 0.075, 0.081) * smoothstep(2.8, 3.5, gallery);
+        outgoingLight += vec3(0.082, 0.14, 0.11) *
+          (1.0 - smoothstep(0.026, 0.102 + fwidth(rail), abs(rail)));
+        #include <opaque_fragment>
+      `);
+    };
     const mirror = new THREE.Mesh(silver, glass);
     mirror.position.set(0, 2.295, 0.198);
     mirror.receiveShadow = true;
