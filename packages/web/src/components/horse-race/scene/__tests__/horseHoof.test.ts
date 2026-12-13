@@ -1,4 +1,4 @@
-import { Color, MathUtils, ShaderLib, Vector2, Vector3, type WebGLRenderer } from "three";
+import { Color, MathUtils, Mesh, MeshBasicMaterial, Raycaster, ShaderLib, Vector2, Vector3, type WebGLRenderer } from "three";
 import { racingCoat } from "../horseCoat";
 import { hoof, hoofMaterial } from "../horseHoof";
 import { HEEL, SOLE_DEPTH, TOE } from "../hoofSupport";
@@ -61,6 +61,47 @@ it("rounds both quarters below the coronet and flares out towards the bearing ed
     expect(roll).toBeGreaterThan(0.5 * (breadth(0.092) + breadth(0.119)) + 0.001);
     expect(breadth(0.119)).toBeGreaterThan(roll);
     expect(breadth(0.155)).toBeGreaterThan(breadth(0.119) + 0.009);
+  }
+  geometry.dispose();
+});
+
+it("exposes paired heel cushions and a bar beyond each collateral groove, tapering to one apex", () => {
+  const foot = new Mesh(hoof(), new MeshBasicMaterial());
+  // Sample from below so a fold hidden inside the sole cannot satisfy the test.
+  const ray = new Raycaster(new Vector3(), new Vector3(0, 1, 0));
+  const depth = (x: number, z: number) => {
+    ray.ray.origin.set(x, -0.2, z);
+    return -ray.intersectObject(foot)[0].point.y;
+  };
+  for (const side of [-1, 1]) {
+    const cushion = depth(0.014, side * 0.010);
+    const groove = depth(0.014, side * 0.020);
+    const bar = depth(0.014, side * 0.024);
+    expect(cushion).toBeGreaterThan(depth(0.014, 0) + 0.005);
+    expect(cushion).toBeGreaterThan(groove + 0.005);
+    expect(bar).toBeGreaterThan(groove + 0.003);
+    expect(bar).toBeLessThan(cushion);
+    expect(depth(0.062, 0)).toBeGreaterThan(depth(0.062, side * 0.010) + 0.006);
+  }
+  foot.geometry.dispose();
+  foot.material.dispose();
+});
+
+it("sets four nail heads in each recessed channel without moving either bearing strip", () => {
+  const geometry = hoof();
+  const p = geometry.getAttribute("position"), surface = geometry.getAttribute("plate");
+  for (const side of [-1, 1]) {
+    const heads: number[] = [];
+    let recess = 0;
+    for (let i = 0; i < p.count; i++) {
+      if (!surface.getX(i) || !surface.getZ(i) || side * p.getZ(i) <= 0) continue;
+      const lift = SOLE_DEPTH + p.getY(i);
+      expect(lift).toBeGreaterThan(0);
+      if (lift > 0.002) recess++;
+      else if (heads.every(x => Math.abs(x - p.getX(i)) > 0.006)) heads.push(p.getX(i));
+    }
+    expect(recess).toBeGreaterThan(0);
+    expect(heads).toHaveLength(4);
   }
   geometry.dispose();
 });
