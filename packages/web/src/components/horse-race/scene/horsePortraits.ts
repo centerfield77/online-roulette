@@ -169,12 +169,13 @@ export function createRiderFace(map: THREE.Texture, portrait: number, { uGroom, 
         // the bow. Keep the mouth corners tucked under the tense cheek.
         float edge = clamp(abs(vSkull.z) / width, 0.0, 1.0);
         float bow = 1.0 - smoothstep(0.0, 0.009, abs(vSkull.z));
-        float line = vSkull.y - mouthY + 0.0008 * uExpression.x + 0.0009 * bow
+        float line = vSkull.y - mouthY + 0.0008 * uExpression.x + 0.0012 * bow
+          - 0.00085 * (1.0 - smoothstep(0.0, 0.010, abs(vSkull.z - 0.008 * uFeatures.y)))
           + edge * edge * (0.0014 + 0.0023 * uExpression.y);
         vec2 lip = vec2(vSkull.z, line);
         float corner = smoothstep(0.058, 0.080, vSkull.x);
         // The jaw morph already stretches this band on the exhale.
-        float opening = 0.00085 + (0.0035 - 0.0016 * edge) * uExpression.x;
+        float opening = 0.00065 + (0.0046 - 0.0023 * edge) * uExpression.x;
         float lips = length(lip / vec2(width, opening));
         float aperture = (1.0 - smoothstep(0.55, 1.21, lips)) * corner;
         float upper = (1.0 - smoothstep(0.001, 0.005, abs(lip.y - opening - 0.002 + 0.0008 * bow)))
@@ -185,15 +186,15 @@ export function createRiderFace(map: THREE.Texture, portrait: number, { uGroom, 
         // The upper teeth are tucked back into shade. Let only the
         // incisal edge catch light as the lips part on a hard intake.
         float enamel = 0.5 - 0.5 * cos(760.0 * lip.x) * detail;
-        float teeth = smoothstep(0.23, 0.68, uExpression.x)
+        float teeth = smoothstep(0.12, 0.59, uExpression.x)
           * smoothstep(-0.26, 0.19, line / opening + 0.055 * enamel - 0.17 * edge)
           * (1.0 - smoothstep(0.006, 0.020, abs(lip.x))) * (1.0 - smoothstep(0.40, 1.05, lips));
-        diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.036, 0.008, 0.006),
+        diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.023, 0.005, 0.004),
           vec3(0.58, 0.48, 0.40) * (0.84 + 0.16 * enamel), teeth), aperture);
         float tuck = corner * (1.0 - smoothstep(0.010, 0.025, abs(lip.x)))
           * (1.0 - smoothstep(0.001, 0.006, abs(lip.y + opening + 0.009)));
         vec2 dimple = vec2(abs(lip.x) - width, lip.y + 0.002) / vec2(0.006,0.005);
-        diffuseColor.rgb *= 1.0 + 0.37 * lower - 0.36 * tuck - (0.23 + 0.40 * uExpression.y) * corner * exp(-dot(dimple,dimple));
+        diffuseColor.rgb *= 1.0 + 0.24 * lower - 0.42 * tuck - (0.23 + 0.40 * uExpression.y) * corner * exp(-dot(dimple,dimple));
         vec2 nare = (vec2(abs(vSkull.z), vSkull.y) - vec2(nostrilX, nostrilY)) / vec2(0.006, 0.0035);
         nare.y -= 0.27 * nare.x;
         vec2 ala = (vec2(abs(vSkull.z) - nostrilX - 0.003, vSkull.y + 0.018)) / vec2(0.008, 0.009);
@@ -262,7 +263,10 @@ export function createRiderFace(map: THREE.Texture, portrait: number, { uGroom, 
         vec3 dx = dFdx(-vViewPosition), dy = dFdy(-vViewPosition);
         vec3 tx = cross(dy, normal), ty = cross(normal, dx);
         float det = dot(dx, tx);
-        float relief = (0.000085 * skin.r + 0.00019 * skin.b) * skinDetail + 0.00022 * grain
+        // The soft rolls on both lips travel with the breathing aperture.
+        // Ease off the fine relief once the lip would cover only one pixel.
+        float vermilion = detail * (0.0011 * lower + 0.0007 * upper - 0.0012 * aperture);
+        float relief = vermilion + (0.000085 * skin.r + 0.00019 * skin.b) * skinDetail + 0.00022 * grain
           + 0.00053 * philtrum * (ridge - midline)
           - 0.0032 * fold * (1.0 - smoothstep(0.001, 0.005 + aaSkin, abs(crease)));
         normal = normalize(max(abs(det), 1e-12) * normal - sign(det) * (tx * dFdx(relief) + ty * dFdy(relief)));
@@ -271,7 +275,7 @@ export function createRiderFace(map: THREE.Texture, portrait: number, { uGroom, 
         // shadow of the peak. Keep the highlight tied to its normal.
         vec3 reflection = inverseTransformDirection(reflect(-normalize(vViewPosition), normal), viewMatrix);
         float skylight = smoothstep(-0.12, 0.38, reflection.y);
-        outgoingLight += vec3(0.074, 0.091, 0.112) * skylight * (shine + 0.23 * lower) * (1.0 - aperture);
+        outgoingLight += vec3(0.074, 0.091, 0.112) * skylight * (shine + 0.52 * lower) * (1.0 - aperture);
         #include <opaque_fragment>
       `);
   };
@@ -299,7 +303,7 @@ export function goggleMaterial(color: string, { uGroom, uSand, uSpray }: RiderSp
       // Light entering straight through the lens reveals more of the
       // rider. At grazing angles the reflected field dominates.
       float fresnel = 0.42 + 0.58 * edge;
-      diffuseColor.a = mix(0.29 + 0.76 * diffuseColor.a, 0.97, edge);
+      diffuseColor.a = mix(0.19 + 0.71 * diffuseColor.a, 0.97, edge);
       outgoingLight *= vec3(0.66, 0.71, 0.72);
       outgoingLight += vec3(0.050, 0.065, 0.079) * sky + vec3(0.032, 0.032, 0.028) * rail;
       float turf = smoothstep(-0.74, -0.24, ray.y) * (1.0 - smoothstep(-0.18, -0.086, ray.y));
@@ -314,7 +318,7 @@ export function goggleMaterial(color: string, { uGroom, uSand, uSpray }: RiderSp
       float window = smoothstep(0.01, 0.18 + footprint * 0.32, ray.y)
         * (1.0 - smoothstep(0.32, 0.74, ray.y));
       vec3 daylight = min(1.6 * clouds, vec3(2.4)) + vec3(0.085, 0.116, 0.15);
-      outgoingLight += daylight * window * (0.12 + 0.22 * fresnel);
+      outgoingLight += daylight * window * (0.13 + 0.32 * fresnel);
       // A dark smoked lens, with near-vertical supports breaking up
       // the glints from the stand and the second, lower rail.
       float bay = 31.0 * ray.z + 16.0 * ray.x;
@@ -326,7 +330,7 @@ export function goggleMaterial(color: string, { uGroom, uSand, uSpray }: RiderSp
       // inner rail travel across each half as the head turns.
       float line = 1.0 - smoothstep(0.006, 0.015 + fwidth(ray.y), abs(ray.y + 0.098));
       float width = min(1.0, 0.036 / max(0.001, fwidth(ray.y)));
-      outgoingLight += fresnel * vec3(0.29,0.25,0.19) * line * width * bays;
+      outgoingLight += fresnel * vec3(0.53,0.51,0.45) * line * width * bays;
       #if NUM_DIR_LIGHTS > 0
         vec3 sun = inverseTransformDirection(directionalLights[0].direction, viewMatrix);
         // Conserve the energy of a narrow glint as the lens shrinks
@@ -341,7 +345,7 @@ export function goggleMaterial(color: string, { uGroom, uSand, uSpray }: RiderSp
       float bridge = abs(vLens.z) - 0.043;
       float shade = smoothstep(0.558, 0.577, vLens.y + 3.7 * bridge * bridge);
       float glimmer = smoothstep(0.529, 0.565, vLens.y) * (1.0 - shade);
-      outgoingLight *= 1.0 - 0.47 * shade;
+      outgoingLight *= 1.0 - 0.35 * shade;
       outgoingLight += vec3(0.021, 0.041, 0.056) * glimmer * (0.44 + 0.56 * horizon);
       // Opaque deposits sit over the smoked lens and interrupt glints.
       // The upper edge is shielded by the peak of the helmet.

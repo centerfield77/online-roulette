@@ -401,15 +401,16 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory, see
   face.rotation.z = -0.12;
   const helmetCenter: Point = [0.420, 0.593, 0];
   const cap = addShape(helmetCover(), mat.cap, helmetCenter);
-  const brimSides = 24;
+  const brimSides = 32;
   const visor = addShape(contour([
-    [0.034, 0.015, 0.002, 0.102], [0.084, 0.016, 0.001, 0.112],
-    [0.133, 0.010, -0.002, 0.099], [0.166, 0.003, -0.005, 0.060],
-    [0.175, 0.000, -0.006, 0.034], [0.178, -0.002, -0.005, 0.002],
+    [0.034, 0.015, 0.002, 0.102], [0.071, 0.015, 0.003, 0.108],
+    [0.107, 0.014, 0.003, 0.099], [0.136, 0.010, 0.001, 0.078],
+    [0.158, 0.006, -0.001, 0.048], [0.167, 0.005, -0.001, 0.021],
+    [0.169, 0.004, 0.000, 0.002],
   ], brimSides), mat.cap, helmetCenter);
   const brim = visor.geometry.getAttribute("position");
   for (let i = 0; i < brim.count; i++) {
-    brim.setY(i, brim.getY(i) + 0.004 - 0.016 * (brim.getZ(i) / 0.112) ** 2);
+    brim.setY(i, brim.getY(i) + 0.004 - 0.020 * (brim.getZ(i) / 0.112) ** 2);
   }
   visor.geometry.computeVertexNormals();
   visor.rotation.z = -0.018 - 0.014 * ((seed >>> 7) % 4);
@@ -427,7 +428,7 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory, see
     const [x, y, z] = peak[i];
     peak.push([x, y, -z]);
   }
-  const binding = addShape(piping(peak, 0.002, 6), mat.boot, helmetCenter);
+  const binding = addShape(piping(peak, 0.0017, 6), mat.cap, helmetCenter);
   binding.rotation.copy(visor.rotation);
   // Woven panels meet at the covered button. The lining and piping remain
   // visible against light-coloured caps in a head-on camera.
@@ -452,12 +453,17 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory, see
       const uv = part.geometry.getAttribute("uv");
       // Keep the original panel coordinate on the shell. Projecting
       // back from a pitched, oval helmet shifts the stitches off the seam.
-      for (let i = 0; i < uv.count; i++) uv.setX(i, part === cap ? -2 - uv.getX(i) : -1);
+      for (let i = 0; i < uv.count; i++) {
+        // Use the unpitched peak for the inset row of stitching. Pack it
+        // between the shell and button in the same material's UV range.
+        if (part === visor) uv.setXY(i, -1.2 - brim.getX(i), brim.getZ(i));
+        else uv.setX(i, part === cap ? -2 - uv.getX(i) : -1);
+      }
     }
     part.position.add(head.position).sub(helmet.position);
     helmet.add(part);
   }
-  head.add(mesh(piping([[0.526, 0.567, -0.026], [0.532, 0.575, 0], [0.526, 0.567, 0.026]], 0.009), mat.boot));
+  head.add(mesh(piping([[0.528, 0.571, -0.013], [0.533, 0.576, 0], [0.528, 0.571, 0.013]], 0.0045, 8), mat.boot));
   for (const s of [-1, 1]) {
     const side = (x: number, y: number, z: number): Point => [x, y, s * z];
     const p = (points: Point[], radius: number, m: THREE.Material) => head.add(mesh(piping(points, radius), m));
@@ -478,14 +484,18 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory, see
     p([side(0.319, 0.561, 0.051), side(0.345, 0.561, 0.076),
       side(0.379, 0.562, 0.086), side(0.383, 0.535, 0.082)], 0.012, mat.boot);
     const goggle = racingGoggle(s);
-    const lens = addShape(goggle.lens, mat.lens, side(0.508, 0.558, 0.048));
+    const eye = side(0.508, 0.558, 0.048);
+    const lens = addShape(goggle.lens, mat.lens, eye);
     lens.rotation.y = -s * (0.56 + 0.052 * features.x);
     lens.rotation.z = -0.065 * profile;
     lens.scale.y = 0.975 + 0.095 * profile;
     lens.castShadow = false;
-    const gasket = addShape(goggle.gasket, mat.boot, side(0.508, 0.558, 0.048));
-    gasket.rotation.copy(lens.rotation);
-    gasket.scale.copy(lens.scale);
+    const gasket = addShape(goggle.gasket, mat.boot, eye);
+    const vent = addShape(goggle.vent, mat.shaft, eye);
+    for (const part of [gasket, vent]) {
+      part.rotation.copy(lens.rotation);
+      part.scale.copy(lens.scale);
+    }
     addShape(goggleStud(0.0059), mat.shaft, side(0.473, 0.565, 0.100));
     // Flat elastic, a folded keeper and the two snaps beside each lens.
     head.add(mesh(sweptForm([
@@ -644,6 +654,16 @@ export function wovenFabric(
         float gathers = pow(0.5 + 0.5 * sin(pucker), 4.0) * low * (1.0 - smoothstep(0.9, 2.7, fwidth(pucker)));
         diffuseColor.rgb *= 1.0 - 0.38 * cord - 0.13 * (1.0 - shell) - 0.24 * gathers - 0.14 * thread;
         ridge = 0.27 * cord - 0.12 * thread + 0.31 * gathers;
+        // A turned edge follows the oval peak. The crown blocks the sky
+        // at its root. Average the sewn channel away at broadcast scale.
+        float peak = (1.0 - shell) * (1.0 - step(-1.2, vPanel.x));
+        vec2 bill = vec2(-1.2 - vPanel.x, vPanel.y);
+        float rim = length((bill - vec2(0.065, 0.0)) / vec2(0.104, 0.108));
+        float hem = peak * (1.0 - smoothstep(0.0, 0.026, abs(rim - 0.94)))
+          * (1.0 - smoothstep(0.018, 0.076, fwidth(rim)));
+        float occlusion = 1.0 - smoothstep(0.97, 1.21, length(bill / vec2(0.136, 0.122)));
+        diffuseColor.rgb *= 1.0 - 0.51 * peak * occlusion - 0.28 * hem;
+        ridge += 0.32 * hem;
         if (vPanel.x < -0.5) {
           // Tension eases into broad flutes between the stitched panels.
           // The bottom edge folds inward behind the black elastic.
@@ -846,9 +866,9 @@ export function wovenFabric(
       // Relief varies with the cut of the garment and fades to flat in a long shot.
       float height = -0.0023 * ridge + 0.0036 * fold - 0.0040 * pinch + fibres * (0.00024 * threads.r + 0.00022 * twill.r);
       vec3 slope = tx * dFdx(height) + ty * dFdy(height);
-      #if defined(WEAVE_SILK)
-        // The inside of the cap can face away from the interpolated
-        // normal on a folded sleeve. Fade the slope near that tangent
+      #if defined(WEAVE_SILK) || defined(WEAVE_CAP)
+        // Folded sleeves and crown seams can face away from their
+        // interpolated normal. Fade the slope near that tangent
         // instead of flipping a highlight over the whole triangle.
         vec3 faceArea = cross(dx, dy);
         float plane = max(1e-12, length(faceArea));

@@ -135,9 +135,27 @@ export function goggleStud(radius: number) {
 /** Curve both the lens and its continuous rubber seal back towards the
  * temple. Relieve the inner corners above the bridge of the nose. */
 export function racingGoggle(side: number) {
-  const lens = new THREE.SphereGeometry(1, 40, 20).scale(0.014, 0.032, 0.052);
+  // Spread the grid across a single moulded sheet. Its gentle curvature
+  // keeps the skyline from pinching into a bright line along the seal.
+  const lens = new THREE.PlaneGeometry(2, 2, 24, 18).rotateY(Math.PI / 2);
+  const grid = lens.getAttribute("position");
+  for (let i = 0; i < grid.count; i++) {
+    const y = grid.getY(i), z = grid.getZ(i);
+    grid.setXYZ(i, 0, 0.032 * y * Math.sqrt(1 - z * z / 2), 0.052 * z * Math.sqrt(1 - y * y / 2));
+  }
+  // A rolled ventilation eyelet at the temple. Follow the compound curve
+  // of the glass and use the same tinted batch as the strap fasteners.
+  const vent = new THREE.TorusGeometry(0.0063, 0.00155, 8, 24).rotateY(Math.PI / 2)
+    .translate(0.0012, -0.0065, 0.029 * side);
+  const metal = new THREE.Color("#a89871");
+  const dye = new THREE.Float32BufferAttribute(vent.getAttribute("position").count * 3, 3);
+  for (let i = 0; i < dye.count; i++) {
+    const polish = 0.54 + 0.46 * vent.getAttribute("normal").getX(i);
+    dye.setXYZ(i, metal.r * polish, metal.g * polish, metal.b * polish);
+  }
+  vent.setAttribute("color", dye);
   const gasket = new THREE.TorusGeometry(0.041, 0.0048, 8, 44).scale(1.26, 0.795, 1).rotateY(Math.PI / 2);
-  for (const g of [lens, gasket]) {
+  for (const g of [lens, gasket, vent]) {
     const p = g.getAttribute("position");
     for (let i = 0; i < p.count; i++) {
       const u = side * p.getZ(i) / 0.052;
@@ -145,9 +163,10 @@ export function racingGoggle(side: number) {
       const bridge = 0.013 * THREE.MathUtils.smoothstep(-u, 0.26, 0.87)
         * THREE.MathUtils.smoothstep(-y, -0.005, 0.018);
       const rim = 1 + 0.21 * u * u - 0.084 * u;
-      p.setXYZ(i, p.getX(i) - 0.008 * u * u, y * rim + 0.004 * u + bridge, p.getZ(i));
+      const depth = g === gasket ? 0 : 0.002 + 0.011 * (1 - u * u - (y / 0.032) ** 2);
+      p.setXYZ(i, p.getX(i) + depth - 0.008 * u * u, y * rim + 0.004 * u + bridge, p.getZ(i));
     }
     g.computeVertexNormals();
   }
-  return { lens, gasket };
+  return { lens, gasket, vent };
 }

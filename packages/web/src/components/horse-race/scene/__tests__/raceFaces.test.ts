@@ -1,3 +1,4 @@
+import * as THREE from "three";
 import { horseBlink } from "../horseCoat";
 import { racingGoggle } from "../jockeyHeadgear";
 
@@ -18,7 +19,7 @@ it("closes each eye quickly, opens it more slowly and reproduces it on a seek", 
 
 it("curves both goggle seals away from the bridge and keeps them symmetric", () => {
   const left = racingGoggle(-1), right = racingGoggle(1);
-  for (const part of ["lens", "gasket"] as const) {
+  for (const part of ["lens", "gasket", "vent"] as const) {
     const near = left[part], far = right[part];
     near.computeBoundingBox();
     far.computeBoundingBox();
@@ -32,8 +33,39 @@ it("curves both goggle seals away from the bridge and keeps them symmetric", () 
       if (p.getZ(i) > 0.035) nose = Math.min(nose, p.getY(i));
       if (p.getZ(i) < -0.035) temple = Math.min(temple, p.getY(i));
     }
-    expect(nose).toBeGreaterThan(temple);
+    if (part === "vent") expect(a.max.z).toBeLessThan(-0.018);
+    else expect(nose).toBeGreaterThan(temple);
     near.dispose();
     far.dispose();
   }
+});
+
+it.each([-1, 1])("seats each temple vent flush against a single outward-facing lens (side %d)", side => {
+  const { lens, vent, gasket } = racingGoggle(side);
+  const normal = lens.getAttribute("normal");
+  let forward = 1;
+  for (let i = 0; i < normal.count; i++) forward = Math.min(forward, normal.getX(i));
+  expect(forward).toBeGreaterThan(0);
+
+  const glass = new THREE.Mesh(lens, new THREE.MeshBasicMaterial());
+  const ray = new THREE.Raycaster();
+  ray.ray.direction.set(-1, 0, 0);
+  const p = vent.getAttribute("position");
+  let min = Infinity, max = -Infinity;
+  for (let i = 0; i < p.count; i++) {
+    ray.ray.origin.set(0.04, p.getY(i), p.getZ(i));
+    const [hit] = ray.intersectObject(glass);
+    expect(hit).toBeDefined();
+    const clearance = p.getX(i) - hit.point.x;
+    min = Math.min(min, clearance);
+    max = Math.max(max, clearance);
+  }
+  expect(min).toBeLessThan(0);
+  expect(min).toBeGreaterThan(-0.001);
+  expect(max).toBeLessThan(0.003);
+  expect(max).toBeGreaterThan(0.002);
+  glass.material.dispose();
+  lens.dispose();
+  vent.dispose();
+  gasket.dispose();
 });
