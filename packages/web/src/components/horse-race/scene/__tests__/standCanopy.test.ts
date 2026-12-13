@@ -25,9 +25,14 @@ it("follows the curved roof edge at hoof and helmet height, including on the uph
   }
 });
 
-it("keeps the inner rail, dirt course, paddock and approach to the straight out of the shade", () => {
-  expect(standShadeMargin(new THREE.Vector3(FINISH_S, 1.4, 7))).toBeGreaterThan(2);
-  for (const z of [TURF_HALF_WIDTH, 42, -148]) {
+it("covers the entire leading group up to helmet height without shadowing the far dirt track or paddock", () => {
+  for (const toGo of [0, 30, 60, 90]) {
+    for (const y of [0, 1.4, 2.6]) {
+      const point = new THREE.Vector3(FINISH_S - toGo, y, TURF_HALF_WIDTH);
+      expect(standShadeMargin(point)).toBeGreaterThan(0.5);
+    }
+  }
+  for (const z of [42, -148]) {
     expect(standShadeMargin(new THREE.Vector3(FINISH_S, 1.4, z))).toBeLessThan(-1);
   }
   expect(standShadeMargin(new THREE.Vector3(45, -1, 8))).toBeLessThan(-10);

@@ -1272,10 +1272,12 @@ export class CinemaGradePass extends Pass {
   setAmount(amount: number, broadcast: boolean, focusDistance: number, backlight: number, standShade: number, sunshine: number) {
     // Meter the field, never the passing whites in the viewfinder. Allow
     // for the long path across the infield and the stand shadow, without
-    // bringing the previous camera's gain into the next shot.
+    // bringing the previous camera's gain into the next shot. Even the
+    // inside runner is in open shade at the line. The shader already
+    // fills the shadows, so keep the iris lift below the overcast one.
     const distance = THREE.MathUtils.smoothstep(focusDistance, 92, 250);
     this.material.uniforms.uIrisLift.value = broadcast && focusDistance > 0
-      ? 0.235 + 0.19 * distance + 0.38 * standShade + 0.095 * backlight + 0.22 * (1 - sunshine)
+      ? 0.235 + 0.19 * distance + 0.17 * standShade + 0.095 * backlight + 0.22 * (1 - sunshine)
       : 0;
     this.material.uniforms.uFocus.value = focusDistance;
     this.material.uniforms.uBacklight.value = backlight;

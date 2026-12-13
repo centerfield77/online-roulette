@@ -44,6 +44,7 @@ it("望遠と曇天で中間調を持ち上げ、カットをまたいで前の�
   const clear = iris(80);
   expect(iris(80, 0)).toBeGreaterThan(clear);
   expect(iris(80, 1, 0.7)).toBeGreaterThan(clear);
+  expect(iris(80, 1, 1)).toBeLessThan(iris(80, 0));
   expect(iris(160)).toBeGreaterThan(clear);
   expect(iris(160)).toBeLessThan(iris(290));
   expect(iris(320)).toBe(iris(290));

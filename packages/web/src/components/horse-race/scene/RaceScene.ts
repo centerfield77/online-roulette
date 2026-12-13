@@ -438,7 +438,7 @@ export class RaceScene {
       detailedTrees: !this.compact,
     });
     this.scene.add(this.environment.group, this.courseEquipment);
-    void loadPhotographicDaylight().then(probe => {
+    void loadPhotographicDaylight(sunDir).then(probe => {
       if (this.disposed) {
         probe.dispose();
         return;
