@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { sweptForm } from "../horseAnatomy";
-import { fitGloveCuff, racingGlove } from "../jockeyGlove";
+import { fitGloveCuff, racingGlove, reinRelease } from "../jockeyGlove";
 import { gloveLeather } from "../jockeyGloveLeather";
 import { SLEEVE_SIDES } from "../jockeySilks";
 
@@ -56,6 +56,46 @@ describe("手綱を握る手袋", () => {
   });
 
   for (const side of [-1, 1] as const) {
+    it(`${side < 0 ? "左" : "右"}手を送り出すと外側の3本が異なる量だけ開き、親指と人差し指で手綱を保持する`, () => {
+      const parts = racingGlove(side, false);
+      const material = new THREE.MeshBasicMaterial();
+      const drawn = reinRelease(0.300, 0.735), sent = reinRelease(0.395, 0.902);
+      const half = reinRelease(0.381, 0.776);
+      expect(drawn).toBe(0);
+      expect(sent).toBe(1);
+      expect(half).toBeCloseTo(0.5);
+      const start = new THREE.Vector3(), halfway = start.clone(), end = start.clone(), turn = start.clone();
+      const peak = parts.map(part => {
+        const mesh = new THREE.Mesh(part, material);
+        const { position, normal } = part.attributes;
+        const tilt = part.morphAttributes.normal![0];
+        let travel = 0, rotation = 0, error = 0;
+        for (let i = 0; i < position.count; i++) {
+          mesh.morphTargetInfluences![0] = drawn;
+          mesh.getVertexPosition(i, start);
+          mesh.morphTargetInfluences![0] = half;
+          mesh.getVertexPosition(i, halfway);
+          mesh.morphTargetInfluences![0] = sent;
+          mesh.getVertexPosition(i, end);
+          travel = Math.max(travel, end.distanceTo(start));
+          rotation = Math.max(rotation, turn.fromBufferAttribute(tilt, i).length());
+          error = Math.max(error, start.lerp(end, half).distanceTo(halfway));
+        }
+        expect(tilt.count).toBe(normal.count);
+        expect(error).toBeLessThan(0.000001);
+        expect(rotation > 0).toBe(travel > 0);
+        return travel;
+      });
+      const [palm, index, middle, ring, pinky, thumb, cuff, tab] = peak;
+      expect([palm, index, thumb, cuff, tab]).toEqual([0, 0, 0, 0, 0]);
+      expect(middle).toBeGreaterThan(0.003);
+      expect(ring).toBeGreaterThan(middle);
+      expect(pinky).toBeGreaterThan(ring);
+      expect(pinky).toBeLessThan(0.010);
+      parts.forEach(part => part.dispose());
+      material.dispose();
+    });
+
     it(`${side < 0 ? "左" : "右"}の親指が手綱にかぶさって人差し指に触れ、小指は薬指より浅く折り返す`, () => {
       const parts = racingGlove(side, true);
       const material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
@@ -87,7 +127,8 @@ describe("手綱を握る手袋", () => {
       const palm = new THREE.Mesh(parts[0], material), finger = new THREE.Mesh(parts[4], material);
       const ray = new THREE.Raycaster(new THREE.Vector3(), new THREE.Vector3(0, 0, -side));
       // Sweep the outside of the glove from the wrist towards the knuckle.
-      for (const y of [-0.006, 0, 0.008, 0.014]) {
+      for (const release of [0, 0.5, 1]) for (const y of [-0.006, 0, 0.008, 0.014]) {
+        finger.morphTargetInfluences![0] = release;
         let previous: THREE.Intersection | undefined;
         let joined = false;
         for (let mm = -14; mm <= 21; mm++) {

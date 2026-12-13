@@ -10,11 +10,11 @@ export function gloveLeather({ uSand, uSpray }: Pick<CoatUniforms, "uSand" | "uS
   leather.onBeforeCompile = shader => {
     centroidColors(shader);
     Object.assign(shader.uniforms, noise3DUniform(), { uSand, uSpray });
-    const panel = "centroid varying vec3 vPalm; centroid varying vec2 vPiece;\n";
+    const panel = "centroid varying vec3 vPalm; centroid varying vec3 vPiece;\n";
     shader.vertexShader = panel + shader.vertexShader.replace("#include <begin_vertex>", `
       #include <begin_vertex>
       vPalm = position;
-      vPiece = uv;
+      vPiece = vec3(uv, 1.0 - morphTargetInfluences[0]);
     `);
     shader.fragmentShader = panel + NOISE3D_GLSL + "uniform vec2 uSand; uniform float uSpray;\n" +
       shader.fragmentShader.replace("#include <color_fragment>", `
@@ -30,31 +30,35 @@ export function gloveLeather({ uSand, uSpray }: Pick<CoatUniforms, "uSand" | "uS
         if (leather > -1.5) {
           float thumb = step(1.5, vPiece.y);
           float along = vPiece.y - 2.0 * thumb;
-          float joint = min(abs(along - 0.366), abs(along - 0.640));
-          float crease = 1.0 - smoothstep(0.0, 0.085, joint);
+          float joint = min(abs(along - 0.335), abs(along - 0.625));
+          float crease = 1.0 - smoothstep(0.0, 0.069, joint);
           float seamLine = leather - 0.60 + 0.04 * sin(15.0 * along);
           seam = 1.0 - smoothstep(0.0, 0.12, abs(seamLine));
-          float turn = smoothstep(0.58, 0.87, leather);
+          float turn = smoothstep(0.51, 0.85, leather);
           binding = (1.0 - smoothstep(0.0, 0.14, abs(seamLine - 0.18))) * near;
           stitch = binding * (0.5 + 0.5 * cos(226.19 * along)) * fine;
           float vents = length(vec2((1.0 - leather) * 7.7, fract(23.0 * along) - 0.5));
           float perforation = (1.0 - smoothstep(0.03, 0.17, vents)) * (1.0 - crease) * fine;
-          float ribs = 0.5 + 0.5 * sin(159.0 * along + 6.4 * leather + 4.4 * grain.r);
-          fold = crease * turn * ribs * ribs * near;
-          diffuseColor.rgb *= (0.74 + 0.26 * turn) * (1.0 - 0.44 * seam * near - 0.49 * perforation
-            - 0.23 * fold + 0.24 * stitch);
+          // Short, oblique gathers on the soft edges stop at the taut crown.
+          float pinch = joint - 0.009 - 0.008 * vPiece.z - 0.052 * (1.0 - leather) + 0.014 * grain.r;
+          fold = (1.0 - smoothstep(0.0, 0.016, abs(pinch))) * turn * (1.0 - 0.81 * turn) * near;
+          fold *= 0.62 + 0.58 * vPiece.z;
+          diffuseColor.rgb *= (0.80 + 0.20 * turn) * (1.0 - 0.39 * seam * near - 0.44 * perforation
+            - 0.51 * fold + 0.24 * stitch);
         } else if (leather > -2.5) {
           // The leather compresses along the little finger as it curls.
           float across = smoothstep(0.018, 0.036, abs(vPalm.z));
-          float pinch = 0.5 + 0.5 * cos(573.0 * vPalm.x - 283.0 * vPalm.y + 5.2 * grain.r);
-          fold = across * pinch * pinch * near;
+          float line = vPalm.x - 0.63 * vPalm.y - 4.6 * vPalm.y * vPalm.y + 0.0011 * grain.r;
+          float pleat = min(abs(line + 0.024), abs(line + 0.008 + 0.36 * vPalm.y));
+          fold = across * (1.0 - smoothstep(0.0001, 0.0024, pleat)) * near
+            * (1.0 - smoothstep(0.01, 0.035, abs(vPalm.y))) * (0.43 + 0.62 * vPiece.z);
           diffuseColor.rgb *= 1.0 - 0.19 * fold;
         } else if (leather > -3.5) {
           float edge = vPiece.y;
           seam = 1.0 - smoothstep(0.0, 0.058, abs(edge - 0.19));
           stitch = seam * fine * (0.5 + 0.5 * sin(1730.0 * (vPalm.z + vPalm.x)));
           float web = sin(2610.0 * vPalm.z) * sin(2660.0 * vPalm.x);
-          diffuseColor.rgb *= 1.0 - 0.49 * seam * near + 0.56 * stitch + 0.15 * web * fine;
+          diffuseColor.rgb *= 1.0 - 0.59 * seam * near + 0.61 * stitch + 0.15 * web * fine;
         } else {
           float edge = min(abs(vPalm.x + 0.058), abs(vPalm.x + 0.073));
           seam = 1.0 - smoothstep(0.0, 0.0015, edge);
@@ -62,7 +66,7 @@ export function gloveLeather({ uSand, uSpray }: Pick<CoatUniforms, "uSand" | "uS
           diffuseColor.rgb *= 0.91 - 0.48 * seam * near + 0.55 * stitch;
         }
         float shade = 0.29 * (1.0 - smoothstep(-0.072, -0.042, vPalm.x));
-        diffuseColor.rgb *= 1.0 - shade + 0.21 * grain.r + 0.39 * grain.g * near;
+        diffuseColor.rgb *= 1.0 - shade + 0.13 * grain.r + 0.26 * grain.g * near;
         float soil = 0.0;
         if (uSand.x > 0.0) {
           // Finer grit on the leader, larger flecks on the exposed
@@ -80,12 +84,17 @@ export function gloveLeather({ uSand, uSpray }: Pick<CoatUniforms, "uSand" | "uS
         roughnessFactor += 0.13 * grain.r + 0.14 * seam - 0.11 * binding - 0.19 * soil * uSand.y;
       `).replace("#include <normal_fragment_maps>", `
         #include <normal_fragment_maps>
-        float height = (0.00018 * grain.g + 0.00029 * binding - 0.00022 * seam
-          + 0.00028 * stitch - 0.00037 * fold + 0.00042 * soil) * near;
+        float height = (0.00013 * grain.g + 0.00022 * binding - 0.00018 * seam
+          + 0.00023 * stitch - 0.00051 * fold + 0.00042 * soil) * near;
         vec3 dx = dFdx(-vViewPosition), dy = dFdy(-vViewPosition);
         vec3 tx = cross(dy, normal), ty = cross(normal, dx);
-        vec3 slope = (tx * dFdx(height) + ty * dFdy(height)) / max(1e-12, dot(tx, dx));
+        vec3 slope = (tx * dFdx(height) + ty * dFdy(height)) / max(1e-10, abs(dot(tx, dx)));
         normal = normalize(normal - slope * inversesqrt(1.0 + 8.0 * dot(slope, slope)));
+      `).replace("#include <opaque_fragment>", `
+        // Keep the white knuckles out of clipping under direct sunlight.
+        float gloveLight = dot(outgoingLight, vec3(0.21, 0.72, 0.07));
+        outgoingLight *= 1.0 - 0.58 * max(0.0, 1.0 - 0.36 / max(gloveLight, 0.001));
+        #include <opaque_fragment>
       `);
   };
   return leather;

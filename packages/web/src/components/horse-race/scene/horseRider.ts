@@ -5,7 +5,7 @@ import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 import type { CoatUniforms } from "./horseCoat";
 import { NUMBER_CLOTH, shadeSaddle } from "./saddleFabric";
 import { connectJaw, faceShape } from "./jockeyFace";
-import { fitGloveCuff, racingGlove } from "./jockeyGlove";
+import { fitGloveCuff, racingGlove, reinRelease } from "./jockeyGlove";
 import { gloveLeather } from "./jockeyGloveLeather";
 import { shapeElbow } from "./jockeyElbow";
 import { shadeClothes } from "./jockeyShade";
@@ -260,7 +260,14 @@ function fitBootAndGlove(limb: JockeySide, mat: Materials, mesh: MeshFactory, se
     markBootLeather(g, side, false);
     tread.add(mesh(g, mat.shaft));
   }
-  for (const part of racingGlove(side, !!(seed & 0x1000))) grip.add(mesh(part, glove));
+  // One draw per glove. Keep the morph attached to this hand when the
+  // other rigid accessories are batched after the jockey is fitted.
+  const pieces = racingGlove(side, !!(seed & 0x1000));
+  const hand = mesh(mergeGeometries(pieces)!, glove);
+  hand.geometry.morphTargetsRelative = true;
+  pieces.forEach(part => part.dispose());
+  grip.add(hand);
+  return hand.morphTargetInfluences!;
 }
 
 function makeJacket(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory, seed: number) {
@@ -554,8 +561,8 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory, see
   return face.morphTargetInfluences!;
 }
 
-/** Four continuous limbs, driven by one palette per rider. Boots, helmet and
- * grip details are rigid at their actual contact joints. */
+/** Four continuous limbs, driven by one palette per rider. The boots, helmet
+ * and rein contacts stay fixed at their joints. */
 export function dressJockey(jockey: THREE.Group, mat: Materials, mesh: MeshFactory, seed = 0): JockeyRig {
   const rig = new JockeyArticulation(jockey, seed);
   rig.bones.push(rig.sides[0].grip, rig.sides[1].grip);
@@ -567,8 +574,9 @@ export function dressJockey(jockey: THREE.Group, mat: Materials, mesh: MeshFacto
   const knees = shadeClothes(rig, torso, mat.silk, mat.breeches);
   const expression = fitHead(rig, mat, mesh, seed);
   const glove = gloveLeather(mat.silk);
+  const fingers: number[][] = [];
   const clothes = rig.sides.map(limb => {
-    fitBootAndGlove(limb, mat, mesh, seed, glove);
+    fingers.push(fitBootAndGlove(limb, mat, mesh, seed, glove));
     return fitClothes(rig, limb, seed, torso);
   });
   jockey.updateWorldMatrix(true, true);
@@ -598,8 +606,10 @@ export function dressJockey(jockey: THREE.Group, mat: Materials, mesh: MeshFacto
     // With both hands on the reins, the shoulder-to-wrist span measures
     // how much slack has returned to the sleeves. No frame history needed.
     for (let i = 0; i < rig.sides.length; i++) {
-      const { shoulder, wrist } = rig.sides[i];
-      sleeveShape[i] = 1 - THREE.MathUtils.smoothstep(shoulder.position.distanceTo(wrist), 0.25, 0.49);
+      const { shoulder, wrist, grip } = rig.sides[i];
+      const span = shoulder.position.distanceTo(wrist);
+      sleeveShape[i] = 1 - THREE.MathUtils.smoothstep(span, 0.25, 0.49);
+      fingers[i][0] = reinRelease(span, grip.position.x);
     }
     torso.morphTargetInfluences![0] = (sleeveShape[0] + sleeveShape[1]) * 0.5;
     mat.silk.strain.value.fromArray(sleeveShape);

@@ -7,11 +7,47 @@ const DIGIT_SIDES = 16;
 // The middle knuckle leads. The two outside fingers bend progressively
 // closer to the palm, on opposite sides of the incoming strap.
 const fingers = [
-  { base: [2, 31, -27], proximal: [33, 18, -29], distal: [30, -4, -27], pad: [14, -12, -22], radius: 11.3 },
-  { base: [5, 36, -10], proximal: [37, 18, -9], distal: [32, -7, -9], pad: [14, -16, -8], radius: 11.5 },
-  { base: [-1, 33, 10], proximal: [32, 16, 10], distal: [25, -8, 8], pad: [7, -14, 7], radius: 10.6 },
-  { base: [-8, 29, 24], proximal: [19, 16, 28], distal: [15, -5, 24], pad: [0, -10, 16], radius: 9.0 },
+  { base: [2, 31, -27], proximal: [33, 18, -29], distal: [30, -4, -27], pad: [14, -12, -22], radius: 11.3, give: 0 },
+  { base: [6, 36, -9], proximal: [37, 16, -8], distal: [30, -9, -9], pad: [12, -16, -8], radius: 11.5, give: 0.094 },
+  { base: [-1, 33, 10], proximal: [29, 13, 10], distal: [23, -8, 8], pad: [6, -14, 6], radius: 10.6, give: 0.144 },
+  { base: [-8, 29, 24], proximal: [18, 16, 28], distal: [14, -4, 24], pad: [0, -10, 16], radius: 9.0, give: 0.184 },
 ] as const;
+
+// Both measurements are in metres in the horse frame. A rider can
+// straighten an arm simply by sitting up. Blend the shoulder-to-wrist
+// span with the grip's forward travel to isolate the actual send.
+export function reinRelease(span: number, forward: number) {
+  return THREE.MathUtils.smoothstep(0.5 * (span + forward), 0.52, 0.637);
+}
+
+type Panel = "palm" | "thumb" | "tab" | "cuff" | number;
+
+function easeGrip(g: THREE.BufferGeometry, part: Panel) {
+  const { position, normal } = g.attributes;
+  const shift = new THREE.Float32BufferAttribute(position.count * 3, 3);
+  const turn = new THREE.Float32BufferAttribute(position.count * 3, 3);
+  // The index finger holds the rein bridge under the thumb throughout.
+  if (typeof part === "number" && fingers[part].give > 0) {
+    const { proximal, give } = fingers[part];
+    // Rotate about the bent knuckle, with the smaller fingers uncurling
+    // farther. Blend into the back of the hand before the webbing.
+    const pivot = (position.count / DIGIT_SIDES - 1) / 2;
+    const cx = proximal[0] / 1000, cy = proximal[1] / 1000;
+    for (let row = 1; row <= pivot * 2; row++) {
+      const bend = give * THREE.MathUtils.smoothstep(row / pivot, 0.56, 1.24);
+      const c = Math.cos(bend) - 1, s = Math.sin(bend);
+      for (let k = row * DIGIT_SIDES; k < (row + 1) * DIGIT_SIDES; k++) {
+        const x = position.getX(k) - cx, y = position.getY(k) - cy;
+        const nx = normal.getX(k), ny = normal.getY(k);
+        shift.setXY(k, c * x - s * y, s * x + c * y);
+        turn.setXY(k, c * nx - s * ny, s * nx + c * ny);
+      }
+    }
+  }
+  g.morphTargetsRelative = true;
+  g.morphAttributes.position = [shift];
+  g.morphAttributes.normal = [turn];
+}
 
 /** Carry the knitted edge under the glove binding. The forearm and grip
  * turn independently. The last rings follow the grip while the folds
@@ -67,7 +103,7 @@ export function racingGlove(side: -1 | 1, white: boolean) {
   const trim = new THREE.Color(white ? "#b8b6af" : "#4a4542");
   const pieces: THREE.BufferGeometry[] = [];
   const tint = new THREE.Color();
-  function panel(g: THREE.BufferGeometry, color: THREE.Color, part: "palm" | "thumb" | "tab" | "cuff" | number) {
+  function panel(g: THREE.BufferGeometry, color: THREE.Color, part: Panel) {
     const p = g.getAttribute("position"), uv = g.getAttribute("uv");
     const pigment: number[] = [];
     const dorsal = new THREE.Vector3(), underside = new THREE.Vector3();
@@ -90,16 +126,24 @@ export function racingGlove(side: -1 | 1, white: boolean) {
         const edge = side * Math.sin(angle), back = Math.max(0, Math.cos(angle));
         const outside = (part === 3 && edge > 0) || (part === 0 && edge < 0);
         const along = 1 - uv.getY(i);
-        const joint = along + edge * 0.024 + (typeof part === "number" ? 0.021 * (part - 1) : 0);
-        const crease = Math.exp(-(((joint - 0.335) / 0.025) ** 2)) + Math.exp(-(((joint - 0.595) / 0.027) ** 2));
+        // Seam allowances bunch at the sides of a joint, while the leather
+        // is stretched smooth over the crown of each bent knuckle.
+        const joint = along + edge * (part === 1 || part === 3 ? -0.035 : 0.027)
+          + (part === "thumb" ? -0.086 : 0.031 * (part - 1));
+        const crease = (Math.exp(-(((joint - 0.335) / 0.033) ** 2))
+          + Math.exp(-(((joint - 0.625) / 0.023) ** 2))) * (1 - 0.64 * back ** 3);
         const seam = Math.exp(-(((back - 0.707) / 0.095) ** 2));
-        const dent = 0.95 * back ** 0.45 - back - 0.039 * seam - 0.062 * crease * back;
+        const dent = 0.98 * back ** 0.62 - back - 0.022 * seam - 0.075 * crease * back;
         p.setXYZ(i, p.getX(i) + dent * dorsal.x, p.getY(i) + dent * dorsal.y, p.getZ(i) + dent * dorsal.z);
         // The back of the glove is continuous over the knuckles. Carry
         // the side gussets and their contact shadows only past the web.
         const split = THREE.MathUtils.smoothstep(along, 0.25, 0.48);
-        tint.multiplyScalar((1 - (outside ? 0.12 : 0.29) * split * edge ** 4)
-          * (1 - 0.16 * split * seam) * (1 - 0.23 * crease));
+        const web = THREE.MathUtils.smoothstep(along, 0.19, 0.31) * (1 - THREE.MathUtils.smoothstep(along, 0.4, 0.58));
+        const thumbContact = (part === 0 && edge < 0) || (part === "thumb" && edge > 0);
+        tint.multiplyScalar((1 - (outside ? 0.08 : 0.46) * split * edge ** 4)
+          * (1 - (outside ? 0 : 0.59) * web * edge ** 2)
+          * (1 - (thumbContact ? 0.52 : 0) * THREE.MathUtils.smoothstep(along, 0.24, 0.43) * edge ** 2)
+          * (1 - 0.12 * split * seam) * (1 - 0.25 * crease));
         // The cosine is continuous across the swept shell's wrap column.
         // Negative codes outside [-1,1] distinguish the panels below.
         uv.setXY(i, THREE.MathUtils.lerp(0.91, Math.cos(angle), split), (part === "thumb" ? 2 : 0) + joint);
@@ -110,14 +154,16 @@ export function racingGlove(side: -1 | 1, white: boolean) {
         const seam = Math.exp(-(((-0.003 - 0.24 * x - y) / 0.0026) ** 2));
         const welt = Math.exp(-(((x + 0.055) / 0.003) ** 2));
         const fold = Math.max(0, Math.cos(311 * z)) ** 4;
-        const wrinkle = Math.cos(654 * x - 214 * y + 0.8 * Math.sin(173 * y));
+        const pinch = x - 0.63 * y - 4.6 * y * y;
+        const wrinkle = Math.exp(-(((pinch + 0.024) / 0.004) ** 2))
+          + 0.72 * Math.exp(-(((pinch + 0.008 + 0.36 * y) / 0.0028) ** 2));
         const tension = THREE.MathUtils.smoothstep(z, 0.023, 0.035) * THREE.MathUtils.smoothstep(x, -0.058, -0.031);
         // Continue the outside edge of the hand into the little finger.
         // Without this pad the rolled knuckle reads as a separate hook.
         const pad = Math.exp(-(((x - 0.011) / 0.013) ** 2 + ((y - 0.009) / 0.018) ** 2));
-        p.setZ(i, side * (z + tension * (0.0062 * pad + 0.00037 * wrinkle - 0.00042 * seam)));
+        p.setZ(i, side * (z + tension * (0.0062 * pad - 0.00094 * wrinkle - 0.00042 * seam)));
         tint.multiplyScalar((1 - 0.39 * seam - 0.31 * welt) * (1 - 0.42 * fold * THREE.MathUtils.smoothstep(x, -0.041, 0))
-          * (1 - 0.18 * tension * (1 - wrinkle)));
+          * (1 - 0.14 * tension * wrinkle));
       } else if (part === "tab") {
         const margin = uv.getX(i);
         uv.setXY(i, -3, margin);
@@ -182,6 +228,7 @@ export function racingGlove(side: -1 | 1, white: boolean) {
         normals.setXYZ(i, current.x, current.y, current.z);
       }
     }
+    easeGrip(g, part);
     g.setAttribute("color", new THREE.Float32BufferAttribute(pigment, 3));
     pieces.push(g);
   }
@@ -210,9 +257,9 @@ export function racingGlove(side: -1 | 1, white: boolean) {
     panel(sweptForm([
       station(-35, 22, bz * 0.65, 0.93, 1), station(bx - 15, by - 4, bz * 0.81, 1, 1.04),
       station(bx, by, bz, 1, 1.18),
-      station((bx + x) / 2, (by + y) / 2 + 2.4, (bz + z) / 2, 0.91, 1.18),
-      station(x, y, z, 1, 1.08),
-      station((x + dx) / 2 + 1.9, (y + dy) / 2, (z + dz) / 2, 0.86, 1.04),
+      station((bx + x) / 2, (by + y) / 2 + 1.8, (bz + z) / 2, 0.88, 1.04),
+      station(x, y, z, 1.08, 1.06),
+      station((x + dx) / 2 + 1.4, (y + dy) / 2, (z + dz) / 2, 0.85, 1),
       station(dx, dy, dz, 0.93, 0.96), station(px, py, pz, 0.83, 0.90),
       station(px - 17, -7, pz * 0.77, 0.67, 0.72),
     ], DIGIT_SIDES), hide, i);
@@ -221,8 +268,8 @@ export function racingGlove(side: -1 | 1, white: boolean) {
   // crosses its leading edge and closes onto the padded first joint.
   panel(sweptForm([
     [-0.050, 0.016, -0.022 * side, 0.018, 0.014], [-0.030, 0.019, -0.036 * side, 0.017, 0.014],
-    [-0.006, 0.019, -0.044 * side, 0.015, 0.014], [0.017, 0.019, -0.048 * side, 0.013, 0.012],
-    [0.031, 0.019, -0.044 * side, 0.012, 0.011], [0.037, 0.014, -0.037 * side, 0.010, 0.009],
+    [-0.006, 0.018, -0.044 * side, 0.016, 0.014], [0.017, 0.019, -0.048 * side, 0.014, 0.012],
+    [0.031, 0.021, -0.044 * side, 0.012, 0.011], [0.037, 0.014, -0.037 * side, 0.010, 0.009],
     [0.036, 0.006, -0.027 * side, 0.004, 0.004],
   ], DIGIT_SIDES), hide, "thumb");
 
