@@ -207,6 +207,19 @@ it("gives the throat a continuous line into the cheek without moving the mane", 
     last = throat;
   }
   expect(last).toBeGreaterThan(0.064);
+  // In the neck's own frame the windpipe rises away from the chest,
+  // rounds out below the jaw and turns back inside the cheek at the poll.
+  geometry.translate(-NECK_ROOT[0], -NECK_ROOT[1], 0).rotateZ(-NECK_ANGLE);
+  const underside = (along: number) => {
+    for (let i = 15; i < p.count; i += 30) {
+      if (Math.abs(p.getX(i) - along) < 0.001) return p.getY(i);
+    }
+    throw new Error(`Missing neck section at ${along}`);
+  };
+  const hollow = underside(0.66), jaw = underside(0.84);
+  expect(hollow).toBeGreaterThan(underside(0.38) + 0.035);
+  expect(jaw).toBeLessThan(hollow - 0.02);
+  expect(underside(0.99)).toBeGreaterThan(jaw + 0.03);
   geometry.dispose();
 });
 

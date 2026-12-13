@@ -47,9 +47,9 @@ const contours: Relief[] = [
   [1.204, 2.118, 0.082, 0.138, 0.95, 0.009],
   [0.847, 1.693, 0.071, 0.109, 0.76, -0.006],
   [0.980, 1.960, 0.130, 0.210, 0.81, 0.015],
-  [1.143, 1.876, 0.093, 0.216, 0.92, 0.014],
-  [1.218, 1.839, 0.072, 0.215, 0.94, -0.011],
-  [1.277, 1.851, 0.070, 0.172, 0.85, 0.013],
+  [1.143, 1.876, 0.093, 0.216, 0.92, 0.020],
+  [1.218, 1.864, 0.058, 0.215, 0.89, -0.016],
+  [1.277, 1.851, 0.070, 0.172, 0.79, 0.014],
   [1.033, 1.793, 0.071, 0.178, 0.93, -0.007],
   [0.929, 1.834, 0.070, 0.189, 0.31, 0.014],
 ];
@@ -76,6 +76,14 @@ const hindquarter: Relief[] = [
   [-0.793, 1.222, 0.084, 0.208, -0.31, 0.021],
   [-0.733, 1.025, 0.056, 0.112, 0.48, -0.011],
 ];
+
+// Start and span along the neck, then displacement below it in metres.
+// Each smooth transition contributes both height and normal to the skin.
+const throatProfile = [
+  [0.22, 0.27, 0.022], // chest
+  [0.54, 0.38, 0.105], // flare into the jaw
+  [0.83, 0.23, -0.054], // taper inside the cheek
+] as const;
 
 /** Hold through the support phase and release over the first part of
  * recovery. Angles are in the bind plane, independent of the camera. */
@@ -534,20 +542,20 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
     // coordinates so all three skins still meet the same mane and poll.
     const along = (x - NECK_ROOT[0]) * cos + (y - NECK_ROOT[1]) * sin;
     const height = (y - NECK_ROOT[1]) * cos - (x - NECK_ROOT[0]) * sin;
-    if (along > 0.22 && height < 0.118) {
-      const u = THREE.MathUtils.clamp((along - 0.22) / 0.50, 0, 1);
+    if (along > throatProfile[0][0] && height < 0.118) {
+      let throat = 0, slope = 0;
+      for (const [start, span, depth] of throatProfile) {
+        const u = THREE.MathUtils.clamp((along - start) / span, 0, 1);
+        throat += depth * u * u * (3 - 2 * u);
+        slope += depth * 6 * u * (1 - u) / span;
+      }
       const v = THREE.MathUtils.clamp((0.118 - height) / 0.27, 0, 1);
-      // Taper below the windpipe, keeping the slope continuous at both
-      // ends. Differentiate the same profile for the coat highlights.
-      const arch = 4 * u * (1 - u);
-      const throat = 0.082 * u * u * (3 - 2 * u) - 0.015 * arch * arch;
-      const slope = 0.082 * 6 * u * (1 - u) - 0.015 * 8 * arch * (1 - 2 * u);
       const lower = v * v * (3 - 2 * v);
       const drop = throat * lower;
       p.setXY(i, x + sin * drop, y - cos * drop);
       const tangent = n.getX(i) * cos + n.getY(i) * sin;
       const up = (n.getY(i) * cos - n.getX(i) * sin) / (1 + throat * 6 * v * (1 - v) / 0.27);
-      const forward = tangent + up * slope * lower / 0.50;
+      const forward = tangent + up * slope * lower;
       normal.set(forward * cos - up * sin, forward * sin + up * cos, n.getZ(i)).normalize();
       n.setXYZ(i, normal.x, normal.y, normal.z);
     }

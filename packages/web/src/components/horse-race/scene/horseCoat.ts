@@ -186,13 +186,17 @@ const POLL_NORMAL = /* glsl */ `
     return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
   }
   vec3 pollNormal(vec3 p, vec3 sculpt) {
-    if (p.x > 0.093) return sculpt;
+    if (p.x > 0.155) return sculpt;
     vec3 neck = turnHead(uHeadToNeck, p);
     float back = clamp(-neck.x, 0.0, 0.30);
-    vec2 radii = vec2(0.134, 0.082) + back * vec2(0.29, 0.18);
-    vec2 section = (neck.yz + vec2(0.028 - 0.14 * back, 0.0)) / radii;
+    // The neck rises beneath the jaw before it tapers into the poll.
+    // Follow the shift of the ellipse centre through that transition.
+    float hollow = smoothstep(0.11, 0.30, back);
+    vec2 radii = vec2(0.136 + 0.066 * smoothstep(0.0, 0.175, back), 0.082 + 0.18 * back);
+    vec2 section = (neck.yz + vec2(0.033 - 0.046 * hollow, 0.0)) / radii;
+    float throat = 1.0 - smoothstep(-0.185, -0.055, neck.y);
     float overlap = (1.0 - smoothstep(0.97, 1.51, length(section)))
-      * (1.0 - smoothstep(0.005, 0.093, p.x));
+      * (1.0 - smoothstep(0.005 + 0.045 * throat, 0.093 + 0.062 * throat, p.x));
     vec3 axis = normalize(vec3(0.20, (0.1 / radii) * section));
     vec3 target = turnHead(vec4(-uHeadToNeck.xyz, uHeadToNeck.w), axis);
     return normalize(mix(sculpt, target, 0.96 * overlap));
@@ -232,10 +236,12 @@ const COAT_RELIEF = /* glsl */ `
       float haunch = 0.012 * ridge(thigh - vec2(0.075, 0.095), vec2(0.124, 0.22), 0.34)
         - 0.006 * ridge(thigh + vec2(0.07, 0.035), vec2(0.047, 0.26), -0.34)
         + 0.007 * ridge(thigh + vec2(0.145, 0.076), vec2(0.085, 0.20), -0.37);
-      float channelX = 1.19 + 0.062 * (uGroom.y - 0.5);
-      float rake = 0.78 + 0.20 * uGroom.x;
-      float throat = 0.004 * ridge(p - vec2(channelX - 0.07, 1.91), vec2(0.088, 0.24), rake)
-        - 0.0026 * ridge(p - vec2(channelX, 1.87), vec2(0.054, 0.20), rake);
+      // Keep the skin folds aligned with the groove between the two
+      // raised bands of muscle, including where it narrows at the jaw.
+      float channelX = 1.223 + 0.031 * (uGroom.y - 0.5);
+      float rake = 0.83 + 0.12 * uGroom.x;
+      float throat = 0.005 * ridge(p - vec2(channelX - 0.04, 1.91), vec2(0.088, 0.24), rake)
+        - 0.004 * ridge(p - vec2(channelX, 1.87), vec2(0.042, 0.20), rake);
       // Small branching surface veins on the cheek of the shoulder and the
       // inside of the neck. Their highlights fade before they turn subpixel.
       float vein = 0.0013 * ridge(shoulder - vec2(0.15 + 0.019 * sin(26.0 * p.y), -0.05),
