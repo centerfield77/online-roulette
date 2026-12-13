@@ -48,13 +48,41 @@ export class LiveSampling {
 export const LIVE_RESOLVE = /* glsl */ `
   uniform sampler2D tHistory;
   uniform bool uHasHistory;
-  vec4 resolveExposure(vec3 current, float viewZ, vec2 oldUv, float oldZ, float motion) {
+  // A bilinear depth across a horse and a distant background belongs
+  // to neither. Reconstruct the runner side only, retaining fractional
+  // confidence for a hair that barely covered the previous pixel.
+  vec4 runnerHistory(vec2 uv, float z, float tolerance) {
+    ivec2 size = textureSize(tHistory, 0);
+    vec2 at = uv * vec2(size) - 0.5;
+    ivec2 base = ivec2(floor(at));
+    vec2 f = fract(at);
+    vec4 sum = vec4(0.0);
+    for (int i = 0; i < 4; ++i) {
+      ivec2 corner = ivec2(i % 2, i / 2);
+      vec4 tap = texelFetch(tHistory, clamp(base + corner, ivec2(0), size - 1), 0);
+      vec2 w = mix(1.0 - f, f, vec2(corner));
+      float dz = abs(tap.a - z) / tolerance;
+      sum += vec4(tap.rgb, 1.0) * (w.x * w.y * (1.0 - smoothstep(0.2, 1.0, dz)));
+    }
+    return sum;
+  }
+  vec4 resolveExposure(vec3 current, float viewZ, vec2 oldUv, float oldZ, float motion, float runner) {
     if (!uHasHistory || oldZ < 0.1 || any(lessThan(oldUv, vec2(0.0))) || any(greaterThan(oldUv, vec2(1.0)))) {
       return vec4(current, viewZ);
     }
     vec4 previous = texture2D(tHistory, oldUv);
-    float delta = abs(previous.a - oldZ) / max(0.18, oldZ * 0.006);
-    if (delta >= 1.0) return vec4(current, viewZ);
+    float tolerance = max(0.18, oldZ * 0.006);
+    float delta = abs(previous.a - oldZ) / tolerance;
+    float confidence = 1.0 - smoothstep(0.2, 1.0, delta);
+    if (runner > 0.0 && delta > 0.2) {
+      vec4 side = runnerHistory(oldUv, oldZ, tolerance);
+      if (side.a > 0.12) {
+        float share = smoothstep(0.12, 0.97, side.a);
+        previous.rgb = mix(previous.rgb, side.rgb / side.a, 1.0 - confidence);
+        confidence = max(confidence, share);
+      }
+    }
+    if (confidence <= 0.0) return vec4(current, viewZ);
     vec2 px = 1.0 / vec2(textureSize(tColor, 0));
     vec3 a = texture2D(tColor, vUv + vec2(px.x, 0.0)).rgb;
     vec3 b = texture2D(tColor, vUv - vec2(px.x, 0.0)).rgb;
@@ -65,7 +93,7 @@ export const LIVE_RESOLVE = /* glsl */ `
     vec3 old = clamp(previous.rgb, lo, hi);
     const vec3 Y = vec3(0.2126, 0.7152, 0.0722);
     float change = abs(dot(old - current, Y)) / (0.025 + dot(current + old, Y));
-    float trust = (1.0 - smoothstep(0.2, 1.0, delta)) * (1.0 - smoothstep(0.07, 0.32, change));
+    float trust = confidence * (1.0 - smoothstep(0.07, 0.32, change));
     float weight = mix(0.66, 0.22, smoothstep(0.0006, 0.009, motion)) * trust;
     return vec4(mix(current, old, weight), viewZ);
   }

@@ -606,7 +606,7 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
     bool passing = sweepingRails > 0.0 && runner > 0.0;
     if (footprint < 0.46) {
       if (passing) center = passingRail(center, world, depth, railSpread);
-      gl_FragColor = resolveExposure(center, viewZ, prevUv, prevClip.w, motion);
+      gl_FragColor = resolveExposure(center, viewZ, prevUv, prevClip.w, motion, runner);
       return;
     }
 
@@ -653,7 +653,7 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
     }
     vec3 exposed = mix(center, sum / weightSum, smoothstep(0.46, 0.97, footprint));
     if (passing) exposed = passingRail(exposed, world, depth, railSpread);
-    gl_FragColor = resolveExposure(exposed, viewZ, prevUv, prevClip.w, motion);
+    gl_FragColor = resolveExposure(exposed, viewZ, prevUv, prevClip.w, motion, runner);
   }
 `;
 
@@ -936,8 +936,21 @@ const CINEMA_FRAGMENT = /* glsl */ `
         float lineY = dot(line, weights);
         float continuity = 1.0 - smoothstep(0.17, 0.49, abs(lineY - luma) / (lineY + luma + 0.042));
         color = mix(color, line, edge * (0.16 + 0.46 * continuity));
-        float cover = clamp((local - luma) / (0.028 + luma), -0.65, 1.05);
-        color *= 1.0 + (0.11 * edge + 0.15 * fine) * cover;
+        // Thin hairs and diagonals can nearly disappear between samples.
+        // Estimate coverage in perceptual light so a bright sky beside
+        // the mane does not wash out the dark half of the contour.
+        float centerY = sqrt(0.006 + luma);
+        vec4 ring = sqrt(max(vec4(0.006), nearY + 0.006));
+        float ringY = dot(ring, vec4(0.25));
+        // Three or four neighbours on the same side of a large
+        // luminance step indicate a subpixel tip, not a broad contour.
+        // Keep long, unbroken edges sharp while integrating those tips.
+        vec4 polarity = (ring - centerY) / (ring + centerY);
+        float isolated = abs(dot(clamp(polarity * 6.0, -1.0, 1.0), vec4(0.25)));
+        float tip = smoothstep(0.48, 0.91, isolated);
+        float cover = clamp(ringY / centerY - 1.0, -0.67, 1.16);
+        float response = 1.0 + (0.21 * edge + 0.23 * fine + 0.26 * tip) * cover;
+        color *= response * response;
       }
       float radius = clamp(0.0041 / px.y, 2.4, 8.0);
       gain = 1.14 * contrast * textureGain * (1.0 - edge)
