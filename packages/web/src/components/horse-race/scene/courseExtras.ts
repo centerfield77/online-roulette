@@ -193,10 +193,19 @@ const FOLIAGE = {
     vec3 foliage = texture2D(map, offset + sideX * span).rgb * blend.x
       + texture2D(map, offset + top * span).rgb * blend.y
       + texture2D(map, offset + sideZ * span).rgb * blend.z;
-    vec2 oblique = vec2(dot(f, vec3(1.03, -0.43, 0.89)), dot(f, vec3(0.46, 1.21, -0.64)));
+    const vec3 fanU = vec3(1.03, -0.43, 0.89), fanV = vec3(0.46, 1.21, -0.64);
+    vec2 oblique = vec2(dot(f, fanU), dot(f, fanV));
     vec2 flush = abs(fract(oblique) * 2.0 - 1.0);
     vec3 shoots = texture2D(map, offset + flush * span).rgb;
-    foliage = mix(foliage, shoots, smoothstep(0.26, 0.76, 0.59 * leafBroad.g + 0.41 * branch.r));
+    float visibility = smoothstep(0.26, 0.76, 0.59 * leafBroad.g + 0.41 * branch.r);
+    #ifdef USE_COLOR
+      // The bevel can be parallel to the secondary projection. Return
+      // to the three main planes before it stretches leaves into stripes.
+      vec3 facing = cross(dFdx(f), dFdy(f));
+      float alignment = abs(dot(facing, normalize(cross(fanU, fanV)))) / max(length(facing), 1e-10);
+      visibility *= smoothstep(0.13, 0.56, alignment);
+    #endif
+    foliage = mix(foliage, shoots, visibility);
     // At distance the unresolved blades blend towards the dark green
     // interior, avoiding a repeating diagonal stripe during a pan.
     float leafSize = length(fwidth(vExtraWorld));

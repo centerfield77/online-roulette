@@ -23,9 +23,11 @@ export function seatPlanting(
  * Vary the height smoothly without opening a gap below either end. */
 export function varyHedgeCrest(matrix: THREE.Matrix4, x: number) {
   const tall = matrix.elements[5] > 1.5;
+  // Keep a long sightline along the sheared edge. Individual shoots
+  // break this silhouette without introducing a hump at every joint.
   const crest = (s: number) => tall
-    ? 0.24 * Math.sin(s * 0.21) + 0.13 * Math.cos(s * 0.49) - 0.19
-    : 0.14 * Math.sin(s * 0.14) + 0.085 * Math.cos(s * 0.35);
+    ? 0.12 * Math.sin(s * 0.096) + 0.054 * Math.cos(s * 0.19) - 0.19
+    : 0.083 * Math.sin(s * 0.081) + 0.039 * Math.cos(s * 0.21);
   const left = crest(x - 3), right = crest(x + 3), embed = Math.abs(right - left) / 2;
   matrix.elements[1] += (right - left) / 6;
   matrix.elements[13] -= embed;
@@ -90,14 +92,15 @@ function hedgeSprays(source: THREE.BufferGeometry, jump: boolean, tall: boolean,
       const sky = tint ? (1 - u) * tint.getY(a) + u * ((1 - v) * tint.getY(b) + v * tint.getY(c)) : 1;
       // Let the lowest branches fan out over the foot of the clipped face.
       // The taller verge modules are sunk another 20 cm into the terrain.
-      const skirt = p.y < (tall ? 0.24 : 0.16);
+      const skirt = p.y < (jump ? 0.16 : 0.32);
       const phase = Math.atan2(-n.x, n.z) + (random() - 0.5) * (crown ? Math.PI : 1.56);
       const dx = Math.cos(phase), dz = Math.sin(phase);
       // The outer boundary is seen over the full width of the course.
       // Spread the shoots along the face between the taller crowns.
-      const breadth = jump ? (skirt ? 1.51 : 1) : (tall || skirt ? 1.63 : 1.19);
+      const breadth = jump ? (skirt ? 1.51 : 1) : (skirt ? 1.92 : tall ? 1.63 : 1.19);
       const width = (0.22 + random() * 0.29) * breadth * Math.min(1, sky);
-      const height = width * (0.46 + random() * 0.41) * (tall ? 0.51 : 1);
+      const trimmed = jump || skirt ? 1 : 1 - 0.65 * THREE.MathUtils.smoothstep(p.y, 1.24, 1.50);
+      const height = width * (0.46 + random() * 0.41) * (tall ? 0.51 : 1) * trimmed;
       const lean = (random() - 0.5) * width * 0.85;
       const roll = (random() - 0.5) * height * (skirt ? 0.29 : 0.96);
       const lift = 0.28 + random() * 0.47;
@@ -106,21 +109,23 @@ function hedgeSprays(source: THREE.BufferGeometry, jump: boolean, tall: boolean,
       const flush = jump ? (crown ? 0.47 : 0.32) * (0.58 + randomLight * 0.76)
         : (0.31 + 0.14 * Math.max(0, n.y)) * (0.74 + 0.49 * randomLight) * sky;
       // Keep low sprays in the same shade as the supporting foliage.
-      const light = flush * (0.23 + 0.77 * THREE.MathUtils.smoothstep(p.y, 0, jump ? 1.55 : 1.34));
+      const light = flush * (skirt && !jump ? 0.73 : 0.23 + 0.77 * THREE.MathUtils.smoothstep(p.y, 0, jump ? 1.55 : 1.34));
       const start = positions.length / 3;
       const flip = random() < 0.5;
       // Pick a spray from the top edge of the evergreen, keeping its cut
       // sides buried. Repeating the full round plant reads as stacked balls.
       const span = skirt ? 0.121 : 0.084 + warmth * 0.034;
       const center = 0.875 + (lift - 0.51) * (0.121 - span) * 4;
-      if (skirt) p.y = (tall ? 0.11 : 0.035) + height * 0.09;
+      // Anchor the skirt below the grass. Keep staggered sprays hanging
+      // over the shadow even where a sloping section is buried deeply.
+      if (skirt) p.y = jump ? 0.035 + height * 0.09 : (tall ? 0.15 : 0.05) + 0.50 * p.y;
       // The bases disappear into the supporting hedge. Only the ends curl
       // out and catch the light, so the clumps survive a grazing camera angle.
       for (const h of [0, 1]) {
         for (const s of [-1, 1]) {
           const along = width * s * (h ? 0.50 : 0.23) + h * lean;
           const out = width * (h ? (skirt ? 0.49 : 0.14 + 0.19 * warmth) : -0.10);
-          const rise = skirt ? (h - 0.65) * height * 0.43 : (h - 0.54) * height;
+          const rise = skirt ? (h - 0.65) * height * (jump ? 0.43 : 0.87) : (h - 0.54) * height;
           positions.push(insideRail(p.x + along * dx + n.x * out), p.y + rise + roll * s * 0.5,
             p.z + along * dz + n.z * out);
           normals.push(n.x * 0.71 + dx * s * 0.29, lift + n.y * 0.6, n.z * 0.71 + dz * s * 0.29);

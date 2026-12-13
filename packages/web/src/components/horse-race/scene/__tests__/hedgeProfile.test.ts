@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { NAKAYAMA_INNER, TURF_HALF_WIDTH } from "../../../../utils/trackPath";
 import { clippedHedge, hedgeShade, roundBrushFence, staggerHedgeJoints } from "../hedgeProfile";
 
 it("changes the spacing along a hedge without splitting joins or moving either edge of a service gate", () => {
@@ -18,6 +19,32 @@ it("changes the spacing along a hedge without splitting joins or moving either e
     const original = direction.clone().multiplyScalar(stations[i] + 3 * sign);
     expect(end(i, sign).distanceTo(original)).toBeLessThan(1e-6);
   }
+});
+
+it("covers the outer shoulder along Nakayama's final bend without closing a service gap", () => {
+  const stations = Array.from({ length: 22 }, (_, i) => 1467 + 6 * i).filter(s => s !== 1551);
+  const centers = stations.map(s => NAKAYAMA_INNER.pointAt(s, -TURF_HALF_WIDTH - 7.5));
+  const sign = (i: number) => i % 2 ? -1 : 1;
+  const sections = centers.map(({ x, z, dirX, dirZ }, i) =>
+    new THREE.Matrix4().makeRotationY(Math.atan2(-dirZ, dirX) + i % 2 * Math.PI).setPosition(x, 0, z));
+  const at = (i: number, end: number, z = 0) =>
+    new THREE.Vector3(3 * end * sign(i), 0, z * sign(i)).applyMatrix4(sections[i]);
+  const gate = stations.indexOf(1557);
+  const clear = [at(gate - 1, 1), at(gate, -1)];
+  expect(at(1, -1).distanceTo(at(0, 1))).toBeGreaterThan(0.7);
+  staggerHedgeJoints(sections);
+  for (let i = 1; i < sections.length; i++) {
+    if (i === gate) continue;
+    const p = centers[i - 1], q = centers[i];
+    const axis = new THREE.Vector3(q.x - p.x, 0, q.z - p.z).normalize();
+    for (const side of [-0.6, 0, 0.6]) {
+      const gap = at(i, -1, side).sub(at(i - 1, 1, side)).dot(axis);
+      expect(gap).toBeLessThan(1e-5);
+      expect(gap).toBeGreaterThan(-0.11);
+    }
+  }
+  expect(at(gate - 1, 1).distanceTo(clear[0])).toBeLessThan(1e-6);
+  expect(at(gate, -1).distanceTo(clear[1])).toBeLessThan(1e-6);
 });
 
 it.each([0, 0.48, 1.37])("projects a taller hedge farther from the sun after a half-turn at %f", angle => {
@@ -114,6 +141,15 @@ it("shapes a second tier of branches without folding the bevel or changing the m
     const q = crown.attributes.position;
     expect(crown.index!.count).toBe(face.index!.count);
     expect(q.count).toBe(p.count);
+    // One continuous cut along the top. Keep the distinct bulges
+    // between individual plants lower on the side of the hedge.
+    const variation = (start: number) => {
+      const row = Array.from({ length: 21 }, (_, i) => q.getY(start + i));
+      return Math.max(...row) - Math.min(...row);
+    };
+    expect(variation(0)).toBeLessThan(0.08);
+    expect(variation(0)).toBeGreaterThan(0.02);
+    expect(variation(42)).toBeGreaterThan(0.15);
     // Order along and across the branches must survive the stagger.
     for (let i = 0; i < q.count; i++) {
       if (i % 21) expect(q.getX(i)).toBeGreaterThan(q.getX(i - 1));

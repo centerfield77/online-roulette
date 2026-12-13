@@ -1,7 +1,7 @@
 import * as THREE from "three";
 
-// The six-metre model has a cross section every 30 cm. Each row is a
-// different planting rhythm. Low points sit between neighbouring crowns.
+// The six-metre model has a cross section every 30 cm. Low points
+// between neighbouring crowns remain visible beneath the clipped top.
 const crowns = [
   [0, 1, 0, 3, 6, 7, 5, 6, 3, 0, -6, -11, -10, -6, -2, -1, -3, 0, 2, 1, 0],
   [0, -3, -5, -10, -12, -9, -3, 0, 4, 5, 7, 4, 5, 2, -1, -6, -4, -1, 3, 2, 0],
@@ -12,23 +12,36 @@ const crowns = [
  * The local X axis can point in either direction after a half-turn. */
 export function staggerHedgeJoints(matrices: THREE.Matrix4[]) {
   const delta = new THREE.Vector3();
+  const centers = matrices.map(({ elements: e }) => new THREE.Vector3(e[12], 0, e[14]));
+  const end = (e: number[], sign: number) => new THREE.Vector3(e[12] + sign * 3 * e[0], 0, e[14] + sign * 3 * e[2]);
+  // Scale around the free end, including when the previous join has
+  // already moved. The leaves and projected shadows use the same basis.
+  const move = (e: number[], sign: number, offset: number) => {
+    e[0] += sign * offset * delta.x / 6;
+    e[2] += sign * offset * delta.z / 6;
+    e[12] += offset * delta.x / 2;
+    e[14] += offset * delta.z / 2;
+  };
   for (let i = 1; i < matrices.length; i++) {
     const a = matrices[i - 1].elements, b = matrices[i].elements;
-    delta.set(b[12] - a[12], 0, b[14] - a[14]);
+    // Six metres on the racing line measure up to 7.27 m out at the
+    // hedge. Use the surveyed centres, before staggering either end.
+    delta.subVectors(centers[i], centers[i - 1]);
     const distance = delta.length();
-    if (distance < 5.2 || distance > 6.7) continue;
+    if (distance < 5.2 || distance > 7.5) continue;
     delta.divideScalar(distance);
+    const alignA = delta.x * a[0] + delta.z * a[2], alignB = delta.x * b[0] + delta.z * b[2];
+    if (Math.min(Math.abs(alignA), Math.abs(alignB)) < 0.8) continue;
+    const signA = Math.sign(alignA), signB = -Math.sign(alignB);
+    const gap = end(b, signB).sub(end(a, signA)).dot(delta);
+    // Preserve existing overlaps on the inside of a bend. On the outside,
+    // cover the wedge between the two 60 cm shoulders as well as the gap.
+    const corner = 0.6 * Math.hypot(a[8] * signA + b[8] * signB, a[10] * signA + b[10] * signB);
+    const reach = Math.max(0, gap + corner) * 0.5;
     const phase = 0.51 * a[12] + 0.36 * a[14];
-    const shift = 0.64 * Math.sin(phase) + 0.29 * Math.cos(0.67 * a[14] - 0.32 * a[12]);
-    for (const e of [a, b]) {
-      const sign = Math.sign(delta.x * e[0] + delta.z * e[2]) * (e === a ? 1 : -1);
-      // The base spans -3..3 in model space. Scale and translate around
-      // the opposite end to carry both the leaf sprays and shadow along.
-      e[0] += sign * shift * delta.x / 6;
-      e[2] += sign * shift * delta.z / 6;
-      e[12] += shift * delta.x / 2;
-      e[14] += shift * delta.z / 2;
-    }
+    const shift = (0.64 * Math.sin(phase) + 0.29 * Math.cos(0.67 * a[14] - 0.32 * a[12])) * (1 - reach);
+    move(a, signA, shift + reach);
+    move(b, signB, shift - reach);
   }
 }
 
@@ -58,15 +71,20 @@ export function clippedHedge(source: THREE.BufferGeometry, variant: number) {
     const face = Math.sign(z);
     const turn = (2.48 - variant * 0.87) * x + face * (1.23 + variant * 2.91);
     const branch = edge * (0.65 * Math.sin(turn) + 0.35 * Math.cos(5.37 * x - turn * 0.24));
-    const lower = flank ? branch : height * 5.4;
+    const lower = flank ? 0.83 * branch : height * 2.7;
     if (y > 0) {
-      const drop = flank ? 0.52 - 0.14 * branch : bevel ? 0.16 : 0.01;
-      const lift = flank ? 0.36 * height : height;
-      const spread = flank ? 0.027 + 0.117 * branch : bevel ? 0.039 + 0.40 * height : 0.048 * reach;
+      // A single shearing pass spans several plants. Take most of the
+      // 8 cm ripple out of the original model as well as the new growth.
+      // Preserve irregularities lower down, where the blades stop.
+      const cut = bevel ? 1.55 : 1.60;
+      const top = cut + 0.29 * (y - cut) + height * (bevel ? 0.45 : 0.20);
+      const level = flank ? y + 0.36 * height - edge * (0.52 - 0.14 * branch)
+        : THREE.MathUtils.lerp(y, top, edge) - (bevel ? 0.082 * edge : 0);
+      const spread = flank ? 0.017 + 0.097 * branch : bevel ? 0.045 + 0.28 * height : 0.048 * reach;
       // Branches lean out from the stem rather than straight up. Leave
       // the end rings aligned and keep every section in the same order.
       pos.setX(i, x + 0.15 * edge * Math.sin(turn + y * 2.3));
-      pos.setY(i, y + lift - drop * edge);
+      pos.setY(i, level);
       pos.setZ(i, z + face * edge * spread);
     }
     // The underside of one tier is lit by the ground, the next catches
@@ -92,12 +110,15 @@ export function hedgeShade(
   const e = matrix.elements;
   const dx = -(sun.x * e[0] + sun.z * e[2]) / (Math.max(0.15, sun.y) * (e[0] ** 2 + e[2] ** 2));
   const dz = -(sun.x * e[8] + sun.z * e[10]) / Math.max(0.15, sun.y);
-  patch(matrix, new THREE.Vector3(), 7.6, 2.58, 0.61, 3);
+  // The leafy skirt hides the innermost 80–100 cm at grazing angles.
+  // Leave a soft penumbra on the grass on the sun-facing side too.
+  const skirt = Math.sin(0.36 * e[12] + 0.69 * e[14]);
+  patch(matrix, new THREE.Vector3(), 7.96, 3.61 + 0.31 * skirt, 0.66, 3);
   for (const x of [-2, 0, 2]) {
     const age = Math.sin(1.42 * (e[12] + x * e[0]) + 0.83 * (e[14] + x * e[2]));
     const h = (1.37 + 0.16 * age) * e[5];
     const center = new THREE.Vector3(x + 0.62 * h * dx, 0, 0.62 * h * dz);
-    patch(matrix, center, 2.97 + h * Math.abs(dx), 1.91 + h * Math.abs(dz), 0.32 + 0.05 * age, 2);
+    patch(matrix, center, 3.18 + h * Math.abs(dx), 2.2 + h * Math.abs(dz), 0.42 + 0.07 * age, 2);
   }
 }
 
