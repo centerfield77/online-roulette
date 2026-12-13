@@ -13,7 +13,7 @@ import {
   croppedHair, fitRiderContact, goggleBand, goggleStud, helmetCover, helmetElastic, poseRiderFace, racingGoggle, riderWebbing,
 } from "./jockeyHeadgear";
 import type { createRiderFace } from "./horsePortraits";
-import { BREECHES_SIDES, easeKnee, makeBreeches } from "./jockeyBreeches";
+import { BREECHES_SIDES, breechesCut, easeKnee, makeBreeches } from "./jockeyBreeches";
 import { cutJacket, fillJacket, gatherSleeve, sewSleeve, SLEEVE_SIDES } from "./jockeySilks";
 import { centroidColors } from "./centroidColors";
 import { markBootLeather } from "./horseTack";
@@ -136,21 +136,10 @@ function fitClothes(rig: JockeyArticulation, limb: JockeySide, seed: number, tor
   const {hip, knee, ankle, shoulder, elbow, wrist} = limb;
   const h = hip.position, k = knee.position, a = ankle.position;
   const s = shoulder.position, e = elbow.position;
-  // The cloth follows a curve around the bent knee. A station exactly
-  // at the joint makes the front of the breeches fold to a sharp corner.
-  const kneeBend = new THREE.QuadraticBezierCurve3(k.clone().lerp(h, 0.22), k, k.clone().lerp(a, 0.16));
-  const patella = (t: number, depth: number, width: number): CrossSection => ({
-    centre: kneeBend.getPoint(t), depth, width, distal: THREE.MathUtils.smoothstep(t, -0.08, 1.07),
-  });
-  const thigh = articulatedCloth([
-    section(h, k, 0.34, 0.112, 0.097), section(h, k, 0.48, 0.102, 0.088),
-    section(h, k, 0.67, 0.087, 0.076), patella(0, 0.077, 0.070),
-    patella(0.20, 0.073, 0.067), patella(0.40, 0.072, 0.065),
-    patella(0.60, 0.072, 0.064), patella(0.80, 0.067, 0.062),
-    patella(1, 0.057, 0.058), section(k, a, 0.24, 0.051, 0.050, 1),
-  ], rig.bones.indexOf(hip), rig.bones.indexOf(knee), "breeches");
+  const cut = breechesCut(h, k, a);
+  const thigh = articulatedCloth(cut, rig.bones.indexOf(hip), rig.bones.indexOf(knee), "breeches");
   // Three rows per interval, ending where the boot takes over.
-  easeKnee(thigh, 2 * 3, 8 * 3);
+  easeKnee(thigh, 2 * 3, (cut.length - 2) * 3);
   const shaft = articulatedCloth([
     section(k, a, 0.151, 0.052, 0.051), section(k, a, 0.165, 0.068, 0.066),
     section(k, a, 0.180, 0.067, 0.065), section(k, a, 0.206, 0.063, 0.062),
@@ -952,7 +941,8 @@ export function wovenFabric(
         float edge = abs(abs(seam) - 0.0024);
         float aa = max(0.00025, fwidth(seam));
         float welt = (1.0 - smoothstep(0.0, 0.0012 + aa, edge)) * min(1.0, 0.0018 / aa);
-        float sewn = panel * smoothstep(-0.064, 0.01, vPanel.x);
+        float sewn = outside * smoothstep(-0.064, 0.01, vPanel.x) * smoothstep(0.027, 0.076, vHem)
+          * smoothstep(0.018, 0.043, vCuff.x);
         // Measure along the actual waist mesh so the narrow binding
         // stays parallel to the hem through the racing crouch.
         float hemAA = clamp(fwidth(vHem), 0.0005, 0.019);
@@ -1003,7 +993,7 @@ export function wovenFabric(
         // The two broad bias folds and their turnbacks share the flat
         // cutting pattern with tailorBreeches. Let the crease deepen
         // under load rather than sliding a texture across the thigh.
-        float drag = vPanel.x - 0.191 + 0.52 * vPanel.y + 0.014 * ease - 1.8 * vPanel.y * vPanel.y;
+        float drag = vPanel.x - 0.191 + (0.52 + 0.21 * ease) * vPanel.y + 0.014 * ease - 1.8 * vPanel.y * vPanel.y;
         vec2 clothPull = vec2(drag - 0.027, vBreech.y + 0.058);
         vec2 slack = vec2(vPanel.y + 0.026, vPanel.y + 0.066) / vec2(0.061, 0.045);
         vec2 gathered = exp(-slack * slack) * panel * (0.62 + 0.59 * compression);
@@ -1011,29 +1001,50 @@ export function wovenFabric(
         vec2 lineWidth = vec2(0.014, 0.012) + 0.65 * legAA;
         vec2 shaded = 1.0 - smoothstep(vec2(0.0), lineWidth, abs(clothPull));
         vec2 raised = 1.0 - smoothstep(vec2(0.0), lineWidth + 0.008, abs(clothPull + vec2(0.027, 0.026)));
-        float biasFold = dot(gathered, shaded - 0.41 * raised);
+        float biasFold = dot(gathered * vec2(0.61, 1.0), shaded - 0.41 * raised);
+        // The underside of the thigh splits into a small return and
+        // the hem rolls over the boot. Match the fitted surface, with
+        // the shadow on the underside of each raised lip.
+        float split = drag - 0.061 + 0.65 * (vPanel.y + 0.043);
+        float roll = vCuff.x - 0.048 + 0.082 * seam - ease * 0.003;
+        vec2 seams = vec2(split, roll);
+        vec2 span = vec2(0.010, 0.008) + fwidth(seams);
+        vec2 lips = 1.0 - smoothstep(vec2(0.0), span + 0.003, abs(seams));
+        vec2 valleys = 1.0 - smoothstep(vec2(0.0), span, abs(seams + vec2(0.020, 0.013)));
+        vec2 stress = vec2(panel * (1.0 - smoothstep(0.004, 0.057, abs(vPanel.y + 0.062))),
+          outside * (1.0 - 0.31 * smoothstep(0.005, 0.060, abs(seam + 0.013))));
+        float gathers = dot(stress * (valleys - 0.41 * lips), vec2(0.62 + 0.59 * compression, 1.0));
         float tucked = rear * (1.0 - smoothstep(0.018, 0.094, abs(cp.z))) * smoothstep(0.084, 0.215, vHem);
         float seatTurn = vHem - 0.180 + (0.29 + 0.06 * ease) * abs(cp.z);
         float drape = rear * (1.0 - smoothstep(0.004, 0.083, abs(abs(cp.z) - 0.155)))
           * (1.0 - smoothstep(0.0, 0.016 + hemAA, abs(seatTurn + 0.023)));
+        // The folded hip draws the seam at both ends. Cut the short
+        // returns off before either can cross the taut centre panel.
+        vec2 crease = vec2(vPanel.x - 0.223 + (0.39 + 0.19 * ease) * seam + 1.7 * seam * seam,
+          seatTurn - 0.059 + (0.33 + 0.14 * ease) * (abs(cp.z) - 0.13));
+        vec2 force = vec2(panel * smoothstep(0.002, 0.022, seam) * (1.0 - smoothstep(0.006, 0.050, abs(seam - 0.042))),
+          (1.0 - smoothstep(-0.036, 0.028, vPanel.x)) * (1.0 - smoothstep(0.009, 0.078, abs(abs(cp.z) - 0.134))));
+        vec2 backlight = smoothstep(vec2(0.0), vec2(0.020) + legAA, abs(crease))
+          - smoothstep(vec2(0.0), vec2(0.012) + legAA, abs(crease + vec2(0.025, -0.021)));
+        gathers += dot(force * vec2(1.0, 0.58), backlight) * (0.55 + 0.34 * compression);
         // The stitch and the narrow fold-over catch alternate bands of
         // light. The flat portion between hip and knee stays taut.
         float thread = 0.5 + 0.5 * cos(vPanel.x * 1640.0);
         float stitch = thread * (1.0 - smoothstep(0.0006, 0.0021, fwidth(vPanel.x)));
-        float piping = sewn * (1.0 - smoothstep(0.0, 0.003 + aa, abs(seam))) * min(1.0, 0.005 / aa);
-        float pressed = sewn * (1.0 - smoothstep(0.0, 0.005 + aa, abs(seam + 0.004)))
-          * min(1.0, 0.006 / aa);
-        diffuseColor.rgb *= 0.76 * (1.0 - sewn * welt * (0.23 - 0.13 * stitch) + 0.10 * piping - 0.08 * pressed
+        float piping = sewn * (1.0 - smoothstep(0.0, 0.004 + aa, abs(seam - 0.002))) * min(1.0, 0.007 / aa);
+        float pressed = sewn * (1.0 - smoothstep(0.0, 0.007 + aa, abs(seam + 0.007)))
+          * min(1.0, 0.010 / aa);
+        diffuseColor.rgb *= 0.76 * (1.0 - sewn * welt * (0.30 - 0.15 * stitch) + 0.14 * piping - 0.15 * pressed
           - 0.23 * tuck - 0.22 * dart + 0.10 * turn - 0.20 * returnShadow)
           * (1.0 - 0.36 * (1.0 - outside)) * (1.0 - knee * (0.10 + 0.14 * threads.g));
         diffuseColor.rgb *= (1.0 - 0.25 * binding - 0.15 * hem - 0.17 * centre - 0.076 * turned)
-          * (1.0 - 0.29 * opening)
+          * (1.0 - 0.40 * opening - 0.26 * gathers)
           * (1.0 - 0.22 * pull - 0.26 * diagonal + 0.14 * crest - 0.23 * (seatFold + pleats))
           * (1.0 - 0.30 * biasFold - 0.14 * tucked - 0.21 * drape);
         diffuseColor.rgb *= mix(vec3(1.0), vec3(0.86, 0.84, 0.81), sit);
-        ridge = 0.81 * tuck - 0.21 * piping + 0.19 * sewn * welt + 0.68 * dart - 0.40 * turn
+        ridge = 0.81 * tuck - 0.34 * piping + 0.19 * sewn * welt + 0.68 * dart - 0.40 * turn + 0.73 * gathers
           + 0.30 * hem + 0.53 * centre + 0.27 * turned
-          + 0.53 * pull + 0.18 * pressed + 0.67 * diagonal - 0.46 * crest + 0.84 * returnShadow
+          + 0.53 * pull + 0.31 * pressed + 0.67 * diagonal - 0.46 * crest + 0.84 * returnShadow
           + 0.77 * seatFold + 0.27 * pleats + 0.81 * biasFold + 0.66 * drape;
         finish = 0.03 + 0.09 * sit + 0.062 * pleats;
       #endif

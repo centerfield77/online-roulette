@@ -9,6 +9,25 @@ export const BREECHES_SIDES = 28;
 // its own volume under the tucked jacket even at full forward flexion.
 export const JACKET_HEM: [number, number, number, number] = [-0.142, 0.125, -0.078, 0.150];
 
+/** Close over the kneecap, roll out just above the top of the boot,
+ * then tuck inside. A ring centred on the joint itself makes a point. */
+export function breechesCut(hip: THREE.Vector3, knee: THREE.Vector3, ankle: THREE.Vector3) {
+  const bend = new THREE.QuadraticBezierCurve3(knee.clone().lerp(hip, 0.22), knee, knee.clone().lerp(ankle, 0.16));
+  const thigh = (t: number, depth: number, width: number) => ({
+    centre: hip.clone().lerp(knee, t), depth, width, distal: 0,
+  });
+  const patella = (t: number, depth: number, width: number) => ({
+    centre: bend.getPoint(t), depth, width, distal: THREE.MathUtils.smoothstep(t, -0.08, 1.07),
+  });
+  return [
+    thigh(0.34, 0.112, 0.097), thigh(0.48, 0.102, 0.088), thigh(0.67, 0.087, 0.076),
+    patella(0, 0.077, 0.070), patella(0.20, 0.073, 0.067), patella(0.40, 0.072, 0.065),
+    patella(0.60, 0.072, 0.064), patella(0.74, 0.069, 0.063), patella(0.88, 0.070, 0.069),
+    patella(1, 0.057, 0.058),
+    { centre: knee.clone().lerp(ankle, 0.24), depth: 0.051, width: 0.050, distal: 1 },
+  ];
+}
+
 /** The inside of a tightly bent knee turns through a smaller radius
  * than the leg itself. Bridge that fold without reversing the sweep.
  * Leave the outside of the kneecap and both end rings untouched. */
@@ -306,6 +325,12 @@ function tailorBreeches(g: THREE.BufferGeometry, seatRows: number[][], overlap: 
         const pinch = slack * THREE.MathUtils.smoothstep(distance, 0.018, 0.043)
           * (1 - THREE.MathUtils.smoothstep(distance, 0.140, 0.186));
         cuff.setXYZW(i, distance, distance - lower, distance - upper, pinch);
+        // The flat thigh pattern doubles back as it rounds the knee.
+        // Turn the outseam around that curve on the leg's own section,
+        // ending just forward of the side of the boot on both legs.
+        const calfSeam = -rear * 0.067 - 0.004 - 0.053 * distance;
+        breechPattern.setX(i, THREE.MathUtils.lerp(calfSeam, breechPattern.getX(i),
+          THREE.MathUtils.smootherstep(distance, 0.079, 0.202)));
         prev.copy(p);
       }
     }
@@ -353,16 +378,41 @@ function tailorBreeches(g: THREE.BufferGeometry, seatRows: number[][], overlap: 
       * (0.0038 * bump(tuck, 0.020) - 0.0021 * bump(tuck + 0.023, 0.017));
     // Bias folds sweep back from the outseam under the seat, dying
     // out over the taut front. Distances match the shader's pattern.
-    const drag = a - 0.191 + 0.52 * b + 0.014 * ease - 1.8 * b * b;
+    const drag = a - 0.191 + (0.52 + 0.21 * ease) * b + 0.014 * ease - 1.8 * b * b;
     const across = bump(b + 0.026, 0.061) * (1 - smooth(a, 0.264, 0.324));
-    const biasFold = across * (0.0056 * bump(drag, 0.025) - 0.0041 * bump(drag - 0.027, 0.018));
+    const biasFold = across * (0.0042 * bump(drag, 0.026) - 0.0027 * bump(drag - 0.027, 0.018));
+    // Cut a return into the underside of the thigh. Only the tip
+    // reaches the outseam, leaving the centre panel taut over the quad.
+    const split = drag - 0.061 + 0.65 * (b + 0.043);
+    const returnFold = bump(b + 0.062, 0.036)
+      * (0.0043 * bump(split, 0.019) - 0.0032 * bump(split + 0.020, 0.012));
+    // The folded seam stands above the stretched panel. A softer
+    // turn of cloth overlaps the boot, anchored underneath its rim.
+    const seam = breechPattern.getX(i);
+    const binding = smooth(a, -0.066, 0.005) * smooth(cuff.getX(i), 0.018, 0.051)
+      * (0.0023 * bump(seam - 0.002, 0.011) - 0.0013 * bump(seam + 0.012, 0.010));
+    // Short darts rise from the side seam over the quad. They flatten
+    // towards the crest of the thigh where the fabric is in tension.
+    const dart = a - 0.223 + (0.39 + 0.19 * ease) * seam + 1.7 * seam * seam;
+    const front = bump(seam - 0.042, 0.031) * smooth(seam, 0.002, 0.022);
+    const stretch = front * (0.0041 * bump(dart, 0.024) - 0.0026 * bump(dart + 0.025, 0.016));
+    // A broad, shallower return from the rear waistband pulls towards
+    // the lifted thigh. Keep it off the centre seam and the seat itself.
+    const draw = tuck - 0.059 + (0.33 + 0.14 * ease) * (Math.abs(p.z) - 0.13);
+    const sidePanel = bump(Math.abs(p.z) - 0.134, 0.050) * (1 - smooth(a, -0.036, 0.028));
+    const hipRoll = sidePanel * (0.0035 * bump(draw, 0.022) - 0.0021 * bump(draw - 0.021, 0.016));
+    const roll = cuff.getX(i) - 0.048 + 0.082 * seam - ease * 0.003;
+    const lip = (0.0063 * bump(roll, 0.011) - 0.0021 * bump(roll - 0.017, 0.009))
+      * (0.69 + 0.31 * bump(seam + 0.013, 0.046));
     const grip = bump(a - 0.086, 0.087) * bump(b + 0.066, 0.045);
     const underSeat = grip * (0.005 * bump(crease + 0.084, 0.024) - 0.004 * bump(crease + 0.058, 0.018));
     // A deep crouch returns slack to the side of the thigh and knee.
     // Pin the overlap, patella and boot opening in both shapes.
     const slack = taut * smooth(cuff.getX(i), 0.006, 0.038)
-      * (gathered + outer * (hip + hemFold + pinch + knee + biasFold + underSeat));
-    const height = welt + smooth(band[i], 0.018, 0.052) * shape + taut * (seat + waist + outer * thigh) + 0.86 * slack;
+      * (gathered + hipRoll + outer * (hip + hemFold + pinch + knee + biasFold + underSeat + returnFold
+        + 0.29 * lip + stretch));
+    const height = welt + smooth(band[i], 0.018, 0.052) * shape
+      + taut * (seat + waist + outer * (thigh + binding + lip)) + 0.86 * slack;
     p.addScaledVector(prev.fromBufferAttribute(normal, i), height);
     position.setXYZ(i, p.x, p.y, p.z);
     const side = p.z < 0 ? 0 : 1;

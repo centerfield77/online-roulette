@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { sweptForm } from "../horseAnatomy";
-import { BREECHES_SIDES, easeKnee, makeBreeches } from "../jockeyBreeches";
+import { BREECHES_SIDES, breechesCut, easeKnee, makeBreeches } from "../jockeyBreeches";
 import { JockeyArticulation, type JockeyPoseInput } from "../jockeyPose";
 import { cutJacket, fillJacket } from "../jockeySilks";
 
@@ -59,18 +59,16 @@ function dressedRider(cut = 0) {
   torso.scale.set(1.03, 1.23, 1.05);
   rig.chest.add(torso);
   const thighs = rig.sides.map(({ hip, knee, ankle }) => {
-    const start = hip.position.clone().lerp(knee.position, 0.34);
-    const cuff = knee.position.clone().lerp(ankle.position, 0.24);
-    const tube = sweptForm([
-      [start.x, start.y, start.z, 0.10, 0.09],
-      [knee.position.x, knee.position.y, knee.position.z, 0.07, 0.06],
-      [cuff.x, cuff.y, cuff.z, 0.05, 0.05],
-    ], BREECHES_SIDES);
+    const cut = breechesCut(hip.position, knee.position, ankle.position);
+    const tube = sweptForm(cut.map(({ centre: p, depth, width }) => [p.x, p.y, p.z, depth, width]), BREECHES_SIDES);
+    easeKnee(tube, 2 * 3, (cut.length - 2) * 3);
     const uv = tube.getAttribute("uv"), bones: number[] = [], weights: number[] = [];
     for (let i = 0; i < uv.count; i++) {
-      const t = uv.getY(i);
+      const row = (1 - uv.getY(i)) * (cut.length - 1);
+      const a = Math.min(cut.length - 2, Math.floor(row));
+      const t = THREE.MathUtils.lerp(cut[a].distal, cut[a + 1].distal, row - a);
       bones.push(rig.bones.indexOf(hip), rig.bones.indexOf(knee), 0, 0);
-      weights.push(t, 1 - t, 0, 0);
+      weights.push(1 - t, t, 0, 0);
     }
     tube.setAttribute("skinIndex", new THREE.Uint16BufferAttribute(bones, 4));
     tube.setAttribute("skinWeight", new THREE.Float32BufferAttribute(weights, 4));
@@ -161,6 +159,28 @@ describe("騎手の上着とキュロットの縫い目", () => {
         }
         expect(end).toBeGreaterThan(0);
       }
+    }
+  });
+
+  it("ブーツの縁で裾が折り返し、膝を曲げても脇縫いが膝頭に回り込まない", () => {
+    const { position, cuffDistance, breechPattern } = trousers.geometry.attributes;
+    const ends = inspectSurface(trousers.geometry).filter(ring => ring.every(i => cuffDistance.getX(i) === 0));
+    expect(ends).toHaveLength(2);
+    for (const ring of ends) {
+      const start = Math.min(...ring);
+      const a = new THREE.Vector3(), b = new THREE.Vector3();
+      const radius = (i: number) => a.fromBufferAttribute(position, i)
+        .distanceTo(b.fromBufferAttribute(position, i + BREECHES_SIDES / 2)) * 0.5;
+      const cuff = start + BREECHES_SIDES / 4;
+      expect(radius(cuff)).toBeLessThan(0.056);
+      let lip = 0;
+      for (let i = cuff; cuffDistance.getX(i) < 0.073; i -= BREECHES_SIDES) {
+        lip = Math.max(lip, radius(i));
+        expect(Math.abs(breechPattern.getX(i))).toBeLessThan(0.012);
+        expect(breechPattern.getX(i - BREECHES_SIDES / 4)).toBeGreaterThan(0.036);
+      }
+      expect(lip).toBeGreaterThan(0.068);
+      expect(lip).toBeLessThan(0.086);
     }
   });
 
