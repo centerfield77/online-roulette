@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { contour, sweptForm } from "../horseAnatomy";
-import { BREECHES_SIDES, JACKET_HEM, makeBreeches } from "../jockeyBreeches";
+import { BREECHES_SIDES, easeKnee, JACKET_HEM, makeBreeches } from "../jockeyBreeches";
 import { JockeyArticulation, type JockeyPoseInput } from "../jockeyPose";
 
 function components(neighbours: Map<number, number[]>) {
@@ -97,6 +97,38 @@ const poses: [string, JockeyPoseInput][] = [
 describe("騎手の上着とキュロットの縫い目", () => {
   const { rider, rig, torso, trousers } = dressedRider();
 
+  it("膝裏の布が折り返さず、膝頭の形と裾を保つ", () => {
+    const tube = sweptForm([
+      [0.16, 0.12, 0.19, 0.083, 0.075], [0.28, 0.02, 0.19, 0.071, 0.064],
+      [0.30, -0.007, 0.19, 0.068, 0.062], [0.25, -0.061, 0.19, 0.060, 0.057],
+    ], BREECHES_SIDES);
+    const p = tube.getAttribute("position"), original = p.clone();
+    easeKnee(tube, 0, 9);
+    const v = new THREE.Vector3();
+    const inside = (row: number) => new THREE.Vector3().fromBufferAttribute(p, (row + 0.5) * BREECHES_SIDES);
+    const span = inside(9).sub(inside(0));
+    for (let row = 1; row <= 9; row++) {
+      expect(inside(row).sub(inside(row - 1)).dot(span)).toBeGreaterThan(0);
+    }
+    for (let i = 0; i < p.count; i++) {
+      if (i < BREECHES_SIDES || i >= BREECHES_SIDES * 9 || !(i % BREECHES_SIDES)) {
+        expect(v.fromBufferAttribute(p, i)).toEqual(new THREE.Vector3().fromBufferAttribute(original, i));
+      }
+    }
+    tube.dispose();
+  });
+
+  it("ウエストの縫い目を上着の裾全周から測り、重なり部分は内側に保つ", () => {
+    const distance = trousers.geometry.getAttribute("hemDistance");
+    expect(distance.count).toBe(trousers.geometry.getAttribute("position").count);
+    for (let col = 0; col < BREECHES_SIDES; col++) {
+      expect(distance.getX(col)).toBe(0);
+      expect(distance.getX(col + BREECHES_SIDES)).toBeLessThan(0);
+      const welt = distance.getX(col + 2 * BREECHES_SIDES);
+      expect(welt).toBeGreaterThan(0.01);
+      expect(welt).toBeLessThan(0.03);
+    }
+  });
   it("腰と左右の腿が辺を共有する一枚の面で、開口はウエストと左右の裾だけ", () => {
     const openings = inspectSurface(trousers.geometry);
     expect(openings).toHaveLength(3);

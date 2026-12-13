@@ -10,7 +10,7 @@ import { shapeElbow } from "./jockeyElbow";
 import { shadeClothes } from "./jockeyShade";
 import { fitRiderContact, goggleStud, helmetCover, helmetElastic, poseRiderFace, racingGoggle } from "./jockeyHeadgear";
 import type { createRiderFace } from "./horsePortraits";
-import { BREECHES_SIDES, makeBreeches } from "./jockeyBreeches";
+import { BREECHES_SIDES, easeKnee, makeBreeches } from "./jockeyBreeches";
 import { cutJacket, gatherSleeve, sewSleeve, SLEEVE_SIDES } from "./jockeySilks";
 import { centroidColors } from "./centroidColors";
 import { JockeyArticulation, type JockeyPoseInput, type JockeySide } from "./jockeyPose";
@@ -128,13 +128,21 @@ function fitClothes(rig: JockeyArticulation, limb: JockeySide, seed: number, tor
   const {hip, knee, ankle, shoulder, elbow, wrist} = limb;
   const h = hip.position, k = knee.position, a = ankle.position;
   const s = shoulder.position, e = elbow.position;
+  // The cloth follows a curve around the bent knee. A station exactly
+  // at the joint makes the front of the breeches fold to a sharp corner.
+  const kneeBend = new THREE.QuadraticBezierCurve3(k.clone().lerp(h, 0.22), k, k.clone().lerp(a, 0.16));
+  const patella = (t: number, depth: number, width: number): CrossSection => ({
+    centre: kneeBend.getPoint(t), depth, width, distal: THREE.MathUtils.smoothstep(t, -0.08, 1.07),
+  });
   const thigh = articulatedCloth([
     section(h, k, 0.34, 0.112, 0.097), section(h, k, 0.48, 0.102, 0.088),
-    section(h, k, 0.67, 0.087, 0.076), section(h, k, 0.80, 0.076, 0.070, 0.04),
-    section(h, k, 0.91, 0.071, 0.065, 0.18), section(h, k, 0.99, 0.068, 0.064, 0.47),
-    section(k, a, 0.075, 0.062, 0.062, 0.81),
-    section(k, a, 0.17, 0.055, 0.057, 1), section(k, a, 0.24, 0.051, 0.050, 1),
+    section(h, k, 0.67, 0.087, 0.076), patella(0, 0.077, 0.070),
+    patella(0.20, 0.073, 0.067), patella(0.40, 0.072, 0.065),
+    patella(0.60, 0.072, 0.064), patella(0.80, 0.067, 0.062),
+    patella(1, 0.057, 0.058), section(k, a, 0.24, 0.051, 0.050, 1),
   ], rig.bones.indexOf(hip), rig.bones.indexOf(knee), "breeches");
+  // Three rows per interval, ending where the boot takes over.
+  easeKnee(thigh, 2 * 3, 8 * 3);
   const shaft = articulatedCloth([
     section(k, a, 0.151, 0.052, 0.051), section(k, a, 0.165, 0.068, 0.066),
     section(k, a, 0.180, 0.067, 0.065), section(k, a, 0.206, 0.063, 0.062),
@@ -555,8 +563,12 @@ export function wovenFabric(
   const strain = new THREE.Uniform(new THREE.Vector2());
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, noise3DUniform(), { uGather: { value: relief }, uStrain: strain, uSand, uSpray, uGroom });
-    const panel = "centroid varying vec2 vPanel; centroid varying vec3 vClothPoint;\n";
-    shader.vertexShader = panel + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vPanel = uv; vClothPoint = position;');
+    const trousers = cut === "breeches";
+    const panel = "centroid varying vec2 vPanel; centroid varying vec3 vClothPoint;\n"
+      + (trousers ? "centroid varying float vHem;\n" : "");
+    shader.vertexShader = panel + (trousers ? "attribute float hemDistance;\n" : "")
+      + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vPanel = uv; vClothPoint = position;'
+        + (trousers ? ' vHem = hemDistance;' : ''));
     const uniforms = "uniform float uGather; uniform vec2 uStrain; uniform vec2 uSand; uniform float uSpray; uniform vec3 uGroom;\n";
     shader.fragmentShader = '#define WEAVE_' + cut.toUpperCase() + '\n' + NOISE3D_GLSL + panel + uniforms + shader.fragmentShader.replace('#include <color_fragment>', `
       #include <color_fragment>
@@ -726,31 +738,50 @@ export function wovenFabric(
         // becomes sub-pixel, keeping the white fabric clean in a long shot.
         float knee = smoothstep(0.26, 0.419, vPanel.x);
         float outside = smoothstep(0.105, 0.167, abs(cp.z));
-        float panel = outside * (1.0 - knee) * smoothstep(-0.075, 0.024, vPanel.x);
+        float panel = outside * (1.0 - knee) * smoothstep(0.027, 0.076, vHem);
         float seam = vPanel.y + 0.008 * sin(13.5 * vPanel.x) - 0.015;
         float edge = abs(abs(seam) - 0.004);
         float aa = max(0.00025, fwidth(seam));
         float welt = (1.0 - smoothstep(0.0, 0.0018 + aa, edge)) * min(1.0, 0.0028 / aa);
-        // The stretch panel lies taut along the thigh. Short oblique folds
-        // fan out beside the knee and under the waistband as the leg flexes.
-        float upper = (1.0 - smoothstep(0.022, 0.149, abs(vPanel.x - 0.026)));
-        float pull = 0.86 * knee + 0.42 * upper;
-        float arc = 143.0 * vPanel.x + (42.0 + 105.0 * upper) * vPanel.y
-          + 1.9 * sin(38.0 * vPanel.y + 7.0 * vPanel.x) - 1.6 * sin(31.0 * vPanel.x + 14.0 * cp.z);
-        float resolved = 1.0 - smoothstep(0.74, 3.0, fwidth(arc));
-        float tuck = pull * resolved * pow(0.5 + 0.5 * sin(arc), 5.0);
-        // Longer folds run along the quadriceps and break up at the
-        // outseam. The inside of the bent knee gathers into finer darts.
-        float diagonal = 69.0 * vPanel.x - 112.0 * vPanel.y + 1.8 * sin(28.0 * vPanel.x + 7.0 * vPanel.y);
-        float crease = (1.0 - smoothstep(0.54, 2.7, fwidth(diagonal))) * (1.0 - 0.37 * upper) *
-          (0.44 + 0.44 * sin(14.0 * vPanel.y + 12.0 * vPanel.x)) * outside;
-        float dart = crease * pow(0.5 + 0.5 * cos(diagonal), 5.0);
+        // Measure along the actual waist mesh so the narrow binding
+        // stays parallel to the hem through the racing crouch.
+        float hemAA = clamp(fwidth(vHem), 0.0005, 0.019);
+        float binding = 1.0 - smoothstep(0.025, 0.034, vHem);
+        float hem = (1.0 - smoothstep(0.001, 0.004 + hemAA, abs(vHem - 0.032))) * min(1.0, 0.007 / hemAA);
+        float rear = 1.0 - smoothstep(0.016, 0.109, vPanel.x);
+        float centre = rear * smoothstep(0.025, 0.046, vHem) *
+          (1.0 - smoothstep(0.0008, 0.0045 + fwidth(cp.z), abs(cp.z)));
+        float yoke = vHem - 0.104 + 0.21 * abs(cp.z);
+        float turned = (1.0 - smoothstep(0.002, 0.009 + hemAA, abs(yoke))) * rear;
+        float sit = smoothstep(0.118, 0.218, vHem) * (1.0 - smoothstep(-0.09, 0.05, vPanel.y));
+        // Follow the shared hip and knee relief. The bent knee is taut
+        // in front, leaving only short converging folds on the side.
+        float legAA = clamp(length(fwidth(vPanel)), 0.0005, 0.012);
+        float hip = vPanel.x - 0.088 + 0.41 * vPanel.y - 0.023 * sin(24.0 * vPanel.y - 1.5);
+        float draw = vPanel.x - 0.333 + 0.41 * vPanel.y;
+        float tighten = outside * (1.0 - smoothstep(0.024, 0.104, vPanel.y)) * smoothstep(-0.058, -0.008, vPanel.y);
+        float tuck = tighten * (1.0 - smoothstep(0.002, 0.012 + legAA, abs(draw + 0.018)));
+        float dart = panel * (1.0 - smoothstep(0.002, 0.016 + legAA, abs(hip - 0.032)))
+          * (1.0 - smoothstep(0.018, 0.085, abs(vPanel.y)));
+        float gathering = vPanel.x + 0.145 * vPanel.y - 0.023 * sin(31.0 * vPanel.y);
+        float kneeFold = smoothstep(0.221, 0.306, vPanel.x) * (1.0 - smoothstep(0.386, 0.442, vPanel.x));
+        float ripple = 0.5 + 0.5 * sin(153.0 * gathering);
+        float bunching = kneeFold * pow(ripple, 4.0) * (1.0 - smoothstep(0.005, 0.018, fwidth(gathering)))
+          * (0.32 + 0.68 * smoothstep(-0.04, 0.074, vPanel.y)) * (0.34 + 0.66 * outside);
+        float sideFold = vPanel.y + 0.042 + 0.018 * sin(25.0 * vPanel.x + 0.42);
+        float longFold = panel * (1.0 - smoothstep(0.001, 0.016 + aa, abs(sideFold)))
+          * (1.0 - smoothstep(0.22, 0.30, vPanel.x));
+        float thread = 0.5 + 0.5 * cos(vPanel.x * 1150.0);
+        float stitch = thread * (1.0 - smoothstep(0.0006, 0.0025, fwidth(vPanel.x)));
         float piping = 1.0 - smoothstep(0.0, 0.004 + aa, abs(seam));
-        diffuseColor.rgb *= 0.76 * (1.0 - 0.42 * panel * welt - 0.34 * tuck - 0.24 * dart)
-          * (1.0 - 0.43 * (1.0 - outside)) * (1.0 - knee * (0.15 + 0.15 * threads.g));
-        diffuseColor.rgb *= mix(vec3(1.0), vec3(0.76, 0.73, 0.69), upper * (1.0 - smoothstep(0.01, 0.08, seam)));
-        ridge = 0.93 * tuck - 0.32 * panel * piping + 0.31 * panel * welt + 0.81 * dart;
-        finish = 0.064;
+        diffuseColor.rgb *= 0.71 * (1.0 - panel * welt * (0.36 - 0.19 * stitch) - 0.16 * tuck - 0.17 * dart)
+          * (1.0 - 0.36 * (1.0 - outside)) * (1.0 - knee * (0.10 + 0.14 * threads.g));
+        diffuseColor.rgb *= (1.0 - 0.11 * binding - 0.33 * hem - 0.21 * centre - 0.14 * turned)
+          * (1.0 - 0.18 * bunching - 0.16 * longFold);
+        diffuseColor.rgb *= mix(vec3(1.0), vec3(0.78, 0.76, 0.74), sit);
+        ridge = 0.88 * tuck - 0.30 * panel * piping + 0.32 * panel * welt + 0.79 * dart
+          + 0.65 * hem + 0.72 * centre + 0.61 * turned + 0.76 * bunching + 0.73 * longFold;
+        finish = -0.048 + 0.11 * sit + 0.072 * bunching;
       #endif
       // Accumulated kickback is shared with the muzzle. Sample the fabric
       // before skinning so the flecks remain on the same folds in replays.
