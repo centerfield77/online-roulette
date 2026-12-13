@@ -113,7 +113,9 @@ export function sampleRaceViewer(
   const enthusiasm = ease(energy, 0.07, 0.63);
   const reaction = (cheering ? 0.24 + 0.76 * enthusiasm : lens ? 0.08 : 0.45) * action;
   const attention = near * watching;
-  const glance = (paper || phone ? 0.47 + 0.13 * check : 0.04 + 0.12 * check) * (1 - attention)
+  // The last part of looking down at a screen is eye movement. Keep
+  // the chin above the raised winter collar even between bursts.
+  const glance = (paper || phone ? 0.37 + 0.066 * check : 0.04 + 0.12 * check) * (1 - attention)
     + (lens ? 0.44 * passed * review : 0);
   const ready = 0.22 * Math.sin(1.3 * time + phase) + 0.07 * scan;
   // Heads lead the body very slightly as each viewer picks up a

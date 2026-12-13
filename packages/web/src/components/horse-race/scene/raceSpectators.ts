@@ -38,7 +38,7 @@ const varying = /* glsl */ `
   varying vec4 vOutfit;
   centroid varying vec4 vCloth;
   varying vec4 vMood;
-  varying vec2 vLandmarks;
+  varying vec3 vLandmarks;
   varying vec4 vTraits;
   centroid varying vec3 vLight;
 `;
@@ -170,7 +170,7 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, supp
         vPortrait = vec4(landmarks.xyz, index);
         float chin = (floor(id * 0.25) + 1.0) * 313.5 - 7.0;
         float faceScale = (chin - vPortrait.y) / 1.04;
-        vLandmarks = vec2((landmarks.w - vPortrait.y) / faceScale, faceScale);
+        vLandmarks = vec3((landmarks.w - vPortrait.y) / faceScale, faceScale, smoothstep(0.16,0.39,pose.y));
         vMood = vec4(mood.xyz, pose.x);
         vCloth = vec4(position, style.z);
         vOutfit = outfit;
@@ -227,7 +227,9 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, supp
         if (part == 2.0 || footwear) {
           // Stagger the feet without moving the hems off the shoes. The
           // softer knee follows the forward lean, the other supports it.
-          float side = sign(position.x);
+          // A wide trouser cuff can cross the centreline. Its inner edge
+          // must still move with the same ankle as the rest of the leg.
+          float side = footwear ? sign(position.x) : surface.y;
           float ankle = 1.0 - smoothstep(0.15,0.81,position.y);
           transformed.x += ankle * side * (style.x * ${spread} - 0.018);
           transformed.z += ankle * side * (style.y * ${stagger} - 0.245);
@@ -371,8 +373,11 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, supp
           // Coat width varies more than skull width. Limit the inherited
           // stretch, keeping the ears, hairline and cap on the same head.
           float build = length(instanceMatrix[0].xyz) / length(instanceMatrix[1].xyz);
-          transformed.x *= 0.928 / mix(1.0, build, 0.76);
-          transformed.y = 1.457 + (transformed.y - 1.49) * (1.003 + 0.093 * traits.y);
+          transformed.x *= 0.968 / mix(1.0, build, 0.76);
+          // Keep the eye on the camera finder. Leave room for the chin
+          // to tilt over the scarf on readers and phone users.
+          float rest = camera ? 1.457 : 1.469;
+          transformed.y = rest + (transformed.y - 1.49) * (1.006 + 0.086 * traits.y);
         }
         float follow = head ? 1.0 : 0.0;
         if (part == 12.0) follow = smoothstep(1.409, 1.528, position.y);
@@ -487,6 +492,7 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, supp
           // The gaze follows the pan, but leave the corners of the
           // eyes and eyebrows stationary.
           p.x -= 0.021 * vMood.w * eye * eyelid;
+          p.y -= 0.037 * vLandmarks.z * eye * eyelid;
           // Raised cheeks narrow the lower lid. Between calls the brow
           // settles independently from the blink.
           p.y += eye * (0.032 * vMood.z * smoothstep(-0.03,0.08,p.y) * eyelid
@@ -792,7 +798,7 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, supp
 
 export function createRaceViewers(
   viewers: RaceViewer[], atlas: THREE.Texture, uniforms: RaceCrowd,
-  apronY: number,
+  apronY: number, infield: RaceViewer[] = [],
 ) {
   const group = new THREE.Group();
   const resources: { dispose(): void }[] = [];
@@ -804,16 +810,14 @@ export function createRaceViewers(
     return texture;
   };
   const material = makeViewerMaterial(atlas, loadFaces("stand-portraits"), loadFaces("stand-supporter-faces"), uniforms);
-  const shadow = createSceneryShade(viewers.length * 3, 0.78);
+  const shadow = createSceneryShade((viewers.length + infield.length) * 3, 0.78);
   const shade = new THREE.Object3D();
   const shape = new THREE.Object3D(), tint = new THREE.Color();
   const updates: (() => void)[] = [];
   const batches: THREE.InstancedMesh[] = [];
+  const infieldBatches: THREE.InstancedMesh[] = [];
   let seed = 1806, count = 0;
   const random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
-  // Pick neighbours before grouping by gesture, so batching cannot put
-  // identical faces or the same bright coat side by side at the rail.
-  const looks = assignRaceLooks(viewers, outerwear.length, random);
   // Bake the sleeve normals just once per gesture and detail level.
   // Sections share the immutable vertex buffers, keeping their own
   // per-person attributes and bounds. All are retired with this group.
@@ -821,9 +825,9 @@ export function createRaceViewers(
   // Tight spatial batches let Three skip most of the front row when the
   // camera pans to one section. Simpler meshes behind the rail keep the
   // same animated head and gestures at a lower cost.
-  function sector(people: RaceViewer[], style: Gesture) {
+  function sector(people: RaceViewer[], style: Gesture, looks: ReturnType<typeof assignRaceLooks>) {
     if (!people.length) return;
-    const detailed = people[0].terraceY === undefined;
+    const detailed = people[0].infield || people[0].terraceY === undefined;
     const key = style + (detailed ? "-rail" : "-terrace");
     let source = shapes.get(key);
     if (!source) {
@@ -844,7 +848,7 @@ export function createRaceViewers(
     const pose = attribute("pose").setUsage(THREE.DynamicDrawUsage);
     const mood = attribute("mood").setUsage(THREE.DynamicDrawUsage);
     people.forEach((viewer, i) => {
-      const height = 0.91 + 0.16 * random(), width = height * (0.83 + 0.24 * random());
+      const height = (viewer.infield ? 0.95 : 0.91) + 0.16 * random(), width = height * (0.83 + 0.24 * random());
       const floor = viewer.terraceY ?? apronY;
       shape.position.set(viewer.x, floor - 0.01 * height, viewer.z);
       shape.rotation.y = viewer.yaw;
@@ -862,7 +866,7 @@ export function createRaceViewers(
       variant.setXYZW(i, build, stride, cloth[4], 4 * look.face + accessory + pan);
       // Sole contacts and one soft shadow in the sun direction share
       // one batch. Upper steps clip the extent of the cast shadow.
-      const reach = floor === apronY ? height : 0.33;
+      const reach = viewer.infield || floor === apronY ? height : 0.33;
       shade.position.set(viewer.x + 0.53*reach, floor + 0.004, viewer.z + 0.49*reach);
       shade.scale.set(1.06*width, 1, 2.42*reach);
       shade.rotation.y = 0.824;
@@ -891,22 +895,27 @@ export function createRaceViewers(
     mesh.boundingSphere!.radius += 0.65;
     cullStaticBatch(mesh, 0.8);
     group.add(mesh);
-    batches.push(mesh);
+    (people[0].infield ? infieldBatches : batches).push(mesh);
     resources.push(geometry, mesh);
   }
-  for (const style of gestures) {
-    const sections = new Map<number, RaceViewer[]>();
-    for (const viewer of viewers) {
-      if (viewer.gesture !== style) continue;
-      const slot = viewer.terraceY === undefined ? Math.floor(viewer.x / 54) : -1 - Math.floor(viewer.x / 24);
-      const section = sections.get(slot);
-      if (section) section.push(viewer);
-      else sections.set(slot, [viewer]);
+  // Share geometry and textures across the course. Keep the two sides'
+  // bounds, nearest neighbours, and lighting grids independent.
+  for (const crowd of [viewers, infield]) {
+    const looks = assignRaceLooks(crowd, outerwear.length, random);
+    for (const style of gestures) {
+      const sections = new Map<number, RaceViewer[]>();
+      for (const viewer of crowd) {
+        if (viewer.gesture !== style) continue;
+        const slot = viewer.terraceY === undefined ? Math.floor(viewer.x / 54) : -1 - Math.floor(viewer.x / 24);
+        const section = sections.get(slot);
+        if (section) section.push(viewer);
+        else sections.set(slot, [viewer]);
+      }
+      for (const people of sections.values()) sector(people, style, looks);
     }
-    for (const people of sections.values()) sector(people, style);
   }
   group.add(shadow);
   resources.push(material, shadow);
-  return { group, batches, update() { for (const update of updates) update(); },
+  return { group, batches, infieldBatches, update() { for (const update of updates) update(); },
     dispose() { for (const resource of resources) resource.dispose(); } };
 }

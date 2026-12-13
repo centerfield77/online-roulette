@@ -41,8 +41,7 @@ it.each(gestures)("keeps rounded fingertips on nearby %s viewers and people hold
     for (let i = 0; i < surface.count; i++) {
       if (surface.getW(i) === 9 && surface.getY(i) === -2) tips.push(i);
     }
-    const digits = gesture === "coat" ? 5 : 10;
-    const sides = tips.length / digits;
+    const sides = tips.length / 10;
     if (detailed) expect(sides).toBeGreaterThanOrEqual(6);
     else if (gesture === "camera" || gesture === "paper" || gesture === "cap" || gesture === "coat") expect(sides).toBe(5);
     else expect(tips).toHaveLength(0);
@@ -56,6 +55,75 @@ it.each(gestures)("keeps rounded fingertips on nearby %s viewers and people hold
   }
 });
 
+it.each(gestures)("attaches every %s trouser triangle to a single foot, including across the midline", gesture => {
+  const geometry = raceViewerShape(gesture, true);
+  const {position, surface} = geometry.attributes;
+  const triangles = geometry.getIndex()!;
+  const feet = new Set<number>();
+  for (let i=0; i<triangles.count; i+=3) {
+    const a = triangles.getX(i);
+    if (surface.getW(a) !== 2) continue;
+    const leg = surface.getY(a);
+    feet.add(leg);
+    expect(surface.getY(triangles.getX(i+1))).toBe(leg);
+    expect(surface.getY(triangles.getX(i+2))).toBe(leg);
+    if (Math.abs(position.getX(a)) > 0.04) expect(Math.sign(position.getX(a))).toBe(leg);
+  }
+  expect(feet).toEqual(new Set([-1,1]));
+  geometry.dispose();
+});
+
+it.each([true,false])("keeps the thighs inside the coat through the full hem drop (detailed=%s)", detailed => {
+  const geometry = raceViewerShape("coat", detailed);
+  const {position, surface} = geometry.attributes;
+  const triangles = geometry.getIndex()!;
+  const jacket: Vector3[] = [];
+  for (let i=0; i<position.count; i++) {
+    if (surface.getW(i) === 1) jacket.push(new Vector3().fromBufferAttribute(position,i));
+  }
+  const hem = Math.min(...jacket.map(v => v.y));
+  const rim = jacket.filter(v => v.y === hem);
+  const halfWidth = Math.max(...rim.map(v => v.x));
+  const front = Math.max(...rim.map(v => v.z)), back = Math.min(...rim.map(v => v.z));
+  for (const drop of [0,0.075,0.15]) {
+    let reach = 0;
+    for (let i=0; i<triangles.count; i+=3) {
+      if (surface.getW(triangles.getX(i)) !== 2) continue;
+      for (let k=0; k<3; k++) {
+        const a = new Vector3().fromBufferAttribute(position, triangles.getX(i+k));
+        const b = new Vector3().fromBufferAttribute(position, triangles.getX(i+(k+1)%3));
+        if (a.y >= hem-drop || b.y < hem-drop) continue;
+        const p = a.lerp(b, (hem-drop-a.y)/(b.y-a.y));
+        reach = Math.max(reach, Math.hypot(p.x/halfWidth, (2*p.z-front-back)/(front-back)));
+      }
+    }
+    expect(reach).toBeGreaterThan(0);
+    expect(reach).toBeLessThan(0.9);
+  }
+  geometry.dispose();
+});
+
+it.each([true,false])("keeps the spare hand attached below the cuff as the phone rises (detailed=%s)", detailed => {
+  const geometry = raceViewerShape("coat", detailed);
+  const {position, lift, surface} = geometry.attributes;
+  const cuff: Vector3[] = [], hand: Vector3[] = [], tips: Vector3[] = [];
+  for (let i=0; i<position.count; i++) {
+    const part = surface.getW(i);
+    if ((part !== 7 && part !== 9) || position.getX(i) >= 0) continue;
+    const point = new Vector3().fromBufferAttribute(position, i);
+    (part === 7 ? cuff : hand).push(point);
+    if (part === 9 && surface.getY(i) === -2) tips.push(point);
+    expect(new Vector3().fromBufferAttribute(lift, i).length()).toBeLessThan(1e-6);
+  }
+  expect(tips.length).toBe(5 * (detailed ? 7 : 5));
+  const edge = Math.min(...cuff.map(v => v.y));
+  expect(Math.max(...tips.map(v => v.y))).toBeLessThan(edge-0.04);
+  expect(Math.max(...hand.map(v => v.y))).toBeGreaterThan(edge);
+  const gap = Math.min(...cuff.filter(v => v.y < edge+0.03).flatMap(v => hand.map(h => v.distanceTo(h))));
+  expect(gap).toBeLessThan(0.012);
+  geometry.dispose();
+});
+
 it.each(["cap","coat"] as const)("holds both faces of the %s phone throughout the lift", gesture => {
   for (const detailed of [true,false]) {
     const geometry = raceViewerShape(gesture,detailed);
@@ -66,6 +134,7 @@ it.each(["cap","coat"] as const)("holds both faces of the %s phone throughout th
       for (let i=0;i<position.count;i++) {
         const part = surface.getW(i);
         if (part !== 10 && !(part === 9 && surface.getY(i) === -2)) continue;
+        if (gesture === "coat" && part === 9 && position.getX(i) < 0) continue;
         const p = new Vector3().fromBufferAttribute(position,i)
           .addScaledVector(new Vector3().fromBufferAttribute(lift,i),phase);
         expect(Math.abs(p.x - centre)).toBeLessThan(0.043);

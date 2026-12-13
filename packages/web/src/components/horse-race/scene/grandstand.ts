@@ -4,7 +4,7 @@ import {
   addCrowdShadows, createCrowdVariants, createSpectatorGeometry, createCrowdMaterial,
   createFacadeMaterial, createRoofMaterial, createSeatMaterial,
 } from "./stands";
-import { pavilion } from "./infieldLayout";
+import { pavilionSpectators } from "./pavilionSpectators";
 import { cullStaticBatch } from "./staticBatch";
 import { createRaceViewers } from "./raceSpectators";
 import { bakeCrowdLight } from "./crowdLight";
@@ -344,34 +344,27 @@ export function createGrandstand(finishX: number, uniforms: CourseUniforms,
   positions.forEach((m, i) => { people.setMatrixAt(i, m); people.setColorAt(i, colors[i]); });
   addCrowdShadows(people, apronStart);
   cullStaticBatch(people, 1.1);
-  const frontRow = own(createRaceViewers([...foreground, ...nearby], crowdMaterial.map!, crowdUniforms, apronY));
+  const { models, portraits } = pavilionSpectators(groundAt);
+  const frontRow = own(createRaceViewers([...foreground, ...nearby], crowdMaterial.map!, crowdUniforms, apronY, models));
   bakeCrowdLight(uniforms.uSunDir.value, people, frontRow.batches);
   group.add(people, frontRow.group);
 
   // Keep the infield spectators in their own, independently culled batch.
   // A view from the stand toward the infield need not submit the grandstand.
-  const terrace = own(createSpectatorGeometry());
+  const terrace = own(createSpectatorGeometry(true));
   const visitors = createCrowdVariants();
   const upstairs: THREE.Matrix4[] = [];
   const shades: THREE.Color[] = [], times: number[] = [], motion: number[] = [];
-  let state = 411;
-  const random = () => ((state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 4294967296);
-  const edge = pavilion.z - pavilion.depth / 2;
-  for (const [z, y, exposure] of [[edge-1.8,4.23,0.88],[edge-0.87,4.23,0.62],[edge+0.2,4.23,0.48],
-    [edge-6.8,-0.03,0.85],[edge-5.5,-0.03,0.75]]) {
-    for (let x = pavilion.x-pavilion.width/2; x < pavilion.x+pavilion.width/2; x += 0.66 + random()*0.24) {
-      if (random() < 0.28 + 0.23 * Math.sin(x * 0.78 + z) + 0.15 * Math.sin(x * 0.31)) continue;
-      const height = 0.95 + 0.23 * random(), depth = z + (random()-0.5) * 0.47;
-      pose.position.set(x, y+height, depth);
-      pose.rotation.y = Math.PI + (random() - 0.5) * 1.74;
-      pose.scale.set(height * (0.85 + 0.3*random()), height, height);
-      pose.updateMatrix();
-      upstairs.push(pose.matrix.clone());
-      shades.push(new THREE.Color(palette[Math.floor(random() * palette.length)]));
-      visitors.add(x, y, depth, random(), exposure * (0.68 + 0.44 * random()));
-      times.push(2 * Math.PI * random());
-      motion.push(0.25 + 0.6 * random());
-    }
+  for (const v of portraits) {
+    pose.position.set(v.x, v.y + v.height, v.z);
+    pose.rotation.y = v.yaw;
+    pose.scale.set(v.width, v.height, v.height);
+    pose.updateMatrix();
+    upstairs.push(pose.matrix.clone());
+    shades.push(new THREE.Color(palette[Math.floor(v.tint * palette.length)]));
+    visitors.add(v.x, v.y, v.z, v.variant, v.exposure);
+    times.push(v.phase);
+    motion.push(v.energy);
   }
   terrace.setAttribute("aPhase", new THREE.InstancedBufferAttribute(new Float32Array(times), 1));
   terrace.setAttribute("aVariant", visitors.attribute());
@@ -379,7 +372,8 @@ export function createGrandstand(finishX: number, uniforms: CourseUniforms,
   const audience = own(new THREE.InstancedMesh(terrace, crowdMaterial, upstairs.length));
   upstairs.forEach((m, i) => { audience.setMatrixAt(i,m); audience.setColorAt(i,shades[i]); });
   addCrowdShadows(audience, 0);
-  bakeCrowdLight(uniforms.uSunDir.value, audience, []);
+  bakeCrowdLight(uniforms.uSunDir.value, audience, frontRow.infieldBatches);
+  cullStaticBatch(audience, 1.1);
   group.add(audience);
   return { group, crowdUniforms, throwers, update: frontRow.update, dispose: () => resources.forEach(r => r.dispose()) };
 }

@@ -44,7 +44,10 @@ export function spectatorGeometry(style: Outfit | "cheer" | "clap", detailed = f
         const front = Math.sin(a);
         const nose = part === 3 && front > 0.99 ? (detailed ? 0.014 : 0.021) * Math.max(0, 1 - Math.abs(y - 1.563) / 0.049) : 0;
         positions.push(x + Math.cos(a) * width, y, z + front * depth + nose);
-        surface.push(Math.cos(a), (1.595 - y) / 0.101, front, part);
+        // A wide trouser cuff can cross x = 0. Move every vertex with
+        // its own leg, using the ring centre to identify the planted foot.
+        const v = setting === "race" && part === 2 ? Math.sign(x) : (1.595 - y) / 0.101;
+        surface.push(Math.cos(a), v, front, part);
         colors.push(tint.r * shade, tint.g * shade, tint.b * shade);
         lift.push(0, 0, 0);
       }
@@ -118,19 +121,29 @@ export function spectatorGeometry(style: Outfit | "cheer" | "clap", detailed = f
     }
   }
   const long = style === "coat", camera = style === "camera";
+  const overcoat = setting === "race" && long;
   const lean = camera ? 0.095 : style === "paper" ? 0.093 : style === "cap" ? 0.068 : 0.025;
   const feet = long ? 0.079 : 0.118;
   for (const side of [-1, 1]) {
     const x = side * feet, step = side * (camera ? 0.107 : 0.053);
     form("#26232a", 0, 6, [x,0.01,step+0.049,0.058,0.132], [x,0.067,step+0.049,0.061,0.138],
       [x,0.13,step,0.051,0.064]);
+    // Forward knees and a staggered stance should not drag the entire
+    // thigh through the coat when the viewer leans over the rail.
+    const thigh: Ring[] = overcoat || photographer
+      ? [[side*0.082,0.636,0.008,0.078,0.08,0.81]] : [];
     form("#ffffff", 2, 6, [x,0.094,step,0.069,0.088,0.48], [x,0.146,step,0.081,0.095],
-      [x,0.48,step*0.45+0.059,0.077,0.092], [side*0.093,0.83,0,0.1,0.12,0.56]);
+      [x,0.48,step*0.45+0.059,0.077,0.092], ...thigh, [side*0.093,0.83,0,0.1,0.12,0.56]);
   }
 
   const waist = long ? 0.61 : style === "parka" ? 0.757 : 0.82;
   const fit = long ? 0.18 : style === "hood" ? 0.203 : 0.191;
-  form("#ffffff", 1, detailed ? 14 : 8, [0,waist,0,0.215,0.145,0.52], [0,waist+0.03,0,0.216,0.158],
+  // Race viewers vary the drop of the hem by up to 15 cm per person.
+  // Start the long coat above the knee and flare it forward for the step.
+  const skirt: Ring[] = overcoat
+    ? [[0,0.752,0.021,0.229,0.19,0.52], [0,0.782,0.018,0.227,0.188]]
+    : [[0,waist,0,0.215,0.145,0.52], [0,waist+0.03,0,0.216,0.158]];
+  form("#ffffff", 1, detailed ? 14 : 8, ...skirt,
     [0,0.94,lean*0.14,0.211,0.147,0.95], [0,1.055,lean*0.35,fit,0.134,0.87],
     [0,1.246,lean*0.79,0.202,0.155], [0,1.364,lean,0.214,0.117],
     [0,detailed ? 1.386 : 1.402,lean,0.159,0.095], [0,detailed ? 1.399 : 1.439,lean,0.081,0.087,0.53]);
@@ -241,7 +254,7 @@ export function spectatorGeometry(style: Outfit | "cheer" | "clap", detailed = f
       continue;
     }
     const phone = style === "cap" || (long && side === 1);
-    const relaxed = (style === "parka" || style === "cheer") && side === -1;
+    const relaxed = (style === "parka" || style === "cheer" || overcoat) && side === -1;
     const wrist = new THREE.Vector3(
       side * (camera || (phone && long) ? 0.091 : phone ? 0.055 : paper ? 0.188 : relaxed ? 0.255 : 0.161),
       camera ? 1.189 : phone ? 1.204 : paper ? 1.238 : relaxed ? 0.815 : 0.932,
@@ -252,6 +265,7 @@ export function spectatorGeometry(style: Outfit | "cheer" | "clap", detailed = f
     if (supporting) wrist.set(0.039, 1.107, 0.375);
     else if (photographer) wrist.set(-0.086, 1.139, 0.271);
     else if (reader) wrist.set(side*0.196, 1.217, 0.323);
+    else if (overcoat && relaxed) wrist.set(-0.174, 0.903, 0.237);
     if (filming && style === "cap") wrist.y += side * 0.014;
     const elbow = new THREE.Vector3(side * 0.222, paper ? 1.139 : 1.088, camera || phone ? 0.107 : 0.066);
     const elbowMove = camera ? new THREE.Vector3(0.019 * side, 0.202, 0.167)
