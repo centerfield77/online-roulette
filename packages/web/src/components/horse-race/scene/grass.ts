@@ -283,7 +283,8 @@ export function createTurfMaterial(map: THREE.Texture, uniforms: CourseUniforms,
           roughnessFactor = mix(roughnessFactor, 0.59, moisture)
             - traffic * (0.09 * trampled + 0.10 * rim - 0.12 * hole);`)
         .replace("#include <opaque_fragment>", `
-          outgoingLight = canopyLight(outgoingLight, totalSpecular, vTurfWorld, pressureMark * traffic);
+          outgoingLight = canopyLight(outgoingLight, totalSpecular, reflectedLight.indirectDiffuse,
+            vTurfWorld, pressureMark * traffic);
           if (uWetness > 0.0) {
             // The sky is reflected by many damp leaves within one
             // pixel. Average their normals as the blades merge, keeping
@@ -600,7 +601,7 @@ export class GrassField {
           // 裏面でも法線を反転させない（両面とも地面と同じ明るさにする）
           .replace("#include <normal_fragment_begin>", "#include <normal_fragment_begin>\n  normal = normalize(vNormal);")
           .replace("#include <opaque_fragment>", `
-            outgoingLight = canopyLight(outgoingLight, totalSpecular, vBladeWorld, 0.0);
+            outgoingLight = canopyLight(outgoingLight, totalSpecular, reflectedLight.indirectDiffuse, vBladeWorld, 0.0);
             if (uWetness > 0.0) {
               outgoingLight = wetReflection(outgoingLight, vBladeWorld, vec3(0.0, 1.0, 0.0), uWetness * 0.13);
             }

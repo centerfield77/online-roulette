@@ -165,7 +165,8 @@ export const createFarGroundMaterial = (
             normal = normalize(mix(normal, mat3(viewMatrix) * grassNormal, grassMask));
           }`)
         .replace("#include <opaque_fragment>", `
-          outgoingLight = mix(outgoingLight, canopyLight(outgoingLight, totalSpecular, vLandWorld, 0.0), grassMask);
+          outgoingLight = mix(outgoingLight,
+            canopyLight(outgoingLight, totalSpecular, reflectedLight.indirectDiffuse, vLandWorld, 0.0), grassMask);
           if (uWetness > 0.0 && grassMask > 0.0) {
             outgoingLight = wetReflection(outgoingLight, vLandWorld, grassNormal, uWetness * 0.13 * grassMask * lawnSky);
           }

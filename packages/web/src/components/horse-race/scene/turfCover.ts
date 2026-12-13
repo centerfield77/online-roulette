@@ -55,7 +55,7 @@ export const CUT_PIGMENT_GLSL = /* glsl */ `
   // Their waxy surfaces scatter the sky reflection and the green
   // fibres absorb some of the light transmitted through them. A thin
   // film of water brings back the reflection on flattened patches.
-  vec3 canopyLight(vec3 light, vec3 specular, vec3 world, float flattened) {
+  vec3 canopyLight(vec3 light, vec3 specular, vec3 skyDiffuse, vec3 world, float flattened) {
     vec3 eye = normalize(cameraPosition - world);
     float low = 1.0 - smoothstep(0.02, 0.20, eye.y);
     float through = low * (1.0 - uWetness * 0.24) * (1.0 - 0.54 * flattened);
@@ -63,6 +63,13 @@ export const CUT_PIGMENT_GLSL = /* glsl */ `
     // At a shallow angle only the outer leaves glint. The darker mass
     // behind them must not light up as a continuous reflective sheet.
     vec3 filtered = light - specular * through * 0.90;
+    // Under the grandstand the sky is almost the only source left.
+    // Light scattered back out of the grass has passed through green
+    // leaves and pale thatch. Only colour that indirect component.
+    // Attenuate the return under a hoof and in waterlogged patches.
+    float skyShare = clamp(skyDiffuse.g / max(light.g - specular.g, 0.001), 0.0, 1.0);
+    float scatter = (0.36 + 0.64 * skyShare) * (1.0 - 0.69 * uWetness) * (1.0 - 0.52 * flattened);
+    filtered += skyDiffuse * (vec3(0.56, 0.23, -0.32) * scatter);
     return filtered * (1.0 - vec3(0.29, 0.22, 0.23) * through * (0.35 + backlight));
   }
 
