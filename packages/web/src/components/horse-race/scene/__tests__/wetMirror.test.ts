@@ -160,3 +160,27 @@ it("馬群が縦に伸びた場合も先頭と最後尾が映り、カメラを�
   expect(mirror.transform.z).toBe(0);
   mirror.dispose();
 });
+
+it("騎手が伏せて尻尾が振れると反射も動き、蹄の水紋には影響しない", () => {
+  const mirror = new WetMirror();
+  const horse = runner();
+  const eye = new Vector3(0, 10, 14);
+  let side = 1;
+  horse.getUpperBodyPose = pose => {
+    for (const point of pose.points) point.set(0, 1.3, 0);
+    pose.hips.set(0, 2, 0);
+    pose.helmet.set(0.65, side > 0 ? 2.6 : 2, 0);
+    pose.switchMiddle.set(-0.7, 1.2, side * 0.2);
+    pose.switchEnd.set(-1.2, 1, side * 0.4);
+  };
+  mirror.update([horse], eye, flat, [0], [0]);
+  expect(mask(mirror, 0.5, 2.85)).toBeGreaterThan(65);
+  expect(mask(mirror, -1.05, 1.62)).toBeGreaterThan(28);
+  expect(mask(mirror, -1.05, 1.62, 1)).toBe(0);
+  side = -1;
+  mirror.update([horse], eye, flat, [0], [0]);
+  expect(mask(mirror, 0.5, 2.85)).toBe(0);
+  expect(mask(mirror, -1.05, 1.62)).toBe(0);
+  expect(mask(mirror, -1.05, 0.91)).toBeGreaterThan(28);
+  mirror.dispose();
+});

@@ -77,15 +77,17 @@ export class WetMirror {
         this.stroke(joint, root, 0.14);
       }
       horse.getUpperBodyPose(this.body);
-      const { croup, chest, poll, muzzle } = this.body;
-      const rotation = horse.root.quaternion;
-      this.project(croup, rotation, height);
-      this.project(chest, rotation, height);
-      this.project(poll, rotation, height);
-      this.project(muzzle, rotation, height);
+      const { croup, chest, poll, muzzle, hips, helmet, switchMiddle, switchEnd } = this.body;
+      for (const point of this.body.points) this.project(point, horse.root.quaternion, height);
       this.stroke(croup, chest, 0.54);
       this.stroke(chest, poll, 0.29);
       this.stroke(poll, muzzle, 0.16);
+      // This pass runs on the track with the jockey mounted. Use the
+      // same pose as motion blur, including the tail's independently
+      // swinging tip. The low-angle fade still applies to each segment.
+      this.stroke(hips, helmet, 0.192);
+      this.stroke(croup, switchMiddle, 0.097);
+      this.stroke(switchMiddle, switchEnd, 0.055);
     }
     this.texture.needsUpdate = true;
   }
