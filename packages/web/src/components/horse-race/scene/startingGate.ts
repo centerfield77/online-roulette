@@ -7,6 +7,7 @@ import { gateLeaf, gateLeafFinish, GATE_PIN } from "./startingGateDoor";
 import { createWornPaintMaterial, gateCushion } from "./wornPaint";
 import { axleHeight, axleOffset, gateWheel } from "./gateWheel";
 import { GateContact } from "./gateContact";
+import { gateFixtures, NUMBER_PLATE } from "./gateFixtures";
 
 // スタートゲート（発馬機）。Blender で作ったモジュール（public/models/starting-gate.glb）を馬の頭数ぶん並べて組む。
 // glb を読み込む前や読み込めなかったときは、箱を組み合わせた簡易なゲートを使う。
@@ -36,14 +37,16 @@ function gateSigns(numbers: number[]) {
   const canvas = document.createElement("canvas");
   const bay = 192;
   canvas.width = numbers.length * bay;
-  canvas.height = 240;
+  canvas.height = 480;
   const ctx = canvas.getContext("2d")!;
+  ctx.scale(1, 2);
   const width = canvas.width;
   const finish = ctx.createLinearGradient(0, 0, 0, 48);
-  finish.addColorStop(0, "#3b6753");
-  finish.addColorStop(0.08, "#345944");
-  finish.addColorStop(0.67, "#204839");
-  finish.addColorStop(1, "#1e4234");
+  finish.addColorStop(0, "#172d27");
+  finish.addColorStop(0.11, "#356648");
+  finish.addColorStop(0.45, "#27583e");
+  finish.addColorStop(0.94, "#1d4934");
+  finish.addColorStop(1, "#152f27");
   ctx.fillStyle = finish;
   ctx.fillRect(0, 0, width, 48);
   ctx.textAlign = "center";
@@ -88,11 +91,19 @@ function gateSigns(numbers: number[]) {
   numbers.forEach((number, i) => {
     const x = i * bay;
     const enamel = ctx.createLinearGradient(0, 53, 0, 235);
-    enamel.addColorStop(0, "#b69e28");
-    enamel.addColorStop(0.08, "#ffdf4a");
-    enamel.addColorStop(1, "#eec637");
+    // The upper strip sits in the shadow of the folded visor. Leave
+    // a dull reflection of the sky on the exposed lower half.
+    enamel.addColorStop(0, "#806222");
+    enamel.addColorStop(0.12, "#d9aa24");
+    enamel.addColorStop(0.23, "#ffdb28");
+    enamel.addColorStop(0.59, "#ffdf42");
+    enamel.addColorStop(0.95, "#e8b81a");
+    enamel.addColorStop(1, "#b58422");
     ctx.fillStyle = enamel;
     ctx.fillRect(x + 5, 53, bay - 10, bay - 10);
+    ctx.strokeStyle = "rgba(125, 87, 16, 0.46)";
+    ctx.lineWidth = 2.4;
+    ctx.strokeRect(x + 9, 57, bay - 18, bay - 18);
     ctx.fillStyle = "#17221b";
     ctx.font = "900 164px Arial, sans-serif";
     ctx.fillText(String(number), x + bay / 2, 155, bay - 24);
@@ -203,10 +214,10 @@ export class StartingGate {
       case "GateGreen":
         // 緑の鉄骨は塗装が剥げて錆が垂れる（部材が細かく面が多いので、錆は控えめにしないと全体が茶色に見える）
         material = createWornPaintMaterial({
-          paint: "#3e6451",
-          wear: 0.14,
-          roughness: 0.5,
-          metalness: 0.25,
+          paint: "#417555",
+          wear: 0.095,
+          roughness: 0.56,
+          metalness: 0.19,
           detail: getGateDetail(),
           scale: 1.4,
         });
@@ -285,8 +296,8 @@ export class StartingGate {
     lanes.forEach((z, bay) => {
       place(model.trussBay, new THREE.Vector3(0, 0, z), true);
       place(model.signPanel, new THREE.Vector3(0, 0, z), true);
-      const plate = new THREE.PlaneGeometry(0.465, 0.62)
-        .rotateY(Math.PI / 2).translate(STALL_FRONT + 0.135, 3.73, z);
+      const plate = new THREE.PlaneGeometry(NUMBER_PLATE.width, NUMBER_PLATE.height)
+        .rotateY(Math.PI / 2).translate(STALL_FRONT + NUMBER_PLATE.forward, NUMBER_PLATE.y, z);
       const uv = plate.getAttribute("uv");
       for (let i = 0; i < uv.count; i++) {
         uv.setXY(i, (bay + uv.getX(i)) / lanes.length, 0.01 + 0.78 * uv.getY(i));
@@ -346,6 +357,7 @@ export class StartingGate {
     const bolt = (x: number, y: number, z: number, radius: number) =>
       add("GateWhite", new THREE.CylinderGeometry(radius, radius, 0.027, 6).rotateZ(Math.PI / 2), x, y, z);
     const rubber = this.track(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.79 }));
+    const fittings = gateFixtures(add);
     rubber.onBeforeCompile = centroidColors;
     const wheels = this.track(new THREE.InstancedMesh(this.track(gateWheel()), rubber, 4));
     wheels.castShadow = wheels.receiveShadow = true;
@@ -354,15 +366,11 @@ export class StartingGate {
     for (const side of [-1, 1]) {
       const edge = side > 0 ? top : bottom;
       const axleZ = edge + side * axleOffset;
+      fittings.runningBoard(edge, side);
       for (const x of [STALL_FRONT, STALL_BACK]) {
         wheels.setMatrixAt(index++, this.matrix.makeTranslation(x, axleHeight, axleZ));
         feet.place(x, axleZ, 1.39, 0.97, 0.88);
-        // Hub flange and lug nuts on the outside face of the steel disc.
-        for (let i = 0; i < 8; i++) {
-          const a = i * Math.PI/4;
-          add("GateGreen", new THREE.CylinderGeometry(0.026, 0.026, 0.064, 6).rotateX(Math.PI/2),
-            x + 0.16*Math.cos(a), axleHeight + 0.16*Math.sin(a), axleZ + side*0.172);
-        }
+        fittings.jack(x, edge, side);
         const column = edge + side*0.24;
         steel(x, 0.59, column, 0.28, 0.54, 0.29);
         for (const y of [0.42, 0.75, 3.69, 4.10]) {
@@ -379,6 +387,7 @@ export class StartingGate {
       feet.place(0, z, 6.48, 1.11, 0.43, 0.56);
       for (const x of [STALL_FRONT, 0, STALL_BACK]) feet.place(x, z, 0.71, 0.57, 0.79);
       steel(STALL_FRONT + 0.074, 3.85, z, 0.053, 0.59, 0.13);
+      fittings.lamp(STALL_FRONT, z);
       add("GateRubber", new THREE.TorusGeometry(0.077, 0.009, 5, 20).rotateY(Math.PI/2),
         STALL_FRONT + 0.202, 3.21, z);
       for (const y of [3.63, 4.11]) bolt(STALL_FRONT + 0.115, y, z, 0.016);
@@ -396,11 +405,8 @@ export class StartingGate {
       // The open front admits more skylight than the closed rear doors.
       feet.place(-0.51, z, 6.65, 2 * laneWidth, 0.29, 0.33);
       steel(STALL_FRONT - 0.014, 4.22, z, 0.075, 0.092, laneWidth);
-      steel(STALL_FRONT + 0.064, 3.73, z, 0.074, 0.632, 0.48);
-      // Folded top edge and mounts behind each enamel number plate.
-      steel(STALL_FRONT + 0.117, 4.052, z, 0.137, 0.03, 0.51);
+      fittings.numberCase(STALL_FRONT, z, laneWidth);
       for (const side of [-1, 1]) {
-        steel(STALL_FRONT + 0.05, 4.103, z + side * 0.154, 0.071, 0.13, 0.063);
         bolt(STALL_FRONT + 0.092, 4.124, z + side * 0.154, 0.016);
       }
     }

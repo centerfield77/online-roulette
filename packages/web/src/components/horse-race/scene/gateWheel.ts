@@ -28,15 +28,24 @@ export function gateWheel() {
   for (let i = 0; i < p.count; i++) {
     const section = i % profile.length;
     const [z, radius] = profile[section];
-    const step = Math.floor(i / profile.length);
+    const step = Math.floor(i / profile.length) % rings;
     // Alternate the transverse cuts on the two shoulders so that the
     // grooves wrap around the tyre without forming one repeating stripe.
-    const cut = radius > 0.5 && Math.abs(z) >= 0.095 && (step + (z > 0 ? 2 : 0)) % 4 === 0;
-    const scale = cut ? 0.978 : 1;
-    const y = Math.max(-axleHeight, p.getY(i) * scale);
-    p.setXYZ(i, p.getX(i) * scale, y, z);
+    const tread = Math.abs(z);
+    const cut = radius > 0.5 && tread >= 0.095 && (step + (z > 0 ? 2 : 0) + (tread >= 0.166 ? 1 : 0)) % 4 === 0;
+    const sipe = radius > 0.55 && tread <= 0.073 && (step + (z > 0 ? 1 : 3)) % 4 === 0;
+    const scale = cut ? 0.978 : sipe ? 0.992 : 1;
+    // The loaded carcass spreads just above the grass. Flatten the four
+    // running bands together, keeping the grooves open below the axle.
+    const load = 1 - THREE.MathUtils.smoothstep(p.getY(i) + axleHeight, 0.015, 0.165);
+    const flat = THREE.MathUtils.smoothstep(radius, 0.54, 0.556) * load;
+    const y = Math.max(-axleHeight, p.getY(i) * scale - (cut || sipe ? 0.004 : 0.014) * flat);
+    const bulge = THREE.MathUtils.smoothstep(tread, 0.135, 0.21) * load;
+    p.setXYZ(i, p.getX(i) * scale, y, z + Math.sign(z) * bulge * 0.008);
     const contact = THREE.MathUtils.smoothstep(y + axleHeight, 0, 0.24);
-    const shade = (cut ? 0.39 : 1) * (0.26 + 0.74 * contact);
+    const scuff = radius < 0.29 ? 1 : 0.93 + 0.11 * Math.sin(step * 1.39 + tread * 28.5)
+      + 0.08 * Math.cos(step * 3.29 + z * 11);
+    const shade = (cut ? 0.39 : sipe ? 0.59 : 1) * (0.26 + 0.74 * contact) * scuff;
     const {r, g, b} = paint[section];
     colors.setXYZ(i, r * shade, g * shade, b * shade);
   }
