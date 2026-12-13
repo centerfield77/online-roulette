@@ -64,6 +64,37 @@ it("separates suspended dust from the low spray and suppresses the haze on a wet
   fx.dispose();
 });
 
+it("水膜がある時だけ泥の噴流と水滴の霧を同じ描画で重ね、馬場変更時に戻す", () => {
+  const fx = kickback();
+  const mesh = (name: string) =>
+    fx.points.getObjectByName(name) as THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>;
+  const cloud = mesh("sand-plume");
+  const film = cloud.material.uniforms.waterFilm;
+  const geometry = cloud.geometry;
+  const layers = geometry.getAttribute("position");
+  for (const name of ["hoof-fragments", "hoof-splash", "hoof-impressions"]) {
+    expect(mesh(name).material.uniforms.waterFilm).toBe(film);
+  }
+  for (const wetness of [0, 0.7, 1, 0.35]) {
+    fx.setStyle("dirt", wetness);
+    fx.emit(0, 0, 0, 17, 1, 0, "turf");
+    expect(cloud.visible).toBe(false);
+    fx.emit(0, 0, 0, 17, 1, 0);
+    const drawn = geometry.getIndex()!.array.slice(0, geometry.drawRange.count);
+    const ids = Array.from(drawn, index => layers.getZ(index));
+    expect(film.value).toBe(wetness === 1 ? 1 : 0);
+    expect(ids.filter(id => id === 0)).toHaveLength(6);
+    expect(ids.filter(id => id === 1)).toHaveLength(wetness === 1 ? 6 : 0);
+    if (wetness === 1) {
+      expect(geometry.instanceCount).toBe(1);
+      const duration = geometry.getAttribute("velocity").getW(0);
+      expect(duration).toBeGreaterThan(0.42);
+      expect(duration).toBeLessThan(0.5);
+    }
+  }
+  fx.dispose();
+});
+
 it("presses wet dirt at touchdown, independent of the later kick and of adjacent turf", () => {
   const fx = kickback();
   const wave = fx.points.getObjectByName("hoof-splash") as THREE.Mesh<THREE.InstancedBufferGeometry>;
@@ -170,6 +201,7 @@ it("throws denser, heavier spray on wet sand without a lingering cloud", () => {
     return {
       radius: fragments.getAttribute("particle").getY(0),
       lift: fragments.getAttribute("velocity").getY(0),
+      spread: fragments.getAttribute("velocity").getZ(0),
       dropCount: fragments.instanceCount,
       density: spray.getAttribute("particle").getZ(0),
       lifetime: spray.getAttribute("velocity").getW(0),
@@ -179,7 +211,10 @@ it("throws denser, heavier spray on wet sand without a lingering cloud", () => {
   const random = jest.spyOn(Math, "random").mockReturnValue(0.75);
   try {
     const dry = sample(0);
+    const damp = sample(0.7);
     const wet = sample(1);
+    expect(damp.spread).toBeCloseTo(dry.spread);
+    expect(wet.spread).toBeGreaterThan(damp.spread);
     expect(wet.radius).toBeGreaterThan(dry.radius);
     expect(wet.radius).toBeLessThan(0.015);
     expect(wet.lift).toBeLessThan(dry.lift);

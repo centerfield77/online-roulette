@@ -147,6 +147,7 @@ const CLOD_VERTEX = /* glsl */ `
   attribute float aRoot;
   uniform vec3 sun;
   uniform float wet;
+  uniform float waterFilm;
   centroid varying float glint;
   centroid varying float light;
   centroid varying float crown;
@@ -180,6 +181,8 @@ const CLOD_VERTEX = /* glsl */ `
       // Grit separates over the last part of breakover. The larger specks
       // do not necessarily launch the fastest or spread the widest.
       float water = (1.0 - turf) * wet;
+      float film = (1.0 - turf) * waterFilm;
+      seed = mix(seed, fract(seed + 7.31 * seed.yzx * seed.zxy), film);
       t -= seed.z * (0.021 + 0.022 * water);
       float grainSize = fract(seed.y * 7.38 + seed.z * 13.79);
       // Late droplets separate from the heel last. They must land
@@ -194,6 +197,9 @@ const CLOD_VERTEX = /* glsl */ `
       float leaf = turf * step(0.49, seed.z);
       float release = 0.56 + seed.z * 0.92;
       vec2 speed = velocity.xz * release + (seed.yz - 0.5) * (2.76 - 0.81 * wet);
+      // Water separates from the sand in a wider, faster fan. Keep the
+      // individual arcs tied to the same clump through the entire stride.
+      speed += vec2(-velocity.z, velocity.x) * (seed.y - 0.5) * film * (0.76 - 0.39 * grainSize);
       float drag = 1.0 + t * (0.71 + 1.24 * (1.0 - grainSize) + leaf * 2.3 * t);
       vec2 delta = speed * (t / drag);
       altitude += particle.w * release * (t / drag);
@@ -207,6 +213,7 @@ const CLOD_VERTEX = /* glsl */ `
       float cluster = smoothstep(0.28, 0.93, grainSize) * (1.0 - smoothstep(0.23, 0.65, t));
       float radius = mix(0.0009 + 0.0034 * grainSize * grainSize, 0.00165 + 0.0038 * grainSize, leaf)
         * (1.0 + wet * 0.31) * (1.0 + 1.64 * distant * cluster);
+      radius *= mix(1.0, (1.37 - 0.28 * grainSize) * smoothstep(0.0, 0.03, altitude), film);
       vec2 flake = mat2(cos(tilt), sin(tilt), -sin(tilt), cos(tilt)) * facet * radius;
       if (turf < 0.5) {
         // Draw out the fine spray along its projected velocity over a
@@ -214,12 +221,17 @@ const CLOD_VERTEX = /* glsl */ `
         vec2 v = speed / (drag * drag);
         vec2 streak = (mat3(viewMatrix) * vec3(v.x, rise - 9.81 * t, v.y)).xy;
         // An exposure streak has a length in metres, independent of grit size.
-        flake += streak * dot(flake, streak) / max(0.1, length(streak)) * 0.00087 / max(0.0015, radius);
+        flake += streak * dot(flake, streak) / max(0.1, length(streak)) * (0.00087 + 0.00102 * film) / max(0.0015, radius);
       }
       mv.xy += flake;
       light = 0.43 + 0.82 * seed.x + 0.33 * leaf * cos(tilt);
       crown = leaf;
       glint = water * (0.12 + 0.45 * seed.x * seed.x) * smoothstep(0.0, 0.12, altitude);
+      // Do not couple sky reflection to launch speed: otherwise every
+      // droplet at the top of the arc flashes along the same bright line.
+      float bead = fract(7.56 * seed.y + 4.01 * seed.z + particle.x);
+      float sheen = 0.09 + 0.67 * smoothstep(0.18, 0.94, bead);
+      glint = mix(glint, sheen * smoothstep(0.0, 0.074, altitude), film);
       gl_Position = projectionMatrix * mv;
       return;
     }
@@ -287,6 +299,7 @@ const CLOD_VERTEX = /* glsl */ `
 `;
 const CLOD_FRAGMENT = /* glsl */ `
   ${NOISE3D_GLSL}
+  uniform float waterFilm;
   uniform vec3 earthColor;
   uniform vec3 sandColor;
   uniform vec3 grassColor;
@@ -313,6 +326,11 @@ const CLOD_FRAGMENT = /* glsl */ `
                          : 0.62 + 0.43 * grain.r + 0.32 * (grain.g - 0.5);
       if (r2 > edge) discard;
       reflection *= smoothstep(0.10, 0.86, p.y - 0.21 * p.x) * grain.b;
+      if (!crumb) {
+        float bead = waterFilm * (1.0 - turf) * smoothstep(0.06, 0.68, glint);
+        color = mix(color, vec3(0.15, 0.17, 0.18), bead);
+        reflection += 0.042 * bead;
+      }
       mottling *= 1.15 + 0.46 * p.y - 0.44 * r2;
     } else if (splinter.z == 0.0) {
       // Pitted, shadowed seams between grains of compacted soil.
@@ -323,6 +341,17 @@ const CLOD_FRAGMENT = /* glsl */ `
     #include <colorspace_fragment>
   }
 `;
+// A second quad follows the same kick, with its own drag and dispersion.
+// Draw only the first quad unless the track has standing water.
+function plumeShape() {
+  const shape = new THREE.BufferGeometry();
+  const positions = [];
+  for (const layer of [0, 1]) positions.push(-1, 1, layer, 1, 1, layer, -1, -1, layer, 1, -1, layer);
+  shape.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  shape.setIndex([0, 2, 1, 2, 3, 1, 4, 6, 5, 6, 7, 5]);
+  return shape;
+}
+
 const CLOUD_VERTEX = /* glsl */ `
   ${ATTRIBUTES}
   uniform float waterFilm;
@@ -340,6 +369,31 @@ const CLOUD_VERTEX = /* glsl */ `
       return;
     }
     float age = clamp(t / velocity.w, 0.0, 1.0);
+    field = position.xy;
+    seed = particle.x * 37.0 + 0.26 * age;
+    if (position.z > 0.5) {
+      // Water atomised by the heel decelerates rapidly. It trails the
+      // coarser ballistic spray, drifting apart over the following legs.
+      seed = particle.x * 37.0 + 0.078 * age;
+      float lift = smoothstep(0.65, 3.6, velocity.y);
+      float drift = (1.0 - exp(-4.7 * t)) / 4.7;
+      vec2 travel = velocity.xz * drift;
+      travel += vec2(-travel.y, travel.x) * (particle.x - 0.5) * 0.80;
+      float height = drift * (0.93 + 1.38 * lift + particle.w) - 0.085 * age * age;
+      vec4 mv = viewMatrix * vec4(launch.xyz + vec3(travel.x, height, travel.y), 1.0);
+      vec2 trail = (mat3(viewMatrix) * vec3(travel.x, 0.0, travel.y)).xy;
+      float width = 0.14 + (1.99 + 1.09 * particle.x) * t + 0.86 * length(trail);
+      float depth = 0.09 + (1.06 + 0.63 * lift) * t;
+      mv.xy += field * vec2(width, depth);
+      mv.y += field.x * trail.x * (0.17 - 0.26 * age);
+      gl_Position = projectionMatrix * mv;
+      float distant = smoothstep(1.5, 4.6, -mv.z / projectionMatrix[1][1]);
+      opacity = waterFilm * lift * (0.166 + 0.060 * distant) * sqrt(particle.z)
+        * smoothstep(0.02, 0.20, age) * (1.0 - smoothstep(0.49, 1.0, age));
+      backlight = 0.88 + 0.32 * max(dot(normalize(launch.xyz - cameraPosition), sun), 0.0);
+      jet = -1.0;
+      return;
+    }
     // Dense spray starts as a narrow fan from the heel. Project the axis
     // into view space so it foreshortens when seen head-on. As it slows the
     // shape diffuses into the lighter, rising wake.
@@ -367,8 +421,6 @@ const CLOUD_VERTEX = /* glsl */ `
     shape.x += position.x * lengthInView * 0.64 * spray;
     mv.xy += mat2(direction.x, direction.y, -direction.y, direction.x) * shape;
     gl_Position = projectionMatrix * mv;
-    field = uv * 2.0 - 1.0;
-    seed = particle.x * 37.0 + 0.26 * age;
     // The upper part of a deep kick still carries wet grit at the
     // apex. Keep the grains distinct until they start falling, without
     // changing the path or reviving the suspended dry haze.
@@ -397,6 +449,22 @@ const CLOUD_FRAGMENT = /* glsl */ `
   varying float jet;
   void main() {
     vec2 p = field;
+    if (jet < 0.0) {
+      // A translucent, uneven veil catches the overcast sky. The denser
+      // low part still carries sand. A stable noise field moves with it.
+      float r = dot(p,p);
+      if (r >= 1.0 || opacity <= 0.0) discard;
+      vec3 drift = vec3(field * vec2(0.59, 0.31), seed);
+      vec4 roll = noise3(drift);
+      vec4 beads = noise3(vec3(2.86 * drift.xy, seed) + 0.14 * roll.rgb);
+      float wisps = smoothstep(0.31, 0.70, 0.56 * roll.r + 0.26 * beads.r + 0.18 * beads.g);
+      float veil = (1.0 - smoothstep(0.0, 0.54 + 0.46 * roll.r, r)) * (0.22 + 0.78 * wisps);
+      vec3 sky = mix(vec3(0.29, 0.24, 0.21), vec3(0.72, 0.75, 0.78), smoothstep(-0.64, 0.46, field.y + 0.4 * roll.b));
+      gl_FragColor = vec4(sky * backlight, opacity * veil);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+      return;
+    }
     p.y *= 1.0 + jet * (0.35 - 0.74 * field.x + waterFilm * (0.38 - 0.32 * field.x));
     float r = length(p);
     if (r >= 1.0 || opacity <= 0.0) discard;
@@ -461,6 +529,7 @@ function splashShape() {
 
 const SPLASH_VERTEX = /* glsl */ `
   ${ATTRIBUTES}
+  uniform float waterFilm;
   varying vec4 wave;
   varying vec2 detail;
   void main() {
@@ -474,19 +543,25 @@ const SPLASH_VERTEX = /* glsl */ `
     vec2 seed = fract(sin(vec2(dot(axis, vec2(31.62, 9.14)), dot(axis, vec2(9.25, 11.36))) + particle.x) * 873.34);
     float r = detached ? 1.0 : position.z;
     float push = particle.y * (0.80 - 0.31 * axis.x + 0.28 * seed.x);
-    float speed = (1.48 + 1.51 * seed.y) * push;
-    float lift = (0.62 + 1.12 * seed.x) * push;
+    // The loaded sole drives the surface film out past the two heels.
+    float flank = waterFilm * smoothstep(0.18, 0.94, abs(axis.y)) * (1.0 - 0.33 * axis.x);
+    float speed = (1.48 + 1.51 * seed.y) * push * (1.0 + 0.61 * flank);
+    float lift = (0.62 + 1.12 * seed.x) * push * (1.0 + 0.45 * flank);
     float flight = min(t, 2.0 * lift / 9.81);
+    float grit = 0.0;
     if (detached) {
-      speed *= 1.04 + 0.33 * seed.x;
-      lift *= 1.06 + 0.51 * seed.y;
+      // A few of the larger lobes carry sand instead of atomising.
+      grit = min(1.0, flank) * smoothstep(0.49, 0.84, seed.y);
+      speed *= (1.04 + 0.33 * seed.x) * (1.0 - 0.26 * grit);
+      lift *= (1.06 + 0.51 * seed.y) * (1.0 - 0.32 * grit);
       flight = t;
     }
     float h = max(0.0, flight * (lift - 4.905 * flight));
     if (!detached) h *= 1.0 - 0.58 * smoothstep(0.068, 0.19, t);
     vec2 q = axis * vec2(0.085, 0.069) * min(1.0, 2.78 * r);
     q += (axis - vec2(0.29, 0.0)) * speed * r * flight / (1.0 + 2.6 * flight);
-    vec2 d = mat2(velocity.xz, vec2(-velocity.z, velocity.x)) * q;
+    mat2 basis = mat2(velocity.xz, vec2(-velocity.z, velocity.x));
+    vec2 d = basis * q;
     float height = 0.005 + q.x * velocity.y + h * r * r;
     vec4 mv = viewMatrix * vec4(launch.xyz + vec3(d.x, height, d.y), 1.0);
     float breakUp = smoothstep(0.032, 0.19, t);
@@ -494,24 +569,32 @@ const SPLASH_VERTEX = /* glsl */ `
     detail = axis * r;
     if (detached) {
       detail = position.z == -1.0 ? vec2(-1.73, -1.0) : position.z == -2.0 ? vec2(1.73, -1.0) : vec2(0.0, 2.0);
-      float radius = (0.0023 + 0.0051 * seed.x * seed.x) * particle.y;
+      float radius = (0.0023 + 0.0051 * seed.x * seed.x) * particle.y * (1.0 + 0.66 * flank + 1.68 * grit);
       vec2 motion = (mat3(viewMatrix) * vec3(d.x / max(t, 0.001), lift - 9.81 * t, d.y / max(t, 0.001))).xy;
-      mv.xy += detail * radius + 0.00065 * motion * detail.y;
+      // Differentiate the decelerating water front. Do not include the
+      // width of the shoe in its velocity at the moment of contact.
+      float drag = 1.0 + 2.6 * t;
+      vec2 v = basis * (axis - vec2(0.29, 0.0)) * (speed / (drag * drag));
+      vec2 streak = (mat3(viewMatrix) * vec3(v.x, lift - 9.81 * t, v.y)).xy;
+      vec2 smear = streak * (dot(streak, detail) / max(length(streak), 0.01)) * 0.00135;
+      mv.xy += detail * radius + mix(0.00065 * motion * detail.y, smear, waterFilm);
       fade *= smoothstep(0.01, 0.045, t) * smoothstep(0.0, 0.02, h);
     }
-    wave = vec4(detached ? -1.0 : r, seed.y, breakUp, fade * particle.z);
+    wave = vec4(detached ? -1.0 - grit : r, seed.y, breakUp, fade * particle.z);
     gl_Position = projectionMatrix * mv;
   }
 `;
 
 const SPLASH_FRAGMENT = /* glsl */ `
   ${NOISE3D_GLSL}
+  uniform float waterFilm;
   varying vec4 wave;
   varying vec2 detail;
   void main() {
     bool bead = wave.x < 0.0;
+    float grit = max(0.0, -wave.x - 1.0);
     vec4 grain = noise3(vec3(detail * 1.65, wave.y * 0.33));
-    float r = bead ? length(detail) : wave.x;
+    float r = bead ? length(detail) * (1.0 + 0.48 * grit * (grain.g - 0.5)) : wave.x;
     float lip = smoothstep(0.32, 0.89, r);
     float gaps = smoothstep(0.27 + wave.z * 0.35, 0.61 + wave.z * 0.24,
       grain.r + grain.g * 0.18 + 0.52 * (grain.a - 0.5));
@@ -522,6 +605,8 @@ const SPLASH_FRAGMENT = /* glsl */ `
     // Slivers of sky caught along the broken edge of the sheet.
     float glint = bead ? smoothstep(0.33, 0.83, detail.y) : lip * smoothstep(0.46, 0.82, grain.b + 0.6 * (grain.g - 0.5));
     vec3 color = mix(mud, vec3(0.29, 0.35, 0.42), glint * (0.45 + 0.39 * grain.r));
+    color += waterFilm * vec3(0.49, 0.54, 0.57) * (bead ? 0.22 + 0.77 * glint : glint * lip);
+    color = mix(color, mud * (1.0 + 1.2 * glint), grit * 0.91);
     gl_FragColor = vec4(color, coverage);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
@@ -624,18 +709,18 @@ export class HoofKickback {
   private readonly wetEarth = new THREE.Color("#493b2b");
 
   constructor(sun: THREE.Vector3) {
-    const shared = { clock: this.clock, sun: { value: sun.clone().normalize() }, ...noise3DUniform() };
+    const shared = { clock: this.clock, waterFilm: this.waterFilm, sun: { value: sun.clone().normalize() }, ...noise3DUniform() };
     this.clods = new StampPool(fragmentShape(), new THREE.ShaderMaterial({
       vertexShader: CLOD_VERTEX, fragmentShader: CLOD_FRAGMENT, side: THREE.DoubleSide,
       uniforms: { ...shared, wet: this.wet, earthColor: { value: this.earthColor }, sandColor: { value: this.sandColor }, grassColor: { value: new THREE.Color("#608034") } },
     }), 1152);
-    this.cloud = new StampPool(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
+    this.cloud = new StampPool(plumeShape(), new THREE.ShaderMaterial({
       vertexShader: CLOUD_VERTEX, fragmentShader: CLOUD_FRAGMENT, transparent: true, depthWrite: false,
-      uniforms: { ...shared, dustColor: { value: this.dustColor }, wet: this.wet, waterFilm: this.waterFilm },
+      uniforms: { ...shared, dustColor: { value: this.dustColor }, wet: this.wet },
     }), 384);
     this.prints = new StampPool(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
       vertexShader: PRINT_VERTEX, fragmentShader: PRINT_FRAGMENT, transparent: true, depthWrite: false,
-      polygonOffset: true, polygonOffsetUnits: -2, uniforms: { ...shared, wet: this.wet, waterFilm: this.waterFilm },
+      polygonOffset: true, polygonOffsetUnits: -2, uniforms: { ...shared, wet: this.wet },
     }), 384);
     const water = new THREE.ShaderMaterial({
       vertexShader: SPLASH_VERTEX, fragmentShader: SPLASH_FRAGMENT, transparent: true, depthWrite: false,
@@ -658,6 +743,7 @@ export class HoofKickback {
     this.wet.value = wet;
     // Match the threshold for standing water on the dirt material.
     this.waterFilm.value = THREE.MathUtils.smoothstep(wet, 0.70, 1);
+    this.cloud.mesh.geometry.setDrawRange(0, this.waterFilm.value > 0 ? 12 : 6);
     this.earthColor.set("#4e4128").lerp(this.wetEarth, wet);
     this.sandColor.set("#a78665").lerp(this.wetEarth, wet);
     this.dustColor.set("#e0c8a2").lerp(this.wetEarth, wet * 0.70);
@@ -679,6 +765,7 @@ export class HoofKickback {
 
   emit(x: number, groundY: number, z: number, speed: number, dirX: number, dirZ: number, surface = this.surface, grade = 0) {
     const onGrass = surface === "turf";
+    const film = onGrass ? 0 : this.waterFilm.value;
     const wet = this.wet.value;
     const t = this.clock.value;
     const impulse = THREE.MathUtils.smoothstep(speed, 1.5, 15);
@@ -691,7 +778,7 @@ export class HoofKickback {
     for (let i = 0; i < pieces; i++) {
       const tuft = sod && i === 0;
       const speedFraction = Math.random();
-      const spread = (Math.random() - 0.5) * (onGrass ? 2.72 : 3.32) * energy;
+      const spread = (Math.random() - 0.5) * (onGrass ? 2.72 : 3.32 + 1.1 * film) * energy;
       const rise = tuft ? 2.62 + Math.random() * 1.34
         : 0.85 + speedFraction * 0.92 + Math.random() * (onGrass ? 2.45 : 2.56);
       const scale = Math.random() ** 2;
@@ -699,7 +786,7 @@ export class HoofKickback {
       const lift = rise * energy * (1 - 0.15 * wet - 0.1 * scale);
       const radius = (tuft ? 0.026 + scale * 0.016
         : onGrass ? 0.005 + scale * 0.013 : 0.0024 + scale * (0.008 + 0.0024 * wet * impulse))
-        * (0.58 + 0.42 * impulse) * (1 + wet * 0.17);
+        * (0.58 + 0.42 * impulse) * (1 + wet * 0.17) * (1 + 0.49 * film * impulse * scale);
       this.clods.emit(t, x, groundY, z, -dirX * throwback - dirZ * spread, lift,
         -dirZ * throwback + dirX * spread, 2 * lift / 9.81 + 0.19, radius, onGrass ? 1 : 0, -grade * throwback);
     }
@@ -713,7 +800,10 @@ export class HoofKickback {
       // Mud escapes to either side as the loaded edge breaks through.
       // Use the existing strike seed so other particles keep their timing.
       const cross = wet * energy * Math.sin(tear * 19.7) * 1.82;
-      const life = (0.57 + Math.random() * 0.21) * (1.0 - 0.39 * wet);
+      const flight = (0.57 + Math.random() * 0.21) * (1.0 - 0.39 * wet);
+      // At racing speed, atomised water stays visible after the grit has
+      // landed but settles within half a second, unlike suspended dry dust.
+      const life = flight + film * impulse * (0.493 - flight) * 0.63;
       const rise = (1.97 + Math.random() * 1.22) * (1 - wet * 0.21 + bite * 0.71) * energy;
       const liftedWater = this.waterFilm.value * THREE.MathUtils.smoothstep(rise, 1.5, 3.6);
       const density = (0.84 - 0.12 * wet + 0.55 * bite) * (0.52 + 0.48 * impulse) * (1 + 0.46 * liftedWater);
