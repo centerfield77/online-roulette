@@ -3,11 +3,12 @@ import { centroidColors } from "./centroidColors";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { loadModel, takeNode, type ModelNode } from "./models";
 import { createGateDetail, type GateDetail } from "./gateTextures";
+import { BUMP_GLSL } from "./surfaceCommon";
 import { gateLeaf, gateLeafFinish, GATE_PIN } from "./startingGateDoor";
 import { createWornPaintMaterial, gateCushion } from "./wornPaint";
 import { axleHeight, axleOffset, gateWheel } from "./gateWheel";
 import { GateContact } from "./gateContact";
-import { gateFixtures, NUMBER_PLATE } from "./gateFixtures";
+import { gateEnamel, gateFixtures, GATE_HEADER, NUMBER_PLATE } from "./gateFixtures";
 
 // スタートゲート（発馬機）。Blender で作ったモジュール（public/models/starting-gate.glb）を馬の頭数ぶん並べて組む。
 // glb を読み込む前や読み込めなかったときは、箱を組み合わせた簡易なゲートを使う。
@@ -42,21 +43,47 @@ function gateSigns(numbers: number[]) {
   ctx.scale(1, 2);
   const width = canvas.width;
   const finish = ctx.createLinearGradient(0, 0, 0, 48);
-  finish.addColorStop(0, "#172d27");
-  finish.addColorStop(0.11, "#356648");
-  finish.addColorStop(0.45, "#27583e");
-  finish.addColorStop(0.94, "#1d4934");
-  finish.addColorStop(1, "#152f27");
+  finish.addColorStop(0, "#0b1b18");
+  finish.addColorStop(0.08, "#1c3b30");
+  finish.addColorStop(0.19, "#315f48");
+  finish.addColorStop(0.55, "#2c6148");
+  finish.addColorStop(0.89, "#1c4833");
+  finish.addColorStop(1, "#102a21");
   ctx.fillStyle = finish;
   ctx.fillRect(0, 0, width, 48);
+  // The enamel darkens at the folded joins. Print the lettering last so
+  // a joint cannot cut a black stripe through a white stroke.
+  for (let i = 1; i < numbers.length; i++) {
+    const x = i * bay;
+    const joint = ctx.createLinearGradient(x - 11, 0, x + 5, 0);
+    joint.addColorStop(0, "rgba(7,20,13,0)");
+    joint.addColorStop(0.65, "rgba(7,20,13,0.28)");
+    joint.addColorStop(0.73, "rgba(7,20,13,0.55)");
+    joint.addColorStop(0.8, "rgba(198,204,186,0.24)");
+    joint.addColorStop(1, "rgba(198,204,186,0)");
+    ctx.fillStyle = joint;
+    ctx.fillRect(x - 11, 0, 16, 48);
+  }
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
+  const face = ctx.createLinearGradient(0, 4, 0, 44);
+  face.addColorStop(0, "#a9b9ae");
+  face.addColorStop(0.24, "#edece1");
+  face.addColorStop(0.75, "#faf9ee");
+  face.addColorStop(1, "#d4d7c8");
+  function raised(label: string, x: number, span: number) {
+    ctx.fillStyle = "#102c20";
+    ctx.fillText(label, x + 0.8, 27.9, span);
+    ctx.fillStyle = "#879185";
+    ctx.fillText(label, x + 0.35, 26.9, span);
+    ctx.fillStyle = face;
+    ctx.fillText(label, x, 26, span);
+  }
   const end = Math.min(182, width * 0.23);
   if (numbers.length >= 4) {
-    ctx.fillStyle = "#f6f4ea";
-    ctx.font = "900 39px sans-serif";
-    ctx.fillText("中 山", end * 0.5, 26, end * 0.85);
-    ctx.fillText("中 山", width - end * 0.5, 26, end * 0.85);
+    ctx.font = "900 36px sans-serif";
+    raised("中 山", end * 0.5, end * 0.85);
+    raised("中 山", width - end * 0.5, end * 0.85);
     // 両端の場名と中央の英文の間に細い金色の区切りを入れる。
     ctx.fillStyle = "#cdbc91";
     for (const x of [end, width - end]) ctx.fillRect(x - 2, 7, 4, 34);
@@ -64,27 +91,9 @@ function gateSigns(numbers: number[]) {
   const repeat = numbers.length >= 11 ? 2 : 1;
   const start = numbers.length >= 4 ? end : 0;
   const span = (width - 2 * start) / repeat;
-  ctx.fillStyle = "#f9f9f1";
   ctx.font = "900 42px Arial, sans-serif";
   for (let i = 0; i < repeat; i++) {
-    ctx.fillText("NAKAYAMA  RACECOURSE", start + span * (i + 0.5), 26, span * 0.94);
-  }
-  for (let i = 1; i < numbers.length; i++) {
-    ctx.fillStyle = "rgba(0,0,0,0.18)";
-    ctx.fillRect(i * bay, 0, 2, 48);
-  }
-  // Rolled top and bottom edges, with recessed fasteners on the joins.
-  ctx.fillStyle = "#809183";
-  ctx.fillRect(0, 0, width, 1);
-  ctx.fillStyle = "#172d23";
-  ctx.fillRect(0, 46, width, 2);
-  for (let x = 5; x < width; x += bay) {
-    for (const y of [4, 42]) {
-      ctx.fillStyle = "#172d23";
-      ctx.fillRect(x - 1, y - 1, 3, 3);
-      ctx.fillStyle = "#92988a";
-      ctx.fillRect(x - 1, y - 1, 2, 2);
-    }
+    raised("NAKAYAMA  RACECOURSE", start + span * (i + 0.5), span * 0.94);
   }
   ctx.fillStyle = "#06402b";
   ctx.fillRect(0, 48, canvas.width, bay);
@@ -122,6 +131,37 @@ function gateSigns(numbers: number[]) {
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 8;
   return texture;
+}
+
+// Use the gate's existing 3D paint map for wash marks. The white letters
+// have slightly raised rims while the dark numbers are printed on enamel.
+function signFinish(map: THREE.CanvasTexture) {
+  const material = new THREE.MeshStandardMaterial({ map, roughness: 0.42 });
+  material.onBeforeCompile = shader => {
+    shader.uniforms.uFinish = { value: getGateDetail() };
+    const coord = "centroid varying vec2 vSign;\n";
+    shader.vertexShader = coord + shader.vertexShader.replace("#include <begin_vertex>", `
+      #include <begin_vertex>
+      vSign = position.zy;
+    `);
+    shader.fragmentShader = coord + "uniform sampler3D uFinish;\n" + BUMP_GLSL + shader.fragmentShader
+      .replace("#include <color_fragment>", `
+        #include <color_fragment>
+        vec4 paint = texture(uFinish, vec3(vSign.x * 0.19, vSign.y * 0.58, vSign.x * 0.77));
+        float letters = step(4.2, vSign.y) * smoothstep(0.18, 0.53, diffuseColor.b);
+        float wash = smoothstep(0.28, 0.81, paint.b);
+        diffuseColor.rgb *= (1.0 - 0.24 * wash + 0.11 * (paint.g - 0.5));
+      `)
+      .replace("#include <roughnessmap_fragment>", `
+        #include <roughnessmap_fragment>
+        roughnessFactor += 0.16 * wash + 0.11 * letters;
+      `)
+      .replace("#include <normal_fragment_maps>", `
+        #include <normal_fragment_maps>
+        normal = bumpNormal(-vViewPosition, normal, 0.0038 * letters + 0.0015 * paint.a);
+      `);
+  };
+  return material;
 }
 
 export interface GateModel {
@@ -196,7 +236,7 @@ export class StartingGate {
   constructor(lanes: number[], laneWidth: number, model: GateModel | null, numbers: number[]) {
     if (model) {
       const map = this.track(gateSigns(numbers));
-      this.materials.set("GateSign", this.track(new THREE.MeshStandardMaterial({ map, roughness: 0.46 })));
+      this.materials.set("GateSign", this.track(signFinish(map)));
       this.buildFromModel(lanes, laneWidth, model);
     } else this.buildSimple(lanes, laneWidth);
   }
@@ -288,16 +328,16 @@ export class StartingGate {
         staticParts.set(part.materialName, list);
       }
     };
-    const header = new THREE.PlaneGeometry(lanes.length * laneWidth, 0.619)
-      .rotateY(Math.PI / 2).translate(STALL_FRONT + 0.101, 4.57, (top + bottom) * 0.5);
+    const header = gateEnamel(lanes.length * laneWidth, GATE_HEADER.height, lanes.length)
+      .translate(STALL_FRONT + GATE_HEADER.forward, GATE_HEADER.y, (top + bottom) * 0.5);
     const label = header.getAttribute("uv");
     for (let i = 0; i < label.count; i++) label.setY(i, 0.804 + label.getY(i) * 0.193);
     signs.push(header);
     lanes.forEach((z, bay) => {
       place(model.trussBay, new THREE.Vector3(0, 0, z), true);
       place(model.signPanel, new THREE.Vector3(0, 0, z), true);
-      const plate = new THREE.PlaneGeometry(NUMBER_PLATE.width, NUMBER_PLATE.height)
-        .rotateY(Math.PI / 2).translate(STALL_FRONT + NUMBER_PLATE.forward, NUMBER_PLATE.y, z);
+      const plate = gateEnamel(NUMBER_PLATE.width, NUMBER_PLATE.height, 1)
+        .translate(STALL_FRONT + NUMBER_PLATE.forward, NUMBER_PLATE.y, z);
       const uv = plate.getAttribute("uv");
       for (let i = 0; i < uv.count; i++) {
         uv.setXY(i, (bay + uv.getX(i)) / lanes.length, 0.01 + 0.78 * uv.getY(i));
@@ -358,6 +398,7 @@ export class StartingGate {
       add("GateWhite", new THREE.CylinderGeometry(radius, radius, 0.027, 6).rotateZ(Math.PI / 2), x, y, z);
     const rubber = this.track(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.79 }));
     const fittings = gateFixtures(add);
+    fittings.header(STALL_FRONT, top, bottom, lanes.length);
     rubber.onBeforeCompile = centroidColors;
     const wheels = this.track(new THREE.InstancedMesh(this.track(gateWheel()), rubber, 4));
     wheels.castShadow = wheels.receiveShadow = true;

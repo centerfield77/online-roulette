@@ -1,18 +1,50 @@
 import * as THREE from "three";
-import { gateFixtures, NUMBER_PLATE } from "../gateFixtures";
+import { gateEnamel, gateFixtures, GATE_HEADER, NUMBER_PLATE } from "../gateFixtures";
 import { axleOffset, axleHeight, gateWheel } from "../gateWheel";
 
 function fixtures() {
-  const parts: { name: string; box: THREE.Box3 }[] = [];
+  const parts: { name: string; box: THREE.Box3; triangles: number }[] = [];
   const fittings = gateFixtures((name, geometry, x, y, z) => {
     expect(geometry.index).not.toBeNull();
     geometry.translate(x, y, z);
     geometry.computeBoundingBox();
-    parts.push({ name, box: geometry.boundingBox! });
+    parts.push({ name, box: geometry.boundingBox!, triangles: geometry.index!.count / 3 });
     geometry.dispose();
   });
   return { parts, fittings };
 }
+
+it.each([[2, 1.7], [8, 1.7], [17, 0.9]])("看板の上下を枠で支え、留め金が場名と番号を隠さない（%i頭）", (count, pitch) => {
+  const { parts, fittings } = fixtures();
+  const { y, height, forward } = GATE_HEADER;
+  const width = count * pitch, top = 2, bottom = top - width;
+  fittings.header(0, top, bottom, count);
+  const text = new THREE.Box3(
+    new THREE.Vector3(forward - 0.005, y - 0.235, bottom + 0.045),
+    new THREE.Vector3(1, y + 0.235, top - 0.045)
+  );
+  expect(parts.every(({ box }) => box.min.y > NUMBER_PLATE.y + NUMBER_PLATE.height / 2 &&
+    !box.intersectsBox(text))).toBe(true);
+  for (const edge of [y - height / 2, y + height / 2]) {
+    expect(parts.some(({ box }) => box.min.z <= bottom && box.max.z >= top &&
+      box.min.y < edge && box.max.y > edge && box.min.x < 0.075 && box.max.x > forward)).toBe(true);
+  }
+  expect(parts.reduce((n, p) => n + p.triangles, 0)).toBeLessThan(160 + count * 64);
+});
+
+it.each([[1, NUMBER_PLATE.width], [8, 13.6], [17, 15.3]])("折り返した表示面は下地に潜らず、数字と場名の比率を保つ（%i区画）", (bays, width) => {
+  const height = bays === 1 ? NUMBER_PLATE.height : GATE_HEADER.height;
+  const surface = gateEnamel(width, height, bays);
+  const { position, uv, normal } = surface.attributes;
+  for (let i = 0; i < position.count; i++) {
+    expect(uv.getX(i)).toBeCloseTo(0.5 - position.getZ(i) / width, 5);
+    expect(uv.getY(i)).toBeCloseTo(0.5 + position.getY(i) / height, 5);
+    expect(normal.getX(i)).toBeGreaterThan(0.9);
+    expect(position.getX(i)).toBeGreaterThan(-0.02);
+  }
+  expect(surface.index!.count / 3).toBeLessThanOrEqual(32 * bays);
+  surface.dispose();
+});
 
 it.each([0.9, 1.7])("番号板はケースに収まり、配線が隣の馬房の番号にかからない（幅 %f）", width => {
   const { parts, fittings } = fixtures();
