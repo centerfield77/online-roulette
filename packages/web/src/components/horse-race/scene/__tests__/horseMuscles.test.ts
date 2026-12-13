@@ -397,6 +397,30 @@ it.each([-1, 1])("rounds the folded carpus without moving the shoe or opposite l
   skin.dispose();
 });
 
+it.each([-1, 1])("前膝の曲げ伸ばしで屈腱の溝を残し、関節全体の横膨れを防ぐ（左右 %i）", side => {
+  const points: number[] = [];
+  for (const [y, channel] of [[0.585, 0.600], [0.625, 0.605], [0.685, 0.610]]) {
+    for (const dx of [-0.02, 0, 0.02]) points.push(channel + dx, y, side * 0.284);
+  }
+  const p = new THREE.Float32BufferAttribute(points, 3);
+  const n = new THREE.Float32BufferAttribute(points.length, 3);
+  for (let i = 0; i < p.count; i++) n.setZ(i, side);
+  const skin = new THREE.BufferGeometry().setAttribute("position", p).setAttribute("normal", n)
+    .setAttribute("skinIndex", new THREE.Uint8BufferAttribute(p.count * 4, 4))
+    .setAttribute("skinWeight", new THREE.Float32BufferAttribute(p.count * 4, 4));
+  shapeRacehorse(skin);
+  const delta = skin.morphAttributes.position![side < 0 ? 6 : 7];
+  for (const bend of [0, 0.5, 1]) {
+    const width = (i: number) => side * (p.getZ(i) + bend * delta.getZ(i)) - 0.225;
+    for (let i = 1; i < p.count; i += 3) {
+      expect(Math.min(width(i - 1), width(i + 1)) - width(i)).toBeGreaterThan(0.003);
+      expect(width(i)).toBeGreaterThan(0.042);
+      expect(Math.abs(delta.getZ(i))).toBeLessThan(0.0025);
+    }
+  }
+  skin.dispose();
+});
+
 it.each([true, false])("keeps the inner skin in order through flexion and release (front = %s)", front => {
   const heights = [0.595, 0.61, 0.625, 0.64, 0.655];
   const sign = front ? 1 : -1, x = front ? 0.62 : -0.64;

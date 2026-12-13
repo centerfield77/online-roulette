@@ -361,13 +361,39 @@ const carpalProfile = [
   [0.560, 0.447, 0.052, 0.082, 0.009],
 ] as const;
 
+// Both sides of the forearm taper onto the carpus. Follow the tendons
+// across the joint instead of widening the entire wrist during recovery.
+// The third coordinate measures distance from each leg's own centreline.
+// https://pressbooks.umn.edu/largeanimalanatomy/chapter/distal-limb/
+const carpalTendons: Fibre[] = [
+  // Roll the flexors around the accessory bone into the back of the cannon.
+  [0.580, 0.617, 0.047, 0.032, 0.169, 0.047, 0.12, -0.002, 0, 0.0048],
+  [0.604, 0.635, 0.054, 0.027, 0.174, 0.054, 0.09, 0, 0, -0.0043],
+  // A flatter outside face between the extensor tendons. The broad
+  // tendon in front carries the highlight down from the radius.
+  [0.627, 0.656, 0.058, 0.030, 0.153, 0.058, 0.13, 0, 0, 0.0025],
+  [0.650, 0.687, 0.052, 0.030, 0.122, 0.052, 0.15, 0, 0, -0.0025],
+  [0.668, 0.682, 0.033, 0.027, 0.128, 0.033, 0.14, 0.002, 0, 0.0016],
+];
+
 function sculptCarpi(geometry: THREE.BufferGeometry, offsets: THREE.BufferAttribute[], turns: THREE.BufferAttribute[]) {
   const { position: p, normal: n } = geometry.attributes;
-  const direction = new THREE.Vector3();
+  const direction = new THREE.Vector3(), point = new THREE.Vector3();
   for (let i = 0; i < p.count; i++) {
-    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    let x = p.getX(i), z = p.getZ(i);
+    const y = p.getY(i);
     if (x < 0.42 || x > 0.84 || y < 0.246 || y > 0.985) continue;
     const target = z < 0 ? 6 : 7;
+    const centre = Math.sign(z) * 0.225;
+    point.set(x, y, z - centre);
+    direction.fromBufferAttribute(n, i);
+    if (contractFibre(point, direction, carpalTendons)) {
+      x = point.x;
+      z = point.z + centre;
+      p.setXYZ(i, x, y, z);
+      direction.normalize();
+      n.setXYZ(i, direction.x, direction.y, direction.z);
+    }
     let shift = 0, dx = 0, dy = 0;
     for (const [cx, cy, width, height, amount] of carpalProfile) {
       const u = (x - cx) / width, v = (y - cy) / height;
@@ -377,8 +403,8 @@ function sculptCarpi(geometry: THREE.BufferGeometry, offsets: THREE.BufferAttrib
       dy -= 2 * v * d / height;
     }
     const t = (x - 0.625) / 0.082, h = (y - 0.637) / 0.059;
-    const rise = 0.134 * Math.exp(-t * t - h * h);
-    const flare = rise * (z - Math.sign(z) * 0.225);
+    const rise = 0.034 * Math.exp(-t * t - h * h);
+    const flare = rise * (z - centre);
     offsets[target].setXYZ(i, shift, 0, flare);
     // Transform the normal with the inverse transpose of the profile.
     const nz = n.getZ(i) / (1 + rise);
@@ -666,7 +692,7 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
       const centreZ = Math.sign(z) * (fore ? 0.225 : 0.23);
       const kneeSpan = fore ? 0.068 : 0.098;
       const knee = (y - 0.616) / kneeSpan, fetlock = (y - 0.151) / 0.054;
-      const swell = (fore ? -0.095 : -0.023) * Math.exp(-knee * knee);
+      const swell = (fore ? -0.132 : -0.023) * Math.exp(-knee * knee);
       const joint = (fore ? -0.024 : 0.052) * Math.exp(-fetlock * fetlock);
       const shaft = (y - 0.364) / 0.118, waist = (fore ? 0.016 : 0.071) * Math.exp(-shaft * shaft);
       const width = 1 + swell + joint - waist;
