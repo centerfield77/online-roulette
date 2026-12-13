@@ -516,12 +516,23 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, unif
           float underJaw = smoothstep(1.417,1.467,vCloth.y);
           diffuseColor.rgb *= (0.59 + 0.28 * throat - 0.19 * underJaw);
         } else if (part == 9.0) {
-          float knuckle = 0.59 + 0.43 * smoothstep(-0.74,0.96,vFace.z);
-          diffuseColor.rgb *= (0.93 + 0.14 * noise3(vCloth.xyz * 15.0).r) * knuckle;
-          diffuseColor.rb *= vec2(1.03,1.04);
-          float crease = abs(fract(vCloth.y * 33.0 + 0.19*vFace.x) - 0.5);
-          diffuseColor.rgb *= 1.0 - 0.18*(1.0-smoothstep(0.026,0.12,crease))
-            * (1.0-smoothstep(0.18,0.52,fwidth(crease)));
+          float skin = 0.92 + 0.16 * noise3(vCloth.xyz * 29.0).r;
+          diffuseColor.rgb *= vec3(1.025,0.991,1.038) * skin;
+          if (vFace.y < 0.0) {
+            // Follow the fingers along the grip. The two fine joint
+            // creases fade out before they become subpixel stripes.
+            float u = -vFace.y - 1.0;
+            float detail = 1.0 - smoothstep(0.044,0.21,fwidth(u));
+            float crease = min(abs(u-0.478),abs(u-0.742));
+            float nail = smoothstep(0.52,0.8,vFace.z) * smoothstep(0.77,0.83,u)
+              * (1.0 - smoothstep(0.95,1.0,u));
+            float bend = 1.0 - smoothstep(0.008,0.036,crease);
+            diffuseColor.rgb *= 0.72 + 0.29 * smoothstep(-0.57,0.73,vFace.z);
+            diffuseColor.rgb *= 1.0 - 0.21 * detail * bend;
+            diffuseColor.rgb += vec3(0.096,0.074,0.068) * nail * detail;
+          } else {
+            diffuseColor.rgb *= 0.64 + 0.34 * smoothstep(-0.75,0.91,vFace.z);
+          }
         } else if (part == 2.0) {
           float wrinkles = noise3(vCloth.xyz * vec3(2.0,8.0,2.0)).g;
           float hem = 1.0 - smoothstep(0.14,0.32,vCloth.y);

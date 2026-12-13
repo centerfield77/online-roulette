@@ -2,6 +2,59 @@ import { Vector3 } from "three";
 import { raceViewerShape } from "../raceViewerShape";
 import { gestures } from "../spectatorMotion";
 
+it.each(["cap", "coat", "camera"] as const)("keeps the fingers against the raised %s device", gesture => {
+  const geometry = raceViewerShape(gesture, true);
+  const position = geometry.getAttribute("position");
+  const lift = geometry.getAttribute("lift");
+  const surface = geometry.getAttribute("surface");
+  for (const phase of [0,0.5,1]) {
+    // The phone moves up and out. A camera's supporting hand follows
+    // the lower-left quadrant of the barrel, not its front element.
+    const camera = gesture === "camera";
+    const points: Vector3[] = [];
+    for (let i = 0; i < position.count; i++) {
+      if (surface.getW(i) !== 9 || surface.getY(i) !== -2) continue;
+      const tip = new Vector3().fromBufferAttribute(position,i)
+        .addScaledVector(new Vector3().fromBufferAttribute(lift,i), phase);
+      if (camera) {
+        if (tip.z < 0.36 + 0.035 * phase) continue;
+        const radius = Math.hypot(tip.x,tip.y-1.177-0.371*phase);
+        expect(Math.abs(radius - 0.044)).toBeLessThan(0.010);
+      } else {
+        if (tip.z < 0.34 + 0.099 * phase) continue;
+        expect(Math.abs(tip.x - (gesture === "cap" ? 0 : 0.063))).toBeLessThan(0.043);
+        expect(tip.z - 0.099 * phase).toBeLessThan(0.359);
+      }
+      points.push(tip);
+    }
+    expect(points.length).toBeGreaterThanOrEqual(4);
+  }
+  geometry.dispose();
+});
+
+it.each(gestures)("uses rounded fingertips only in the near %s section", gesture => {
+  for (const detailed of [true, false]) {
+    const geometry = raceViewerShape(gesture,detailed);
+    const surface = geometry.getAttribute("surface");
+    const position = geometry.getAttribute("position");
+    const tips: number[] = [];
+    for (let i = 0; i < surface.count; i++) {
+      if (surface.getW(i) === 9 && surface.getY(i) === -2) tips.push(i);
+    }
+    const digits = gesture === "coat" ? 5 : 10;
+    const sides = tips.length / digits;
+    if (detailed) expect(sides).toBeGreaterThanOrEqual(6);
+    else expect(tips).toHaveLength(0);
+    for (let i = 0; i < tips.length; i += sides) {
+      const diameter = (a: number) => new Vector3().fromBufferAttribute(position,a)
+        .distanceTo(new Vector3().fromBufferAttribute(position,a+Math.floor(sides/2)));
+      expect(diameter(tips[i])).toBeLessThan(0.008);
+      expect(diameter(tips[i]-2*sides)).toBeGreaterThan(0.013);
+    }
+    geometry.dispose();
+  }
+});
+
 it.each([true, false])("keeps portrait coordinates aligned with the nose and jaw (detailed=%s)", detailed => {
   const geometry = raceViewerShape("cheer", detailed);
   const position = geometry.getAttribute("position");
