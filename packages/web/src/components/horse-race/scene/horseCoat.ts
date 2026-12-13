@@ -134,8 +134,8 @@ const COAT_VERTEX = /* glsl */ `
   #include <begin_vertex>
   vCoatPart = position;
   #ifdef COAT_SKIN
-    vCoatUV = coatProjection.xyz;
-    vNeckUV = neckProjection;
+    vCoatUV = vec4(coatProjection.xyz, neckProjection.w);
+    vNeckUV = neckProjection.xyz;
     transformed.xz += normal.xz * (0.006 * smoothstep(-0.014, 0.017, bandageEdge(position)));
   #endif
   #ifdef COAT_MUZZLE
@@ -246,9 +246,12 @@ const COAT_RELIEF = /* glsl */ `
       if (p.y <= 0.84) return tendon;
       vec2 shoulder = p - vec2(0.57, 1.48);
       vec2 thigh = p - vec2(-0.68, 1.39);
-      float scapula = 0.009 * ridge(shoulder, vec2(0.087, 0.28), -0.44)
-        - 0.004 * ridge(shoulder - vec2(0.10, 0.04), vec2(0.043, 0.22), -0.41)
-        + 0.006 * ridge(shoulder + vec2(0.04, 0.23), vec2(0.10, 0.16), 0.57);
+      // The moving skin already carries the edge of the scapula and
+      // the deltoid groove. Let the hair round over those forms without
+      // carving a second pair of parallel grooves into the normals.
+      vec2 blade = shoulder + vec2(0.84 * shoulder.y * shoulder.y, 0.0);
+      float scapula = 0.0056 * ridge(blade, vec2(0.123, 0.245), -0.39)
+        + 0.0048 * ridge(shoulder + vec2(0.04, 0.23), vec2(0.118, 0.16), 0.57);
       float haunch = 0.012 * ridge(thigh - vec2(0.075, 0.095), vec2(0.124, 0.22), 0.34)
         - 0.006 * ridge(thigh + vec2(0.07, 0.035), vec2(0.047, 0.26), -0.34)
         + 0.007 * ridge(thigh + vec2(0.145, 0.076), vec2(0.085, 0.20), -0.37);
@@ -810,6 +813,10 @@ const COAT_COLOR = /* glsl */ `
 `;
 
 const COAT_ROUGHNESS = /* glsl */ `
+  float shoulderNap = 0.0;
+  #ifdef COAT_SKIN
+    shoulderNap = vCoatUV.w * (1.0 - fabric);
+  #endif
   roughnessFactor += (0.052 * (uGroom.y - 0.5) - 0.032 * coatRelief) * shine;
   roughnessFactor += (coatCloud.r - 0.5) * 0.11 + (hair - 0.5) * 0.14;
   roughnessFactor = clamp(roughnessFactor - shine * (0.047 + 0.027 * max(vCoatUp, 0.0) + 0.177 * sweatFilm), 0.39, 0.84);
@@ -824,6 +831,7 @@ const COAT_ROUGHNESS = /* glsl */ `
     float wetTips = smoothstep(0.41, 0.73, coatGrain.r + 0.52 * fibres.g) * sweatFilm;
     roughnessFactor += shortCoat * shine * (0.077 + 0.127 * sweatFilm - 0.117 * wetTips);
   #endif
+  roughnessFactor += shoulderNap * (0.102 - 0.042 * sweatFilm);
   roughnessFactor = mix(roughnessFactor, 0.30, fitting);
   roughnessFactor = mix(roughnessFactor, 0.81, fabric);
 `;
@@ -832,7 +840,15 @@ const COAT_ROUGHNESS = /* glsl */ `
 // view space, so the sheen changes sides as the camera pans around the field.
 const COAT_LIGHT = /* glsl */ `
   #if NUM_DIR_LIGHTS > 0
-    vec3 projected = vHairFlow - normal * dot(vHairFlow, normal);
+    vec3 peltNormal = normal;
+    #ifdef COAT_SKIN
+      // Guard hairs cross the narrow edge of the blade. The reflection
+      // averages that transverse slope while diffuse shading still sees
+      // the whole muscle and the smaller veins moving underneath.
+      vec3 acrossBlade = normalize(mat3(viewMatrix) * (vec4(1.0, 0.38, 0.0, 0.0) * uRootInverse).xyz);
+      peltNormal = normalize(normal - acrossBlade * (dot(normal, acrossBlade) * shoulderNap * 0.62));
+    #endif
+    vec3 projected = vHairFlow - peltNormal * dot(vHairFlow, peltNormal);
     vec3 flow = projected / max(length(projected), 0.001);
     vec3 sunDir = directionalLights[0].direction;
     vec3 viewDir = normalize(vViewPosition);
@@ -849,9 +865,12 @@ const COAT_LIGHT = /* glsl */ `
     // The solar reflection is an ellipse on the local tangent plane.
     // Constrain it in both directions so the hot spot turns with the
     // shoulder rather than stretching into a stripe around the barrel.
-    float crossPitch = dot(cross(normal, flow), halfDir);
+    float crossPitch = dot(cross(peltNormal, flow), halfDir);
     float gloss = 41.0 + 23.0 * uGroom.z + (19.0 + 45.0 * sweatFilm) * resolved;
-    float strand = exp2(-gloss * (pitch * pitch + 0.35 * crossPitch * crossPitch));
+    // Spread the solar lobe along both axes. Its peak falls in inverse
+    // proportion to its area so broad highlights retain the coat colour.
+    float spread = 1.0 + 1.90 * shoulderNap;
+    float strand = exp2(-gloss * (pitch * pitch + 0.35 * crossPitch * crossPitch) / spread) / spread;
     strand *= smoothstep(0.025, 0.32, dot(projected, projected));
     float grazing = pow(1.0 - clamp(dot(normal, viewDir), 0.0, 1.0), 2.5);
     // The broad reflected sky breaks over the muscles while the narrower
@@ -860,7 +879,7 @@ const COAT_LIGHT = /* glsl */ `
     float skyBand = smoothstep(-0.12, 0.38, skyRay.y) * (1.0 - 0.59 * smoothstep(0.51, 1.0, skyRay.y));
     // Only the lit tips catch a narrow reflection. Attenuating it across
     // the grain avoids a stripe down the entire length of the neck.
-    float facing = max(0.0, dot(halfDir, normal));
+    float facing = max(0.0, dot(halfDir, peltNormal));
     float sunSheen = (0.049 + 0.060 * grazing) * strand * smoothstep(0.28, 0.97, facing)
       * smoothstep(0.01, 0.72, dot(sunDir, normal));
     // The open sky spans the whole upper hemisphere. At a low camera
@@ -885,10 +904,10 @@ const COAT_LIGHT = /* glsl */ `
       // The surface of the guard hairs reflects the sky, while light
       // scattered below it takes on the colour of the coat. Steer the
       // reflection with the local tangent, including its skinned rotation.
-      vec3 fibreNormal = normalize(normal + flow * (lay - 0.31 * tilt));
+      vec3 fibreNormal = normalize(peltNormal + flow * (lay - 0.31 * tilt));
       vec3 light = vec3(0.31, 0.36, 0.42);
       #ifdef ENVMAP_TYPE_CUBE_UV
-        float blur = 0.32 + 0.18 * (1.0 - resolved) - 0.075 * sweatFilm;
+        float blur = 0.32 + 0.18 * (1.0 - resolved) - 0.075 * sweatFilm + 0.16 * shoulderNap;
         light = min(getIBLRadiance(viewDir, fibreNormal, blur), vec3(2.5));
       #endif
       vec3 tint = sqrt(max(vec3(0.0), diffuseColor.rgb));
@@ -903,8 +922,13 @@ const COAT_LIGHT = /* glsl */ `
       float sparkle = upper * edge * (0.14 + 0.86 * local * local);
       float exposure = smoothstep(-0.38, 0.17, vCoatUp);
       float guardLight = (0.024 + 0.104 * local + 0.040 * grazing) * sparkle;
+      // On the shoulder a wider range of hair angles sees the sky at
+      // once. Carry the underlying colour through the scattered light.
+      float fan = smoothstep(-0.62, 0.29, crest) * (1.0 - 0.68 * smoothstep(0.24, 0.99, crest));
+      guardLight = mix(guardLight, fan * (0.017 + 0.036 * local + 0.020 * grazing), shoulderNap);
+      light *= mix(vec3(1.0), vec3(0.69) + 0.88 * tint, shoulderNap);
       vec3 undercoat = (0.20 + tint) * (0.004 + 0.011 * broad) * (1.0 - lit * 0.55);
-      vec3 fibresLit = (0.015 * upper + guardLight) * light + undercoat;
+      vec3 fibresLit = ((0.015 - 0.005 * shoulderNap) * upper + guardLight) * light + undercoat;
       ambient = mix(ambient, fibresLit, exposure * (0.50 + 0.43 * shortCoat));
       // At a grazing angle the tips pick up diffuse skylight even
       // when the underlying skin reflects the darker horizon.
@@ -981,14 +1005,14 @@ export const createCoatMaterial = (uniforms: CoatUniforms, options: CoatOptions)
     if (options.skin) {
       Object.assign(shader.uniforms, shade);
       shader.uniforms.uCoatImage = { value: options.skin.coat };
-      const coatVarying = WRAP_GLSL + "varying vec3 vCoatUV; varying vec3 vNeckUV;\n";
+      const coatVarying = WRAP_GLSL + "varying vec4 vCoatUV; varying vec3 vNeckUV;\n";
       shader.uniforms.uWrap = { value: new THREE.Vector2(+options.gear.fore, +options.gear.hind) };
-      shader.vertexShader = "attribute vec4 coatProjection; attribute vec3 neckProjection;\n"
+      shader.vertexShader = "attribute vec4 coatProjection; attribute vec4 neckProjection;\n"
         + coatVarying + COAT_SHADE_VERTEX + shader.vertexShader
         .replace("#include <skinnormal_vertex>", WRAP_NORMAL + "\n#include <skinnormal_vertex>")
         .replace(
           "#include <project_vertex>", "vOpenSky = coatProjection.w * coatSky(transformed, normalize(objectNormal), position);\nvReinGap = reinGap(transformed);\n#include <project_vertex>");
-      shader.fragmentShader = "uniform vec2 uSand; uniform sampler2D uCoatImage; varying float vOpenSky; varying vec3 vReinGap; varying vec3 vCoatUV;\n"
+      shader.fragmentShader = "uniform mat4 uRootInverse; uniform vec2 uSand; uniform sampler2D uCoatImage; varying float vOpenSky; varying vec3 vReinGap; varying vec4 vCoatUV;\n"
         + WRAP_GLSL + shader.fragmentShader;
       shader.uniforms.uSocks = { value: options.skin.socks };
       shader.uniforms.uWebbing = { value: options.skin.webbing };

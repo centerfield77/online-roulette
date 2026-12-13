@@ -49,6 +49,20 @@ it("shades a recessed shoulder on both sides without darkening the exposed muscl
   expect(exposure(1, 0.55, 0.028)).toBe(1);
 });
 
+it("spreads highlights along both shoulder blades but not over the chest, limbs or jaw", () => {
+  const mesh = new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute([
+    0.62, 1.45, 0.28, 0.62, 1.45, -0.28, 0.55, 1.67, 0.25,
+    0.83, 1.67, 0.25, 0.62, 1.45, 0, 0.62, 0.62, 0.25, 1.20, 1.95, 0.19,
+  ], 3));
+  const neck = fitCoatUV(mesh).getAttribute("neckProjection");
+  expect(neck.getW(0)).toBe(1);
+  expect(neck.getW(1)).toBe(neck.getW(0));
+  expect(neck.getW(2)).toBeGreaterThan(neck.getW(3));
+  expect(neck.getW(3)).toBeGreaterThan(0);
+  expect([4, 5, 6].map(i => neck.getW(i))).toEqual([0, 0, 0]);
+  mesh.dispose();
+});
+
 it("blends the shoulder into the throat without double exposing the two plates", () => {
   const mesh = new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute([
     0.12, 1.42, 0.32, 0.78, 1.58, 0.24, 1.07, 1.91, 0.18, 1.07, 1.91, -0.18,
