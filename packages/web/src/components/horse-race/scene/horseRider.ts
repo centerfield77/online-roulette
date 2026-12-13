@@ -989,6 +989,43 @@ export function wovenFabric(
         float spray = smoothstep(0.44, 0.66, mud.r + 0.49 * twill.r);
         float stain = 0.044 + 0.23 * spray + 0.28 * smoothstep(0.18, 0.38, twill.g + threads.r);
         float deposit = min(0.93, load * (stain + (0.37 + 0.69 * wet) * speck * (0.48 + 0.75 * spray)));
+        // A horse tucked behind another runs into a fan of muddy water.
+        // Work in the unposed garment so the front stays soiled as the
+        // rider looks round, folds an elbow or comes out of the crouch.
+        #if !defined(WEAVE_SADDLECLOTH)
+        if (wet > 0.35 && uSpray > 0.0) {
+          #if defined(WEAVE_CAP)
+            // The peak and cover share a material with the bridle.
+            float fore = smoothstep(-0.58, 0.75, cos(radial));
+            float hit = peak * 0.92 + shell * fore * (0.43 + 0.53 * crown);
+          #elif defined(WEAVE_SILK)
+            float chest = smoothstep(-0.034, 0.082, cp.x) * smoothstep(0.12, 0.64, along);
+            float arm = (0.91 + 0.18 * elbow) * (1.0 - 0.39 * underArm);
+            float hit = mix(arm, 0.05 + 0.65 * chest, jacket);
+          #else
+            float hit = 0.10 + 0.85 * smoothstep(0.105, 0.375, vPanel.x);
+          #endif
+          // Larger splashes darken a patch of cloth. As the camera
+          // pulls out, integrate droplets over the patch instead of
+          // thresholding a mip level that contains only their mean.
+          vec4 blot = noise3(cp * vec3(1.49, 1.13, 1.64) + uGroom);
+          float footprint = max(length(dFdx(cp)), length(dFdy(cp)));
+          float resolve = 1.0 - smoothstep(0.002, 0.012, footprint);
+          float sprayLoad = hit * uSpray * smoothstep(0.35, 0.97, wet);
+          float soaked = smoothstep(0.29, 0.63, blot.r + 0.22 * (blot.a - 0.5));
+          vec3 drift = cp + vec3(0.0019, 0.0047, 0.0021) * (blot.gar - 0.5);
+          vec4 grit = noise3(drift * vec3(13.7, 9.7, 12.5) - uGroom);
+          float edge = 0.11 + 0.14 * (1.0 - resolve);
+          float core = 0.032 + 0.16 * mud.a + 0.126 * soaked - mud.b + 0.53 * threads.g + 0.51 * (grit.g - 0.5);
+          float grains = smoothstep(-edge, edge, core);
+          float fine = 1.0 - smoothstep(0.001, 0.005, footprint);
+          float spatter = smoothstep(-0.10, 0.10, 0.19 + 0.22 * grit.a - grit.b + 0.26 * twill.g);
+          float flecks = mix(0.14, grains, resolve) + mix(0.21, spatter, fine) * (0.42 + 0.95 * soaked);
+          float coverage = sprayLoad * (0.098 + 0.31 * soaked + flecks * (0.92 + 0.32 * soaked));
+          deposit = max(deposit, min(0.96, coverage));
+          ridge -= 0.24 * min(1.0, sprayLoad * grains) * resolve;
+        }
+        #endif
         vec3 earth = mix(vec3(0.34, 0.232, 0.136), vec3(0.095, 0.058, 0.036), wet);
         diffuseColor.rgb = mix(diffuseColor.rgb, earth * (0.51 + mud.g), deposit);
         finish -= 0.24 * deposit * wet;
