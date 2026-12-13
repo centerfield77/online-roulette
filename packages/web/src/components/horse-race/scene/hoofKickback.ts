@@ -180,7 +180,7 @@ const CLOD_VERTEX = /* glsl */ `
       mv.xy += flake;
       light = 0.46 + 0.82 * seed.x + 0.18 * leaf * cos(tilt);
       crown = leaf;
-      glint = wet * (1.0 - turf) * 0.13 * seed.x * seed.x;
+      glint = wet * (1.0 - turf) * 0.32 * seed.x * seed.x;
       gl_Position = projectionMatrix * mv;
       return;
     }
@@ -322,7 +322,8 @@ const CLOUD_VERTEX = /* glsl */ `
     vec2 direction = fine > 0.5 ? vec2(cos(yaw), sin(yaw)) : axis / max(lengthInView, 0.00001);
     vec3 center = launch.xyz + travel * (1.0 - 0.42 * spray);
     vec4 mv = viewMatrix * vec4(center, 1.0);
-    vec2 shape = position.xy * spread * vec2(1.0, 1.0 - spray * 0.28);
+    float fan = mix(0.72, 0.86 + 0.42 * particle.x, wet);
+    vec2 shape = position.xy * spread * vec2(1.0, mix(1.0, fan, spray));
     shape.x += position.x * lengthInView * 0.64 * spray;
     mv.xy += mat2(direction.x, direction.y, -direction.y, direction.x) * shape;
     gl_Position = projectionMatrix * mv;
@@ -333,7 +334,7 @@ const CLOUD_VERTEX = /* glsl */ `
     // When a grain covers less than a pixel, carry its missing coverage
     // in the jet. Use projected size so a long lens retains the fine spray.
     float unresolved = smoothstep(1.6, 4.8, -mv.z / projectionMatrix[1][1]);
-    opacity *= 0.63 + (0.37 + 0.46 * wet * spray) * unresolved;
+    opacity *= 0.63 + 0.37 * unresolved;
     float forward = max(dot(normalize(center - cameraPosition), sun), 0.0);
     backlight = (0.77 + 0.19 * fine + 0.78 * forward * forward) * (1.0 - 0.18 * wet);
   }
@@ -363,17 +364,21 @@ const CLOUD_FRAGMENT = /* glsl */ `
     // The dense, damp grains leave the hoof dark against the loose surface.
     // The sunlit powder around that core catches the light as it disperses.
     color *= mix(vec3(1.0), vec3(0.24, 0.19, 0.13), jet * (1.0 - smoothstep(0.15, 0.83, r)));
-    color *= 1.0 - 0.64 * debris;
+    color *= 1.0 - 0.64 * debris * (1.0 - wet);
+    float coverage = opacity * density * (1.0 + 0.87 * debris);
     // Dense streaks split into thinning, backlit edges. Keep the noise in
     // the coordinates of the ejecta, so it follows the kick through a pan.
     if (wet > 0.0 && jet > 0.0) {
-      vec4 spray = noise3(vec3(field * vec2(1.9, 7.2) + roll.rg * 0.34, seed));
+      vec4 spray = noise3(vec3(field * vec2(4.1, 6.3) + roll.rg * 0.58, seed));
       float beads = smoothstep(0.28, 0.76, spray.r + 0.46 * (grit.b - 0.5));
-      density *= mix(1.0, 0.36 + 1.66 * beads, wet * jet);
-      color *= 1.0 - wet * jet * (0.24 + 0.38 * beads);
-      color += vec3(0.21, 0.22, 0.24) * wet * jet * beads * smoothstep(0.55, 0.86, spray.g);
+      // Wet sand separates into small groups. Treat these as partial
+      // coverage so even the dense centre reveals gaps between grains.
+      float depth = coverage * (0.24 + beads * (0.92 + 1.14 * roll.b));
+      coverage = mix(coverage, 1.0 - exp(-depth), wet * jet);
+      color *= 1.0 - 0.43 * wet * jet * beads;
+      color += vec3(0.43, 0.47, 0.52) * wet * jet * beads * smoothstep(0.58, 0.89, spray.g);
     }
-    gl_FragColor = vec4(color, min(1.0, opacity * density * (1.0 + 0.87 * debris)));
+    gl_FragColor = vec4(color, min(1.0, coverage));
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }
@@ -642,10 +647,15 @@ export class HoofKickback {
     if (!onGrass) {
       // Dry sand hangs in the air. Wet grit produces a shorter splash
       // that settles close to the point of impact.
-      const kick = speed * (0.33 + Math.random() * 0.14) * (1 - 0.17 * wet);
+      // A shallow scrape leaves a low, thin wake. A deeper bite throws
+      // a denser fan up and back, with less horizontal speed.
+      const bite = wet * tear;
+      const kick = speed * (0.33 + Math.random() * 0.14) * (1 - 0.05 * wet - 0.24 * bite);
       const life = (0.57 + Math.random() * 0.21) * (1.0 - 0.46 * wet);
-      this.cloud.emit(t, x, groundY + 0.035, z, -dirX * kick, (1.97 + Math.random() * 1.22 + wet * 0.4) * energy,
-        -dirZ * kick, life, 0.42 + Math.random() * 0.22, (0.84 + 0.30 * wet) * (0.52 + 0.48 * impulse), -grade * kick);
+      const rise = (1.97 + Math.random() * 1.22) * (1 - wet * 0.38 + bite * 0.69) * energy;
+      const density = (0.84 - 0.12 * wet + 0.55 * bite) * (0.52 + 0.48 * impulse);
+      this.cloud.emit(t, x, groundY + 0.035, z, -dirX * kick, rise,
+        -dirZ * kick, life, 0.42 + Math.random() * 0.22, density, -grade * kick);
       const suspension = (1 - wet) * (1 - wet) * impulse;
       if (suspension > 0.04) {
         const drift = (Math.random() - 0.5) * 1.65;

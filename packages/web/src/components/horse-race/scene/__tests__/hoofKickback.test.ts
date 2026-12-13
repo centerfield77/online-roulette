@@ -137,6 +137,33 @@ it("throws denser, heavier spray on wet sand without a lingering cloud", () => {
   }
 });
 
+it("湿った砂を深く蹴ったときは、浅く擦ったときより高く狭い範囲に砂が上がる", () => {
+  const fx = kickback();
+  const cloud = fx.points.getObjectByName("sand-plume") as THREE.Mesh<THREE.InstancedBufferGeometry>;
+  const random = jest.spyOn(Math, "random").mockReturnValue(0.5);
+  const kick = (tear: number) => {
+    fx.setStyle("dirt", 1);
+    random.mockReturnValueOnce(tear);
+    fx.emit(0, 0, 0, 17, 1, 0);
+    const velocity = cloud.geometry.getAttribute("velocity");
+    expect(cloud.geometry.instanceCount).toBe(1);
+    return {
+      horizontal: -velocity.getX(0), lift: velocity.getY(0),
+      density: cloud.geometry.getAttribute("particle").getZ(0),
+    };
+  };
+  try {
+    const scrape = kick(0.08), scoop = kick(0.92);
+    expect(scrape.horizontal).toBeGreaterThan(scoop.horizontal);
+    expect(scoop.horizontal).toBeGreaterThan(0);
+    expect(scoop.lift).toBeGreaterThan(scrape.lift);
+    expect(scoop.density).toBeGreaterThan(scrape.density);
+  } finally {
+    random.mockRestore();
+    fx.dispose();
+  }
+});
+
 it("uses one pool for turf and sand fragments and leaves time for each fragment to settle", () => {
   const fx = kickback();
   const debris = fx.points.getObjectByName("hoof-fragments") as THREE.Mesh<THREE.InstancedBufferGeometry>;
