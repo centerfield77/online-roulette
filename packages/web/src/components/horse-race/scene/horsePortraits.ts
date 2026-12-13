@@ -3,6 +3,7 @@ import { centroidColors } from "./centroidColors";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 import { EYE, maneTexture } from "./horseAnatomy";
 import type { CoatUniforms } from "./horseCoat";
+import { ROOF, STANDS } from "./standCanopy";
 
 /** All runners share the mane and portrait maps. The coat renders while the photographs load. */
 let users = 0;
@@ -383,21 +384,54 @@ export function createRiderFace(map: THREE.Texture, portrait: number, { uGroom, 
 
 /** Curved, wet surfaces pick up the sky and a narrow glint even without an
  * environment cubemap. Use the reflected view ray so the lights move in a pan. */
-export function goggleMaterial(color: string, { uGroom, uSand, uSpray }: RiderSpray) {
+export function goggleMaterial(color: string, { uGroom, uSand, uSpray }: RiderSpray, track: THREE.Vector4) {
   const material = new THREE.MeshPhysicalMaterial({
     color, roughness: 0.16, specularIntensity: 0.76, clearcoat: 1, clearcoatRoughness: 0.08,
   });
   material.customProgramCacheKey = () => "rider-goggle";
   material.onBeforeCompile = shader => {
-    Object.assign(shader.uniforms, noise3DUniform(), { uGroom, uSand, uSpray });
-    const lens = "centroid varying vec3 vLens; centroid varying vec2 vGlass;\n";
+    Object.assign(shader.uniforms, noise3DUniform(), { uGroom, uSand, uSpray, uTrack: { value: track } });
+    const lens = `
+      uniform vec4 uTrack;
+      centroid varying vec3 vLens, vBounce, vSite;
+      centroid varying vec2 vGlass, vCourse;
+    `;
     shader.vertexShader = lens + shader.vertexShader.replace("#include <begin_vertex>",
-      "#include <begin_vertex>\n vLens = position; vGlass = 2.0 * uv - 1.0;");
+      `#include <begin_vertex>
+      vLens = position;
+      vGlass = 2.0 * uv - 1.0;
+      vec3 incident = normalize((modelViewMatrix * vec4(position, 1.0)).xyz);
+      vBounce = inverseTransformDirection(reflect(incident, normalize(normalMatrix * normal)), modelViewMatrix);
+      vec3 lensPoint = (modelMatrix * vec4(position, 1.0)).xyz;
+      vSite = lensPoint - vec3(${((STANDS.start + STANDS.end) / 2).toFixed(3)}, 0.0, ${STANDS.front.toFixed(3)});
+      vCourse = vec2(dot(lensPoint.xz, uTrack.xy) + uTrack.z, lensPoint.y - uTrack.w);`);
     shader.fragmentShader = NOISE3D_GLSL + RIDER_SPRAY + lens + shader.fragmentShader.replace("#include <opaque_fragment>", `
       vec3 ray = inverseTransformDirection(reflect(-normalize(vViewPosition), normal), viewMatrix);
-      float sky = smoothstep(-0.03, 0.14, ray.y) * (1.0 - 0.8 * smoothstep(0.2, 1.0, ray.y));
-      float rail = 1.0 - smoothstep(0.013, 0.062, abs(ray.y + 0.097));
-      float horizon = smoothstep(-0.17, 0.02, ray.y) * (1.0 - smoothstep(0.05, 0.33, ray.y));
+      float footprint = min(1.0, length(fwidth(ray)));
+      // Intersect the reflected ray with the underside of the peak in
+      // head space. Pitch and parallax move its edge across each lens.
+      vec2 hit = vLens.xz + vBounce.xz * (0.601 - vLens.y) / max(0.026, vBounce.y);
+      float brim = length((hit - vec2(0.477, 0.0)) / vec2(0.111, 0.106));
+      float penumbra = 0.036 + min(0.38, fwidth(brim) * 0.54);
+      float blocked = smoothstep(0.03, 0.14, vBounce.y)
+        * (1.0 - smoothstep(1.0 - penumbra, 1.0 + penumbra, brim));
+      // The distant treeline stays fixed in world space as the head turns.
+      vec2 trees = noise3(vec3(ray.x, 0.0, ray.z) * 0.21).rg;
+      float leaves = noise3(vec3(ray.x, 0.0, ray.z) * 2.1).b - 0.5;
+      float skyline = ray.y - 0.050 - 0.24 * (trees.r - 0.5) - 0.022 * sin(9.0 * ray.x + ray.z * 4.0)
+        - 0.086 * leaves * (1.0 - smoothstep(0.016, 0.12, footprint));
+      float haze = 0.016 + 0.36 * footprint;
+      // Project onto the real grandstand frontage. Keep coordinates
+      // scaled by -ray.z so rays parallel to the facade stay finite.
+      float toward = max(0.0, -ray.z);
+      vec2 facade = vSite.xy * toward + vSite.z * ray.xy;
+      float span = ${ROOF.span.toFixed(3)} * toward;
+      float top = ${(ROOF.height + ROOF.lip.y).toFixed(3)} * toward;
+      float blur = 0.25 + 0.48 * footprint * max(1.0, vSite.z);
+      float stand = smoothstep(0.02, 0.09, toward) * step(0.0, vSite.z)
+        * smoothstep(-blur, blur, min(span - abs(facade.x), min(top - facade.y, facade.y)));
+      float sky = smoothstep(-haze, haze, skyline) * (1.0 - blocked) * (1.0 - stand);
+      float horizon = 1.0 - smoothstep(0.01, 0.16 + haze, abs(skyline));
       float edge = pow(clamp(1.0 - abs(dot(normal, normalize(vViewPosition))), 0.0, 1.0), 2.4);
       // The square-to-disk map in racingGoggle keeps the same radial
       // distance to the seal on both lenses, including at the bridge.
@@ -409,38 +443,39 @@ export function goggleMaterial(color: string, { uGroom, uSand, uSpray }: RiderSp
         * (1.0 - smoothstep(0.030, 0.17, feather));
       // Light entering straight through the lens reveals more of the
       // rider. At grazing angles the reflected field dominates.
-      float fresnel = 0.42 + 0.58 * edge;
+      float fresnel = 0.30 + 0.70 * edge;
       // Through the flat centre the rider's eyes are visible in the
       // shadow below the reflected sky. Retain a dense smoked rim.
       float transmission = (1.0 - smoothstep(0.50, 0.98, radius)) * (1.0 - 0.85 * sky);
-      diffuseColor.a = mix(0.21 + 0.66 * diffuseColor.a - 0.094 * transmission, 0.97, max(edge, 0.66 * rim));
-      outgoingLight *= vec3(0.66, 0.71, 0.72);
-      outgoingLight += vec3(0.050, 0.065, 0.079) * sky + vec3(0.032, 0.032, 0.028) * rail;
+      diffuseColor.a = mix(0.31 + 0.68 * diffuseColor.a - 0.15 * transmission, 0.97, max(edge, 0.66 * rim));
+      outgoingLight *= vec3(0.42, 0.48, 0.49) * (1.0 - 0.82 * blocked);
       float turf = smoothstep(-0.74, -0.24, ray.y) * (1.0 - smoothstep(-0.18, -0.086, ray.y));
-      float canopy = 1.0 - smoothstep(0.012, 0.066, abs(ray.y - 0.18 - 0.022 * sin(6.0 * ray.z)));
       // Use the same world-space sky as the eyes and the wet track.
       // The helmet peak cuts off the upper part of the reflected sky.
-      float footprint = min(1.0, length(fwidth(ray)));
       vec3 clouds = vec3(0.38, 0.52, 0.68);
       #ifdef ENVMAP_TYPE_CUBE_UV
         clouds = getIBLRadiance(normalize(vViewPosition), normal, 0.075 + 0.21 * footprint);
       #endif
-      float window = smoothstep(0.01, 0.18 + footprint * 0.32, ray.y)
-        * (1.0 - smoothstep(0.32, 0.74, ray.y));
       vec3 daylight = min(1.6 * clouds, vec3(2.4)) + vec3(0.085, 0.116, 0.15);
-      outgoingLight += daylight * window * (0.13 + 0.32 * fresnel);
-      // A dark smoked lens, with near-vertical supports breaking up
-      // the glints from the stand and the second, lower rail.
-      float bay = 31.0 * ray.z + 16.0 * ray.x;
-      float bays = mix(0.67 + 0.33 * smoothstep(0.12, 0.54, abs(sin(bay))), 0.92, smoothstep(0.6, 2.4, fwidth(bay)));
-      float rail2 = 1.0 - smoothstep(0.011, 0.047, abs(ray.y + 0.19));
-      outgoingLight += vec3(0.025, 0.038, 0.051) * horizon * bays + vec3(0.063, 0.047, 0.027) * edge;
-      outgoingLight += vec3(0.016, 0.021, 0.010) * turf + vec3(0.12, 0.15, 0.17) * canopy * bays + vec3(0.019) * rail2;
-      // A clear glint from the skylight and broken highlights off the
-      // inner rail travel across each half as the head turns.
-      float line = 1.0 - smoothstep(0.006, 0.015 + fwidth(ray.y), abs(ray.y + 0.098));
-      float width = min(1.0, 0.036 / max(0.001, fwidth(ray.y)));
-      outgoingLight += fresnel * vec3(0.49,0.48,0.42) * line * width * bays;
+      outgoingLight += daylight * sky * (0.10 + 0.41 * fresnel);
+      float mullion = 0.5 + 0.5 * sin(facade.x / max(0.04, toward));
+      float glass = smoothstep(0.1, 0.6, mullion) * (1.0 - smoothstep(0.75, 3.5, blur))
+        * (0.85 + 0.92 * leaves);
+      float tier = 1.0 - smoothstep(0.0, 1.2 * toward + blur, abs(facade.y - 0.62 * top));
+      vec3 apron = vec3(0.019, 0.026, 0.022) * horizon * (0.22 + trees.g);
+      apron += stand * vec3(0.029, 0.038, 0.049) * (0.56 + 0.36 * glass + 2.2 * tier * glass);
+      apron += vec3(0.018, 0.027, 0.009) * turf;
+      // Angle subtended by the near or far 12 cm tube. As the ray
+      // becomes parallel to the straight the rail fades into the distance.
+      float across = dot(ray.xz, uTrack.xy);
+      float distanceToSide = max(0.025, 1.0 - sign(across) * vCourse.x);
+      float invRange = abs(across) / distanceToSide;
+      float below = ray.y + vCourse.y * invRange;
+      float radiusY = 0.06 * invRange;
+      float pixel = 0.003 + 0.54 * footprint;
+      float rail = (1.0 - smoothstep(max(0.0, radiusY - pixel), radiusY + pixel, abs(below)))
+        * min(1.0, radiusY / pixel);
+      outgoingLight += (apron + fresnel * vec3(0.50, 0.51, 0.44) * rail) * (1.0 - blocked);
       #if NUM_DIR_LIGHTS > 0
         vec3 sun = inverseTransformDirection(directionalLights[0].direction, viewMatrix);
         // Conserve the energy of a narrow glint as the lens shrinks
@@ -448,7 +483,7 @@ export function goggleMaterial(color: string, { uGroom, uSand, uSpray }: RiderSp
         float spread = 0.005 + 0.17 * footprint * footprint;
         float disk = exp((min(dot(ray, sun), 1.0) - 1.0) / spread);
         vec3 beam = directionalLights[0].color;
-        outgoingLight += beam * smoothstep(1.1, 3.4, beam.r) * disk * (0.0023 / spread);
+        outgoingLight += beam * smoothstep(1.1, 3.4, beam.r) * disk * (0.0023 / spread) * (1.0 - blocked);
       #endif
       // The visor masks the sky directly below its edge. A slim
       // crescent of light survives near the inside of each lens.
@@ -456,7 +491,7 @@ export function goggleMaterial(color: string, { uGroom, uSand, uSpray }: RiderSp
       float shade = smoothstep(0.558, 0.577, vLens.y + 3.7 * bridge * bridge);
       float glimmer = smoothstep(0.529, 0.565, vLens.y) * (1.0 - shade);
       outgoingLight *= 1.0 - 0.35 * shade;
-      outgoingLight += vec3(0.021, 0.041, 0.056) * glimmer * (0.44 + 0.56 * horizon);
+      outgoingLight += vec3(0.014, 0.026, 0.035) * glimmer * (0.24 + 0.76 * horizon) * (1.0 - blocked);
       // Darken the gasket contact while preserving a narrow reflection
       // on the polished edge. Both remain anchored to the moving lens.
       outgoingLight *= 1.0 - 0.51 * rim;

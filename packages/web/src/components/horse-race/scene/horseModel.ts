@@ -134,6 +134,7 @@ export class HorseModel {
   private readonly launchTarget = new THREE.Vector3();
   private idleTime = 0;
   private readonly coatUniforms: ReturnType<typeof createCoatUniforms>;
+  readonly goggleTrack = new THREE.Vector4(0, 0, 0, 0);
   private readonly muzzle: THREE.Mesh;
   private disposed = false;
 
@@ -283,7 +284,8 @@ export class HorseModel {
       silk: silkMat, trim: this.track(new THREE.MeshStandardMaterial({ color: silks.trim, roughness: 0.68 })),
       cap: capMat, breeches: breechesMat, boot: bootMat, shaft: shaftMat, skin: skinMat,
       face: this.track(createRiderFace(portraits.rider, (seed >>> 10) % 2, this.coatUniforms)),
-      lens: this.track(goggleMaterial(["#211a15", "#172629", "#311d0d", "#11141b"][(seed >>> 11) % 4], this.coatUniforms)),
+      lens: this.track(goggleMaterial(["#211a15", "#172629", "#311d0d", "#11141b"][(seed >>> 11) % 4],
+        this.coatUniforms, this.goggleTrack)),
     }, mesh, seed));
     // Keep the jacket's back-face shader independent of the double-sided
     // saddlecloth, even when their morph counts match at the edge of a cut.
@@ -373,6 +375,7 @@ export class HorseModel {
   update(dt: number, speed: number, effort = 0, raceElapsed?: number, turnLean = 0, runOut = 0,
     distance?: number, courseTime?: number) {
     if (distance === undefined) {
+      this.goggleTrack.setScalar(0);
       this.coatUniforms.uSand.value.set(0, 0);
       this.coatUniforms.uSpray.value = 0;
     }

@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import type { TrackPoint } from "../../../utils/trackPath";
 import { FACE_SIDES } from "./jockeyFace";
 import type { JockeyPoseInput } from "./jockeyPose";
 
@@ -289,6 +290,14 @@ export function goggleStud(radius: number) {
   stud.setAttribute("color", dye);
   stud.computeVertexNormals();
   return stud;
+}
+
+/** Signed distance in half-widths from the centreline, and the height
+ * of the rail in world space. The tangent approximation is local to
+ * each horse, including on a bend and during a passing manoeuvre. */
+export function goggleTrackPlane(out: THREE.Vector4, p: TrackPoint, lateral: number, halfWidth: number) {
+  const x = -p.dirZ / halfWidth, z = p.dirX / halfWidth;
+  return out.set(x, z, lateral / halfWidth - x * p.x - z * p.z, p.y + 1.04);
 }
 
 /** Curve both the lens and its continuous rubber seal back towards the
