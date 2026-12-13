@@ -56,6 +56,31 @@ describe("手綱を握る手袋", () => {
   });
 
   for (const side of [-1, 1] as const) {
+    it(`${side < 0 ? "左" : "右"}の親指が手綱にかぶさって人差し指に触れ、小指は薬指より浅く折り返す`, () => {
+      const parts = racingGlove(side, true);
+      const material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
+      const [, index, middle, ring, little, thumb] = parts.map(g => new THREE.Mesh(g, material));
+      const ray = new THREE.Raycaster(new THREE.Vector3(-0.010, 0.017, -side * 0.1), new THREE.Vector3(0, 0, side));
+      // Follow the bridge from the horse's neck into the thumb pad.
+      expect(ray.intersectObject(thumb)[0].distance).toBeLessThan(0.057);
+      for (const x of [0.031, 0.035, 0.037]) {
+        ray.ray.origin.set(x, 0.022, -side * 0.1);
+        const [outside, inside] = ray.intersectObject(thumb);
+        const firstFinger = ray.intersectObject(index)[0];
+        expect(outside.distance).toBeLessThan(firstFinger.distance);
+        expect(inside.distance).toBeGreaterThan(firstFinger.distance);
+      }
+      // Separate folds should still be visible from the rail.
+      const bottom = [middle, ring, little].map(mesh => {
+        mesh.geometry.computeBoundingBox();
+        return mesh.geometry.boundingBox!.min.y;
+      });
+      expect(bottom[1] - bottom[0]).toBeGreaterThan(0.001);
+      expect(bottom[2] - bottom[1]).toBeGreaterThan(0.003);
+      parts.forEach(g => g.dispose());
+      material.dispose();
+    });
+
     it(`${side < 0 ? "左" : "右"}の小指と手のひらが接する面で陰影が反転しない`, () => {
       const parts = racingGlove(side, true);
       const material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
