@@ -547,6 +547,12 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
     return vec3(0.0);
   }
 
+  vec4 railLight(vec2 uv, float depth) {
+    vec4 tap = texture2D(tColor, uv);
+    if (tap.a <= 1.0 || texture2D(tDepth, uv).r >= depth) return vec4(0.0);
+    return vec4(tap.rgb, 1.0) * clamp(tap.a - 1.0, 0.0, 1.0);
+  }
+
   // The tracked horse may barely move on the sensor while a foreground
   // upright sweeps across it. Sample that separate exposure on the horse
   // side of the silhouette; the near side is already gathered below.
@@ -560,25 +566,34 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
     // Even a rail *inside* the depth of field moves across the subject.
     // A zero circle of confusion must not reject the shutter samples.
     const int taps = ${samples >= 16 ? 8 : 4};
-    vec3 light = vec3(0.0);
-    float cover = 0.0;
-    // Stratify shutter time and aperture independently. A narrow pupil
-    // reaches over the rail crown even when the pan is parallel to it.
+    vec4 light = vec4(0.0);
+    // On a fast pan the pupil must not bunch up the shutter samples
+    // along the path. Spread them across the post instead.
+    vec2 filmPan = pan * vec2(uAspect, 1.0);
+    float pixels = length(filmPan) * float(textureSize(tColor, 0).y);
+    float fast = smoothstep(0.75, 2.5, pixels / float(taps));
+    vec2 axis = filmPan / max(1e-6, length(filmPan));
+    vec2 last = vUv;
+    vec4 previous = vec4(0.0);
     for (int i = 0; i < taps; i++) {
       float f = float(i);
       float t = (f + 0.5) / float(taps) - 0.5;
       float angle = 2.4 * min(f, float(taps - 1) - f);
       vec2 disc = vec2(cos(angle), sin(angle)) * (sign(t) * width);
+      disc -= axis * (fast * dot(disc, axis));
       vec2 at = vUv + t * pan + disc / vec2(uAspect, 1.0);
-      vec4 tap = texture2D(tColor, at);
-      if (tap.a <= 1.0) continue;
-      float z = texture2D(tDepth, at).r;
-      if (z >= depth) continue;
-      float coverage = clamp(tap.a - 1.0, 0.0, 1.0);
-      light += tap.rgb * coverage;
-      cover += coverage;
+      vec4 tap = railLight(at, depth);
+      // Refine the interval where the edge crosses the runner. On a
+      // uniform surface the trapezoid is exact; no extra reads there.
+      if (i > 0 && fast > 0.0 && abs(previous.a - tap.a) > 0.025) {
+        vec4 mid = railLight(0.5 * (last + at), depth);
+        light += 0.5 * fast * (mid - 0.5 * (tap + previous));
+      }
+      light += tap;
+      last = at;
+      previous = tap;
     }
-    return subject + (light - subject * cover) / float(taps);
+    return subject + (light.rgb - subject * light.a) / float(taps);
   }
 
   void main() {
@@ -652,7 +667,9 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
     // strata nearly uniform here and open up the jitter for distant bokeh.
     float defocus = smoothstep(0.5, 3.5, coc / pixel);
     float rotation = 6.2831853 * mix(0.5, noise, 0.14 + 0.86 * defocus);
-    float jitter = (noise - 0.5) * (0.12 + 0.56 * defocus) / ${samples}.0;
+    float stride = motion / (pixel * ${samples}.0);
+    float wide = (1.0 - runner) * smoothstep(0.82, 2.05, stride);
+    float jitter = (noise - 0.5) * max(0.12 + 0.56 * defocus, 0.43 * wide) / ${samples}.0;
     vec2 rot = vec2(cos(rotation), sin(rotation));
     mat2 pupil = mat2(rot, vec2(-rot.y, rot.x));
     // For a long streak, sample the aperture mainly across its width.
