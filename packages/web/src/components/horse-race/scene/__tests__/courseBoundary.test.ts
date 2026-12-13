@@ -1,5 +1,5 @@
 import { nearestCoursePoint } from "../../../../utils/trackPath";
-import { boundaryHouses, boundaryPoles, streetPoles } from "../courseBoundary";
+import { boundaryHouses, boundaryPoles, gardenLanes, parkingBays, streetPoles } from "../courseBoundary";
 import { racePlantings } from "../infieldLayout";
 
 it("keeps the buildings and power line behind the course and its start chutes", () => {
@@ -20,6 +20,34 @@ it("keeps roof edges apart and trunks outside the residential plots", () => {
     }
     expect(trees.some(t => Math.hypot(t.x - p.x, t.z - p.z) <= p.radius)).toBe(false);
   });
+});
+
+it("routes the residential lane and covered bays between the existing poles, trees and houses", () => {
+  const obstacles = [...streetPoles(), ...racePlantings(), ...boundaryHouses()];
+  let laneGap = Infinity, bayGap = Infinity;
+  for (const obstacle of obstacles) {
+    const { x, z } = obstacle;
+    const u = 0.8 * x + 0.6 * z, v = 0.8 * z - 0.6 * x;
+    const angle = "angle" in obstacle ? obstacle.angle + Math.atan2(0.6, 0.8) : 0;
+    const c = Math.cos(angle), s = Math.sin(angle);
+    const w = "width" in obstacle ? obstacle.width / 2 + 0.5 : 0.21;
+    const d = "depth" in obstacle ? obstacle.depth / 2 + 0.55 : 0.21;
+    const du = w * Math.abs(c) + d * Math.abs(s), dv = w * Math.abs(s) + d * Math.abs(c);
+    for (const [a, b, width] of parkingBays)
+      bayGap = Math.min(bayGap, Math.max(Math.abs(a - u) - width / 2 - du, Math.abs(b - v) - 2.6 - dv));
+    for (const lane of gardenLanes) {
+      for (let i = 1; i < lane.length; i++) {
+        const [a, b] = lane[i - 1], [end, far] = lane[i];
+        if (end < u - du || a > u + du) continue;
+        // Project the roof onto the perpendicular of the sloping verge.
+        const slope = (far - b) / (end - a);
+        const reach = w * Math.abs(s + slope * c) + d * Math.abs(c - slope * s);
+        laneGap = Math.min(laneGap, Math.abs(v - b - slope * (u - a)) - reach);
+      }
+    }
+  }
+  expect(laneGap).toBeGreaterThan(1.75);
+  expect(bayGap).toBeGreaterThan(0);
 });
 
 it("routes the lane cable between roofs and keeps the perimeter circuit continuous", () => {

@@ -68,6 +68,23 @@ export function streetPoles() {
   });
 }
 
+// Survey coordinates of the residential lane. The poles run along its
+// verge. End the paving at the two stands of trees between the homes.
+// The first coordinate follows the street, the second runs uphill.
+export const gardenLanes = [
+  [[-53,327], [-36,333], [-25,336.3], [-13,342.1], [6,350.5], [24,352], [34,352]],
+  [[44,354.4], [54,354], [64,354]],
+  [[73.6,353.45], [91,353.4], [101,352.8], [113,350.45], [128,349]],
+] as const;
+
+// The covered parking bays sit in the larger gaps in the first row.
+// Centre along the lane, setback, width and rise of the roof. Steeper
+// pitches are enclosed gables, shallower ones open carports.
+export const parkingBays = [
+  [-17.55,332.2,3.26,0.51], [14.9,341.3,3.68,0.97], [49.6,343.9,3.7,0.32],
+  [85.5,344.5,3.45,0.44], [102.35,342.2,3.45,1.23], [123.5,340.3,3.66,0.29],
+] as const;
+
 export function serviceDrop(x: number, z: number) {
   // Bring a drop to the nearest second-floor corner facing this pole.
   // The frontage of a two-storey cottage can step back on that floor.
