@@ -560,9 +560,9 @@ export function dressJockey(jockey: THREE.Group, mat: Materials, mesh: MeshFacto
   // standing rider's crease into the neutral shape.
   rig.pose({phase: 0, speed: 11, effort: 0.45, bodyLift: 0, bodyPitch: 0, neckPitch: 0.78});
   const torso = makeJacket(rig, mat, mesh, seed);
-  const knees = shadeClothes(rig, torso, mat.silk, mat.breeches);
+  const knees = shadeClothes(rig, torso, mat.silk, mat.breeches, mat.silk.pack);
   const expression = fitHead(rig, mat, mesh, seed);
-  const glove = gloveLeather(mat.silk);
+  const glove = gloveLeather(mat.silk, rig, jockey);
   const fingers: number[][] = [];
   const clothes = rig.sides.map(limb => {
     fingers.push(fitBootAndGlove(limb, mat, mesh, seed, glove));
@@ -620,7 +620,7 @@ const fabricDepth = { cap: 0.14, silk: 1, breeches: 1, saddlecloth: 0.32 };
 /** Filtered twill and folds read at paddock distance and average out in a wide shot. */
 export function wovenFabric(
   material: THREE.MeshStandardMaterial, cut: keyof typeof fabricDepth,
-  { uSand, uSpray, uGroom, uSweat, shade }: Pick<CoatUniforms, "uSand" | "uSpray" | "uGroom" | "uSweat" | "shade">,
+  { uSand, uSpray, uGroom, uSweat, shade, pack }: Pick<CoatUniforms, "uSand" | "uSpray" | "uGroom" | "uSweat" | "shade" | "pack">,
 ) {
   const relief = fabricDepth[cut];
   material.customProgramCacheKey = () => "woven-" + cut;
@@ -1160,7 +1160,7 @@ export function wovenFabric(
           + 0.88 * highlight - 0.36 * crease + 1.26 * edgeLight - 0.53 * furrow);
         // Attenuate the glint under the arms and on the lightest dyes.
         outgoingLight += (vec3(0.045, 0.056, 0.070) + 0.20 * diffuseColor.rgb)
-          * silk * (1.0 - min(shade, 0.91)) * (1.0 - 0.40 * min(1.0, dye));
+          * silk * vGarmentSky * (1.0 - min(shade, 0.91)) * (1.0 - 0.40 * min(1.0, dye));
         // Keep colour on directly lit satin. The dyed fibres seen
         // through the clear surface tint only the strongest highlights.
         float peakDye = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b));
@@ -1206,5 +1206,5 @@ export function wovenFabric(
     `);
     if (cut === "saddlecloth") shadeSaddle(shader, shade, true, uSweat);
   };
-  return Object.assign(material, { strain, uSand, uSpray });
+  return Object.assign(material, { strain, uSand, uSpray, pack });
 }

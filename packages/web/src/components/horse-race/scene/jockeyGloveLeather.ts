@@ -2,19 +2,35 @@ import * as THREE from "three";
 import { centroidColors } from "./centroidColors";
 import type { CoatUniforms } from "./horseCoat";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
+import type { JockeyArticulation } from "./jockeyPose";
+import { jointCover } from "./jockeyShade";
 
 /** A single palm, fingers and fastening share this material and the grip
  * joint. Sample the leather before wrist rotation, like the jacket. */
-export function gloveLeather({ uSand, uSpray }: Pick<CoatUniforms, "uSand" | "uSpray">) {
+export function gloveLeather({ uSand, uSpray }: Pick<CoatUniforms, "uSand" | "uSpray">,
+  rig: JockeyArticulation, rider: THREE.Group) {
   const leather = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.64 });
   leather.onBeforeCompile = shader => {
     centroidColors(shader);
-    Object.assign(shader.uniforms, noise3DUniform(), { uSand, uSpray });
-    const panel = "centroid varying vec3 vPalm; centroid varying vec3 vPiece;\n";
-    shader.vertexShader = panel + shader.vertexShader.replace("#include <begin_vertex>", `
+    Object.assign(shader.uniforms, noise3DUniform(), { uSand, uSpray,
+      uRiderFrame: { value: rider.matrixWorld }, uCrest: { value: rig.crest }, uSkull: { value: rig.head.matrix },
+    });
+    const panel = "centroid varying vec3 vPalm; centroid varying vec3 vPiece; centroid varying float vGloveSky;\n";
+    shader.vertexShader = panel + jointCover + "uniform mat4 uRiderFrame, uSkull; uniform vec3 uCrest;\n"
+      + shader.vertexShader.replace("#include <begin_vertex>", `
       #include <begin_vertex>
       vPalm = position;
       vPiece = vec3(uv, 1.0 - morphTargetInfluences[0]);
+    `).replace("#include <project_vertex>", `
+      #include <project_vertex>
+      // The two gloves share a material. Transform each flexed finger
+      // back through its own grip into the frame of the horse's neck.
+      vec3 finger = ((modelMatrix * vec4(transformed,1.0)).xyz - uRiderFrame[3].xyz) * mat3(uRiderFrame);
+      vec3 outward = inverseTransformDirection(transformedNormal,viewMatrix) * mat3(uRiderFrame);
+      vec3 jaw = (uSkull * vec4(0.11,0.088,0.0,1.0)).xyz;
+      float maneShade = cover(finger,outward,vec3(0.77,1.62,0.0),uCrest,0.223);
+      float chinShade = cover(finger,outward,jaw,jaw + vec3(-0.069,0.042,0.0),0.118);
+      vGloveSky = 0.19 + 0.81 / (1.0 + 3.4 * maneShade + 2.5 * chinShade);
     `);
     shader.fragmentShader = panel + NOISE3D_GLSL + "uniform vec2 uSand; uniform float uSpray;\n" +
       shader.fragmentShader.replace("#include <color_fragment>", `
@@ -79,6 +95,10 @@ export function gloveLeather({ uSand, uSpray }: Pick<CoatUniforms, "uSand" | "uS
           vec3 tint = mix(vec3(0.31,0.21,0.12), vec3(0.071,0.039,0.021), uSand.y);
           diffuseColor.rgb = mix(diffuseColor.rgb, tint * (0.56 + mud.g), soil);
         }
+      `).replace("#include <aomap_fragment>", `
+        #include <aomap_fragment>
+        reflectedLight.indirectDiffuse *= vGloveSky;
+        reflectedLight.indirectSpecular *= vGloveSky;
       `).replace("#include <roughnessmap_fragment>", `
         #include <roughnessmap_fragment>
         roughnessFactor += 0.13 * grain.r + 0.14 * seam - 0.11 * binding - 0.19 * soil * uSand.y;

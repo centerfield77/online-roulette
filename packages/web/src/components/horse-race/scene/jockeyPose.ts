@@ -90,6 +90,7 @@ export class JockeyArticulation {
   readonly head: THREE.Bone;
   readonly sides: readonly [JockeySide, JockeySide];
   readonly hands: readonly [THREE.Vector3, THREE.Vector3];
+  readonly crest = new THREE.Vector3();
   readonly bones: THREE.Bone[];
   private readonly balance: number;
   private readonly beat: number;
@@ -280,6 +281,10 @@ export class JockeyArticulation {
     const elbowWidth = lerp(0.18, 0.216 + 0.068 * compression, ride) + 0.115 * rising
       + 0.022 * style * cycle * ride + press * (0.011 + 0.047 * take) - 0.014 * push;
     const neckCos = Math.cos(neckPitch), neckSin = Math.sin(neckPitch);
+    // Centre of the tapered neck volume that blocks the sky beneath
+    // the cuffs. Follow the same pitch as the contact with the mane.
+    this.crest.set(NECK_ROOT[0] + 0.47 * neckCos - 0.060 * neckSin,
+      NECK_ROOT[1] + 0.47 * neckSin + 0.060 * neckCos, 0);
     // Rest the underside of the curled fingers on the withers. The
     // grip centre is one finger joint above that contact, even when the
     // horse drops its head. Forward of it the grip follows the crest.

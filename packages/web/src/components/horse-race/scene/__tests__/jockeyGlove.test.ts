@@ -2,16 +2,21 @@ import * as THREE from "three";
 import { sweptForm } from "../horseAnatomy";
 import { fitGloveCuff, racingGlove, reinRelease } from "../jockeyGlove";
 import { gloveLeather } from "../jockeyGloveLeather";
+import { JockeyArticulation } from "../jockeyPose";
 import { SLEEVE_SIDES } from "../jockeySilks";
 
 describe("手綱を握る手袋", () => {
   it("勝負服と手袋が同じ馬場水分量と泥はね量を参照する", () => {
     const uSand = { value: new THREE.Vector2() }, uSpray = { value: 0 };
-    const glove = gloveLeather({ uSand, uSpray });
+    const rider = new THREE.Group(), rig = new JockeyArticulation(rider,42);
+    const glove = gloveLeather({ uSand, uSpray },rig,rider);
     const shader = { ...THREE.ShaderLib.standard, uniforms: {} } as Parameters<typeof glove.onBeforeCompile>[0];
     glove.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
     expect(shader.uniforms.uSand).toBe(uSand);
     expect(shader.uniforms.uSpray).toBe(uSpray);
+    expect(shader.uniforms.uRiderFrame.value).toBe(rider.matrixWorld);
+    expect(shader.uniforms.uCrest.value).toBe(rig.crest);
+    expect(shader.uniforms.uSkull.value).toBe(rig.head.matrix);
     glove.dispose();
   });
 
