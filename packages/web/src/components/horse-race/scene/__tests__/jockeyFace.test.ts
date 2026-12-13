@@ -1,6 +1,37 @@
 import * as THREE from "three";
 import { faceShape } from "../jockeyFace";
 
+it("keeps the mouth corners and cheek facing forwards under a hard clench", () => {
+  const rest = new THREE.Triangle(), posed = new THREE.Triangle();
+  const before = new THREE.Vector3(), after = new THREE.Vector3();
+  const material = new THREE.MeshBasicMaterial();
+  let alignment = 1, area = 1;
+  // Jaw width, mouth asymmetry and nasal projection vary independently.
+  for (const jaw of [-1, 1]) for (const mouth of [-1, 1]) for (const profile of [-1, 1]) {
+    const face = faceShape(new THREE.Vector3(jaw, mouth, profile));
+    const {position} = face.attributes, index = face.index!;
+    const mesh = new THREE.Mesh(face, material);
+    for (const breath of [0, 1]) {
+      mesh.morphTargetInfluences![0] = breath;
+      mesh.morphTargetInfluences![1] = 1;
+      for (let i = 0; i < index.count; i += 3) {
+        const a = index.getX(i), b = index.getX(i + 1), c = index.getX(i + 2);
+        if (position.getX(a) < 0.022 || position.getY(a) < -0.082 || position.getY(a) > -0.008) continue;
+        rest.setFromAttributeAndIndices(position, a, b, c);
+        mesh.getVertexPosition(a, posed.a);
+        mesh.getVertexPosition(b, posed.b);
+        mesh.getVertexPosition(c, posed.c);
+        alignment = Math.min(alignment, rest.getNormal(before).dot(posed.getNormal(after)));
+        area = Math.min(area, posed.getArea() / rest.getArea());
+      }
+    }
+    face.dispose();
+  }
+  expect(alignment).toBeGreaterThan(0.5);
+  expect(area).toBeGreaterThan(0.20);
+  material.dispose();
+});
+
 it.each([-1, 0, 1])("moves the jaw and cheeks independently on rider profile %i", profile => {
   const face = faceShape(new THREE.Vector3(profile, -profile, profile));
   const mesh = new THREE.Mesh(face, new THREE.MeshBasicMaterial());
