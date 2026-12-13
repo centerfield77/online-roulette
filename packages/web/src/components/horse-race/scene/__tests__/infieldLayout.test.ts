@@ -2,12 +2,60 @@ import * as THREE from "three";
 import { planBroadcast } from "../../../../utils/raceCamera";
 import { DIRT_HALF_WIDTH, FINISH_S, NAKAYAMA_DIRT, nearestCoursePoint, racePathFor } from "../../../../utils/trackPath";
 import { createInfield } from "../infield";
-import { infieldMap, mapArea, racePlantings, serviceBuildings, serviceOffset, vergeCoverOffset, vergeCoverRuns } from "../infieldLayout";
+import {
+  chaseBeamHeight, chaseOffset, infieldMap, mapArea, racePlantings, serviceBuildings,
+  serviceOffset, serviceSpurs, vergeCoverOffset, vergeCoverRuns,
+} from "../infieldLayout";
 import { createCourseUniforms } from "../surfaceCommon";
 
 jest.mock("../environment", () => ({ POND: { x: 117, z: 90.5, radiusX: 55, radiusZ: 16 } }));
 
 const trees = racePlantings();
+
+it("grounds the white return rail on both straights and bends, leaving all turnouts open", () => {
+  const sun = new THREE.Vector3(0.4, 1, 0.3);
+  const pixels = infieldMap([], sun);
+  const shade = (x: number, z: number) => {
+    const u = Math.floor((x - mapArea.x) * mapArea.scale);
+    const v = Math.floor((z - mapArea.z) * mapArea.scale);
+    return pixels[2 * (v * mapArea.width + u) + 1];
+  };
+  const ground = (x: number, z: number) => 0.022 * x - 0.015 * z;
+  const infield = createInfield(ground, createCourseUniforms(sun));
+  try {
+    const rail = infield.group.getObjectByName("Chase course return rail") as THREE.InstancedMesh;
+    const m = new THREE.Matrix4();
+    let feet = 0, posts = 0, beams = 0;
+    for (let i = 0; i < rail.count; i++) {
+      rail.getMatrixAt(i, m);
+      const {x, y, z} = new THREE.Vector3().setFromMatrixPosition(m);
+      const size = new THREE.Vector3().setFromMatrixScale(m);
+      if (size.x > 1) {
+        beams++;
+        expect(shade(x - sun.x * chaseBeamHeight, z - sun.z * chaseBeamHeight)).toBeGreaterThan(0);
+        for (const spur of serviceSpurs) expect(Math.abs(x - spur) - 0.5 * Math.abs(m.elements[0])).toBeGreaterThan(3.4);
+      } else if (size.y > 1) {
+        posts++;
+        expect(shade(x, z)).toBeGreaterThan(145);
+      } else if (y - ground(x,z) < 0.2) {
+        feet++;
+        expect(y - size.y / 2).toBeLessThan(ground(x,z));
+        expect(y + size.y / 2).toBeGreaterThan(ground(x,z));
+      }
+    }
+    expect(posts).toBeGreaterThan(300);
+    expect(beams).toBeLessThan(posts);
+    expect(feet).toBe(posts);
+    // Sample the four road crossings, both ends of the pond and the
+    // recurring openings all the way around the course.
+    for (const s of [50, 288, 758, 996, 167, 45, ...Array.from({length: 13}, (_, i) => 6 + i * 120)]) {
+      const p = NAKAYAMA_DIRT.pointAt(s, chaseOffset);
+      expect(shade(p.x, p.z)).toBe(0);
+    }
+  } finally {
+    infield.dispose();
+  }
+});
 
 it("keeps the folded covers low on a slope and leaves the course crossings clear", () => {
   const ground = (x: number, z: number) => 0.024 * x - 0.016 * z;

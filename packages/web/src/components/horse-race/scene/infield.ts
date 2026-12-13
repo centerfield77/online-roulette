@@ -6,7 +6,7 @@ import { createPondBank } from "./pondBank";
 import { infieldGlass } from "./infieldGlass";
 import { DIRT_HALF_WIDTH, NAKAYAMA_DIRT } from "../../../utils/trackPath";
 import {
-  bankRail, chaseOffset, chaseRailAt, chaseSegment, pavilion, serviceBuildings, vergeCoverOffset, vergeCoverRuns,
+  chaseBeamHeight, chaseRailPosts, pavilion, serviceBuildings, vergeCoverOffset, vergeCoverRuns,
 } from "./infieldLayout";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 import { createConcreteMaterial } from "./props";
@@ -226,27 +226,18 @@ export function createInfield(groundAt: (x: number, z: number) => number, unifor
 
   // The steeplechase enclosures have their own low white rail. Leave long
   // gaps at the patrol tower, pedestrian crossings and vehicle turnouts.
-  const path = NAKAYAMA_DIRT;
-  const at = (s: number) => path.pointAt(s, chaseOffset);
-  let a = at(0), y = groundAt(a.x,a.z), previous = false;
-  for (let s = chaseSegment; s < path.circumference; s += chaseSegment) {
-    const b = at(s), h = groundAt(b.x,b.z);
-    const enclosed = chaseRailAt(s);
-    if (enclosed || previous) box(a.x, y+0.44, a.z, 0.111, 1.03, 0.111, green);
-    if ((enclosed || previous) && s > bankRail.from && s <= bankRail.to + chaseSegment) {
-      box(a.x, y+0.048, a.z, 0.18, 0.17, 0.18, "#464e47");
-      box(a.x, y+0.87, a.z, 0.17, 0.14, 0.15, "#a8b8a6");
-    }
-    if (enclosed) {
-      const dx = b.x - a.x, dz = b.z - a.z, span = Math.hypot(dx,dz);
-      box((a.x+b.x)/2, (y+h)/2+0.89, (a.z+b.z)/2, span+0.045, 0.112, 0.1, light,
-        Math.atan2(-dz,dx), 0, Math.atan2(h-y,span));
-    }
-    previous = enclosed;
-    a = b;
-    y = h;
+  for (const {post: a, next: b} of chaseRailPosts()) {
+    const y = groundAt(a.x, a.z);
+    const yaw = Math.atan2(-a.dirZ, a.dirX);
+    box(a.x, y+0.44, a.z, 0.111, 1.03, 0.111, green, yaw);
+    box(a.x, y+0.048, a.z, 0.18, 0.17, 0.18, "#464e47", yaw);
+    box(a.x, y+chaseBeamHeight, a.z, 0.18, 0.15, 0.15, "#a8b8a6", yaw);
+    if (!b) continue;
+    const h = groundAt(b.x, b.z);
+    const dx = b.x - a.x, dz = b.z - a.z, span = Math.hypot(dx,dz);
+    box((a.x+b.x)/2, (y+h)/2+chaseBeamHeight, (a.z+b.z)/2, Math.hypot(span, h-y)+0.045, 0.112, 0.1, light,
+      Math.atan2(-dz,dx), 0, Math.atan2(h-y,span));
   }
-  if (previous) box(a.x, y+0.44, a.z, 0.111, 1.03, 0.111, green);
   flush("Chase course return rail", rail);
 
   const covers = createVergeCovers(groundAt, uniforms);

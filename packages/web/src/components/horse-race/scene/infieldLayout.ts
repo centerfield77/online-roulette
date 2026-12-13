@@ -10,11 +10,32 @@ export const serviceOffset = 25.4;
 export const chaseOffset = serviceOffset + 3.64;
 export const chaseSegment = 4;
 export const bankRail = { from: 64, to: 164 };
+export const serviceSpurs = [50, 288] as const;
+export const chaseBeamHeight = 0.89;
+const chasePoint = (s: number) => NAKAYAMA_DIRT.pointAt(s, chaseOffset);
 // Each station is the end of a segment. Preserve the turnout every
 // 120 metres and the wider opening for the vehicles at the finish.
-export const chaseRailAt = (s: number) => s % 120 > 15 && Math.abs(s - 288) > 7
-  && (s < 44 || s > 174 || (s > bankRail.from && s <= bankRail.to));
-export const serviceSpurs = [50, 288] as const;
+export function chaseRailAt(s: number, a = chasePoint(s - chaseSegment), b = chasePoint(s)) {
+  const crossing = serviceSpurs.some(x => x >= Math.min(a.x, b.x) - 3.5 && x <= Math.max(a.x, b.x) + 3.5);
+  return !crossing && s % 120 > 15 && Math.abs(s - 288) > 7
+    && (s < 44 || s > 174 || (s > bankRail.from && s <= bankRail.to));
+}
+
+/** The two spurs meet the loop on the back straight as well as the home
+ * straight. Use the same pair of surveyed endpoints for the rail, the
+ * last support on either side of a crossing and the baked ground shade. */
+export function* chaseRailPosts() {
+  let post = chasePoint(0), previous = false;
+  for (let s = chaseSegment; s < NAKAYAMA_DIRT.circumference; s += chaseSegment) {
+    const next = chasePoint(s);
+    const enclosed = chaseRailAt(s, post, next);
+    if (enclosed || previous) yield { post, next: enclosed ? next : null };
+    previous = enclosed;
+    post = next;
+  }
+  if (previous) yield { post, next: null };
+}
+
 // Clipped planting between the chase rail and the inner enclosure.
 // Leave openings opposite the service gates. The same centres and radii
 // are used for the 3D bushes and the shade baked into the infield plan.
@@ -229,13 +250,19 @@ export function infieldMap(trees: readonly Planting[], sun: { x: number; y: numb
       mark(limb.x + dx * h, limb.z + dz * h, r * 1.46, 1, 0.68, 0.48);
     }
   }
-  for (let s = bankRail.from; s <= bankRail.to; s += chaseSegment) {
-    const next = chaseRailAt(s + chaseSegment);
-    const post = NAKAYAMA_DIRT.pointAt(s, chaseOffset);
-    if (next || chaseRailAt(s)) mark(post.x, post.z, 0.56, 1, 0.93, 0.32);
+  const reachX = dx * chaseBeamHeight, reachZ = dz * chaseBeamHeight;
+  for (const { post, next } of chaseRailPosts()) {
+    mark(post.x, post.z, 0.62, 1, 0.94, 0.34);
+    for (let k = 1; k <= 4; k++) {
+      mark(post.x + reachX * k / 4, post.z + reachZ * k / 4, 0.45, 1, 0.48);
+    }
     if (!next) continue;
-    for (let d = 0; d < chaseSegment; d += 0.35) {
-      mark(post.x + post.dirX * d + dx * 0.89, post.z + post.dirZ * d + dz * 0.89, 0.45, 1, 0.39);
+    // On the inside of each bend the chord is shorter than the station
+    // interval. A tangent extrapolation would overshoot the last support.
+    const x = next.x - post.x, z = next.z - post.z;
+    const steps = Math.ceil(Math.hypot(x, z) / 0.32);
+    for (let k = 0; k < steps; k++) {
+      mark(post.x + x * k / steps + reachX, post.z + z * k / steps + reachZ, 0.46, 1, 0.39);
     }
   }
   for (const [from, to] of vergeCoverRuns) {
