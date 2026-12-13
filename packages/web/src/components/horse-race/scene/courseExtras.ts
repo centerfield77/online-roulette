@@ -546,6 +546,7 @@ export class CourseExtras {
   readonly group = new THREE.Group();
   private readonly layoutGroup = new THREE.Group();
   private readonly materials = new Map<string, THREE.Material>();
+  private readonly vehicleMaterials = new Set<THREE.Material>();
   private readonly disposables: Array<{ dispose: () => void }> = [];
   private layoutDisposables: Array<{ dispose: () => void }> = [];
   private readonly textures = createExtrasTextures();
@@ -590,6 +591,22 @@ export class CourseExtras {
   /** 物理エンジンの旗に切り替える（次に置き直す旗から物理で動かす） */
   setClothFlags(flags: ClothFlags | null) {
     this.clothFlags = flags;
+  }
+
+  /** Include parked vehicles outside the finish camera's view in one offscreen draw. */
+  drawWithVehicles(draw: () => void) {
+    const culled: THREE.InstancedMesh[] = [];
+    this.group.traverse(object => {
+      if (object instanceof THREE.InstancedMesh && object.frustumCulled && this.vehicleMaterials.has(object.material)) {
+        culled.push(object);
+        object.frustumCulled = false;
+      }
+    });
+    try {
+      draw();
+    } finally {
+      for (const mesh of culled) mesh.frustumCulled = true;
+    }
   }
 
   /** 白旗をなびかせ、発走からの秒数に合わせて係員の視線を動かす */
@@ -1067,6 +1084,7 @@ export class CourseExtras {
       // Leave the seat silhouette visible through the tinted windows.
       const glass = ambulanceGlass ? 0.39 : name === "Glass" || name === "CabGlass" ? 1 : 0;
       reflectVehicleSky(material, this.uniforms, glass);
+      this.vehicleMaterials.add(material);
     }
     this.materials.set(key, this.track(material));
     return material;

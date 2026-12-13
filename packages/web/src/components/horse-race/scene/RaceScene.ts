@@ -447,7 +447,7 @@ export class RaceScene {
       this.daylight.dispose();
       this.daylight = probe;
       // The HDR probe changes the cube-UV size in the program key.
-      this.prepareCourseMaterials();
+      this.warmLateVehicles();
     }).catch(error => console.warn("Could not load the outdoor light probe", error));
     this.wind = new CourseWind(this.environment.uniforms);
     this.tickets = new TicketShower(this.environment.ticketThrowers);
@@ -531,7 +531,7 @@ export class RaceScene {
         if (this.gate) this.courseExtras.placeGateCrew(this.gate.group, this.lanes, this.laneWidth, this.halfWidth);
         this.courseEquipment.add(this.courseExtras.group);
         receiveStandShadow(this.courseExtras.group);
-        this.prepareCourseMaterials();
+        this.warmLateVehicles();
         return this.courseExtras;
       })
       .catch((error) => {
@@ -812,16 +812,14 @@ export class RaceScene {
     } : null, hidden);
   }
 
-  // The finish pan can reveal an ambulance just beyond both warm-up
-  // frusta. Compile the whole group with the race lights and linear
-  // output, including meshes culled by those two cameras. Either the
-  // vehicles or the HDR sky may also arrive after a fast start.
-  private prepareCourseMaterials() {
+  // Either the vehicles or the HDR sky can arrive after the warm-up.
+  // compile() alone leaves a blocking uniform lookup on the first draw.
+  private warmLateVehicles() {
     if (!this.racingLine || !this.courseExtras) return;
     const previous = this.renderer.getRenderTarget();
     try {
       this.renderer.setRenderTarget(this.finishWarmTarget);
-      this.renderer.compile(this.courseExtras.group, this.camera, this.scene);
+      this.courseExtras.drawWithVehicles(() => this.renderer.render(this.scene, this.camera));
     } finally {
       this.renderer.setRenderTarget(previous);
     }
@@ -829,7 +827,6 @@ export class RaceScene {
 
   /** Compile and upload the final straight's scenery and its depth materials during the gate setup. */
   private warmFinishBroadcast(upset: boolean) {
-    this.prepareCourseMaterials();
     const camera = this.camera.clone();
     const plan = this.getBroadcastPlan();
     const prev = this.renderer.getRenderTarget();
@@ -857,7 +854,9 @@ export class RaceScene {
         this.sun.target.position.set(at.x, at.y + 1.5, at.z);
         this.sun.position.copy(this.sun.target.position).addScaledVector(dir, 120);
         this.renderer.setRenderTarget(this.finishWarmTarget);
-        this.renderer.render(this.scene, camera);
+        const draw = () => this.renderer.render(this.scene, camera);
+        if (this.courseExtras && station !== plan.winner) this.courseExtras.drawWithVehicles(draw);
+        else draw();
       }
       this.environment.vision.copyBroadcast(this.renderer, this.finishWarmTarget);
     } finally {
