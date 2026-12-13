@@ -1,5 +1,6 @@
-import { addCrowdShadows, createCrowdVariants, createCrowdMaterial, createSpectatorGeometry, type CrowdUniforms } from "./stands";
+import { createCrowdVariants, createCrowdMaterial, createSpectatorGeometry, type LitCrowd } from "./stands";
 import * as THREE from "three";
+import { createSceneryShade } from "./sceneryShade";
 import type { StadiumShape } from "../../../utils/paddock";
 import { addTerraceSpectators, coats } from "./paddockSpectators";
 import { NOISE_GLSL } from "./surfaceCommon";
@@ -9,6 +10,9 @@ import { NOISE_GLSL } from "./surfaceCommon";
 function terrace(shape: StadiumShape, viewers: PaddockViewer[], random: () => number) {
   const h = shape.straightHalf, start = shape.radius + 6;
   const apex = start + 8, aisles = [-h * 0.49, h * 0.19, h * 0.76];
+  const radial = [Math.PI * 0.245, Math.PI * 0.76];
+  // The concrete terminates at z = ±3.55 on either side of the exit.
+  const gate = (r: number) => Math.acos(3.67 / r);
   const pipes: THREE.Matrix4[] = [];
   const pose = new THREE.Object3D(), up = new THREE.Vector3(0, 1, 0), delta = new THREE.Vector3();
   function pipe(a: THREE.Vector3, b: THREE.Vector3, radius = 0.034) {
@@ -26,34 +30,52 @@ function terrace(shape: StadiumShape, viewers: PaddockViewer[], random: () => nu
   for (let step = 0; step < 4; step++) {
     const rise = 0.45 * (step + 1);
     for (let line = 0; line < 2; line++) {
-      const radius = start + step * 2 + 0.5 + line * 0.83;
-      for (let station = -2 * h + 0.54; station < Math.PI * radius; station += 0.59 + random() * 0.16) {
+      const radius = start + step * 2 + (line ? 1.52 : 0.64);
+      for (let station = -2 * h + 0.60; station < Math.PI * radius - 0.57; station += 0.62 + random() * 0.22) {
         const at = station < 0 ? station : station / radius;
-        const p = point(at, radius + (random() - 0.5) * 0.26, rise);
-        if (Math.abs(p.z) < 4.5 || aisles.some(x => Math.abs(p.x - x) < 0.83)) continue;
-        const gap = line === 0 ? 0.075 : 0.37 + 0.16 * Math.sin(station * 0.88 + step);
+        const p = point(at, radius + (random() - 0.5) * 0.34, rise);
+        if (Math.abs(p.z) < 4.25 || aisles.some(x => Math.abs(p.x - x) < 0.83)
+          || radial.some(a => Math.abs(at - a) * radius < 0.81)) continue;
+        // Groups have a little room between them. The second row steps into
+        // those gaps, leaving sight lines to the ring and space for cameras.
+        const cluster = Math.sin(station * 1.24 + step * 1.83) * Math.cos(station * 0.33);
+        const gap = line ? 0.44 + 0.28 * cluster : 0.115 - 0.14 * cluster;
         if (random() < gap) continue;
-        viewers.push([p.x, rise, p.z, Math.PI / 2 + Math.max(at, 0), line ? 0.86 : 1.0]);
+        const light = (line ? 0.66 : 1.0) * (1 - 0.085 * step);
+        viewers.push([p.x, rise, p.z, Math.PI / 2 + Math.max(at, 0), light, line]);
       }
     }
   }
   // Curved stainless handrails, with the same breaks as the underlying step mesh.
   for (const [radius, base] of [[start + 0.07, 0.45], [apex - 0.07, 1.8]]) {
-    for (let station = -2 * h; station < Math.PI * radius; station += 1.8) {
-      const a = station <= 0 ? station : station / radius;
-      const next = Math.min(station + 1.8, Math.PI * radius);
-      const b = next <= 0 ? next : next / radius;
-      if (Math.abs(point(a, radius, base).z) < 4 || Math.abs(point(b, radius, base).z) < 4) continue;
-      pipe(point(a, radius, base), point(a, radius, base + 1.06), 0.028);
-      for (const height of [0.48, 1.06]) pipe(point(a, radius, base + height), point(b, radius, base + height));
+    for (const [from, to] of [[-2 * h, gate(radius) * radius], [(Math.PI - gate(radius)) * radius, Math.PI * radius]]) {
+      const count = Math.ceil((to - from) / 1.8);
+      const at = (i: number) => {
+        const station = THREE.MathUtils.lerp(from, to, i / count);
+        return station <= 0 ? station : station / radius;
+      };
+      for (let i = 0; i <= count; i++) {
+        const a = at(i);
+        pipe(point(a, radius, base), point(a, radius, base + 1.06), 0.028);
+        if (i === count) break;
+        for (const height of [0.48, 1.06]) pipe(point(a, radius, base + height), point(at(i+1), radius, base + height));
+      }
     }
   }
-  for (const x of [...aisles, h - 0.08]) {
-    const pt = (d: number, y: number) => new THREE.Vector3(x, y, -start - d);
+  // Meet both horizontal rails at the edges of the treads. The ends of the
+  // west arc used to expose a bare drop and a handrail with no final post.
+  const returns = [
+    ...aisles.map(x => () => -h - x), () => -2 * h, ...radial.map(a => () => a),
+    gate, (r: number) => Math.PI - gate(r), () => Math.PI,
+  ];
+  for (const angle of returns) {
+    const pt = (d: number, y: number) => point(angle(start + d), start + d, y);
+    const level = (d: number) => 0.45 + 1.35 * (d - 0.07) / 7.86;
     for (let row = 0; row < 4; row++) {
-      pipe(pt(1 + row * 2, 0.45 * (row + 1)), pt(1 + row * 2, 1.52 + 0.45 * row));
+      const d = 1 + row * 2;
+      pipe(pt(d, 0.45 * (row + 1)), pt(d, level(d) + 1.06), 0.028);
     }
-    for (const height of [0.82, 1.29]) pipe(pt(0.07, height), pt(7.93, height + 1.8));
+    for (const height of [0.48, 1.06]) pipe(pt(0.07, 0.45 + height), pt(7.93, 1.8 + height));
   }
   const metal = new THREE.MeshStandardMaterial({ color: "#a4adad", roughness: 0.32, metalness: 0.51 });
   const rails = new THREE.InstancedMesh(new THREE.CylinderGeometry(1, 1, 1, 7, 1, true), metal, pipes.length);
@@ -210,10 +232,10 @@ export function createPaddockGallery(random: () => number, shape: StadiumShape) 
   return { group, viewers, materials: [concrete, glass, lights, rails, rails.material] };
 }
 
-export type PaddockViewer = readonly [x: number, y: number, z: number, angle: number, exposure?: number];
+export type PaddockViewer = readonly [x: number, y: number, z: number, angle: number, exposure?: number, terraceRow?: number];
 
 /** Distant galleries use the grandstand atlas. The near terrace has fully modelled figures. */
-export function createPaddockViewers(spots: PaddockViewer[], random: () => number, uniforms: CrowdUniforms) {
+export function createPaddockViewers(spots: PaddockViewer[], random: () => number, uniforms: LitCrowd) {
   const viewers: PaddockViewer[] = [], near: PaddockViewer[] = [];
   for (const spot of spots) {
     const [x, , z] = spot;
@@ -221,7 +243,7 @@ export function createPaddockViewers(spots: PaddockViewer[], random: () => numbe
     else viewers.push(spot);
   }
   const material = createCrowdMaterial(uniforms);
-  const geometry = createSpectatorGeometry();
+  const geometry = createSpectatorGeometry(true);
   const mesh = new THREE.InstancedMesh(geometry, material, viewers.length);
   const phases = new Float32Array(viewers.length);
   const energies = new Float32Array(viewers.length);
@@ -244,7 +266,25 @@ export function createPaddockViewers(spots: PaddockViewer[], random: () => numbe
   geometry.setAttribute("aVariant", variants.attribute());
   geometry.setAttribute("aEnergy", new THREE.InstancedBufferAttribute(energies, 1));
   geometry.setAttribute("aThrowAt", new THREE.InstancedBufferAttribute(new Float32Array(viewers.length).fill(1000), 1));
-  addCrowdShadows(mesh, 0);
+  // A small dark core at the shoes and broader occlusion towards the back
+  // of the tread. Don't carry the penumbra past a step or through the curb.
+  const shade = createSceneryShade(viewers.length * 2, 0.6);
+  viewers.forEach(([x, y, z, angle, , row], i) => {
+    mesh.getMatrixAt(i, transform.matrix);
+    const size = transform.matrix.elements[5];
+    transform.position.set(x, y + 0.005, z);
+    transform.rotation.y = angle - Math.PI / 2;
+    transform.scale.set(0.83 * size, 1, 0.44);
+    transform.updateMatrix();
+    shade.setMatrixAt(2 * i, transform.matrix);
+    const depth = row === 0 ? 0.27 : 0;
+    transform.position.set(x + depth * Math.cos(angle), y + 0.005, z - depth * Math.sin(angle));
+    transform.scale.set(1.17 * size, 1, row === 1 ? 0.62 : 1.25);
+    transform.updateMatrix();
+    shade.setMatrixAt(2 * i + 1, transform.matrix);
+  });
+  mesh.add(shade);
+  mesh.addEventListener("dispose", () => shade.dispose());
   const update = addTerraceSpectators(mesh, near, uniforms, random);
   return { mesh, material, update };
 }

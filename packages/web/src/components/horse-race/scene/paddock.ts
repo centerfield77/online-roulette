@@ -697,7 +697,9 @@ export class Paddock {
     const gallery = createPaddockGallery(random, this.shape);
     this.group.add(gallery.group);
     this.disposables.push(...gallery.materials);
-    const spectators = createPaddockViewers(gallery.viewers, random, this.crowdUniforms);
+    const spectators = createPaddockViewers(gallery.viewers, random, {
+      ...this.crowdUniforms, uSunDir: this.uniforms.uSunDir, uCloudCover: this.uniforms.uCloudCover,
+    });
     this.group.add(spectators.mesh);
     this.disposables.push(spectators.material, spectators.mesh);
     return spectators.update;

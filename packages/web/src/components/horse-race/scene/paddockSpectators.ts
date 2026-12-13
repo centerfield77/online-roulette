@@ -1,5 +1,6 @@
 import * as THREE from "three";
-import type { CrowdUniforms } from "./stands";
+import type { CrowdUniforms, LitCrowd } from "./stands";
+import { bakeCrowdLight, CROWD_LIGHT_VERTEX } from "./crowdLight";
 import type { PaddockViewer } from "./paddockGallery";
 import { createSceneryShade } from "./sceneryShade";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
@@ -501,7 +502,7 @@ function followHorses(
         const track = clamp(Math.atan2(along, depth) + eye.offset, -0.99, 0.99);
         const idle = (eye.pace - 0.5) * 0.31 + (paper || phone ? 0 : eye.cue * glance * 0.38);
         const yaw = idle + (track - idle) * attention;
-        const down = paper ? 0.64 : phone ? 0.52 : camera ? 0.18 + glance * 0.32 : 0.09;
+        const down = paper ? 0.49 : phone ? 0.36 : camera ? 0.13 + glance * 0.28 : 0.09;
         const pitch = clamp((eye.height - 1.44) / depth, -0.07, 0.35);
         aim[k] = yaw;
         const look = attention + (paper || phone ? 0.52 * glance * (1 - nearby) : 0);
@@ -523,73 +524,115 @@ function followHorses(
 export function addTerraceSpectators(
   parent: THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>,
   people: PaddockViewer[],
-  uniforms: CrowdUniforms,
+  uniforms: LitCrowd,
   random: () => number,
 ) {
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88 });
   const atlas = parent.material.map;
   const varyings = `
     varying vec4 vCloth;
-    varying vec4 vPortrait;
-    varying vec3 vGarment;
+    centroid varying vec4 vPortrait;
+    centroid varying vec3 vGarment;
     varying vec3 vPanel;
+    centroid varying vec3 vEyes;
   `;
   material.onBeforeCompile = shader => {
-    Object.assign(shader.uniforms, noise3DUniform(), {uTime: uniforms.uTime, uSpectators: {value: atlas}});
-    shader.vertexShader = varyings + `
+    Object.assign(shader.uniforms, noise3DUniform(), {
+      uTime: uniforms.uTime, uSpectators: {value: atlas},
+      uPanels: {value: jacketPanels.map(([x, y, w, h]) => new THREE.Vector4(x, y, w, h))},
+      uGain: {value: jacketPanels.map(p => p[4])},
+      uCloudCover: uniforms.uCloudCover,
+    });
+    shader.vertexShader = CROWD_LIGHT_VERTEX + varyings + `
       attribute vec4 trousers;
       attribute vec4 surface;
       attribute vec4 portrait;
-      attribute vec4 panel;
+      uniform vec4 uPanels[${jacketPanels.length}];
+      uniform float uGain[${jacketPanels.length}];
       attribute vec3 lift;
       attribute vec4 focusPose;
       attribute vec4 motion;
       uniform float uTime;
+      uniform float uCloudCover;
     ` + shader.vertexShader
       .replace("#include <color_vertex>", `
         float fabric = surface.w;
         vec3 tint = vec3(1.0);
         if (fabric == 1.0 || fabric == 7.0) tint = instanceColor;
         if (fabric == 2.0) tint = trousers.xyz;
-        if (fabric == 4.0) {
+        if (fabric == 4.0 || fabric == 13.0) {
           float grey = (portrait.x == 132.0 || portrait.x == 657.0) ? 0.85 : 0.0;
-          tint = mix(vec3(0.023,0.014,0.012), vec3(0.28,0.25,0.21), grey + motion.z * 0.13);
+          vec3 brown = mix(vec3(0.012,0.009,0.01), vec3(0.094,0.042,0.021), motion.w * motion.w);
+          tint = mix(brown, vec3(0.4,0.39,0.36), grey * (0.26 + 0.82 * motion.z));
         }
-        if (fabric == 5.0) tint = mix(vec3(0.46), instanceColor + vec3(0.60), motion.z);
+        if (fabric == 5.0) tint = mix(vec3(0.13,0.18,0.23), vec3(1.0,0.84,0.72), motion.z);
         if (fabric == 6.0) tint = mix(trousers.xyz, instanceColor * 0.65 + vec3(0.045), motion.w);
+        if (fabric == 14.0) tint = mix(vec3(0.09), instanceColor, 0.71);
         vColor.xyz = color * tint * motion.y;
+        if (fabric == 0.0 && position.y < 0.14 && motion.z > 0.74) vColor.rgb = vec3(0.28,0.28,0.26) * motion.y;
         vCloth = vec4(position + vec3(motion.x, 0.0, motion.x * 0.72), motion.z);
         vGarment = vec3(position.x, position.z, fabric);
         vec2 jacketUV = vec2(position.x / 0.43, clamp((1.4 - position.y) / 0.59, 0.0, 1.0));
+        vec4 panel = uPanels[int(trousers.w)];
         vPanel.xy = (panel.xy + panel.zw * jacketUV) / vec2(1024.0, 2048.0);
         vPanel.y = 1.0 - vPanel.y;
-        vPanel.z = trousers.w;
+        vPanel.z = uGain[int(trousers.w)];
         float cheek = surface.x * (1.0 - 0.21 * smoothstep(0.33, 1.0, surface.y));
         vec2 pixel = portrait.xy + portrait.zw * vec2(cheek, clamp(surface.y, -0.76, 0.84));
         vPortrait.xy = vec2(pixel.x / 1024.0, 1.0 - pixel.y / 2048.0);
         vPortrait.z = fabric == 3.0 ? smoothstep(0.04, 0.69, surface.z) : 0.0;
         vPortrait.w = motion.y;
+        // Blinks are independent of the delayed turns towards the horses.
+        float elapsed = mod(uTime + motion.x, 2.85 + 2.43 * motion.w);
+        vEyes = vec3(surface.xy, 1.0 - smoothstep(0.018,0.086,abs(elapsed - 0.12)));
+      `)
+      .replace("#include <beginnormal_vertex>", `
+        #include <beginnormal_vertex>
+        // Rotate normals about the same joints as the surface. Otherwise
+        // cheek highlights and hat shadows stay fixed while the face turns.
+        float upper = smoothstep(0.43, 1.07, position.y);
+        float neck = smoothstep(1.417, 1.489, position.y);
+        float pitch = neck * focusPose.y;
+        float turn = mix(focusPose.w * upper, focusPose.x, neck);
+        mat2 nod = mat2(cos(pitch),sin(pitch),-sin(pitch),cos(pitch));
+        mat2 pan = mat2(cos(turn),sin(turn),-sin(turn),cos(turn));
+        objectNormal.yz = nod * objectNormal.yz;
+        objectNormal.xz = pan * objectNormal.xz;
+        vec2 n = (mat3(instanceMatrix) * objectNormal).xz;
+        float h = position.y / 1.68;
+        float light = openSky(n,h) * (1.0 - (1.0 - openSun(h)) * (1.0 - uCloudCover) * 0.36);
+        vColor.rgb *= light;
+        vPortrait.w *= light;
       `)
       .replace("#include <begin_vertex>", `
         #include <begin_vertex>
-        if (fabric == 4.0) {
+        transformed.y -= 0.023 * neck;
+        if (fabric == 6.0) {
+          float brim = smoothstep(0.18,0.29,position.z);
+          transformed.y += (0.010 + 0.009 * motion.w) * brim;
+          transformed.z -= 0.013 * brim;
+        }
+        if (fabric == 4.0 || fabric == 13.0) {
           bool longHair = portrait.x == 391.0 || portrait.x == 138.0 || portrait.x == 904.0;
           float ends = 1.0 - smoothstep(1.51, 1.645, position.y);
-          transformed.x *= 0.95 + 0.11 * motion.z + (longHair ? 0.16 * ends : 0.0);
-          transformed.y -= (longHair ? 0.098 * motion.w : -0.019) * ends;
-          transformed.y += (1.0 - ends) * (motion.z - 0.5) * 0.022 + position.x * 0.072;
+          float wave = sin(32.0*position.z+19.0*position.x+motion.x);
+          transformed.x *= 0.96 + 0.09 * motion.z + (longHair ? 0.13 * ends : 0.0);
+          transformed.y -= (longHair ? 0.025 + 0.114 * motion.w + 0.016 * wave : -0.027) * ends;
+          transformed.y += (1.0 - ends) * (motion.z - 0.5) * 0.024 + position.x * (motion.w-0.5)*0.24;
+          float bangs = smoothstep(0.13,0.174,position.z) * (1.0-smoothstep(0.04,0.083,abs(transformed.x)));
+          transformed.y += bangs * max(0.0,1.626 + 0.009*wave - transformed.y);
+        }
+        if (fabric == 2.0 || (fabric == 0.0 && position.y < 0.14)) {
+          transformed.y -= 0.01 * (1.0-smoothstep(0.02,0.10,position.y));
+          float stance = (1.0-smoothstep(0.17,0.83,position.y)) * sign(position.x);
+          transformed.x += stance * (motion.z - 0.4) * 0.087;
+          transformed.z += stance * (motion.w - 0.75) * 0.23;
         }
         // Keep the camera, hands and wrists in one space. Only the head
         // rotates at the neck. Shoulder rotation blends out above the hips.
         transformed += lift * focusPose.z;
-        float upper = smoothstep(0.43, 1.07, position.y);
-        float neck = smoothstep(1.417, 1.489, position.y);
-        float pitch = neck * focusPose.y;
-        transformed.yz = mat2(cos(pitch), sin(pitch), -sin(pitch), cos(pitch))
-          * (transformed.yz - vec2(1.49,0.116)) + vec2(1.49,0.116);
-        float turn = mix(focusPose.w * upper, focusPose.x, neck);
-        float c = cos(turn), s = sin(turn);
-        transformed.xz = mat2(c, s, -s, c) * (transformed.xz - vec2(0.0,0.04)) + vec2(0.0,0.04);
+        transformed.yz = nod * (transformed.yz - vec2(1.49,0.116)) + vec2(1.49,0.116);
+        transformed.xz = pan * (transformed.xz - vec2(0.0,0.04)) + vec2(0.0,0.04);
         float breath = sin(uTime * (1.04 + 0.68 * motion.w) + motion.x);
         float balance = sin(uTime * (0.41 + 0.36 * motion.z) + 2.1 * motion.x);
         transformed.x += upper * (0.024 * balance - 0.065 * focusPose.w + (motion.w - 0.5) * 0.09);
@@ -601,7 +644,7 @@ export function addTerraceSpectators(
         #include <color_fragment>
         vec2 folds = noise3(vCloth.xyz * vec3(1.7, 4.9, 1.3)).rg;
         float seam = abs(fract(vCloth.y * (6.4 + vCloth.w * 4.0) + folds.x * 0.46) - 0.5);
-        float quilting = 1.0 - smoothstep(0.38, 0.53, vCloth.w) * 0.35 * (1.0 - smoothstep(0.0, 0.14, seam));
+        float quilting = 1.0 - smoothstep(0.38, 0.77, vCloth.w) * 0.22 * (1.0 - smoothstep(0.0, 0.14, seam));
         float zip = (1.0 - smoothstep(0.006, 0.017, abs(vGarment.x))) * smoothstep(0.04, 0.12, vGarment.y);
         float jacket = float(abs(vGarment.z - 1.0) < 0.5);
         float sleeve = float(abs(vGarment.z - 7.0) < 0.5);
@@ -610,9 +653,9 @@ export function addTerraceSpectators(
           vec4 panel = texture2D(uSpectators, vPanel.xy);
           float cloth = clamp(vPanel.z * dot(panel.rgb, vec3(0.25, 0.64, 0.11)), 0.14, 1.89);
           float front = smoothstep(0.03, 0.14, vGarment.y);
-          diffuseColor.rgb *= mix(1.0, cloth, panel.a * 0.55 * front) * (1.0 - 0.44 * zip);
+          diffuseColor.rgb *= mix(1.0, cloth, panel.a * 0.43 * front) * (1.0 - (0.18 + 0.30 * vCloth.w) * zip);
         }
-        if (abs(vGarment.z - 4.0) < 0.5) {
+        if (abs(vGarment.z - 4.0) < 0.5 || abs(vGarment.z - 13.0) < 0.5) {
           diffuseColor.rgb *= 0.61 + 0.78 * noise3(vCloth.xyz * vec3(5.6, 0.86, 4.2)).g;
         }
         if (abs(vGarment.z - 8.0) < 0.5) {
@@ -622,18 +665,27 @@ export function addTerraceSpectators(
         }
         if (vPortrait.z > 0.0) {
           vec4 face = texture2D(uSpectators, vPortrait.xy);
+          float lids = 1.0 - smoothstep(0.09,0.235,abs(abs(vEyes.x) - 0.41));
+          float blink = vEyes.z * lids * (1.0 - smoothstep(0.056,0.158,abs(vEyes.y)));
+          vec3 skin = texture2D(uSpectators,vPortrait.xy - vec2(0.0,0.0046)).rgb;
+          float lash = 1.0 - smoothstep(0.0,0.039,abs(vEyes.y));
+          face.rgb = mix(face.rgb, skin * (0.90 - 0.48*lash), blink);
           diffuseColor.rgb = mix(diffuseColor.rgb, face.rgb * vPortrait.w * 1.26, vPortrait.z * face.a);
         }
       `);
   };
   const shape = new THREE.Object3D(), tint = new THREE.Color();
-  const groups = outfits.map((): PaddockViewer[] => []);
+  // Only the first two treads need fingers, lapels, locks of hair and a
+  // profiled camera. Keep the rest of the bank on the lightweight geometry.
+  const groups = Array.from({ length: 2 * outfits.length }, (): PaddockViewer[] => []);
+  const models: THREE.InstancedMesh[] = [];
   let previous = -1;
   for (const viewer of people) {
     let style = Math.floor(random() * outfits.length);
     if (style === previous) style = (style + 1 + Math.floor(random() * (outfits.length - 1))) % outfits.length;
     previous = style;
-    groups[style].push(viewer);
+    const close = viewer[5] === 0 && viewer[1] <= 0.90;
+    groups[style + (close ? outfits.length : 0)].push(viewer);
   }
   const shade = createSceneryShade(people.length, 0.49);
   const projection = new THREE.Matrix4(), frustum = new THREE.Frustum();
@@ -641,22 +693,21 @@ export function addTerraceSpectators(
   let index = 0;
   groups.forEach((viewers, group) => {
     if (!viewers.length) return;
-    const geometry = spectatorGeometry(outfits[group]);
+    const outfit = outfits[group % outfits.length];
+    const geometry = spectatorGeometry(outfit, group >= outfits.length);
     geometry.computeBoundingBox();
     const batch = new THREE.InstancedMesh(geometry, material, viewers.length);
     const terrace = new THREE.Box3(), balcony = new THREE.Box3(), bounds = new THREE.Box3();
     const motion = new THREE.InstancedBufferAttribute(new Float32Array(viewers.length * 4), 4);
     const portrait = new THREE.InstancedBufferAttribute(new Float32Array(viewers.length * 4), 4);
-    const panel = new THREE.InstancedBufferAttribute(new Float32Array(viewers.length * 4), 4);
-    // Share a slot with panel gain to stay within WebGL2’s attribute budget.
+    // Share a slot with the panel index to stay within WebGL2's attribute budget.
     const trousers = new THREE.InstancedBufferAttribute(new Float32Array(viewers.length * 4), 4);
     geometry.setAttribute("motion", motion);
     geometry.setAttribute("portrait", portrait);
-    geometry.setAttribute("panel", panel);
     geometry.setAttribute("trousers", trousers);
     viewers.forEach(([x, y, z, angle, exposure = 1], i) => {
       const height = 0.9 + 0.2 * random(), width = height * (0.84 + 0.27 * random());
-      shape.position.set(x, y + 0.006, z);
+      shape.position.set(x, y, z);
       shape.rotation.y = angle - Math.PI / 2 + (random() - 0.5) * 0.77;
       shape.scale.set(width, height, width);
       shape.updateMatrix();
@@ -666,15 +717,15 @@ export function addTerraceSpectators(
       batch.setColorAt(i, tint.set(coats[Math.floor(random() * coats.length)]));
       tint.set(pants[Math.floor(random() * pants.length)]);
       trousers.setXYZ(i, tint.r, tint.g, tint.b);
-      const face = portraits[outfits[group] === "coat" ? [1, 4, 7][Math.floor(random() * 3)] : Math.floor(random() * portraits.length)];
+      const face = portraits[outfit === "coat" ? [1, 4, 7][Math.floor(random() * 3)] : Math.floor(random() * portraits.length)];
       portrait.setXYZW(i, face[0], face[1], face[2], face[3]);
-      const cloth = jacketPanels[Math.floor(random() * jacketPanels.length)];
-      panel.setXYZW(i, cloth[0], cloth[1], cloth[2], cloth[3]);
-      trousers.setW(i, cloth[4]);
+      trousers.setW(i, Math.floor(random() * jacketPanels.length));
       motion.setXYZW(i, random() * 6.28, exposure * (0.82 + 0.25 * random()), random(), random());
+      shape.matrix.elements[13] = y + 0.005;
       shade.setMatrixAt(index++, shape.matrix);
     });
-    reactions.push(followHorses(outfits[group], viewers, motion, batch, uniforms));
+    models.push(batch);
+    reactions.push(followHorses(outfit, viewers, motion, batch, uniforms));
     batch.receiveShadow = true;
     // A sphere around the long front row intersects almost every telephoto
     // shot, even with all the people behind or below the lens. Test its actual
@@ -692,6 +743,7 @@ export function addTerraceSpectators(
     parent.add(batch);
     parent.addEventListener("dispose", () => batch.dispose());
   });
+  bakeCrowdLight(uniforms.uSunDir.value, parent, models);
   parent.add(shade);
   parent.addEventListener("dispose", () => {
     shade.dispose();

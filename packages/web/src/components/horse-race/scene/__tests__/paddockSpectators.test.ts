@@ -1,5 +1,10 @@
 import * as THREE from "three";
-import { addTerraceSpectators, spectatorGeometry } from "../paddockSpectators";
+import { addTerraceSpectators, jacketPanels, spectatorGeometry } from "../paddockSpectators";
+
+const daylight = {
+  uCloudCover: {value: 0.4},
+  uSunDir: {value: new THREE.Vector3(-0.53, 0.704, -0.47).normalize()},
+};
 
 it("keeps both hands on the folded paper when the spectator raises or lowers it", () => {
   const geometry = spectatorGeometry("paper", true, "race");
@@ -29,11 +34,12 @@ function buildCrowd() {
   const viewers = Array.from({length: 72}, (_, i) => {
     const heading = Math.max(0, i - 36) / 34;
     const x = i < 36 ? -i * 0.75 : -27 - Math.sin(heading) * 25;
-    return [x, 0.45, -Math.cos(heading) * 25, Math.PI / 2 + heading] as const;
+    return [x, 0.45, -Math.cos(heading) * 25, Math.PI / 2 + heading, 1, i < 18 ? 0 : 1] as const;
   });
   let seed = 937;
   const random = () => ((seed = Math.imul(1664525, seed) + 1013904223 >>> 0) / 4294967296);
   addTerraceSpectators(crowd, viewers, {
+    ...daylight,
     uTime: {value: 0}, uAmp: {value: 0.035}, uFinishSeconds: {value: -100},
   }, random);
   const batches = crowd.children.filter((child): child is THREE.InstancedMesh =>
@@ -59,6 +65,32 @@ it("keeps the near crowd facing the ring from the straight through the bend", ()
     }
   }
   expect(placed.size).toBe(viewers.length);
+  crowd.dispose();
+});
+
+it("reserves fine geometry for the front bank and bakes neighbour shade at both detail levels", () => {
+  const { crowd, batches } = buildCrowd();
+  let detailed = 0;
+  for (const { geometry, count } of batches) {
+    const surface = geometry.getAttribute("surface");
+    for (let i = 0; i < surface.count; i++) {
+      if (surface.getW(i) === 13) {
+        detailed += count;
+        break;
+      }
+    }
+    const light = geometry.getAttribute("crowdLight");
+    const trousers = geometry.getAttribute("trousers");
+    expect(light.count).toBe(count);
+    for (let i = 0; i < count; i++) {
+      expect(light.getZ(i)).toBeGreaterThan(0);
+      expect(trousers.getW(i)).toBeGreaterThanOrEqual(0);
+      expect(trousers.getW(i)).toBeLessThan(jacketPanels.length);
+    }
+    // Matrix (4), instance colour (1), one slot for a material UV.
+    expect(Object.keys(geometry.attributes).length + 6).toBeLessThanOrEqual(16);
+  }
+  expect(detailed).toBe(18);
   crowd.dispose();
 });
 
@@ -97,6 +129,7 @@ it("tracks a passing horse with a delayed camera lift and relaxes after it leave
   const uTime = {value: 0};
   let roll = 0;
   const update = addTerraceSpectators(crowd, [[0, 0.45, -25, Math.PI / 2]], {
+    ...daylight,
     uTime, uAmp: {value: 0.035}, uFinishSeconds: {value: -100},
   }, () => roll++ === 0 ? 0 : 0.5); // A photographer facing straight ahead.
   const photographer = crowd.children[0] as THREE.InstancedMesh;

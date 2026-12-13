@@ -186,7 +186,8 @@ function loadCrowdSheet(name: string) {
 }
 let sheets: { map: THREE.Texture; supporters: THREE.Texture; uses: number } | undefined;
 
-export const createCrowdMaterial = (uniforms: CrowdUniforms & Partial<Pick<CourseUniforms, "uSunDir" | "uCloudCover">>) => {
+export type LitCrowd = CrowdUniforms & Pick<CourseUniforms, "uSunDir" | "uCloudCover">;
+export const createCrowdMaterial = (uniforms: LitCrowd) => {
   const atlas = sheets ??= { map: loadCrowdSheet("spectators"), supporters: loadCrowdSheet("stand-supporters"), uses: 0 };
   atlas.uses++;
   const material = new THREE.MeshBasicMaterial({ map: atlas.map, alphaTest: 0.32, side: THREE.DoubleSide });
@@ -209,7 +210,7 @@ export const createCrowdMaterial = (uniforms: CrowdUniforms & Partial<Pick<Cours
       varying float vSupporter;
       varying vec4 vRelief;
     `;
-    shader.vertexShader = (uniforms.uField ? "#define TRACK_FIELD\n" + CROWD_LIGHT_VERTEX : "") + crowdVarying + /* glsl */ `
+    shader.vertexShader = (uniforms.uField ? "#define TRACK_FIELD\n" : "") + CROWD_LIGHT_VERTEX + crowdVarying + /* glsl */ `
       attribute float aPhase;
       attribute float aEnergy;
       #ifndef TRACK_FIELD
@@ -219,10 +220,10 @@ export const createCrowdMaterial = (uniforms: CrowdUniforms & Partial<Pick<Cours
       uniform float uTime;
       uniform float uAmp;
       uniform float uFinishSeconds;
+      uniform vec3 uSunDir;
+      uniform float uCloudCover;
       #ifdef TRACK_FIELD
         uniform vec2 uField;
-        uniform vec3 uSunDir;
-        uniform float uCloudCover;
       #endif
     ` + shader.vertexShader
       .replace("#include <uv_vertex>", /* glsl */ `
@@ -262,7 +263,7 @@ export const createCrowdMaterial = (uniforms: CrowdUniforms & Partial<Pick<Cours
         vec3 p = origin;
         float scan = sin(uTime * (0.42 + 0.18 * aEnergy) + aPhase * 1.7);
         float sway = sin(uTime * (0.61 + 0.32 * aEnergy) + aPhase);
-        vec2 sunshine = vec2(-0.64,-0.58);
+        vec2 sunshine = uSunDir.xz * (1.0 - 0.81*uCloudCover);
         #ifdef TRACK_FIELD
           // Lean into the approach, then turn with the field. Different
           // spectators pick up different horses in the pack.
@@ -274,7 +275,6 @@ export const createCrowdMaterial = (uniforms: CrowdUniforms & Partial<Pick<Cours
           p.xz += top * (across * (0.026 * sway + 0.038 * scan) + facing * (0.111 * urge));
           float call = sin(uTime * (6.1 + 3.2 * aEnergy) + aPhase);
           p.y += top * (0.045 + uAmp * call * 0.29) * urge;
-          sunshine = uSunDir.xz * (1.0 - 0.81*uCloudCover);
           vExposure *= 0.91 + 0.26 * fract(5.0 * aEnergy) + 0.15 * dot(facing, sunshine);
           vClothingTint *= 0.59 + 0.91 * fract(aPhase * 13.7);
         #else
@@ -283,6 +283,8 @@ export const createCrowdMaterial = (uniforms: CrowdUniforms & Partial<Pick<Cours
           float arm = smoothstep(0.5, 0.91, photoU) * smoothstep(0.46, 0.7, uv.y);
           p.xz += across * top * sway * (0.043 + 0.13 * uAmp);
           p.y += top * (max(sway, 0.0) * uAmp * aEnergy * 0.23 + cheer * (0.075 + arm * 0.22));
+          vClothingTint *= 0.56 + 0.93 * fract(aPhase * 6.17);
+          vExposure *= 0.93 + 0.18 * dot(facing, sunshine);
         #endif
         vec2 axis = normalize(sight + facing * 0.52 + across * (0.12 * scan));
         vec2 right = vec2(axis.y, -axis.x);
@@ -293,21 +295,21 @@ export const createCrowdMaterial = (uniforms: CrowdUniforms & Partial<Pick<Cours
         p.xz += right * position.x * width;
         p.xz += facing * lean + across * top * 0.027 * scan;
         p.y -= lean * lean * 0.55;
+        // Shoulders recede on either side of the chest. Let the head
+        // lead the turn in depth, independent of the fixed feet.
+        float acrossChest = clamp((uv.x - 0.5) * 3.2, -1.0, 1.0);
+        float chest = 1.0 - acrossChest * acrossChest;
+        float head = smoothstep(0.73, 0.94, uv.y);
         #ifdef TRACK_FIELD
-          // Shoulders recede on either side of the chest. Let the head
-          // lead the turn in depth, independent of the fixed feet.
-          float acrossChest = clamp((uv.x - 0.5) * 3.2, -1.0, 1.0);
-          float chest = 1.0 - acrossChest * acrossChest;
-          float head = smoothstep(0.73, 0.94, uv.y);
           vec2 turn = mix(axis, facing + across * scan, 0.26 * attention);
-          p.xz += top * (axis * (0.136 * chest) + head * turn * 0.049);
-          vec2 n = normalize(axis * (1.0 - 0.62*abs(acrossChest)) + right * acrossChest);
-          float direct = openSun(uv.y);
-          vExposure *= openSky(n,uv.y) * (1.0 - (1.0-direct) * (1.0-uCloudCover) * 0.42);
-          vRelief.z *= direct;
         #else
-          p.xz += axis * (0.27 * uv.x * (1.0 - uv.x) * top);
+          vec2 turn = facing + across * scan;
         #endif
+        p.xz += top * (axis * (0.136 * chest) + head * turn * 0.049);
+        vec2 n = normalize(axis * (1.0 - 0.62*abs(acrossChest)) + right * acrossChest);
+        float direct = openSun(uv.y);
+        vExposure *= openSky(n,uv.y) * (1.0 - (1.0-direct) * (1.0-uCloudCover) * 0.42);
+        vRelief.z *= direct;
         p.y += position.y * length(world[1].xyz);
         vec4 mvPosition = viewMatrix * vec4(p, 1.0);
         gl_Position = projectionMatrix * mvPosition;
