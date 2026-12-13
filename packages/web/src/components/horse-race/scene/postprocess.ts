@@ -30,6 +30,7 @@ const FOG_FRAGMENT = /* glsl */ `
   uniform float uDensity;
   uniform float uHeightFalloff;
   uniform float uStart;
+  uniform float uAirlight;
   uniform float uSkyHaze;
   uniform float uTime;
   uniform vec2 uWindDir;
@@ -110,7 +111,8 @@ const FOG_FRAGMENT = /* glsl */ `
       float shade = smoothstep(0.51, 0.73, cover) * (1.0 - smoothstep(0.44, 0.90, uCloudCover));
       float daylight = smoothstep(0.02, 0.18, dot(base.rgb, vec3(0.213, 0.715, 0.072)));
       base.rgb *= 1.0 - shade * (0.31 + 0.69 * daylight) * vec3(0.26, 0.20, 0.13);
-      // 手前 uStart までは霞をかけない（馬やゲートをくっきり見せる）
+      // 手前の馬群にもレンズまでの空気の層がある。長い焦点距離でも
+      // 被写体だけが背景から浮かないよう、薄い散乱光を別に積算する。
       float skip = min(dist, uStart);
       float len = dist - skip;
       float originY = uCameraPos.y + dir.y * skip;
@@ -119,6 +121,10 @@ const FOG_FRAGMENT = /* glsl */ `
       float path = abs(k) > 1e-5 ? (1.0 - exp(-k * len)) / k : len;
       float opticalDepth = uDensity * exp(-uHeightFalloff * originY) * path;
       fog = 1.0 - exp(-opticalDepth);
+      float nearPath = skip * exp(-uHeightFalloff * (uCameraPos.y + 0.5 * dir.y * skip));
+      float air = uAirlight * (1.0 - exp(-uDensity * nearPath));
+      vec3 skylight = mix(vec3(dot(fogColor, vec3(0.21, 0.72, 0.07))), fogColor, 0.34);
+      base.rgb = mix(base.rgb, skylight, air);
     }
     gl_FragColor = vec4(mix(base.rgb, fogColor, fog), base.a);
   }
@@ -176,6 +182,7 @@ export class DepthFogPass extends Pass {
         uDensity: { value: options.density },
         uHeightFalloff: { value: options.heightFalloff },
         uStart: { value: options.start },
+        uAirlight: { value: 0 },
         uSkyHaze: { value: options.skyHaze },
         ...noise3DUniform(),
         uTime: options.weather.uTime,
@@ -193,8 +200,9 @@ export class DepthFogPass extends Pass {
     this.material.uniforms.uSunColor.value.set(sunColor);
   }
 
-  setClearDistance(distance: number) {
+  setClearDistance(distance: number, airlight = 0) {
     this.material.uniforms.uStart.value = distance;
+    this.material.uniforms.uAirlight.value = airlight;
   }
 
   /** 霧の濃さを基準値の何倍にするか */
@@ -930,6 +938,16 @@ const CINEMA_FRAGMENT = /* glsl */ `
       // Keep the shoulder of the response smooth on pale silks and rails.
       // The red channel in particular used to clip on sunlit chestnuts.
       float peak = max(color.r, max(color.g, color.b));
+      // Recover the upper stops compressed by the filmic output curve.
+      // The white rail and breeches are bright diffuse reflectors. Limit
+      // lift on saturated silks and leave the emissive tote alone.
+      if (uFocus > 0.0) {
+        float neutral = min(color.r, min(color.g, color.b)) / max(0.001, peak);
+        float shoulder = smoothstep(0.23, 1.25, dot(color, weights));
+        float whites = 1.0 + shoulder * (0.10 + 0.46 * neutral);
+        color *= whites;
+        peak *= whites;
+      }
       float knee = max(0.0, peak - 0.76);
       color *= (min(peak, 0.76) + knee / (1.0 + 0.18 * knee)) / max(peak, 0.0001);
       // Compress only highly saturated highlights. A green key here also

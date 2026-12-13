@@ -1778,7 +1778,8 @@ export class RaceScene {
     this.blur.temporalSampling = !this.compact && moving && this.shot !== "board" && this.shot !== "pullUp";
     this.blur.setRunners(moving ? this.horses : [], dt);
     const focusDistance = this.camera.position.distanceTo(this.lookAt);
-    this.fog.setClearDistance(paddock ? 50 : THREE.MathUtils.clamp(focusDistance * 0.81, 16, 215));
+    const airlight = paddock || this.shot === "board" ? 0 : 0.52;
+    this.fog.setClearDistance(paddock ? 50 : THREE.MathUtils.clamp(focusDistance * 0.81, 16, 215), airlight);
     if (this.isOperatedShot(this.shot)) {
       this.updatePaddockFocus();
       return;
