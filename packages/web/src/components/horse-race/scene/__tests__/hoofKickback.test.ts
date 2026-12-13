@@ -102,6 +102,62 @@ it("presses wet dirt at touchdown, independent of the later kick and of adjacent
   fx.dispose();
 });
 
+it("不良ダートでは着地の水圧と蹴り跡を同じ座標のまま区別し、芝には水膜を残さない", () => {
+  const fx = kickback();
+  const print = (fx.points.getObjectByName("hoof-impressions") as THREE.Mesh<THREE.InstancedBufferGeometry>).geometry;
+  const launch = print.getAttribute("launch");
+  const direction = print.getAttribute("velocity");
+  const random = jest.spyOn(Math, "random").mockReturnValue(0.6);
+  try {
+    fx.setStyle("dirt", 0.7);
+    fx.land(11, 2, -3, 17, -0.8, 0.6, -0.03, "dirt");
+    expect(direction.getY(0)).toBeCloseTo(0);
+    fx.setStyle("dirt", 1);
+    fx.land(11, 2, -3, 17, -0.8, 0.6, -0.03, "turf");
+    expect(print.instanceCount).toBe(0);
+    fx.land(11, 2, -3, 3, -0.8, 0.6, -0.03, "dirt");
+    fx.land(11, 2, -3, 17, -0.8, 0.6, -0.03, "dirt");
+    fx.update(0.08);
+    fx.emit(11, 2, -3, 17, -0.8, 0.6, "dirt", -0.03);
+    expect(print.instanceCount).toBe(3);
+    expect(direction.getY(1)).toBeLessThan(direction.getY(0));
+    expect(direction.getY(0)).toBeLessThan(0);
+    expect(direction.getY(2)).toBeCloseTo(0.6);
+    expect(launch.getW(1)).toBe(0);
+    expect(launch.getW(2)).toBeCloseTo(0.08);
+    for (let i = 0; i < print.instanceCount; i++) {
+      expect([launch.getX(i), launch.getZ(i)]).toEqual([11, -3]);
+      expect(direction.getX(i)).toBeCloseTo(-0.8);
+      expect(direction.getZ(i)).toBeCloseTo(0.6);
+      expect(print.getAttribute("particle").getW(i)).toBeCloseTo(-0.03);
+    }
+  } finally {
+    random.mockRestore();
+    fx.dispose();
+  }
+});
+
+it("不良ダートの高い蹴り上げでは同じ粒子数で泥水の密度が増す", () => {
+  const fx = kickback();
+  const spray = (fx.points.getObjectByName("sand-plume") as THREE.Mesh<THREE.InstancedBufferGeometry>).geometry;
+  const random = jest.spyOn(Math, "random");
+  const sample = (wet: number, lift: number) => {
+    fx.setStyle("dirt", wet);
+    // Same bite into the sand, different launch speeds.
+    random.mockReturnValueOnce(0.7).mockReturnValue(lift);
+    fx.emit(0, 0, 0, 17, 1, 0);
+    expect(spray.instanceCount).toBe(wet === 1 ? 1 : 2);
+    return spray.getAttribute("particle").getZ(0);
+  };
+  try {
+    expect(sample(0.7, 0.9)).toBeCloseTo(sample(0.7, 0.1));
+    expect(sample(1, 0.9)).toBeGreaterThan(sample(1, 0.1));
+  } finally {
+    random.mockRestore();
+    fx.dispose();
+  }
+});
+
 it("throws denser, heavier spray on wet sand without a lingering cloud", () => {
   const fx = kickback();
   const particles = (name: string) =>
