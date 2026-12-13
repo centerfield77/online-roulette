@@ -98,6 +98,20 @@ it("keeps the service road inside the dirt loop and off the racing strip", () =>
   }
 });
 
+it("leaves the service road and every loading apron clear of tree and shrub roots", () => {
+  const { width, height, x, z, scale } = mapArea;
+  const pixels = infieldMap(trees, { x: -1, y: 1, z: -1 });
+  const obstructions = trees.filter(tree => {
+    const col = Math.floor((tree.x - x) * scale);
+    const row = Math.floor((tree.z - z) * scale);
+    if (col < 0 || col >= width || row < 0 || row >= height) return false;
+    return pixels[2 * (row * width + col)] > 0;
+  });
+  expect(obstructions).toEqual([]);
+  const behindFinish = trees.filter(t => t.x > 238 && t.x < 256 && t.z > 106 && t.z < 113 && !t.shrub);
+  expect(behindFinish.length).toBeGreaterThanOrEqual(3);
+});
+
 it("keeps a root contact while projecting the canopy away from the sun", () => {
   const { width, x, z, scale } = mapArea;
   const pixels = infieldMap([{x: 220, z: 450, height: 12}], { x: 1, y: 1, z: 0 });

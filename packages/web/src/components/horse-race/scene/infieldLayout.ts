@@ -115,11 +115,11 @@ export function racePlantings() {
       trees.push({ x, z, height: Math.min(3.8, tree.height * (0.11 + 0.20 * random())), shrub: true });
     }
   }
-  // ターフビジョン裏の植栽。池の東、内馬場の建物の手前で、左右で樹高に差をつける。
+  // ターフビジョン裏の植栽。高さを変えながら通路（z=117、半幅4m）の手前に根元を収める。
   for (const [x, z, height] of [
-    [177, 110, 13], [181, 112, 16], [186, 108, 11], [190, 114, 15], [194, 111, 10],
-    [209, 108, 12], [213, 112, 15], [218, 114, 17], [225, 109, 13], [231, 113, 16],
-    [235, 110, 18], [240, 115, 14], [245, 111, 10], [250, 116, 12],
+    [177, 110, 13], [181, 112, 16], [186, 108, 11], [190, 111, 15], [194, 111, 10],
+    [209, 108, 12], [213, 112, 15], [218, 112, 17], [225, 109, 13], [231, 112, 16],
+    [235, 110, 18], [239.5, 110.5, 14], [246, 109, 10], [251, 112, 12],
   ]) plant(x, z, height, 54);
   // Mature deciduous trees break the roofline just beyond the tall box
   // hedge. A second, lower group fills the gaps between the root boles,
@@ -157,9 +157,16 @@ export function racePlantings() {
   }
   for (const [x, z, width] of serviceBuildings) {
     for (const side of [-1, 1]) {
+      // On the narrow side of the shed keep the roots between the
+      // facade and the paved spur. Preserve the stagger on open sides.
+      const wall = x + side * width/2;
+      const span = serviceSpurs.reduce<number>((limit, road) => {
+        const distance = (road - wall) * side;
+        return distance > 0 ? Math.min(limit, distance - 4.5) : limit;
+      }, 4.2);
       for (let i = 0; i < 4; i++) {
-        const bx = x + side * (width/2 + 2.4 + 1.8*random());
-        const bz = z - 3.8 + 2.4*i;
+        const bx = wall + side * (2.4 + (span - 2.4) * random());
+        const bz = z - 4 + 2*i;
         if (nearestCoursePoint(bx, bz).clearance > 40)
           trees.push({x: bx, z: bz, height: 1.8 + 2.6*random(), shrub: true});
       }
