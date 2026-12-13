@@ -10,7 +10,8 @@ jest.mock("../infieldLayout", () => ({
 
 it.each([true, false])("connects the trunk to the root flare without a gap or a step (detailed=%s)", detailed => {
   const map = new THREE.Texture();
-  const stand = createCourseWoods(map, createCourseUniforms(new THREE.Vector3(1, 1, 0)), detailed, () => 0);
+  const ground = 1.73;
+  const stand = createCourseWoods(map, createCourseUniforms(new THREE.Vector3(1, 1, 0)), detailed, () => ground);
   try {
     const wood = stand.group.children[0] as THREE.InstancedMesh<THREE.CylinderGeometry>;
     const flare = new THREE.Matrix4(), trunk = new THREE.Matrix4();
@@ -18,7 +19,12 @@ it.each([true, false])("connects the trunk to the root flare without a gap or a 
     wood.getMatrixAt(1, trunk);
     const top = new THREE.Vector3(0, 0.5, 0);
     const foot = top.clone().negate();
-    expect(foot.clone().applyMatrix4(flare).y).toBeLessThan(0);
+    const soil = wood.geometry.getAttribute("soilLevel");
+    expect(soil.count).toBe(wood.count);
+    expect(soil.getX(0)).toBeCloseTo(ground);
+    expect(soil.getX(1)).toBe(soil.getX(0));
+    expect(foot.clone().applyMatrix4(flare).y).toBeLessThan(soil.getX(0));
+    expect(top.clone().applyMatrix4(flare).y).toBeGreaterThan(soil.getX(0));
     expect(top.applyMatrix4(flare).y).toBeGreaterThan(foot.applyMatrix4(trunk).y);
     const { radiusTop, radiusBottom } = wood.geometry.parameters;
     const diameter = (matrix: THREE.Matrix4, r: number) => 2 * r * new THREE.Vector3().setFromMatrixColumn(matrix, 0).length();

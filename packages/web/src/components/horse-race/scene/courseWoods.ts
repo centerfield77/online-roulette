@@ -109,14 +109,18 @@ function foliageMaterial(atlas: THREE.Texture, uniforms: CourseUniforms) {
         // canopy. Part small clusters of leaves in branch space so gaps
         // follow the wind. Fade out before they fall below a pixel.
         vec2 dx = dFdx(vTip.xy), dy = dFdy(vTip.xy);
-        float fine = (1.0 - smoothstep(0.009, 0.027, max(length(dx), length(dy))))
-          * (1.0 - smoothstep(-0.72, 0.07, vTip.y)) * vCrown;
+        float fine = (1.0 - smoothstep(0.006, 0.021, max(length(dx), length(dy))))
+          * (1.0 - smoothstep(-0.65, 0.36, vTip.y)) * vCrown;
         if (fine > 0.0) {
-          vec3 needle = textureGrad(uNoise3D, vec3(vTip.xy * 1.28, vTip.w),
-            vec3(dx * 1.28, 0.0), vec3(dy * 1.28, 0.0)).rgb;
-          float tips = smoothstep(0.26, 0.72, 0.35 * needle.r + 0.45 * needle.g + 0.20 * (1.0 - needle.b));
-          diffuseColor.a *= mix(1.0, min(1.0, 0.14 + 1.22 * tips), fine);
-          diffuseColor.rgb *= 1.0 + (tips - 0.5) * fine * 0.71;
+          // Break up the hanging skirt into tapering sprays. The smaller
+          // lateral branches cover a shorter width in metres for the
+          // same UV span, so keep their individual leaves the same size.
+          mat2 scale = mat2(4.8, 1.4, -1.7, 5.6) * mix(1.0, 0.57, vTip.z);
+          vec3 needle = textureGrad(uNoise3D, vec3(scale * vTip.xy, vTip.w),
+            vec3(scale * dx, 0.0), vec3(scale * dy, 0.0)).rgb;
+          float tips = smoothstep(0.26, 0.72, 0.28 * needle.r + 0.55 * needle.g + 0.17 * (1.0 - needle.b));
+          diffuseColor.a *= mix(1.0, min(1.0, 0.09 + 1.54 * tips), fine);
+          diffuseColor.rgb *= 1.0 + (tips - 0.5) * fine * 0.91;
         }
         diffuseColor.rgb *= vTint;
         diffuseColor.rgb += vec3(0.005, 0.009, 0.007) * vCrown * (0.48 + 5.0 * fringe);`);
@@ -130,9 +134,10 @@ function barkMaterial() {
   const material = new THREE.MeshStandardMaterial({ roughness: 0.96, vertexColors: true });
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, noise3DUniform());
-    const bark = "centroid varying vec3 vBark;\n";
-    shader.vertexShader = bark + shader.vertexShader.replace("#include <begin_vertex>", `
+    const bark = "centroid varying vec3 vBark; centroid varying float vRootRise;\n";
+    shader.vertexShader = "attribute float soilLevel;\n" + bark + shader.vertexShader.replace("#include <begin_vertex>", `
       #include <begin_vertex>
+      vRootRise = (instanceMatrix * vec4(position, 1.0)).y - soilLevel;
       vec3 base = instanceMatrix[3].xyz;
       float along = uv.y * length(instanceMatrix[1].xyz);
       vBark = vec3(position.xz * 0.58 + base.xz * 0.16 + vec2(0.048, -0.04) * sin(along * 4.2),
@@ -143,7 +148,9 @@ function barkMaterial() {
       float ridge = 0.41 * bark.r + 0.36 * bark.g + 0.23 * (1.0 - bark.b);
       diffuseColor.rgb *= 0.42 + 1.06 * smoothstep(0.25, 0.71, ridge);
       // Patches of pale lichen scatter light in the sheltered creases.
-      diffuseColor.rgb += vec3(0.046, 0.054, 0.031) * smoothstep(0.61, 0.86, bark.r + 0.31 * (bark.g - 0.5));`);
+      diffuseColor.rgb += vec3(0.046, 0.054, 0.031) * smoothstep(0.61, 0.86, bark.r + 0.31 * (bark.g - 0.5));
+      float clear = smoothstep(0.04, 0.31, vRootRise + 0.19 * (ridge - 0.5));
+      diffuseColor.rgb *= mix(vec3(0.19, 0.24, 0.15), vec3(1.0), clear);`);
   };
   return material;
 }
@@ -179,6 +186,8 @@ export function createCourseWoods(
   const tall = trees.filter(tree => !tree.shrub).length;
   const forks = detailed ? 3 : 2;
   const stems = new THREE.InstancedMesh(limb, bark, tall * (2 + forks));
+  const soilLevel = new Float32Array(stems.count);
+  limb.setAttribute("soilLevel", new THREE.InstancedBufferAttribute(soilLevel, 1));
   const sprays = new THREE.InstancedMesh(crown, foliage, trees.length + tall * forks);
   const variety = new THREE.InstancedBufferAttribute(new Float32Array(sprays.count * 4), 4);
   crown.setAttribute("spray", variety);
@@ -234,6 +243,9 @@ export function createCourseWoods(
     // trees shade the exposed side of the fork and its branches as well.
     wood.set(tile === 3 ? "#736655" : "#7d7262");
     const barkLight = 0.65 + 0.35 * exposure(tree, fork.x, fork.y, fork.z);
+    // Keep the damp, shaded collar continuous over the two sections
+    // of a short bole, even where the lower flare sinks into a bank.
+    soilLevel.fill(y, index, index + 2 + forks);
     branch(root, tip, radius * 1.58, 0.60 * barkLight);
     root.copy(tip);
     branch(root, fork, radius, 0.82 * barkLight);
