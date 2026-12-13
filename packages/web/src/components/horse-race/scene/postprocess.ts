@@ -734,6 +734,10 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
     vec2 railPair = velocity * (0.25 / ${samples}.0) - vec2(-axis.y / uAspect, axis.x) * (0.5 * coc);
     float balance = refine / (2.0 - refine);
     jitter *= 1.0 - refine;
+    // A fixed camera panning across the course carries the clock, its
+    // supports and the distant hedge together. The aperture still
+    // separates depths when its circle dominates the shutter sweep.
+    float pan = raceExposure && runner == 0.0 ? smoothstep(0.5, 2.5, motion / max(pixel, coc)) : 0.0;
     for (int i = 0; i < ${samples}; i++) {
       vec4 stratum = uAperture[i];
       // Decouple pupil radius from shutter time: a growing spiral along a
@@ -768,6 +772,13 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
         float occlusion = smoothstep(0.4, 1.6, dz);
         float sampleCoc = cocAt(sampleDepth);
         float blur = max(max(radius, abs(along) * motion), 0.00001);
+        if (pan > 0.0) {
+          // Only release the foreground rejection outside the field.
+          // Horse and rider silhouettes keep their own exposure even
+          // against a background moving several pixels per sample.
+          vec3 point = worldAt(sampleUv, sampleDepth);
+          if (any(lessThan(point, uFieldMin)) || any(greaterThan(point, uFieldMax))) occlusion *= 1.0 - pan;
+        }
         weight *= mix(1.0, min(1.0, sampleCoc / blur), occlusion);
         // Thin supports crossing the turf expose neighbouring pixels.
         // Preserve the exclusion of sharp silhouettes on all other taps.
