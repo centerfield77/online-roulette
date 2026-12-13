@@ -326,10 +326,30 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory, see
   // A tapered neck widens just below the ears. Ear pieces are batched
   // into the head, so their rest coordinates are well above the neck.
   mat.skin.onBeforeCompile = shader => {
-    Object.assign(shader.uniforms, noise3DUniform());
-    const surface = "varying vec3 vNape; varying float vHair;\n";
-    shader.vertexShader = surface + shader.vertexShader.replace("#include <begin_vertex>",
-      "#include <begin_vertex>\n vNape = position; vHair = step(1.5, uv.x);");
+    Object.assign(shader.uniforms, noise3DUniform(), { uExpression: mat.face.expression });
+    const surface = "varying vec3 vNape; varying float vHair; varying float vNeckShade;\n";
+    shader.vertexShader = "uniform vec4 uExpression;\n" + surface + shader.vertexShader.replace("#include <begin_vertex>", `
+      #include <begin_vertex>
+      vNape = position;
+      vHair = step(1.5, uv.x);
+      vNeckShade = 1.0;
+      if (position.y < 0.3 && vHair < 0.5) {
+        // Follow the diagonal from the collarbone to the ear. The paired
+        // muscles stand out on the drive, framing the moving throat.
+        float along = dot(position.xy, vec2(0.58, 0.815));
+        float forward = dot(position.xy, vec2(0.815, -0.58));
+        float span = smoothstep(0.003, 0.039, along) * (1.0 - smoothstep(0.087, 0.137, along));
+        float tendon = (forward - 0.042 + 0.50 * along) / 0.014;
+        float tension = span * (0.48 + 0.52 * uExpression.y) * smoothstep(0.020, 0.049, abs(position.z));
+        float ridge = tension * exp(-tendon * tendon);
+        float valley = tendon - 1.26;
+        float hollow = tension * exp(-valley * valley);
+        vec2 throat = vec2(position.z, along - 0.050 - 0.006 * uExpression.x) / vec2(0.019, 0.015);
+        float larynx = smoothstep(0.035, 0.050, forward) * exp(-dot(throat, throat));
+        transformed += normal * (0.005 * ridge - 0.002 * hollow + 0.004 * larynx);
+        vNeckShade += 0.40 * ridge - 0.55 * hollow + 0.23 * larynx;
+      }
+    `);
     shader.fragmentShader = NOISE3D_GLSL + surface + shader.fragmentShader.replace("#include <color_fragment>", `
       #include <color_fragment>
       float ear = step(0.3, vNape.y);
@@ -340,7 +360,7 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory, see
       cartilage *= 1.0 - 0.39 * smoothstep(0.542, 0.563, vNape.y);
       diffuseColor.rgb *= mix(vec3(1.0), vec3(1.13, 0.88, 0.79), ear);
       float pores = noise3(vNape * 7.2).g - 0.5;
-      diffuseColor.rgb *= mix(shade, cartilage, ear) * (1.0 + 0.23 * pores);
+      diffuseColor.rgb *= mix(shade * vNeckShade, cartilage, ear) * (1.0 + 0.23 * pores);
       if (vHair > 0.5) {
         vec3 comb = vec3(vNape.x - 0.33 * vNape.y, vNape.y, vNape.z);
         vec2 locks = noise3(comb * vec3(8.6, 1.2, 7.2)).rg;

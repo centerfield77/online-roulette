@@ -22,9 +22,9 @@ export function faceShape(features: THREE.Vector3) {
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), y = pos.getY(i), z = Math.abs(pos.getZ(i));
     const front = THREE.MathUtils.smoothstep(x, 0.02, 0.083);
-    const noseTip = feature(y, z, -0.015 - 0.003 * projection, 0, 0.013, 0.017 + boneWidth * 0.003);
+    const noseTip = feature(y, z, -0.015 - 0.003 * projection, 0, 0.014, 0.014 + boneWidth * 0.002);
     const bridge = feature(y, z, 0.009, 0, 0.031, 0.013 + 0.003 * boneWidth);
-    const wing = feature(y, z, -0.018, 0.016 + 0.002 * boneWidth, 0.009, 0.008);
+    const wing = feature(y, z, -0.018, 0.017 + 0.002 * boneWidth, 0.009, 0.007);
     const socket = feature(y, z, 0.026, 0.045, 0.014, 0.021), cheek = feature(y, z, -0.01, 0.056, 0.026, 0.023);
     const lipHeight = -0.052 - (1.3 + projection * 1.6) * z * z + mouthSet * 0.042 * pos.getZ(i);
     const upperLip = feature(y, z, lipHeight + 0.004, 0.008, 0.004, 0.021);
@@ -37,8 +37,11 @@ export function faceShape(features: THREE.Vector3) {
     const corner = feature(y, z, lipHeight - 0.002, 0.028 + boneWidth * 0.003, 0.006, 0.009);
     const philtrum = feature(y, z, -0.035, 0, 0.010, 0.005);
     const hollow = feature(y, z, -0.040, 0.061, 0.024, 0.024);
-    const nose = (0.017 + 0.002 * projection) * noseTip + (0.014 + 0.002 * projection) * bridge
-      + 0.009 * wing - 0.003 * nostril - 0.0015 * philtrum;
+    // The rounded tip and the wings are separated by an oblique groove.
+    // Leave the nasal spine below the tip visible in profile.
+    const columella = feature(y, z, -0.025 - 0.002 * projection, 0, 0.005, 0.0055);
+    const nose = (0.016 + 0.002 * projection) * noseTip + (0.014 + 0.002 * projection) * bridge
+      + 0.0105 * wing + 0.0033 * columella - 0.004 * nostril - 0.0012 * philtrum;
     const maxilla = feature(y, z, -0.043, 0, 0.020, 0.025);
     const midFace = 0.0055 * maxilla - 0.009 * socket + (0.011 + 0.004 * boneWidth) * cheek - 0.003 * smileLine
       - (0.006 + 0.003 * mouthSet) * hollow;
@@ -51,17 +54,23 @@ export function faceShape(features: THREE.Vector3) {
     // Separate the lower lip at the fitted mouth line, rolling the chin
     // slightly back. Let the movement die out at the hinge under the ear.
     const hinge = THREE.MathUtils.smoothstep(x, -0.024, 0.078);
-    const part = hinge * THREE.MathUtils.smoothstep(lipHeight - y, -0.003, 0.006);
-    breath.setXYZ(i, pos.getX(i) - part * (0.0024 + 0.0022 * lower), pos.getY(i) - 0.0074 * part, pos.getZ(i));
+    const side = Math.sign(pos.getZ(i));
+    const part = hinge * THREE.MathUtils.smoothstep(lipHeight - y, -0.003, 0.006)
+      * (1 - 0.42 * THREE.MathUtils.smoothstep(z, 0.013, 0.052));
+    // Flare the alae as air comes in. The lower lip rolls forward a
+    // little on the descending jaw, narrowing the mouth at the corners.
+    const flare = front * wing * (1 + 0.24 * side * projection);
+    breath.setXYZ(i, pos.getX(i) - part * (0.0054 - 0.0024 * lowerLip) + 0.0008 * flare,
+      pos.getY(i) - 0.0112 * part + 0.0011 * flare + 0.0008 * front * upperLip,
+      pos.getZ(i) + side * (0.0017 * flare - 0.0018 * corner * front));
     // Breathing and clenching can coincide. Lift the cheek towards the
     // lower rim, draw the corners back and tighten the jaw below the ear.
-    const side = Math.sign(pos.getZ(i));
     const lift = feature(y, z, -0.033, 0.046, 0.021, 0.024) * front * (1 + 0.23 * side * mouthSet);
-    const pull = corner * front;
+    const pull = corner * front * (1 - 0.25 * side * mouthSet);
     const clench = feature(y, x, -0.047, 0.016, 0.021, 0.028);
-    effort.setXYZ(i, pos.getX(i) - 0.0035 * pull - 0.0015 * lift,
-      pos.getY(i) + 0.004 * lift - 0.002 * pull,
-      pos.getZ(i) + side * (0.002 * lift + 0.003 * pull + 0.003 * clench));
+    effort.setXYZ(i, pos.getX(i) - 0.0042 * pull - 0.0015 * lift,
+      pos.getY(i) + 0.0048 * lift - 0.0031 * pull,
+      pos.getZ(i) + side * (0.002 * lift + 0.0038 * pull + 0.0042 * clench - 0.0014 * hollow * front));
     color.copy(flesh).lerp(stubble, front * THREE.MathUtils.smoothstep(-y, 0.042, 0.105) * 0.48);
     color.lerp(lips, front * Math.min(1, upperLip * 0.75 + lowerLip * 0.68 + mouth));
     color.multiplyScalar(1 - front * (0.15 * socket + nostril * 0.67 + mouth * 0.50 + smileLine * 0.12)); colors.push(color.r, color.g, color.b);
