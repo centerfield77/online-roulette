@@ -10,6 +10,7 @@ type ContactSource = Pick<HorseModel, "root" | "getHoofPosition" | "getUpperBody
 // Indirect light blocked by the haunches, chest and neck, plus the lower
 // leg and shoe of each limb. The shadow map handles direct sunlight.
 const CAPACITY = MAX_HORSES * (3 + 4 * 2);
+const HALF_BEARING = (TOE - HEEL) / 2;
 // Leave one sixth of the bearing length between the shadow core and the rim.
 const ROLL_TRAVEL = (TOE - HEEL) / 3;
 
@@ -58,12 +59,15 @@ export class GroundContact {
     this.mesh.count = 0;
   }
 
-  /** The orientation is shared by every contact on the same runner. */
-  ellipse(x: number, y: number, z: number, c: number, s: number, length: number, width: number, opacity: number, grade = 0) {
+  /** Both axes must follow the ground when the limb angles across a slope. */
+  ellipse(
+    x: number, y: number, z: number, c: number, s: number, length: number, width: number,
+    opacity: number, grade = 0, crossGrade = 0,
+  ) {
     if (this.mesh.count >= CAPACITY) return;
     this.matrix.set(
       c * length, 0, s * width, x,
-      grade * length, 1, 0, y,
+      grade * length, 1, crossGrade * width, y,
       -s * length, 0, c * width, z,
       0, 0, 0, 1,
     );
@@ -113,29 +117,37 @@ export class GroundContact {
       for (let j = 0; j < 4; j++) {
         this.axis.set(1, 0, 0);
         const p = horse.getHoofPosition(j, this.hoof, this.joint, this.axis);
-        // The heel rises first at breakover. Follow the part of the shoe
-        // nearest the turf, allowing the pressure patch to recede with lift.
+        // Match the heel/toe pivot in supportHoof. The centre of the sole
+        // can already be several cm high while the toe still bears weight.
         const tilt = grade * this.axis.x - this.axis.y;
+        const lift = Math.max(0, p.y - grade * p.x - HALF_BEARING * Math.abs(tilt));
         const roll = Math.sign(tilt) * THREE.MathUtils.smoothstep(Math.abs(tilt), 0.03, 0.26)
-          * (1 - THREE.MathUtils.smoothstep(p.y - grade * p.x, 0.02, 0.10));
+          * (1 - THREE.MathUtils.smoothstep(lift, 0.012, 0.10));
         const center = p.x + ROLL_TRAVEL * roll * this.axis.x;
-        const lift = Math.max(0, p.y - grade * p.x - ROLL_TRAVEL * roll * tilt);
-        // The folded cannon still shields the grass when the shoe is clear.
-        // Only a loaded hoof should reach the turf compression threshold.
-        const reach = paddock ? 0.38 : 0.58;
-        const mid = (center + this.joint.x) * 0.5;
-        const side = (p.z + this.joint.z) * 0.5;
-        const height = Math.max(0, 0.5 * (lift + this.joint.y - grade * this.joint.x));
-        const span = Math.abs(center - this.joint.x);
-        const occluded = (1 - THREE.MathUtils.smoothstep(height, 0.16, 0.92)) * shade;
+        const across = p.z + ROLL_TRAVEL * roll * this.axis.z;
+        // The end of the cannon nearer the ground blocks more sky. Keep
+        // that part of the shade close to the foot as the hock moves away.
+        const dx = this.joint.x - center, dz = this.joint.z - across;
+        const span = Math.sqrt(dx * dx + dz * dz);
+        const alongX = span > 0 ? dx / span : 1, alongZ = span > 0 ? dz / span : 0;
+        const jointLift = Math.max(0, this.joint.y - grade * this.joint.x);
+        const weight = 0.5 + 0.25 * (lift - jointLift) / (0.2 + lift + jointLift);
+        const mid = center + weight * dx, side = across + weight * dz;
+        const height = THREE.MathUtils.lerp(lift, jointLift, weight);
+        const occluded = (1 - THREE.MathUtils.smoothstep(height, 0.08, 0.79)) * shade / (1 + span);
         this.ellipse(position.x + c * mid + s * side, y + grade * mid, position.z - s * mid + c * side,
-          c, s, 0.43 + 1.42 * span + height, 0.40 + height, 0.22 * occluded, grade);
+          c * alongX + s * alongZ, s * alongX - c * alongZ,
+          0.4 + 1.38 * span + height, 0.4 + height, 0.26 * occluded, grade * alongX, -grade * alongZ);
+        const reach = paddock ? 0.38 : 0.58;
         if (lift >= reach) continue;
         const length = 0.435 - 0.10 * Math.abs(roll) + lift * 1.85;
         const width = 0.35 + lift * 1.65;
-        // Give a lifting hoof a wider penumbra all the way to toe-off.
-        const occlusion = (paddock ? 0.72 : 0.94) * (1 - lift / reach) ** 2 / (1 + 15 * lift);
-        this.ellipse(position.x + c * center + s * p.z, y + grade * center, position.z - s * center + c * p.z,
+        // As the penumbra spreads, the shoe blocks a shrinking solid
+        // angle. Beyond one shoe radius the falloff is roughly inverse
+        // square, so a high hoof cannot leave a detached dark disc.
+        const gap = lift / HALF_BEARING;
+        const occlusion = (paddock ? 0.72 : 0.94) * (1 - lift / reach) ** 2 / (1 + gap + gap * gap);
+        this.ellipse(position.x + c * center + s * across, y + grade * center, position.z - s * center + c * across,
           c, s, length, width, occlusion, grade);
       }
     }

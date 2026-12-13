@@ -10,13 +10,13 @@ const RECOVERY_SECONDS = 0.44;
 
 export class TurfContact {
   private readonly data = new Uint8Array(SIZE * SIZE);
-  // Keep only loaded shoes after toe-off, in world space. Sampling at
-  // 25 Hz bounds the work even when the renderer runs at 120 Hz.
+  // Keep the flat shoe and the final toe load in world space. Refresh
+  // stationary prints instead of sampling all runners on one timer.
   private readonly prints = Array.from({ length: 160 }, () => ({
     x: 0, z: 0, ax: 0, az: 0, bx: 0, bz: 0, pressure: 0, time: -Infinity,
   }));
   private nextPrint = 0;
-  private lastSample = -Infinity;
+  private lastTime = -Infinity;
   readonly texture = new THREE.DataTexture(this.data, SIZE, SIZE, THREE.RedFormat);
   readonly transform = new THREE.Vector3(0, 0, SCALE / SIZE);
 
@@ -45,12 +45,10 @@ export class TurfContact {
     this.transform.set(ox / SIZE, oz / SIZE, SCALE / SIZE);
     const strength = mesh.geometry.getAttribute("strength");
     this.data.fill(0);
-    if (!mesh.count || time < this.lastSample || time - this.lastSample >= RECOVERY_SECONDS) {
+    if (!mesh.count || time < this.lastTime || time - this.lastTime >= RECOVERY_SECONDS) {
       for (const print of this.prints) print.time = -Infinity;
-      this.lastSample = -Infinity;
     }
-    const sample = time - this.lastSample >= 1 / 25;
-    if (sample) this.lastSample = time;
+    this.lastTime = time;
     for (const print of this.prints) {
       const age = time - print.time;
       if (age >= RECOVERY_SECONDS) continue;
@@ -66,20 +64,34 @@ export class TurfContact {
       const pressure = strength.getX(i);
       this.press(ox + px, oz + pz, ax, az, bx, bz, pressure);
       // Barrel occlusion and airborne hooves never leave a lasting bend.
-      if (sample && pressure > 0.76) {
-        const print = this.prints[this.nextPrint];
-        print.x = px;
-        print.z = pz;
-        print.ax = ax;
-        print.az = az;
-        print.bx = bx;
-        print.bz = bz;
-        print.pressure = pressure;
-        print.time = time;
-        this.nextPrint = (this.nextPrint + 1) % this.prints.length;
-      }
+      if (pressure > 0.76) this.remember(px, pz, ax, az, bx, bz, pressure, time);
     }
     this.texture.needsUpdate = true;
+  }
+
+  private remember(x: number, z: number, ax: number, az: number, bx: number, bz: number, pressure: number, time: number) {
+    // Within half a texel, retain the deepest bend at the original spot.
+    // As the heel rises the toe moves beyond this radius and leaves its own print.
+    for (const previous of this.prints) {
+      if (time - previous.time >= RECOVERY_SECONDS) continue;
+      const dx = previous.x - x, dz = previous.z - z;
+      if (dx * dx + dz * dz < 0.25) {
+        const recovery = 1 - THREE.MathUtils.smoothstep(time - previous.time, 0, RECOVERY_SECONDS);
+        previous.pressure = Math.max(previous.pressure * recovery, pressure);
+        previous.time = time;
+        return;
+      }
+    }
+    const print = this.prints[this.nextPrint];
+    print.x = x;
+    print.z = z;
+    print.ax = ax;
+    print.az = az;
+    print.bx = bx;
+    print.bz = bz;
+    print.pressure = pressure;
+    print.time = time;
+    this.nextPrint = (this.nextPrint + 1) % this.prints.length;
   }
 
   private press(cx: number, cz: number, ax: number, az: number, bx: number, bz: number, pressure: number) {

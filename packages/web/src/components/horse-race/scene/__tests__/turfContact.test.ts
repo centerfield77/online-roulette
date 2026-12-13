@@ -97,6 +97,30 @@ it("holds the pressed stems in world space after toe-off and lets them recover i
   patch.texture.dispose();
 });
 
+it("remembers short, staggered toe loads between frames and clears them on a small rewind", () => {
+  const contacts = new GroundContact(), patch = new TurfContact();
+  const { data, width } = patch.texture.image;
+  const step = (frame: number, loaded?: number) => {
+    contacts.begin();
+    contacts.ellipse(0, 0, 0, 1, 0, 3, 1.5, 0.3);
+    if (loaded !== undefined) contacts.ellipse(loaded, 0, 0, 1, 0, 0.335, 0.35, 0.94);
+    contacts.end();
+    patch.update(contacts, 0, 0, frame / 60);
+  };
+  step(0);
+  step(1, -0.95);
+  step(2, 0.95);
+  step(3);
+  const row = (width + 1) * width / 2;
+  expect(data[row - 16]).toBeGreaterThan(210);
+  expect(data[row + 15]).toBeGreaterThan(210);
+  step(4);
+  step(3);
+  expect(data.some(value => value > 125)).toBe(false);
+  contacts.dispose();
+  patch.texture.dispose();
+});
+
 it("resets previously pressed turf when the race clock rewinds", () => {
   const contacts = new GroundContact(), patch = new TurfContact();
   contacts.begin();

@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { MAX_HORSES } from "@tainakanchu/roulette-core";
 import type { CoursePath } from "../../../../utils/trackPath";
 import { GroundContact } from "../groundContact";
+import { SOLE_CENTER, SOLE_DEPTH, supportHoof } from "../hoofSupport";
 import type { UpperBodyPose } from "../limbMotion";
 
 const slope: CoursePath = {
@@ -48,6 +49,26 @@ it("places shadows under the planted hoof on a slope, fading as the other feet l
   contact.dispose();
 });
 
+it("spreads an airborne shoe's shade without leaving a dark spot at swing height", () => {
+  const contact = new GroundContact();
+  const capture = (lift: number) => {
+    contact.update([runner(lift)], slope, [100], [8], false);
+    const m = new THREE.Matrix4();
+    contact.mesh.getMatrixAt(6, m);
+    return {
+      length: Math.hypot(m.elements[0], m.elements[2]),
+      shade: contact.mesh.geometry.getAttribute("strength").getX(6),
+    };
+  };
+  const toe = capture(0.02), clear = capture(0.12), raised = capture(0.21);
+  expect(toe.shade).toBeGreaterThan(0.76);
+  expect(clear.length).toBeGreaterThan(toe.length);
+  expect(raised.length).toBeGreaterThan(clear.length);
+  expect(clear.shade).toBeLessThan(toe.shade / 6);
+  expect(raised.shade).toBeLessThan(clear.shade / 3);
+  contact.dispose();
+});
+
 it("rolls a planted shadow onto the toe and loses the sharp core after takeoff", () => {
   const contact = new GroundContact();
   const root = new THREE.Group();
@@ -73,6 +94,35 @@ it("rolls a planted shadow onto the toe and loses the sharp core after takeoff",
   const strength = contact.mesh.geometry.getAttribute("strength");
   expect(strength.getX(6)).toBeGreaterThan(0.76);
   expect(strength.getX(8)).toBeLessThan(0.3);
+  contact.dispose();
+});
+
+it("keeps full pressure at either end of a planted shoe until the last bearing clears the ground", () => {
+  const contact = new GroundContact();
+  const horse = {
+    root: new THREE.Group(), getUpperBodyPose: runner(0).getUpperBodyPose,
+    getHoofPosition(index: number, target: THREE.Vector3, joint?: THREE.Vector3, axis?: THREE.Vector3) {
+      const x = -1.45;
+      const { ankleY, pitch } = supportHoof(x, index === 3 ? 0.03 : 0, [0, -0.60, 0.28, -0.60][index],
+        0.02, { ankleY: 0, pitch: 0 });
+      const c = Math.cos(pitch), s = Math.sin(pitch);
+      joint?.set(-0.9, 0.5, 0.14);
+      axis?.set(c, s, 0);
+      return target.set(x + c * SOLE_CENTER + s * SOLE_DEPTH, ankleY + s * SOLE_CENTER - c * SOLE_DEPTH, 0);
+    },
+  };
+  contact.update([horse], slope, [0], [0], false);
+  const pressure = contact.mesh.geometry.getAttribute("strength");
+  expect(pressure.getX(6)).toBeCloseTo(pressure.getX(4), 5);
+  expect(pressure.getX(8)).toBeCloseTo(pressure.getX(4), 5);
+  expect(pressure.getX(10)).toBeLessThan(0.76);
+  // Both axes of the diagonal cannon shadow follow the uphill tangent.
+  const m = new THREE.Matrix4();
+  contact.mesh.getMatrixAt(3, m);
+  expect(m.elements[12]).toBeLessThan((-0.9 - 1.45 + SOLE_CENTER) * 0.5);
+  expect(m.elements[2]).toBeGreaterThan(0);
+  expect(m.elements[1]).toBeCloseTo(0.02 * m.elements[0], 6);
+  expect(m.elements[9]).toBeCloseTo(0.02 * m.elements[8], 6);
   contact.dispose();
 });
 
