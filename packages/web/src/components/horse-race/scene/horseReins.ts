@@ -148,14 +148,19 @@ export class Reins {
         // The base of the neck blends into the moving shoulder. Use
         // a broad envelope there, then follow the actual neck surface.
         const dx = p.x - m[12], dy = p.y - m[13];
-        const along = dx * m[0] + dy * m[1];
-        const above = dx * m[4] + dy * m[5];
+        // Project the whole strap point into the nodding, yawing neck.
+        // On a bend the cheek can move several centimetres sideways
+        // even while the glove stays on the rider's line.
+        const along = dx * m[0] + dy * m[1] + p.z * m[2];
+        const above = dx * m[4] + dy * m[5] + p.z * m[6];
         const height = (above - 0.023) / Math.max(0.1, 0.373 - 0.246 * along);
         const base = (0.294 - 0.182 * along) * Math.sqrt(Math.max(0, 1 - height * height));
         const width = contact?.sample(along, above, volume, frame) ?? 0;
         // Reserve the half-width of the twisted grip and clearance
         // across the chord between consecutive strap sections.
-        const clearance = Math.max(base, width + 0.016);
+        // Solve for a lateral offset in body space. The near and far
+        // rein move together as the neck turns, without widening the grip.
+        const clearance = (Math.max(base, width + 0.016) - side * (dx * m[8] + dy * m[9])) / m[10];
         const bow = 0.011 * fingerCurve[row] + slack * sag * (0.28 + 0.13 * running * Math.sin(phase - t * 3.6));
         const gap = clearance - side * p.z - bow;
         p.z += side * (bow + 0.5 * (gap + Math.sqrt(gap * gap + 0.0001)) * smoothstep(t, 0, 0.076));

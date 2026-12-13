@@ -95,9 +95,6 @@ it("clears the actual jugular ridge of a broad neck on both sides while keeping 
   // Sample the morphed surface independently with lateral rays. The skin
   // above the shoulder turns rigidly about the root of the neck.
   const surface = new THREE.Mesh(shape, material);
-  surface.rotation.z = neck.rotation.z - NECK_ANGLE;
-  surface.position.copy(neck.position).sub(neck.position.clone().applyQuaternion(surface.quaternion));
-  surface.updateMatrixWorld();
   const p = reins.mesh.geometry.getAttribute("position");
   const uv = reins.mesh.geometry.getAttribute("uv");
   const ray = new THREE.Raycaster(), point = new THREE.Vector3();
@@ -133,7 +130,13 @@ it("clears the actual jugular ridge of a broad neck on both sides while keeping 
     expect(clearance).toBeGreaterThan(0);
     return extent;
   };
-  expect(atWidth(0.94)).toBeGreaterThan(atWidth(-0.94) + 0.004);
+  for (const yaw of [0, -0.042, 0.042]) {
+    neck.rotation.y = yaw;
+    surface.rotation.set(0, yaw, neck.rotation.z - NECK_ANGLE);
+    surface.position.copy(neck.position).sub(neck.position.clone().applyQuaternion(surface.quaternion));
+    surface.updateMatrixWorld();
+    expect(atWidth(0.94)).toBeGreaterThan(atWidth(-0.94) + 0.004);
+  }
   shape.dispose();
   material.dispose();
   reins.mesh.geometry.dispose();
