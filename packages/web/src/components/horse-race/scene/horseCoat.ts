@@ -137,13 +137,6 @@ const COAT_VERTEX = /* glsl */ `
     vCoatUV = coatProjection.xyz;
     vNeckUV = neckProjection;
     transformed.xz += normal.xz * (0.006 * smoothstep(-0.014, 0.017, bandageEdge(position)));
-    // Expand the exposed last ribs a little on inhalation. The girth and
-    // top of the saddlecloth are fixed, as are the UVs and the leg roots.
-    vec2 ribs = (position.xy - vec2(-0.12, 1.187)) / vec2(0.32, 0.211);
-    float breath = exp(-dot(ribs, ribs)) * (1.0 - smoothstep(1.22, 1.39, position.y));
-    float expansion = breath * (uFlare - 0.47);
-    transformed.z += expansion * position.z * 0.089;
-    transformed.y -= expansion * 0.019;
   #endif
   #ifdef COAT_MUZZLE
     transformed += jawMotion(position, uFlare) + pollShift;
@@ -990,7 +983,7 @@ export const createCoatMaterial = (uniforms: CoatUniforms, options: CoatOptions)
       shader.uniforms.uCoatImage = { value: options.skin.coat };
       const coatVarying = WRAP_GLSL + "varying vec3 vCoatUV; varying vec3 vNeckUV;\n";
       shader.uniforms.uWrap = { value: new THREE.Vector2(+options.gear.fore, +options.gear.hind) };
-      shader.vertexShader = "uniform float uFlare; attribute vec4 coatProjection; attribute vec3 neckProjection;\n"
+      shader.vertexShader = "attribute vec4 coatProjection; attribute vec3 neckProjection;\n"
         + coatVarying + COAT_SHADE_VERTEX + shader.vertexShader
         .replace("#include <skinnormal_vertex>", WRAP_NORMAL + "\n#include <skinnormal_vertex>")
         .replace(

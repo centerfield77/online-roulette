@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { fitCoatUV } from "./coatProjection";
+import { addBuildTargets } from "./horseBuild";
 import { glideShoulder, glideThigh, muscleTension, refineLimbJoints, rollLimbJoint, rollUpperLeg, shapeRacehorse } from "./horseMuscles";
 import { loadModel } from "./models";
 import { MarchingCubes } from "three/addons/objects/MarchingCubes.js";
@@ -141,19 +142,23 @@ function loadHorseSkin() {
     const high = scene.getObjectByName("Thoroughbred") as THREE.Mesh;
     const low = scene.getObjectByName("ThoroughbredLOD") as THREE.Mesh;
     refineLimbJoints(high.geometry);
-    detailed = fitCoatUV(shapeRacehorse(high.geometry));
-    distant = fitCoatUV(shapeRacehorse(low.geometry));
+    detailed = prepareSkin(high.geometry);
+    distant = prepareSkin(low.geometry);
   }).catch(() => {
     // The small procedural skin also works if the authored asset is unavailable.
     pending = undefined;
   });
 }
 
+function prepareSkin(geometry: THREE.BufferGeometry) {
+  return addBuildTargets(fitCoatUV(shapeRacehorse(geometry)));
+}
+
 export function fitSkin(body: THREE.Group, neck: THREE.Group, legs: { shoulder: THREE.Group; upper: THREE.Group; lower: THREE.Group; foot: THREE.Group; load: number }[], material: THREE.Material) {
   loadHorseSkin();
   const usesFallback = !detailed;
   if (usesFallback) {
-    fallback ??= fitCoatUV(shapeRacehorse(bakeHorseSkin(36)));
+    fallback ??= prepareSkin(bakeHorseSkin(36));
     horsesUsingFallback++;
   }
   const skin = new THREE.SkinnedMesh(detailed ?? fallback!, material);
@@ -191,9 +196,15 @@ export function fitSkin(body: THREE.Group, neck: THREE.Group, legs: { shoulder: 
   skin.receiveShadow = true;
   // The animated hind limbs can reach beyond the bounds of the rest pose.
   skin.boundingSphere = new THREE.Sphere(new THREE.Vector3(0.1, 1.28, 0), 2.2);
+  const targets = skin.morphTargetDictionary!;
   return {
     skin,
-    poseJoints(gallop: number) {
+    setBuild(volume: number, frame: number) {
+      skin.morphTargetInfluences![targets.volume] = volume;
+      skin.morphTargetInfluences![targets.frame] = frame;
+    },
+    poseJoints(gallop: number, breath: number) {
+      skin.morphTargetInfluences![targets.breath] = breath;
       for (let i = 0; i < caps.length; i++) {
         const { upper, lower, load, foot, shoulder } = legs[i];
         if (LIMBS[i].front) skin.morphTargetInfluences![2 + i] = glideShoulder(bones[14 + i], upper.rotation.z, gallop);

@@ -1,5 +1,7 @@
 import * as THREE from "three";
 import { centroidColors } from "./centroidColors";
+import { horseWeight } from "../../../utils/paddock";
+import { adjustWithers, horseBuild, ribExpansion } from "./horseBuild";
 import { earMaterial } from "./horseEar";
 import { earShell, EYE, faceFringe, HEAD_SIDES, headShape, headSurface, horseEye, NECK_ROOT, NECK_LENGTH, noseProjection } from "./horseAnatomy";
 import { hoof, hoofMaterial } from "./horseHoof";
@@ -110,6 +112,8 @@ export class HorseModel {
   private readonly reins: Reins;
   private readonly legs: Leg[] = [];
   private readonly skinDetail: ReturnType<typeof fitSkin>;
+  private readonly localUp = new THREE.Vector3();
+  private withers = 0;
   private readonly disposables: Array<{ dispose: () => void }> = [];
   /** Bits for left/right hind hoof leaving the turf during this frame. */
   hoofStrikes = 0;
@@ -260,6 +264,7 @@ export class HorseModel {
     });
 
     this.skinDetail = this.track(fitSkin(this.body, this.neck, this.legs, bodyMat));
+    this.setWeight(horseWeight(seed, 0));
     this.poseHooves();
     const { skin } = this.skinDetail;
     this.coatUniforms.uPoll.value = pollProfile(skin.geometry);
@@ -295,6 +300,12 @@ export class HorseModel {
     this.root.add(this.label);
 
     if (spec.login) void this.applyAvatar(spec.login, this.rider.torso);
+  }
+
+  setWeight(weight: number) {
+    const build = horseBuild(this.spec.seed, weight);
+    this.withers = build.height;
+    this.skinDetail.setBuild(build.volume, build.frame);
   }
 
   setSaddlecloth(design: Saddlecloth) {
@@ -369,9 +380,13 @@ export class HorseModel {
     frame.effort = newRacePose ? effort : THREE.MathUtils.damp(frame.effort, effort, 8, dt);
     frame.runOut = runOut;
     this.poseHorse(dt, speed, gallopTime, newRacePose, distance);
+    // The rider absorbs stride motion, not the horse's standing height.
+    frame.bodyLift = this.body.position.y;
+    adjustWithers(this.body, this.legs, this.withers, this.localUp);
+    this.updateTail(dt, speed, newRacePose && gallopTime > 0.91);
     this.poseHooves();
     const gallop = THREE.MathUtils.smoothstep(speed, 2, 15);
-    this.skinDetail.poseJoints(gallop);
+    this.skinDetail.poseJoints(gallop, ribExpansion(this.phase, this.idleTime, gallop));
     const ripple = 2 * this.phase + (this.spec.seed % 31) * 0.2;
     this.hem[0] = gallop;
     this.hem[1] = gallop * Math.sin(ripple);
@@ -385,7 +400,6 @@ export class HorseModel {
     this.mane.update(dt, speed, this.phase, this.idleTime, newRacePose);
     frame.phase = this.phase;
     frame.speed = speed;
-    frame.bodyLift = this.body.position.y;
     frame.bodyPitch = this.body.rotation.z;
     frame.neckPitch = this.neck.rotation.z;
     frame.raceElapsed = raceElapsed;
@@ -418,7 +432,6 @@ export class HorseModel {
     const isWalking = speed > 0.05 && speed < WALK_MAX_SPEED;
     if (isWalking && raceElapsed === undefined) {
       this.walk(dt, speed);
-      this.updateTail(dt, speed);
       return;
     }
     if (this.walking.active) {
@@ -437,7 +450,6 @@ export class HorseModel {
         leg.upper.position.z = leg.hipZ;
         this.placeHoof(leg, leg.front ? 0.025 : -0.04, 0, 0);
       }
-      this.updateTail(dt, speed);
       return;
     }
 
@@ -496,7 +508,6 @@ export class HorseModel {
       leg.upper.position.z = z + drift;
       this.placeHoof(leg, gait.target.x, gait.target.y, gait.target.z, 1 - launch, launch);
     }
-    this.updateTail(dt, speed, newRacePose && startTime > 0.91);
   }
 
   private poseEars(gallop = 0) {

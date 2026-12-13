@@ -93,11 +93,12 @@ const unit = (seed: number, salt: number) => {
   return ((t ^ (t >>> 16)) >>> 0) / 4294967296;
 };
 
-/** 馬体重（kg）。サラブレッドの出走馬らしい 420〜540kg を、馬ごとに決める（2kg 刻み） */
+/** 骨格を決める基準体重（kg）。出走馬ごとに420〜540kgの間で2kg刻み。 */
+export const baseHorseWeight = (seed: number) => 420 + Math.floor(unit(seed, 1) * 61) * 2;
+
 export const horseWeight = (seed: number, raceCount: number) => {
-  const base = 420 + Math.floor(unit(seed, 1) * 61) * 2;
   // レースごとに前走から増えたり減ったりする
-  return base + weightChange(seed, raceCount);
+  return baseHorseWeight(seed) + weightChange(seed, raceCount);
 };
 
 /** 前走からの増減（kg）。−12〜+12 の 2kg 刻みで、0 前後が多い */

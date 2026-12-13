@@ -653,7 +653,17 @@ export class RaceScene {
   /** パドックの掲示板に出す出走馬の情報 */
   setPaddockEntries(entries: PaddockEntry[], labels: PaddockBoardLabels) {
     this.paddockEntries = { entries, labels };
+    if (this.inPaddock) this.applyWeighIn();
     this.paddock?.setEntries(entries, labels);
+  }
+
+  // History advances while the finish is still on screen. Hold the
+  // racing weight through the replay until the next parade.
+  private applyWeighIn() {
+    this.horses.forEach((horse, i) => {
+      const entry = this.paddockEntries?.entries[i];
+      if (entry?.number === horse.spec.number && entry.name === horse.spec.name) horse.setWeight(entry.weight);
+    });
   }
 
   /** パドック中継で映している馬が変わったら呼ぶ（テロップ用） */
@@ -902,6 +912,7 @@ export class RaceScene {
    */
   private enterPaddock(reset: boolean) {
     this.inPaddock = true;
+    this.applyWeighIn();
     this.mountAt = Infinity;
     this.mounting = false;
     if (!this.paddock) {
