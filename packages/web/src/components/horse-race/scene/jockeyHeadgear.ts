@@ -13,7 +13,11 @@ export function poseRiderFace(out: THREE.Vector4, seed: number, input: JockeyPos
   const time = raceElapsed ?? input.expressionTime ?? phase * 0.077;
   // A longer exhale on the drive, followed by a shorter intake. Some
   // riders clench their jaw, others breathe through parted lips.
-  const cycle = time * (3.57 + 1.46 * offset) + 6.28 * habit;
+  // Vary the duration of successive breaths a little. Modulate the
+  // phase, not the rate times elapsed time, so a change of speed never
+  // skips a breath late in a long race.
+  const cycle = time * (3.57 + 1.46 * offset) + 6.28 * habit
+    + 0.32 * Math.sin(time * 1.19 + offset * 6.28);
   const exhale = smoothstep(Math.sin(cycle + 0.32 * Math.sin(cycle)), -0.81, 0.98);
   // Ease the jaw open on the run-out. A rider who ran with clenched
   // teeth still needs air as the horse slows below galloping speed.
@@ -26,9 +30,15 @@ export function poseRiderFace(out: THREE.Vector4, seed: number, input: JockeyPos
   const pursed = brace * (1 - exhale);
   const racing = drive * (0.048 + 0.19 * habit + (0.34 + 0.22 * habit) * exhale)
     + push * (0.095 + 0.082 * habit + 0.17 * intake) - drive * 0.121 * pursed;
-  const opening = THREE.MathUtils.lerp(clamp(racing, 0, 1), pant, recover);
+  // Brace on loading the stirrups, then let the lower jaw settle back
+  // as the head rises. A held breath tightens the cheeks as the lips
+  // close. Keep this separate from the pant on the run-out.
+  const pressure = push * smoothstep(Math.sin(phase - 0.62), -0.5, 0.94);
+  const seal = pursed * drive * (0.17 * (1 - push) + 0.078 * pressure);
+  const opening = THREE.MathUtils.lerp(clamp(racing - seal, 0, 1), pant, recover);
   const strain = (1 - 0.61 * recover) * drive * (0.12 + 0.13 * (1 - habit) + 0.06 * (1 - exhale))
-    + push * (0.38 + 0.18 * brace + 0.11 * Math.sin(phase) + 0.10 * pursed);
+    + push * (0.28 + 0.18 * brace + 0.10 * pursed)
+    + (1 - recover) * (0.21 * pressure + 0.73 * seal);
   // Fast upper-lid descent, slower return. The eyes lead the head
   // slightly into the bend.
   const period = 3.8 + habit * 2.24;

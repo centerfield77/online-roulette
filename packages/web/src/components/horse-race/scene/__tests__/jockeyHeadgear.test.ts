@@ -3,6 +3,20 @@ import { fitRiderContact, goggleStud, helmetCover, helmetElastic, poseRiderFace 
 
 const racing = { phase: 3, speed: 16, effort: 1, bodyLift: 0, bodyPitch: 0, neckPitch: 0.9, raceElapsed: 1.7 };
 
+it("braces the jaw under load, independently of the slower breath and blink", () => {
+  const at = (phase: number, runOut = 0) => poseRiderFace(new THREE.Vector4(), 0, {
+    ...racing, raceElapsed: 1.14, phase, runOut,
+  });
+  const supported = 0.62 + Math.PI / 2;
+  const braced = at(supported), released = at(supported + Math.PI);
+  expect(braced.x).toBeLessThan(released.x);
+  expect(braced.y).toBeGreaterThan(released.y);
+  expect(braced.z).toBe(released.z);
+  expect(braced.w).toBe(released.w);
+  expect(at(supported, 1)).toEqual(at(supported + Math.PI, 1));
+  expect(at(supported + 2 * Math.PI)).toEqual(braced);
+});
+
 it("keeps the expression tied to the rider and replay time, including the final drive", () => {
   const out = new THREE.Vector4();
   const drive = poseRiderFace(out, 597, racing).clone();

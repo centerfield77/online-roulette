@@ -1,6 +1,30 @@
 import * as THREE from "three";
 import { faceShape } from "../jockeyFace";
 
+it("draws the cheeks inward behind the mouth when the jaw drops, with the brow fixed", () => {
+  for (const width of [-1, 0, 1]) {
+    const face = faceShape(new THREE.Vector3(width, -width, 0.5));
+    const rest = face.getAttribute("position"), [open] = face.morphAttributes.position!;
+    const cheeks = [0, 0];
+    let contraction = 0, stretch = 0, forehead = 0;
+    for (let i = 0; i < rest.count; i++) {
+      const x = rest.getX(i), y = rest.getY(i), z = rest.getZ(i);
+      if (y > 0.02) forehead = Math.max(forehead, Math.abs(z - open.getZ(i)));
+      if (Math.abs(z) < 0.062 || Math.abs(x - 0.042) > 0.009 || Math.abs(y + 0.043) > 0.009) continue;
+      cheeks[Number(z > 0)]++;
+      contraction += Math.abs(z) - Math.abs(open.getZ(i));
+      stretch += y - open.getY(i);
+    }
+    expect(Math.min(...cheeks)).toBeGreaterThan(0);
+    const count = cheeks[0] + cheeks[1];
+    expect(contraction / count).toBeGreaterThan(0.001);
+    expect(contraction / count).toBeLessThan(0.004);
+    expect(stretch / count).toBeGreaterThan(0.001);
+    expect(forehead).toBeLessThan(0.00005);
+    face.dispose();
+  }
+});
+
 it("keeps the mouth corners and cheek facing forwards under a hard clench", () => {
   const rest = new THREE.Triangle(), posed = new THREE.Triangle();
   const before = new THREE.Vector3(), after = new THREE.Vector3();
