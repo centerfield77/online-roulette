@@ -72,9 +72,11 @@ export function cutArmholes(torso: THREE.BufferGeometry) {
  * Keep the last three intervals for the shoulders and the collar. */
 export function cutJacket(seed: number) {
   const jacket = contour([
-    JACKET_HEM, [-0.123, 0.115, -0.081, 0.151], [-0.094, 0.117, -0.085, 0.146],
-    [-0.054, 0.123, -0.096, 0.144], [0.007, 0.137, -0.109, 0.154],
-    [0.065, 0.148, -0.117, 0.160], [0.15, 0.133, -0.111, 0.165], [0.19, 0.105, -0.097, 0.138],
+    // Continue the curve of the pelvis over the lumbar spine and
+    // round it into the shoulder blades. Keep the abdomen off the knees.
+    JACKET_HEM, [-0.123, 0.130, -0.081, 0.151], [-0.094, 0.136, -0.085, 0.146],
+    [-0.054, 0.144, -0.096, 0.144], [0.007, 0.156, -0.109, 0.154],
+    [0.065, 0.160, -0.117, 0.160], [0.15, 0.139, -0.111, 0.165], [0.19, 0.105, -0.097, 0.138],
     [0.235, 0.059, -0.068, 0.072],
   ], BREECHES_SIDES).rotateZ(Math.PI / 2);
   const { position, normal, uv } = jacket.attributes;
@@ -97,7 +99,8 @@ export function cutJacket(seed: number) {
     // abdomen, where the cloth is pulled taut against the thigh.
     const gather = waist * (back + 0.73 * flank);
     const fold = y + 0.103 - 0.010 * Math.sin(28 * z + phase) + 0.13 * x;
-    const belt = gather * (0.008 + 0.008 * bump(fold, 0.015) - 0.005 * bump(fold - 0.019, 0.011));
+    const belt = gather * (1 - 0.64 * back)
+      * (0.008 + 0.006 * bump(fold, 0.018) - 0.003 * bump(fold - 0.023, 0.015));
     // A pair of diagonal folds run from the back of each sleeve to
     // the opposite flank. The deeper return sits below the raised edge.
     const bias = y - 0.53 * z + 0.012 * Math.sin(21 * z + phase);

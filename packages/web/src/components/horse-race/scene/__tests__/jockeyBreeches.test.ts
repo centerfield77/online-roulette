@@ -1,7 +1,8 @@
 import * as THREE from "three";
-import { contour, sweptForm } from "../horseAnatomy";
-import { BREECHES_SIDES, easeKnee, JACKET_HEM, makeBreeches } from "../jockeyBreeches";
+import { sweptForm } from "../horseAnatomy";
+import { BREECHES_SIDES, easeKnee, makeBreeches } from "../jockeyBreeches";
 import { JockeyArticulation, type JockeyPoseInput } from "../jockeyPose";
+import { cutJacket, fillJacket } from "../jockeySilks";
 
 function components(neighbours: Map<number, number[]>) {
   const remaining = new Set(neighbours.keys()), groups: number[][] = [];
@@ -53,9 +54,7 @@ function dressedRider() {
   const rider = new THREE.Group();
   const rig = new JockeyArticulation(rider, 47);
   rig.pose({ phase: 0, speed: 11, effort: 0.45, bodyLift: 0, bodyPitch: 0, neckPitch: 0.78 });
-  const torso = new THREE.Mesh(contour([
-    JACKET_HEM, [-0.132, 0.109, -0.077, 0.143],
-  ], BREECHES_SIDES).rotateZ(Math.PI / 2));
+  const torso = new THREE.Mesh(cutJacket(47));
   torso.position.y = 0.278;
   torso.scale.set(1.03, 1.23, 1.05);
   rig.chest.add(torso);
@@ -96,6 +95,40 @@ const poses: [string, JockeyPoseInput][] = [
 
 describe("騎手の上着とキュロットの縫い目", () => {
   const { rider, rig, torso, trousers } = dressedRider();
+
+  it("深く伏せて横風を受けても、腰から背中の布は折れ返らず裾が全周でつながる", () => {
+    const { rider, rig, torso, trousers } = dressedRider();
+    const wind = new THREE.Vector3(1, 0, 3);
+    const weights = torso.morphTargetInfluences!;
+    const shirt = (i: number) => torso.localToWorld(torso.getVertexPosition(i, new THREE.Vector3()));
+    const seat = (i: number) => trousers.getVertexPosition(i, new THREE.Vector3());
+    let gap = 0, bend = 0;
+    for (let k = 0; k < 24; k++) {
+      const phase = k * Math.PI / 12;
+      rig.pose({ ...gallop, phase, effort: 1, turnLean: 0.12 * Math.cos(phase), bodyPitch: 0.07 * Math.sin(phase) });
+      weights[0] = 0.5 + 0.5 * Math.sin(phase);
+      fillJacket(weights, 17, k / 60, 47, wind);
+      rider.updateMatrixWorld(true);
+      for (let col = 0; col < BREECHES_SIDES; col++) {
+        gap = Math.max(gap, seat(col).distanceTo(shirt(col)));
+      }
+      // Follow the centre back and either side, omitting the hidden
+      // return inside the jacket. Measure the turns in the posed mesh.
+      for (const col of [0, 1, 2, BREECHES_SIDES - 2, BREECHES_SIDES - 1]) {
+        const points = [7, 6, 5, 4, 3, 2].map(row => seat(row * BREECHES_SIDES + col));
+        for (let row = 0; row < 10; row++) points.push(shirt(row * BREECHES_SIDES + col));
+        for (let i = 1; i < points.length - 1; i++) {
+          const before = points[i].clone().sub(points[i - 1]), after = points[i + 1].clone().sub(points[i]);
+          bend = Math.max(bend, before.angleTo(after));
+        }
+      }
+    }
+    expect(gap).toBeLessThan(1e-5);
+    expect(bend).toBeLessThan(THREE.MathUtils.degToRad(40));
+    torso.geometry.dispose();
+    trousers.geometry.dispose();
+    trousers.skeleton.dispose();
+  });
 
   it("膝裏の布が折り返さず、膝頭の形と裾を保つ", () => {
     const tube = sweptForm([

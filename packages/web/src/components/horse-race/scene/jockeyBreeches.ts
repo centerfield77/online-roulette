@@ -7,7 +7,7 @@ export const BREECHES_SIDES = 28;
 
 // The waistband sits above the hip on the spine. The pelvis must keep
 // its own volume under the tucked jacket even at full forward flexion.
-export const JACKET_HEM: [number, number, number, number] = [-0.142, 0.112, -0.078, 0.150];
+export const JACKET_HEM: [number, number, number, number] = [-0.142, 0.125, -0.078, 0.150];
 
 /** The inside of a tightly bent knee turns through a smaller radius
  * than the leg itself. Bridge that fold without reversing the sweep.
@@ -114,12 +114,15 @@ export function makeBreeches(
       // Let the back descend below the band before rounding into the
       // thigh. Keep more material over each hip than over the centre seam.
       const hipPad = Math.sin(2 * a) ** 2 * rear;
-      v.x -= curve * (0.018 + 0.083 * rear + 0.014 * hipPad) * (1.18 - 0.36 * t);
-      v.y += curve * (0.017 + (0.087 - 0.031 * t) * rear + 0.009 * hipPad);
+      v.x -= curve * (0.018 + 0.091 * rear + 0.014 * hipPad) * (1.18 - 0.36 * t);
+      // Keep the fullest part below the sacrum. The rear panel rises
+      // continuously to the tuck instead of forming a shelf behind it.
+      v.y += curve * (0.017 + (0.051 - 0.017 * t) * rear + 0.012 * hipPad);
       v.z += curve * (0.023 - 0.017 * c) * Math.sin(a);
-      // Only the waistband follows lumbar rotation. The broad seat panels
-      // remain on the pelvis when the jockey rises after the finish.
-      const pelvicWeight = 1 - (1 - t) ** 2.4;
+      // Extend the back panel over the turning lumbar spine. At the
+      // front, let the hip take over early so it clears the folded thigh.
+      const pelvicWeight = THREE.MathUtils.lerp(1 - (1 - t) ** 2.4,
+        1 - (1 - t * t) ** 3.8, 0.74 * THREE.MathUtils.smoothstep(c, 0.01, 0.79));
       return vertex(v, chestBone, pelvisBone, pelvicWeight, 0.42);
     });
     sew(last, next, true);
