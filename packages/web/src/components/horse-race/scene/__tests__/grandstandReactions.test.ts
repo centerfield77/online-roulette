@@ -23,9 +23,14 @@ it("lets some phone users look down after the field passes while others keep rec
   const phone = { gesture: "cap", energy: 0.12 } as const;
   const approaching = reaction(phone, 255).pose;
   const passed = reaction(phone, 300).pose;
-  const filming = reaction({ ...phone, energy: 0.95 }, 300).pose;
-  expect(approaching[2]).toBe(1);
+  const recorder = { ...phone, energy: 0.95 };
+  const filming = reaction(recorder, 300).pose;
+  // Phone height varies with the viewer's framing. Following the field
+  // should preserve that height, even for someone filming below eye level.
+  expect(approaching[2]).toBeGreaterThan(0.4);
+  expect(approaching[2]).toBeLessThan(1);
   expect(passed[2]).toBe(0);
   expect(passed[1]).toBeGreaterThan(filming[1] + 0.3);
-  expect(filming[2]).toBe(1);
+  expect(filming[2]).toBeGreaterThan(0.4);
+  expect(filming[2]).toBe(reaction(recorder, 255).pose[2]);
 });
