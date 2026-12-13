@@ -5,6 +5,7 @@ import {
   type CoursePath,
 } from "../../../utils/trackPath";
 import { createDirtMaterial } from "./dirt";
+import { WetMirror } from "./wetMirror";
 import { createTurfMaterial, GrassField } from "./grass";
 import { createTrackRibbon, TURF_STRIPE_PERIOD, vergeDrop } from "./trackRibbon";
 import type { GroundContact } from "./groundContact";
@@ -161,6 +162,7 @@ export const VISION_BASE = { x: FINISH_X - 50, z: TRACK_HALF_WIDTH + 66 };
 export const PADDOCK_AREA = { x: FINISH_X - 74, z: -148, halfX: 80, halfZ: 52 };
 
 export interface Environment {
+  wetMirror: WetMirror;
   group: THREE.Group;
   setPaddockView(active: boolean): void;
   setSkyMap(map: THREE.Texture): void;
@@ -311,7 +313,8 @@ export const createEnvironment = (sunDirection: THREE.Vector3, options: Environm
   group.add(add(terrain, verge, { receive: true }));
   const dirtDetail = track(loadGroundDetail("sand"));
   const turfMat = track(createTurfMaterial(turfDetail, courseUniforms, TURF_STRIPE_PERIOD));
-  const dirtMat = track(createDirtMaterial(courseUniforms, { detail: dirtDetail, trackHalfWidth: DIRT_HALF_WIDTH }));
+  const wetMirror = track(new WetMirror());
+  const dirtMat = track(createDirtMaterial(courseUniforms, { detail: dirtDetail, trackHalfWidth: DIRT_HALF_WIDTH, wetMirror }));
   const ribbons = COURSE_SECTIONS.flatMap(section => {
     const shoulder = createTrackRibbon(section, true, terrainHeightAt);
     const course = createTrackRibbon(section, false, terrainHeightAt);
@@ -482,6 +485,7 @@ export const createEnvironment = (sunDirection: THREE.Vector3, options: Environm
 
   return {
     group,
+    wetMirror,
     setSkyMap(map) {
       skyMat.uniforms.uSkyMap.value = map;
       skyMat.uniforms.uSkyLoaded.value = true;

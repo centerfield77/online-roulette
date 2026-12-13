@@ -1374,6 +1374,12 @@ export class RaceScene {
 
   private syncCoats() {
     this.scene.updateMatrixWorld();
+    const { wetMirror } = this.environment;
+    if (this.surface === "dirt" && GOING_WETNESS[this.going] > 0.35 && !this.isInPaddock()) {
+      wetMirror.update(this.horses, this.camera.position, this.path, this.trackX, this.trackZ);
+    } else {
+      wetMirror.clear();
+    }
     for (const horse of this.horses) horse.syncCoatSpace(this.camera, this.renderer.domElement.height);
     for (const horse of this.horses) {
       if (!horse.root.visible) continue;

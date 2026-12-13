@@ -3,6 +3,7 @@ import { createSandRelief } from "./courseRelief";
 import { HOOF_MARKS_GLSL } from "./hoofMarks";
 import { getNoise3D, NOISE3D_GLSL } from "./noise3d";
 import { SURFACE_GLSL, type CourseUniforms } from "./surfaceCommon";
+import type { WetMirror } from "./wetMirror";
 
 const SAND = /* glsl */ `
   vec2 xz = vWorld.xz;
@@ -123,7 +124,9 @@ const SAND = /* glsl */ `
     * mix(vec3(1.0), vec3(0.53, 0.49, 0.43), uWetness) * (1.0 - 0.18 * damp - 0.10 * puddle - 0.09 * rim);
 `;
 
-export function createDirtMaterial(uniforms: CourseUniforms, options: { detail: THREE.Texture; trackHalfWidth: number }) {
+export function createDirtMaterial(uniforms: CourseUniforms, options: {
+  detail: THREE.Texture; trackHalfWidth: number; wetMirror: WetMirror;
+}) {
   const material = new THREE.MeshStandardMaterial({ map: options.detail, roughness: 0.95 });
   const grains = createSandRelief();
   material.addEventListener("dispose", () => grains.dispose());
@@ -131,13 +134,22 @@ export function createDirtMaterial(uniforms: CourseUniforms, options: { detail: 
     Object.assign(shader.uniforms, uniforms, {
       halfWidth: { value: options.trackHalfWidth },
       uSandRelief: { value: grains },
+      uMirror: { value: options.wetMirror.texture },
+      uMirrorUv: { value: options.wetMirror.transform },
+      uMirrorEye: { value: options.wetMirror.eye },
       uNoise3D: { value: getNoise3D() },
     });
     shader.vertexShader = "attribute vec4 raceCoord;\nvarying vec4 vRaceCoord;\nvarying vec3 vWorld;\n" +
       shader.vertexShader.replace("#include <begin_vertex>", `#include <begin_vertex>
         vRaceCoord = raceCoord;
         vWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;`);
-    shader.fragmentShader = "uniform float halfWidth;\nuniform sampler2D uSandRelief;\nvarying vec4 vRaceCoord;\nvarying vec3 vWorld;\n" +
+    shader.fragmentShader = `
+      uniform float halfWidth;
+      uniform sampler2D uSandRelief, uMirror;
+      uniform vec3 uMirrorUv, uMirrorEye;
+      varying vec4 vRaceCoord;
+      varying vec3 vWorld;
+    ` +
       NOISE3D_GLSL + SURFACE_GLSL + HOOF_MARKS_GLSL + shader.fragmentShader
         .replace("#include <map_fragment>", SAND)
         .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
@@ -155,7 +167,15 @@ export function createDirtMaterial(uniforms: CourseUniforms, options: { detail: 
           normal = normalize(mat3(viewMatrix) * sandNormal);`)
         .replace("#include <opaque_fragment>", `// A thin sheet of water reflects less of the sand's microstructure than the diffuse layer.
           vec3 filmNormal = normalize(mix(n, sandNormal, 0.26 + 0.24 * rim));
-          outgoingLight = wetReflection(outgoingLight, vWorld, filmNormal, puddle * 0.48 + damp * 0.086 + uWetness * 0.025);
+          // Only the broadcast camera sees this projection. The photo-finish
+          // and infield cameras have their own view of the same material.
+          float visibility = 1.0;
+          if (uMirrorUv.z > 0.0 && distance(cameraPosition, uMirrorEye) < 0.01) {
+            vec2 uv = (vWorld.xz + (filmNormal.xz - n.xz) * 0.32) * uMirrorUv.z + uMirrorUv.xy;
+            visibility -= texture2D(uMirror, uv).r * 0.94;
+          }
+          float gloss = puddle * 0.48 + damp * 0.086 + uWetness * 0.025;
+          outgoingLight = wetReflection(outgoingLight, vWorld, filmNormal, gloss * visibility);
           #include <opaque_fragment>`);
   };
   return material;
