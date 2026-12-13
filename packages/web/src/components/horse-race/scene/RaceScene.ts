@@ -1850,7 +1850,8 @@ export class RaceScene {
     this.blur.setRunners(moving ? this.horses : [], dt);
     const focusDistance = this.camera.position.distanceTo(this.lookAt);
     const airlight = paddock || this.shot === "board" ? 0 : 0.52;
-    this.fog.setClearDistance(paddock ? 50 : THREE.MathUtils.clamp(focusDistance * 0.81, 16, 215), airlight);
+    // スタンドから向正面までの光路も含め、馬群の少し手前までを薄い空気の層にする。
+    this.fog.setClearDistance(paddock ? 50 : Math.max(16, focusDistance * 0.81), airlight);
     if (this.isOperatedShot(this.shot)) {
       this.updatePaddockFocus();
       return;

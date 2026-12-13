@@ -147,11 +147,16 @@ const FOG_FRAGMENT = /* glsl */ `
       // 高さ方向に指数関数で薄くなる霧を視線に沿って積分する（地面近くほど濃い）
       float k = uHeightFalloff * dir.y;
       float path = abs(k) > 1e-5 ? (1.0 - exp(-k * len)) / k : len;
-      float opticalDepth = uDensity * exp(-uHeightFalloff * originY) * path;
+      // 高い撮影台からだと、地表の霞だけでは奥の屋根ほど鮮明になってしまう。
+      // 馬群の先の光路には高さによらず混じる粒子の散乱も足す。
+      float elevated = smoothstep(9.0, 30.0, uCameraPos.y) * smoothstep(90.0, 230.0, uStart);
+      float mixedPath = max(0.0, len - 0.22 * skip);
+      float opticalDepth = uDensity * (exp(-uHeightFalloff * originY) * path + 0.86 * elevated * mixedPath);
       fog = 1.0 - exp(-opticalDepth);
       float nearPath = skip * exp(-uHeightFalloff * (uCameraPos.y + 0.5 * dir.y * skip));
       float air = uAirlight * (1.0 - exp(-uDensity * nearPath));
       vec3 skylight = mix(vec3(dot(fogColor, vec3(0.21, 0.72, 0.07))), fogColor, 0.34);
+      fogColor = mix(fogColor, skylight, elevated * 0.63);
       base.rgb = mix(base.rgb, skylight, air);
     }
     gl_FragColor = vec4(mix(base.rgb, fogColor, fog), base.a);
@@ -512,7 +517,14 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
     float invZ = uProjectionInverse[2][3] * (2.0 * depth - 1.0) + uProjectionInverse[3][3];
     float defocus = abs(1.0 - uFocusDistance * invZ);
     // 薄レンズでは、合焦面を挟んで同じ距離だけ離れても手前の方が大きくぼける。
-    if (uCocScale > 0.0) return min(uMaxCoc, uCocScale * defocus);
+    if (uCocScale > 0.0) {
+      // 競馬場を横切る望遠のときだけ、馬群の奥に見える細い枝や瓦の
+      // 像に大気の揺らぎが重なる。角度の広がりを画面高に換算する。
+      float behind = 1.0 - uFocusDistance * invZ;
+      float air = smoothstep(200.0, 320.0, uFocusDistance) * smoothstep(0.02, 0.23, behind);
+      float spread = 0.000048 * air / uProjectionInverse[1][1];
+      return min(uMaxCoc, length(vec2(uCocScale * defocus, spread)));
+    }
     float outside = max(0.0, defocus - uFocusRange * invZ);
     // A defocused point grows approximately linearly with the difference
     // in reciprocal depth. Ease only at the edges of the focus band.
