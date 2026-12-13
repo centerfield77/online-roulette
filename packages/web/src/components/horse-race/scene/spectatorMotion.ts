@@ -78,8 +78,14 @@ export function sampleRaceViewer(
   const tracking = Math.max(-1.26, Math.min(1.26, Math.atan2(dx, dz) - yaw));
   // The crowd reacts in small bursts. Some fans follow the leader all the
   // way through, others put their phone down or study a ticket after it passes.
-  const passed = ease(dx, 3 + 13 * energy, 25 + 25 * energy);
-  const watching = 1 - passed * (paper || phone ? 1 - ease(energy, 0.48, 0.85) : 0);
+  const release = 2 + 19 * energy + 6 * delayed;
+  const passed = ease(dx, release, release + 12 + 7 * energy);
+  // Those shooting the winner lower the camera to review the burst.
+  // Others pan on to follow the field. Keep the eyepiece against the
+  // face throughout a burst, rather than hovering at a random height.
+  const review = lens ? 1 - ease(energy, 0.32, 0.48)
+    : paper || phone ? 1 - ease(energy, 0.49, 0.78) : 0;
+  const watching = 1 - passed * review;
   const action = lift * (0.58 + 0.42 * Math.min(1, excitement)) * watching;
   const beat = time + phase * 0.71;
   const pulse = Math.sin(beat * (2.07 + 1.82 * energy) + 0.71 * scan);
@@ -91,7 +97,8 @@ export function sampleRaceViewer(
   const enthusiasm = ease(energy, 0.07, 0.63);
   const reaction = (cheering ? 0.24 + 0.76 * enthusiasm : lens ? 0.08 : 0.45) * action;
   const attention = near * watching;
-  const glance = (paper || phone ? 0.47 + 0.13 * check : 0.04 + 0.12 * check) * (1 - attention);
+  const glance = (paper || phone ? 0.47 + 0.13 * check : 0.04 + 0.12 * check) * (1 - attention)
+    + (lens ? 0.44 * passed * review : 0);
   const ready = 0.22 * Math.sin(1.3 * time + phase) + 0.07 * scan;
   // Heads lead the body very slightly as each viewer picks up a
   // different runner. A camera held to the eye steadies the head.
@@ -104,10 +111,21 @@ export function sampleRaceViewer(
     pose[slot + 2] = ease(rhythm, -1.0, 0.79) * lift * ease(anticipation, 0.05, 0.38) * (1 - toss);
   } else if (gesture === "cheer") {
     pose[slot + 2] = Math.max(toss, reaction * (0.09 + 0.91 * ease(anticipation, 0.09, 0.92)));
+  } else if (phone) {
+    // A phone can shoot over a neighbour's shoulder or just above
+    // chest level. The wrist settles after aiming.
+    const framing = 0.44 + 0.53 * ease(delayed, -0.9, 0.74) + 0.03 * scan;
+    pose[slot + 2] = Math.max(framing * lift * watching, check * 0.19);
+    pose[slot + 1] += 0.23 * (1 - framing) * attention;
   } else {
     pose[slot + 2] = paper ? attention : Math.max(lift * watching, check * 0.19);
   }
-  pose[slot + 3] = 0.037 * scan + 0.078 * anticipation + 0.044 * action;
+  // Spine pitch in radians. Photographers settle into a braced stance,
+  // while the front row leans in between calls and recoils on a shout.
+  const brace = lens ? (0.11 + 0.16 * energy) * lift * watching : 0;
+  const lean = cheering ? 0.21 * anticipation - 0.12 * reaction * shout : 0.093 * anticipation;
+  pose[slot + 3] = 0.046 + 0.051 * delayed + 0.032 * scan + brace + lean
+    + (lens ? 0 : 0.101 * action) - (cheering ? 0.128 * toss : 0);
   const blinkPeriod = 2.47 + 2.89 * energy;
   const blinkTime = (time + phase) % blinkPeriod;
   expression[slot] = 1 - ease(Math.abs(blinkTime - 0.094), 0.017, 0.093);

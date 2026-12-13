@@ -20,6 +20,9 @@ const faces = [
 ] as const;
 const outerwear = [...coats, "#d1aa65", "#829990", "#638cb7", "#955c44", "#9b7886",
   "#b4c5cf", "#cb7560", "#748774", "#d9d2bc", "#9f9f96", "#afc6c3"];
+// Offsets to the shared shoe geometry. Keep both contact shadows anchored
+// to these same positions for the full duration of a pan.
+const spread = 0.128, stagger = 0.376;
 // In a wide shot a spectator can cover only one MSAA sample. Evaluating
 // the cheek, fabric or lighting at the pixel centre then extrapolates far
 // outside the triangle, turning a tiny face into a negative HDR highlight.
@@ -66,10 +69,11 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, unif
         bool jacket = part == 1.0 || part == 7.0;
         // Reuse one channel for the portrait and the accessory to leave
         // room for neighbourhood lighting on 16-attribute WebGL devices.
-        float id = floor(style.w / 3.0);
-        float accessory = floor(style.w) - id * 3.0;
+        float id = floor(style.w / 4.0);
+        float accessory = floor(style.w) - id * 4.0;
         bool cap = accessory == 1.0;
         bool fist = accessory == 2.0;
+        bool clapping = accessory == 3.0;
         bool grey = id == 0.0 || id == 5.0 || id == 12.0;
         bool longHair = id == 1.0 || id == 4.0 || id == 6.0 || id == 8.0 || id == 11.0 || id == 14.0;
         // Independent seeds for haircut, complexion and frames. They stay
@@ -87,8 +91,9 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, unif
           tint = mix(vec3(0.84,0.72,0.68), vec3(1.12,1.15,1.19), traits.y);
         }
         if (part == 2.0) {
-          vec3 denim = mix(vec3(0.018,0.023,0.036), vec3(0.092,0.147,0.19), style.y);
-          tint = mix(denim, vec3(0.40,0.33,0.24), pow(style.x, 3.0));
+          vec3 denim = mix(vec3(0.017,0.021,0.03), vec3(0.17,0.246,0.316), traits.z);
+          vec3 chino = mix(vec3(0.18,0.126,0.095),vec3(0.62,0.56,0.45),traits.y);
+          tint = mix(denim, chino, smoothstep(0.56,0.84,traits.x));
         }
         if (part == 6.0) tint = mix(vec3(0.033), instanceColor * 0.58, style.x);
         if (part == 14.0) tint = mix(vec3(0.16), instanceColor, 0.65);
@@ -115,6 +120,11 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, unif
         // turn them about the neck even when a fist is above the forehead.
         transformed += lift * pose.z;
         vec3 n = part == 7.0 ? mix(normal, surface.xyz, pose.z) : normal;
+        if (part == 7.0) {
+          float seam = smoothstep(1.334,1.389,position.y) * (1.0-smoothstep(0.12,0.21,position.z));
+          transformed.x *= 1.0 - 0.15 * seam;
+          transformed.y -= 0.024 * seam;
+        }
         if (part == 5.0 || part == 14.0) {
           float neckline = smoothstep(1.33,1.45,position.y);
           transformed.y += neckline * (0.033 * traits.y - 0.017 - 0.013 * surface.z + 0.008 * surface.x);
@@ -124,7 +134,7 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, unif
             // behind the jaw and cast a deeper shadow on the opening.
             float high = smoothstep(0.21,0.76,traits.x);
             transformed.y += neckline * (0.047*high - 0.026);
-            transformed.z -= 0.037 * (1.0-high);
+            transformed.z -= 0.064 * (1.0-high);
             transformed.x *= 1.12 - 0.25 * high;
             vColor.rgb *= 0.56 + 0.57 * high;
           }
@@ -139,15 +149,33 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, unif
           float enamel = step(0.339,position.z) * (1.0-step(0.487,position.z));
           vColor.rgb = mix(vColor.rgb, vec3(0.59,0.56,0.5), ivory * enamel);
         }
+        float panRatio = fract(style.w);
+        bool camera = panRatio > 0.92;
+        bool arm = part == 7.0 || part == 9.0;
+        // The hips shift over the loaded foot as the field passes.
+        // A photographer bends both knees to steady the telephoto lens.
+        float load = clamp(1.6 * (traits.z - 0.5) + 0.51 * pose.x, -1.0, 1.0);
+        float crouch = max(0.0,pose.w) + (camera ? 0.15 * pose.z : 0.0);
+        if (part == 1.0) {
+          float hem = 1.0 - smoothstep(0.84,1.12,position.y);
+          float overcoat = smoothstep(0.28,0.86,traits.y);
+          transformed.y -= hem * (0.033 + 0.102 * overcoat + 0.075 * position.x * load);
+          transformed.x *= 1.0 + hem * (0.088 * overcoat + 0.046 * traits.x);
+          transformed.z += hem * (0.028 * surface.z + 0.064 * crouch);
+        }
         if (part == 2.0 || footwear) {
           // Stagger the feet without moving the hems off the shoes. The
           // softer knee follows the forward lean, the other supports it.
           float side = sign(position.x);
           float ankle = 1.0 - smoothstep(0.15,0.81,position.y);
-          transformed.x += ankle * side * (style.x * 0.087 - 0.02);
-          transformed.z += ankle * side * (style.y * 0.27 - 0.162);
+          transformed.x += ankle * side * (style.x * ${spread} - 0.018);
+          transformed.z += ankle * side * (style.y * ${stagger} - 0.245);
           float knee = 1.0 - smoothstep(0.01,0.28,abs(position.y-0.48));
-          transformed.z += knee * (0.072 + 0.24*pose.w) * max(0.0, side*(0.96-1.9*style.y));
+          float soft = max(0.0, -side * load);
+          transformed.x += knee * side * (0.042 * crouch - 0.057 * soft);
+          transformed.z += knee * (0.088 * soft + 0.176 * crouch);
+          // Tuck the waistband under the coat when a knee comes forward.
+          transformed.xz *= 1.0 - 0.19 * smoothstep(0.60,0.82,position.y);
           if (footwear) {
             transformed.x += side * 0.02 * surface.z;
             transformed.y -= smoothstep(0.04,0.065,position.y) * 0.016 * max(0.0,surface.z);
@@ -161,9 +189,12 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, unif
           transformed += mood.w * mix(vec3(0.05,0.441,0.046) * elbow, vec3(0.16,0.557,-0.139), palm);
         }
         // Rotate about the shoulder so lowered fists don't all rest at face height.
-        if (fist && position.x > 0.0 && (part == 7.0 || part == 9.0)) {
+        if (arm && (clapping || (fist && position.x > 0.0))) {
           vec2 shoulder = vec2(1.336,0.025);
-          float pitch = (0.17 + 0.89 * style.y) * (1.0 - pose.z);
+          float pitch = clapping
+            ? (0.42 - 0.74 * traits.x - 0.29 * mood.z - 0.54 * pose.w) * (1.0 - mood.w)
+            : (0.17 + 0.89 * style.y) * (1.0 - pose.z);
+          pitch *= smoothstep(0.025,0.19,length(position.yz - shoulder));
           mat2 swing = mat2(cos(pitch),sin(pitch),-sin(pitch),cos(pitch));
           transformed.yz = shoulder + swing * (transformed.yz - shoulder);
           n.yz = swing * n.yz;
@@ -238,7 +269,16 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, unif
           float jawWidth = 1.0 - smoothstep(1.505,1.571,position.y);
           transformed.x *= 0.96 + 0.09 * style.x + jawWidth * (traits.z - 0.5) * 0.29;
         }
-        float upper = part == 7.0 || part == 9.0 ? 1.0 : smoothstep(0.39, 1.12, position.y);
+        // A long lens has a large vertical span. Twist every vertex of a
+        // held object with its grip, irrespective of its unraised height.
+        bool held = arm || lift.y != 0.0;
+        if (camera && held) {
+          float reach = smoothstep(0.016,0.29,lift.y);
+          transformed.y += reach * pose.z * (0.015 + 0.010 * traits.y);
+          transformed.z -= reach * pose.z * 0.016;
+        }
+        float pelvis = smoothstep(0.15,0.81,position.y);
+        float upper = held ? 1.0 : smoothstep(0.79, 1.28, position.y);
         bool head = face || hair || part == 6.0 || (part == 0.0 && position.y > 1.51);
         if (head) {
           // Coat width varies more than skull width. Limit the inherited
@@ -250,20 +290,41 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, unif
         float follow = head ? 1.0 : 0.0;
         if (part == 12.0) follow = smoothstep(1.409, 1.528, position.y);
         if (hair) follow *= smoothstep(1.31, 1.53, transformed.y);
-        float turn = pose.x * mix(upper * fract(style.w), 1.0, follow);
+        float turn = pose.x * mix(0.13 * pelvis + (panRatio - 0.13) * upper, 1.0, follow);
         float tilt = pose.y * follow;
         mat2 nod = mat2(cos(tilt), sin(tilt), -sin(tilt), cos(tilt));
         mat2 pan = mat2(cos(turn), -sin(turn), sin(turn), cos(turn));
         vec2 neck = vec2(1.49, 0.099);
         transformed.yz = nod * (transformed.yz - neck) + neck;
-        transformed.xz = pan * (transformed.xz - vec2(0.0, 0.055)) + vec2(0.0, 0.055);
-        transformed.z += upper * pose.w;
-        transformed.x += upper * (0.039 * pose.x + 0.097 * (style.y - 0.5));
-        float weight = smoothstep(0.13,0.82,position.y) * (0.54 + 0.46 * (1.0 - upper));
-        transformed.x += weight * (style.x - 0.5) * (0.13 + 0.40*pose.w);
-        float rise = mood.z * (0.028 + 0.39 * pose.w) + 0.037 * mood.w;
-        transformed.y += upper * (rise - 0.48 * pose.w * pose.w);
         n.yz = nod * n.yz;
+        // Hinge at the waist. Carry the head, arms and equipment together
+        // with the shoulder centre so a raised lens stays level at the eye.
+        vec2 shoulder = vec2(1.336,0.055);
+        vec2 waist = vec2(0.844,0.0);
+        mat2 bend = mat2(cos(pose.w),sin(pose.w),-sin(pose.w),cos(pose.w));
+        vec2 carry = waist + bend * (shoulder - waist) - shoulder;
+        bool bag = part == 0.0 && position.z < 0.0 && position.y < 1.39 && !footwear;
+        if (part == 1.0 || part == 5.0 || bag) {
+          // Ease the spine back to level at the shoulder seams. The
+          // backpack stays against the middle of the wearer's back.
+          float straighten = smoothstep(1.22,1.38,position.y);
+          transformed.yz = mix(waist + bend * (transformed.yz - waist), transformed.yz + carry, straighten);
+          n.yz = mix(bend * n.yz, n.yz, straighten);
+        } else if (part != 2.0 && !footwear) {
+          transformed.yz += carry;
+          // The low-detail terrace mesh has a continuous skirt of hair.
+          // Its tips drape down the back even as the head leans forward.
+          if (hair) {
+            float ends = 1.0 - smoothstep(1.20,1.47,transformed.y);
+            transformed.z = mix(transformed.z, min(-0.074,transformed.z), ends);
+          }
+        }
+        transformed.xz = pan * (transformed.xz - vec2(0.0, 0.055)) + vec2(0.0, 0.055);
+        float hip = 0.103 * load;
+        float sway = 0.058 * pose.x - 0.084 * load + (traits.y - 0.5) * 0.112;
+        transformed.x += pelvis * hip + upper * sway;
+        float rise = mood.z * (0.031 + 0.041 * mood.y) + 0.053 * mood.w;
+        transformed.y += pelvis * (rise - 0.166 * crouch - 0.025 * abs(load));
         n.xz = pan * n.xz;
         mat3 body = mat3(instanceMatrix);
         // The crowd instances do not scale equally across and up. Normals
@@ -279,7 +340,8 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, unif
         // The light reaching an upturned collar is blocked by the jaw,
         // even when the face has turned away from the shoulders.
         if (jacket || part == 5.0 || part == 14.0 || part == 12.0) {
-          vec2 gap = transformed.xz - vec2(0.061 * sin(pose.x), 0.074 + pose.w);
+          vec2 gap = transformed.xz - vec2(hip + sway,0.055)
+            - pan * vec2(0.0,0.048 + carry.y);
           float below = smoothstep(1.16, 1.46, position.y);
           float shadow = 1.0 - smoothstep(0.037,0.231,length(gap));
           vLight *= 1.0 - (part == 12.0 ? 0.20 : 0.56) * shadow * below;
@@ -424,12 +486,28 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, unif
           diffuseColor.rgb *= (0.62 + 0.78 * folds.y) * mix(1.0, quilting, smoothstep(0.54,0.91,vTraits.x));
           diffuseColor.rgb *= 1.0 - 0.74 * lining;
           if (part == 1.0) {
+            // The open edges follow the local fabric, exposing a separate
+            // knit layer. A soft contact shadow sits under each lapel.
+            float width = (0.031 + 0.055 * vTraits.y) * smoothstep(0.73,1.35,vCloth.y);
+            float edge = abs(vCloth.x + 0.022 * (folds.x - 0.5)) - width;
+            float front = smoothstep(0.044,0.123,vCloth.z);
+            float open = front * (1.0 - smoothstep(0.26,0.34,vTraits.x));
+            vec3 knit = mix(vec3(0.038,0.043,0.057),vec3(0.81,0.75,0.63),smoothstep(0.24,0.78,vTraits.z));
+            knit *= 1.0 - 0.68 * smoothstep(1.25,1.37,vCloth.y);
+            knit *= (0.49 + 0.68 * folds.y) * (0.49 + 0.51 * smoothstep(-0.021,0.0,-edge));
+            diffuseColor.rgb = mix(diffuseColor.rgb, knit, open * (1.0 - smoothstep(-0.003,0.003,edge)));
+            diffuseColor.rgb *= 1.0 - 0.61 * open * (1.0-smoothstep(0.0,0.008,abs(edge)));
             vec2 pocket = vec2(abs(vCloth.x)-0.121,vCloth.y-1.012);
             float welt = pocket.x - pocket.y*0.54 + 0.015*(folds.x-0.5);
             float cut = (1.0-smoothstep(0.053,0.071,abs(pocket.y))) * smoothstep(0.03,0.09,vCloth.z);
             float piping = smoothstep(0.003,0.013,abs(welt));
             diffuseColor.rgb *= 1.0 - 0.64 * cut * (1.0-piping);
             diffuseColor.rgb *= 1.0 + 0.31 * cut * (1.0-smoothstep(0.0,0.011,abs(welt+0.012)));
+            float strap = abs(vCloth.x - (vCloth.y-1.176) * (0.61+0.16*vTraits.y) + 0.009 * (folds.y-0.5));
+            float leather = step(0.81,vTraits.z) * step(0.0,vCloth.z);
+            diffuseColor.rgb *= 1.0 - 0.43 * leather * (1.0-smoothstep(0.014,0.041,strap));
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.056,0.042,0.035) * (0.64+folds.y),
+              leather * (1.0-smoothstep(0.014,0.022,strap)));
           }
           float underArm = smoothstep(0.11,0.21,abs(vCloth.x)) * (1.0 - smoothstep(0.44,0.75,abs(vCloth.y-1.09)));
           diffuseColor.rgb *= 1.0 - (part == 1.0 ? 0.42 : 0.12) * underArm;
@@ -478,7 +556,8 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, unif
           diffuseColor.rgb *= (1.0-print * table) * (1.0 - 0.32*crease);
           diffuseColor.rgb *= mix(vec3(1.0),vec3(0.62,0.12,0.09),title*(0.91-0.22*cell.x));
         } else if (part == 10.0) {
-          float camera = length((vCloth.xy - vec2(-0.019,1.299)) * vec2(1.15, 1.0));
+          float centre = vTraits.w > 0.5 ? 0.0 : 0.063;
+          float camera = length((vCloth.xy - vec2(centre-0.019,1.299)) * vec2(1.15, 1.0));
           diffuseColor.rgb *= mix(0.08,1.0,smoothstep(0.006,0.009,camera));
           diffuseColor.rgb += vec3(0.014,0.018,0.023) * smoothstep(1.19,1.34,vCloth.y);
         } else if (part == 11.0) {
@@ -563,10 +642,11 @@ export function createRaceViewers(
       mesh.setColorAt(i, tint.set(outerwear[look.coat]));
       const cloth = jacketPanels[Math.floor(random() * jacketPanels.length)];
       fabric.setXYZW(i, cloth[0], cloth[1], cloth[2], cloth[3]);
-      const pan = style === "camera" ? 0.96 : style === "cap" || style === "coat" ? 0.82 : 0.35;
-      const accessory = style === "cap" ? 1 : style === "cheer" ? 2 : 0;
+      const pan = style === "camera" ? 0.96 : style === "cap" || style === "coat" ? 0.82
+        : style === "clap" ? 0.48 : 0.35;
+      const accessory = style === "cap" ? 1 : style === "cheer" ? 2 : style === "clap" ? 3 : 0;
       const build = random(), stride = random();
-      variant.setXYZW(i, build, stride, cloth[4], 3 * look.face + accessory + pan);
+      variant.setXYZW(i, build, stride, cloth[4], 4 * look.face + accessory + pan);
       // Sole contacts and one soft shadow in the sun direction share
       // one batch. Upper steps clip the extent of the cast shadow.
       const reach = floor === apronY ? height : 0.33;
@@ -576,8 +656,8 @@ export function createRaceViewers(
       shade.updateMatrix();
       shadow.setMatrixAt(count++, shade.matrix);
       for (const side of [-1,1]) {
-        const foot = (style === "coat" ? 0.079 : 0.118) + build * 0.087 - 0.02;
-        const step = (style === "camera" ? 0.107 : 0.053) + stride * 0.27 - 0.162;
+        const foot = (style === "coat" ? 0.079 : 0.118) + build * spread - 0.018;
+        const step = (style === "camera" ? 0.107 : 0.053) + stride * stagger - 0.245;
         shade.position.set(side * foot, 0, side * step + 0.049).applyMatrix4(shape.matrix);
         shade.position.y = floor + 0.005;
         shade.rotation.y = viewer.yaw;

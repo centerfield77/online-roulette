@@ -19,10 +19,10 @@ it("reuses the most distant face after exhausting a limited portrait set", () =>
   expect(faces.slice(5)).toEqual(faces.slice(0,3));
 });
 
-function sample(gesture: Gesture, time: number, x: number, finish = -100, phase = 0) {
+function sample(gesture: Gesture, time: number, x: number, finish = -100, phase = 0, energy = 0.5) {
   const pose = new Float32Array(4), expression = new Float32Array(4);
   sampleRaceViewer(
-    { gesture, phase, x: 260, z: -17, energy: 0.5, yaw: 0.13, throwAt: 1.3 },
+    { gesture, phase, x: 260, z: -17, energy, yaw: 0.13, throwAt: 1.3 },
     time, x, 9, 1, finish, pose, expression, 0,
   );
   return { pose, expression };
@@ -32,6 +32,24 @@ it("raises a camera before a phone and pans past the winning line", () => {
   expect(sample("camera", 6, 178).pose[2]).toBeGreaterThan(sample("cap", 6, 178).pose[2]);
   expect(sample("camera", 6, 237).pose[0]).toBeLessThan(-0.5);
   expect(sample("camera", 7, 293).pose[0]).toBeGreaterThan(0.5);
+});
+
+it("braces for a burst and lets some photographers review it while others keep panning", () => {
+  const pose = (x: number, energy: number) => sample("camera", 7, x, -100, 0, energy).pose;
+  expect(pose(260, 0.2)[2]).toBe(1);
+  expect(pose(260, 0.9)[3]).toBeGreaterThan(pose(80, 0.9)[3] + 0.2);
+  expect(pose(270, 0.2)[2]).toBeGreaterThan(0);
+  expect(pose(270, 0.2)[2]).toBeLessThan(1);
+  expect(pose(288, 0.2)[2]).toBe(0);
+  expect(pose(288, 0.2)[1]).toBeGreaterThan(pose(288, 0.9)[1] + 0.3);
+  expect(pose(288, 0.9)[2]).toBe(1);
+});
+
+it("aims the gaze lower when using the phone at chest height", () => {
+  const high = sample("coat", 7, 260, -100, 0.5).pose;
+  const low = sample("coat", 7, 260, -100, 1.4).pose;
+  expect(high[2] - low[2]).toBeGreaterThan(0.4);
+  expect(low[1]).toBeGreaterThan(high[1]);
 });
 
 it("lets a reader look up and lower the paper as the field approaches", () => {
