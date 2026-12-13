@@ -50,6 +50,9 @@ it("芝発走の最後尾がダートに移るまで、その馬を水面に映�
   const first = runner(), last = runner();
   first.root.position.x = 4;
   const s = DIRT_1200_TURF_END;
+  mirror.update([first, last], eye, DIRT_CHUTE, [s, s], [6, -6]);
+  expect(mask(mirror, 4, 0)).toBeGreaterThan(100);
+  expect(mask(mirror, 0, 0)).toBe(0);
   mirror.update([first, last], eye, DIRT_CHUTE, [s + 2, s - 2], [0, 0]);
   expect(mask(mirror, 4, 0)).toBeGreaterThan(100);
   expect(mask(mirror, 0, 0)).toBe(0);

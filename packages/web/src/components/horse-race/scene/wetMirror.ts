@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { DIRT_CHUTE, DIRT_1200_TURF_END, type CoursePath } from "../../../utils/trackPath";
+import { raceSurfaceAt, type CoursePath } from "../../../utils/trackPath";
 import { gradeAt } from "./hoofSupport";
 import { LegPose, type MovingHorse, UpperBodyPose } from "./limbMotion";
 
@@ -30,11 +30,10 @@ export class WetMirror {
 
   update(horses: readonly MovingHorse[], camera: THREE.Vector3, path: CoursePath,
     along: readonly number[], lateral: readonly number[]) {
-    const start = path === DIRT_CHUTE ? DIRT_1200_TURF_END : -Infinity;
     let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
     for (let i = 0; i < horses.length; i++) {
       const { visible, position } = horses[i].root;
-      if (!visible || along[i] < start) continue;
+      if (!visible || raceSurfaceAt("dirt", path, along[i], lateral[i]) === "turf") continue;
       minX = Math.min(minX, position.x);
       maxX = Math.max(maxX, position.x);
       minZ = Math.min(minZ, position.z);
@@ -51,7 +50,7 @@ export class WetMirror {
     this.pixels.fill(0);
     for (let i = 0; i < horses.length; i++) {
       const horse = horses[i];
-      if (!horse.root.visible || along[i] < start) continue;
+      if (!horse.root.visible || raceSurfaceAt("dirt", path, along[i], lateral[i]) === "turf") continue;
       this.ground.copy(horse.root.position);
       this.view.subVectors(camera, this.ground);
       const slope = gradeAt(path, along[i], lateral[i], this.sample);

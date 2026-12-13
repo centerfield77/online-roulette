@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { COURSE_SECTIONS, DIRT_CHUTE, FINISH_S, raceSurfaceAt } from "../../../../utils/trackPath";
+import { COURSE_SECTIONS, DIRT_CHUTE, FINISH_S, dirtEntryAt, raceSurfaceAt } from "../../../../utils/trackPath";
 import { createTrackRibbon } from "../trackRibbon";
 
 it("keeps the visible surface at hoof height through the 1200 m dirt start and restores both turf loops", () => {
@@ -21,12 +21,13 @@ it("keeps the visible surface at hoof height through the 1200 m dirt start and r
   const crossings = [24, 90, 135].map(m => DIRT_CHUTE.pointAt(start + m));
   const original = crossings.map(p => top(p.x, p.z).point.y);
   for (const r of ribbons) r.setDirtStart(true);
-  for (const distance of [0, 7, 24, 39, 68, 77.9, 78.1, 90, 114, 135, 148, 180, 198, 201]) {
-    const s = start + distance;
-    for (const lateral of [-10.7, 0, 10.7]) {
+  for (const lateral of [-10.7, -4, 0, 4, 10.7]) {
+    const entry = dirtEntryAt(lateral) - start;
+    for (const distance of [0, 7, 24, 39, 68, entry - 0.01, entry + 0.01, 77.9, 78.1, 90, 114, 135, 148, 180, 198, 201]) {
+      const s = start + distance;
       const p = DIRT_CHUTE.pointAt(s, lateral);
       const hit = top(p.x, p.z);
-      expect((hit.object as THREE.Mesh).material).toBe(raceSurfaceAt("dirt", DIRT_CHUTE, s) === "turf" ? turf : dirt);
+      expect((hit.object as THREE.Mesh).material).toBe(raceSurfaceAt("dirt", DIRT_CHUTE, s, lateral) === "turf" ? turf : dirt);
       expect(Math.abs(hit.point.y - p.y)).toBeLessThan(0.002);
     }
   }
@@ -47,7 +48,23 @@ it("aligns the verge with the posts without changing the racing surface UVs", ()
     expect(uv.getY(steps + 1)).toBe(0);
     expect(uv.getY(uv.count - steps - 2)).toBe(1);
     expect(uv.getY(uv.count - 1)).toBe(4);
-    expect(uv.getX(steps)).toBeCloseTo(Math.ceil((section.end - section.start) / 3), 3);
+    const postCount = Math.ceil((section.end - section.start) / 3);
+    if (section.path === DIRT_CHUTE) {
+      // The diagonal verge crosses posts beyond the end of one section
+      // and before the start of the other. UVs must follow the real post
+      // pitch even in the sheared rows, not the unwarped vertex index.
+      const position = verge.getAttribute("position");
+      const start = section.path.pointAt(section.start);
+      for (let row = 0; row <= verge.parameters.heightSegments; row++) {
+        for (const column of [0, 2, steps - 2, steps]) {
+          const i = row * (steps + 1) + column;
+          const metres = (position.getX(i) - start.x) * start.dirX + (position.getZ(i) - start.z) * start.dirZ;
+          expect(uv.getX(i)).toBeCloseTo(postCount * metres / (section.end - section.start), 3);
+        }
+      }
+    } else {
+      expect(uv.getX(steps)).toBeCloseTo(postCount, 3);
+    }
     expect(ground.getY(0)).toBe(1);
     expect(ground.getY(ground.count - 1)).toBe(0);
     verge.dispose();

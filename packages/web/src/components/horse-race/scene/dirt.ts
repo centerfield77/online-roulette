@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { DIRT_1200_TURF_END, DIRT_ENTRY_SKEW } from "../../../utils/trackPath";
 import { createSandRelief } from "./courseRelief";
 import { HOOF_MARKS_GLSL } from "./hoofMarks";
 import { getNoise3D, NOISE3D_GLSL } from "./noise3d";
@@ -123,6 +124,12 @@ const SAND = /* glsl */ `
   sediment *= 1.0 - 0.23 * bank * (0.64 + 0.63 * grit.g);
   diffuseColor.rgb = sand * sediment * mineral * max(0.12, tone + relief - churn * 0.15)
     * mix(vec3(1.0), vec3(0.53, 0.49, 0.43), uWetness) * (1.0 - 0.18 * damp - 0.10 * puddle - 0.09 * rim);
+  // A broken lip of damp soil, with loose roots from the adjoining turf.
+  float fromGrass = track.x + track.y * ${DIRT_ENTRY_SKEW} - (${DIRT_1200_TURF_END.toFixed(3)});
+  float fringe = 1.0 - smoothstep(0.0, 0.16 + 0.92 * grit.g, abs(fromGrass));
+  diffuseColor.rgb *= 1.0 - 0.34 * fringe;
+  diffuseColor.rgb += vec3(0.025, 0.047, 0.010) * fringe * smoothstep(0.34, 0.62, rake.r);
+  puddle *= 1.0 - fringe;
 `;
 
 export function createDirtMaterial(uniforms: CourseUniforms, options: {

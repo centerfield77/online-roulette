@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type { TrackSurface } from "../../../utils/raceCourse";
 import {
-  COURSE_SECTIONS, DIRT_CHUTE, DIRT_1200_TURF_END, DIRT_HALF_WIDTH, FINISH_S, NAKAYAMA_INNER, TURF_HALF_WIDTH, nearestCoursePoint, tracksideOffset,
+  COURSE_SECTIONS, DIRT_CHUTE, DIRT_1200_TURF_END, DIRT_HALF_WIDTH, FINISH_S, NAKAYAMA_INNER, TURF_HALF_WIDTH, dirtEntryAt, nearestCoursePoint, tracksideOffset,
   type CoursePath,
 } from "../../../utils/trackPath";
 import { createDirtMaterial } from "./dirt";
@@ -478,7 +478,7 @@ export const createEnvironment = (sunDirection: THREE.Vector3, options: Environm
       for (const ribbon of ribbons) ribbon.setDirtStart(dirtStart);
     }
     const turfEnd = dirtStart ? DIRT_1200_TURF_END : Infinity;
-    grass.mesh.visible = raceSurface === "turf" || (turfEnd !== Infinity && grassCenterX - 56 < turfEnd);
+    grass.mesh.visible = raceSurface === "turf" || (dirtStart && grassCenterX - 56 < dirtEntryAt(-DIRT_HALF_WIDTH));
     if (grass.mesh.visible) grass.setCenter(grassCenterX, path, turfEnd);
     path.pointAt(grassCenterX, 0, skyPoint);
     crowdUniforms.uField.value.set(skyPoint.x, skyPoint.z);

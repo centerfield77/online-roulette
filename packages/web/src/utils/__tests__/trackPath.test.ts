@@ -13,6 +13,16 @@ import {
 } from "../trackPath";
 
 describe("中山Aコースの距離とスタンド通過", () => {
+  it("ダート1200mの芝は外の方が長く、中央が砂に入る地点では内側だけ砂を蹴る", () => {
+    const path = racePathFor("dirt", 1200);
+    const start = FINISH_S - 1200;
+    const centre = start + 78;
+    expect(raceSurfaceAt("dirt", path, centre, -6)).toBe("turf");
+    expect(raceSurfaceAt("dirt", path, centre, 6)).toBe("dirt");
+    expect(dirtMetresRun("dirt", path, start, centre, -6)).toBe(0);
+    expect(dirtMetresRun("dirt", path, start, centre, 6)).toBeGreaterThan(0);
+  });
+
   it("内ラチ沿いの位置と向きが、曲線の継ぎ目と周回境界でも連続する", () => {
     const delta = 0.001;
     for (const path of [NAKAYAMA_INNER, NAKAYAMA_OUTER, NAKAYAMA_DIRT]) {

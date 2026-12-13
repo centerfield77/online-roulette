@@ -226,15 +226,19 @@ export const MILE_CHUTE = new StartChute(NAKAYAMA_OUTER, FINISH_S - 1420, 191);
 export const DIRT_CHUTE = new StartChute(NAKAYAMA_DIRT, FINISH_S - 1000, 211);
 export const DIRT_1200_TURF_END = DIRT_CHUTE.mergeS - 122;
 
-/** The first 78 m of the 1200 m dirt start are on grass. */
-export function raceSurfaceAt(surface: TrackSurface, path: CoursePath, s: number): TrackSurface {
-  return path === DIRT_CHUTE && s < DIRT_1200_TURF_END ? "turf" : surface;
+// The outside gates have a longer turf run (JRA-VAN, 中山ダート1200m).
+// Approximate the diagonal across our 23 m chute, keeping 78 m at centre.
+export const DIRT_ENTRY_SKEW = 0.45;
+export const dirtEntryAt = (lateral: number) => DIRT_1200_TURF_END - lateral * DIRT_ENTRY_SKEW;
+
+export function raceSurfaceAt(surface: TrackSurface, path: CoursePath, s: number, lateral = 0): TrackSurface {
+  return path === DIRT_CHUTE && s < dirtEntryAt(lateral) ? "turf" : surface;
 }
 
 /** Distance on sand, including the run-out. The chute starts on turf. */
-export function dirtMetresRun(surface: TrackSurface, path: CoursePath, start: number, s: number) {
+export function dirtMetresRun(surface: TrackSurface, path: CoursePath, start: number, s: number, lateral = 0) {
   if (surface !== "dirt") return 0;
-  return Math.max(0, s - (path === DIRT_CHUTE ? Math.max(start, DIRT_1200_TURF_END) : start));
+  return Math.max(0, s - (path === DIRT_CHUTE ? Math.max(start, dirtEntryAt(lateral)) : start));
 }
 
 export const TURF_2200_CHUTE = new StartChute(NAKAYAMA_OUTER, FINISH_S - 297, 76);

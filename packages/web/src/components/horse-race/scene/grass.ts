@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import type { CoursePath } from "../../../utils/trackPath";
+import { DIRT_1200_TURF_END, DIRT_ENTRY_SKEW, type CoursePath } from "../../../utils/trackPath";
 import type { GroundContact } from "./groundContact";
 import { TurfContact } from "./turfContact";
 import { surfaceShadow } from "./surfaceShadow";
@@ -167,6 +167,16 @@ const TURF_COLOR = /* glsl */ `
   pitch += vec3(0.059, 0.041, 0.008) * pressureMark;
   pitch = mix(pitch, vec3(0.055, 0.036, 0.015) * (0.82 + 0.31 * thatch.r), hole);
   diffuseColor.rgb = wetTurf(mix(cover.color, pitch, traffic), moisture);
+  // The end of the chute collects sand dragged back onto the short grass.
+  // Work in ribbon coordinates so the crossed turf loops stay untouched.
+  float toSand = ${DIRT_1200_TURF_END.toFixed(3)} - track.x - track.y * ${DIRT_ENTRY_SKEW};
+  if (abs(toSand) < 2.0) {
+    float fringe = 0.61 * thatch.g + 0.39 * runs.b;
+    float spill = 1.0 - smoothstep(0.0, 0.29 + 1.45 * fringe, abs(toSand));
+    float gritCover = spill * smoothstep(0.07, 0.75, fringe + 1.37 * grain);
+    vec3 loose = mix(vec3(0.25, 0.18, 0.12), vec3(0.102, 0.071, 0.045), uWetness);
+    diffuseColor.rgb = mix(diffuseColor.rgb, loose * (0.63 + 0.65 * thatch.r), gritCover);
+  }
 `;
 
 export function createTurfMaterial(map: THREE.Texture, uniforms: CourseUniforms, stripePeriod: number, wear: THREE.Texture) {
@@ -237,7 +247,8 @@ const BLADE_VERTEX = /* glsl */ `
   // 帯の端へ向かって背を低くして、芝が生えている範囲の境目を見せない
   // Ease into the shorter under-rail cut over a metre of grass.
   float margin = 1.0 - smoothstep(0.855 + 0.064 * aBlade.w, 1.0, abs(aBlade.y));
-  float coverage = margin * (1.0 - smoothstep(0.35, 1.0, fromCenter)) * (1.0 - step(uTurfEnd, root.x));
+  float endOfGrass = uTurfEnd - root.y * ${DIRT_ENTRY_SKEW};
+  float coverage = margin * (1.0 - smoothstep(0.35, 1.0, fromCenter)) * (1.0 - step(endOfGrass, root.x));
   vec2 forward;
   vec3 anchor = trackToWorld(vec3(root.x, 0.0, root.y), forward);
   // Carry changes in grass growth from the surface up through the leaves.

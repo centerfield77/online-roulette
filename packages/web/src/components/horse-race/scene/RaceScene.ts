@@ -730,7 +730,12 @@ export class RaceScene {
       this.distanceMeters, this.winnerSeconds, this.lanes, this.halfWidth);
     this.racingLine = field;
     this.spray = this.surface === "dirt" ? new DirtSpray(this.horses.length, this.winnerSeconds,
-      (i, t) => dirtMetresRun(this.surface, this.path, this.startX, this.rootXAt(this.startX + field.distanceAt(i, t), i)),
+      (i, t) => {
+        // Compare all runners in a common frame, even when an outside
+        // runner has covered fewer metres of sand than its neighbour.
+        const x = this.rootXAt(this.startX + field.distanceAt(i, t), i);
+        return raceSurfaceAt(this.surface, this.path, x, field.lateralAt(i, t)) === "dirt" ? x - this.startX : 0;
+      },
       (i, t) => field.lateralAt(i, t)) : null;
     // 決勝写真: 勝ち馬はレース内部時刻 winnerTime でゴールするので、その少し前から撮る
     const unitsPerTime = (FINISH_X - this.startX) / Math.max(0.1, winnerTime(race));
@@ -1479,7 +1484,7 @@ export class RaceScene {
       const runOut = THREE.MathUtils.smootherstep(x + HORSE_NOSE_REACH - FINISH_X, 0, 65);
       const effort = THREE.MathUtils.lerp(0.2, Math.max(0, 1 - rank / 4), drive) * (1 - runOut);
       horse.groundGrade = gradeAt(this.runningPath, x, z, this.trackAhead);
-      horse.setKickback(dirtMetresRun(this.surface, this.path, this.startX, x), GOING_WETNESS[this.going],
+      horse.setKickback(dirtMetresRun(this.surface, this.path, this.startX, x, z), GOING_WETNESS[this.going],
         this.spray?.at(i, elapsed) ?? 0);
       horse.finishAlignment = 1 - THREE.MathUtils.smootherstep(Math.abs(raw - FINISH_X), 0.48, 7.5);
       horse.update(Math.min(dt, 0.12), this.speeds[i], effort, raw > FINISH_X ? undefined : elapsed, turnLean, runOut, x - this.startX);
@@ -1491,8 +1496,12 @@ export class RaceScene {
           const sole = horse.getHoofPosition(side, this.hindHoof);
           const x0 = p.x + dirX * sole.x - dirZ * sole.z;
           const z0 = p.z + dirZ * sole.x + dirX * sole.z;
-          this.dust.emit(x0, p.y + horse.groundGrade * sole.x, z0, this.speeds[i], dirX, dirZ,
-            raceSurfaceAt(this.surface, this.path, x + sole.x));
+          // Project the actual toe-off into chute coordinates. The two
+          // hind hooves can be on opposite surfaces while changing lanes.
+          const along = (x0 - p.x) * p.dirX + (z0 - p.z) * p.dirZ;
+          const across = (z0 - p.z) * p.dirX - (x0 - p.x) * p.dirZ;
+          this.dust.emit(x0, p.y + horse.groundGrade * along, z0, this.speeds[i], dirX, dirZ,
+            raceSurfaceAt(this.surface, this.path, x + along, z + across));
         }
       }
     });

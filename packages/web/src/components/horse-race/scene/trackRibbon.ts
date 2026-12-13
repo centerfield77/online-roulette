@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { DIRT_CHUTE, DIRT_HALF_WIDTH, NAKAYAMA_INNER, type CourseSection } from "../../../utils/trackPath";
+import { DIRT_CHUTE, DIRT_HALF_WIDTH, DIRT_1200_TURF_END, dirtEntryAt, NAKAYAMA_INNER, type CourseSection } from "../../../utils/trackPath";
 
 /** One pair of light and dark mowing passes, in metres. */
 export const TURF_STRIPE_PERIOD = 16;
@@ -53,10 +53,16 @@ export function createTrackRibbon(
   const scratch = { x: 0, y: 0, z: 0, dirX: 1, dirZ: 0 };
   const crossing: { index: number; original: number; lowered: number }[] = [];
   for (let i = 0; i < positions.count; i++) {
-    const s = positions.getX(i);
+    let s = positions.getX(i);
     const row = Math.floor(i / (segments + 1)) - (verge ? 1 : 0);
     const edge = row < 0 || row > rows;
     const lateral = edge ? (row < 0 ? -width : width) : (2 * row / rows - 1) * halfWidth;
+    // Shear both adjoining edges by exactly the same amount. Sample
+    // elevation *after* the shear so the hoof stays on the downhill grade.
+    if (path === DIRT_CHUTE) {
+      const weight = 1 - THREE.MathUtils.smoothstep(Math.abs(s - DIRT_1200_TURF_END), 0, 18);
+      s += (dirtEntryAt(lateral) - DIRT_1200_TURF_END) * weight;
+    }
     const p = path.pointAt(s, lateral, scratch);
     const y = edge ? terrainHeightAt(p.x, p.z) - 0.015 : p.y - drop;
     positions.setXYZ(i, p.x, y, p.z);
