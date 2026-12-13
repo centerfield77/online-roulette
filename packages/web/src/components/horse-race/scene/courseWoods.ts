@@ -185,7 +185,8 @@ export function createCourseWoods(
   const exposure = canopyExposure(trees, uniforms.uSunDir.value, groundAt);
   const tall = trees.filter(tree => !tree.shrub).length;
   const forks = detailed ? 3 : 2;
-  const stems = new THREE.InstancedMesh(limb, bark, tall * (2 + forks));
+  const roadsideCount = trees.filter(tree => tree.roadside).length;
+  const stems = new THREE.InstancedMesh(limb, bark, tall * (2 + forks) + roadsideCount * (1 + forks));
   const soilLevel = new Float32Array(stems.count);
   limb.setAttribute("soilLevel", new THREE.InstancedBufferAttribute(soilLevel, 1));
   const sprays = new THREE.InstancedMesh(crown, foliage, trees.length + tall * forks);
@@ -218,6 +219,7 @@ export function createCourseWoods(
     variety.setXYZW(leaf++, tile, tree.shrub ? -random() : random(), hue, light);
   }
   const root = new THREE.Vector3(), fork = new THREE.Vector3(), tip = new THREE.Vector3();
+  const elbow = new THREE.Vector3();
   for (const tree of trees) {
     const {x, z, height: h, shrub, roadside} = tree;
     const y = groundAt(x,z);
@@ -228,11 +230,13 @@ export function createCourseWoods(
         roll < 0.8 ? 1 : 3, hue, 0.44 + 0.36 * random());
       continue;
     }
-    const tile = roadside ? (roll < 0.045 ? 0 : roll < 0.19 ? 3 : 1) :
+    const tile = roadside ? (roll < 0.18 ? 0 : roll < 0.31 ? 3 : 1) :
       roll < 0.07 ? 0 : roll < 0.13 ? 2 : roll < 0.71 ? 1 : 3;
-    const w = h * (tile === 3 ? 0.56 + random() * 0.31 : 0.69 + random() * 0.43);
-    const base = (tile === 3 ? 0.12 : roadside ? 0.29 : 0.21) + random() * 0.13;
-    const radius = h * (0.013 + random() * 0.012);
+    const open = roadside && tile !== 3;
+    const leafHue = open && tile === 0 ? 0.08 + 0.20 * hue : hue;
+    const w = h * (tile === 3 ? 0.56 + random() * 0.31 : 0.69 + random() * 0.43) * (open ? 0.86 : 1);
+    const base = (tile === 3 ? 0.12 : open ? 0.36 : 0.21) + random() * 0.13;
+    const radius = h * (0.013 + random() * 0.012) * (open ? 0.80 : 1);
     const slope = (random() - 0.5) * h * (tile === 3 ? 0.08 : 0.15);
     root.set(x, y - 0.24, z);
     fork.set(x + slope, y + h * base, z + slope * Math.sin(x + z));
@@ -241,18 +245,29 @@ export function createCourseWoods(
     tip.z += 0.37 * radius * Math.cos(1.75 * z);
     // The lower bole is in the shadow of its own crown. Neighbouring
     // trees shade the exposed side of the fork and its branches as well.
-    wood.set(tile === 3 ? "#736655" : "#7d7262");
+    wood.set(open ? "#574f44" : tile === 3 ? "#736655" : "#7d7262");
     const barkLight = 0.65 + 0.35 * exposure(tree, fork.x, fork.y, fork.z);
     // Keep the damp, shaded collar continuous over the two sections
     // of a short bole, even where the lower flare sinks into a bank.
-    soilLevel.fill(y, index, index + 2 + forks);
+    soilLevel.fill(y, index, index + 2 + forks + (open ? 1 + forks : 0));
     branch(root, tip, radius * 1.58, 0.60 * barkLight);
     root.copy(tip);
     branch(root, fork, radius, 0.82 * barkLight);
     // Replace the photographed trunk with the physical fork. Lower the
     // atlas by the cropped length while keeping the tree top in place.
+    // Street trees rise above the box hedge. Expose the leader between
+    // the lower forks and the crown, with daylight on either side.
+    tip.copy(fork);
+    const lead = open ? 0.115 + 0.033 * Math.sin(2.31 * x + z) : 0;
+    if (open) {
+      tip.x += slope * 0.84;
+      tip.z += 0.045 * h * Math.cos(z);
+      tip.y += h * lead;
+      branch(fork, tip, radius * 0.66, 0.74 * barkLight);
+    }
     const skirt = tile === 3 ? 0.16 : 0.081;
-    spray(tree, fork.x, fork.y - h * skirt, fork.z, w * 0.93, h * (1 - base + skirt), tile, hue, roadside ? 0.77 : 0.94);
+    spray(tree, tip.x, tip.y - h * skirt, tip.z, w * (open ? 0.82 : 0.93),
+      h * (1 - base + skirt - lead), tile, leafHue, roadside ? 0.77 : 0.94);
     // Stagger the live branch tips around the trunk. Size differences and
     // independent wind phase make the silhouette distinct even for one species.
     const phase = random() * Math.PI * 2;
@@ -260,15 +275,27 @@ export function createCourseWoods(
       const a = phase + i * 2.27 + 0.38 * Math.sin(phase * 3 + i * 7.5);
       const r = w * (0.17 + 0.15 * random()) * (tile === 3 ? 1 - 0.18 * i : 1);
       const width = w * (0.33 + 0.29 * random());
-      const rise = (1 - base) * h * (0.22 + 0.16 * i + 0.105 * Math.sin(a));
+      const rise = (1 - base) * h * ((open ? 0.27 : 0.22) + 0.16 * i + 0.105 * Math.sin(a));
       tip.set(fork.x + r * Math.cos(a), fork.y + rise, fork.z + r * Math.sin(a));
-      branch(fork, tip, radius * (0.35 + random() * 0.27), 0.71 * barkLight);
+      const girth = radius * (0.35 + random() * 0.27);
+      if (open) {
+        // Each bough bends toward its own spray. Keep the junctions
+        // fixed in world space while the wind moves the smaller leaves.
+        elbow.lerpVectors(fork, tip, 0.52);
+        elbow.y += 0.04 * h;
+        elbow.x += 0.14 * r * Math.sin(a);
+        elbow.z -= 0.14 * r * Math.cos(a);
+        branch(fork, elbow, girth, 0.71 * barkLight);
+        branch(elbow, tip, girth * 0.69, 0.86 * barkLight);
+      } else {
+        branch(fork, tip, girth, 0.71 * barkLight);
+      }
       // The central crown screens the lower tips on its far side.
       const sun = uniforms.uSunDir.value;
       const facingSun = sun.x * Math.cos(a) + sun.z * Math.sin(a);
       const shelter = 0.32 + 0.68 * THREE.MathUtils.smoothstep(facingSun + 0.13 * i, -0.48, 0.48);
-      spray(tree, tip.x, tip.y - h * 0.11, tip.z, width, h * (0.23 + 0.19 * random()),
-        tile + 4, 0.7 * hue + random() * 0.3, 0.64 + 0.14 * i, shelter);
+      spray(tree, tip.x, tip.y - h * (open ? 0.067 : 0.11), tip.z, width, h * (0.23 + 0.19 * random()) * (open ? 0.95 : 1),
+        tile + 4, 0.7 * leafHue + random() * 0.3, 0.64 + 0.14 * i, shelter);
     }
   }
   stems.count = index;

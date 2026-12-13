@@ -188,6 +188,15 @@ it("keeps a root contact while projecting the canopy away from the sun", () => {
   expect(shade(228)).toBe(0);
 });
 
+it("lets light reach the verge below a pruned street tree while keeping its crown in shadow", () => {
+  const { width, x, z, scale } = mapArea;
+  const pixels = infieldMap([{x: 220, z: 450, height: 12, roadside: true}], { x: 1, y: 1, z: 0 });
+  const shade = (px: number) => pixels[2 * (Math.floor((450 - z) * scale) * width + Math.floor((px - x) * scale)) + 1];
+  expect(shade(220)).toBeGreaterThan(180);
+  expect(shade(210)).toBeGreaterThan(130);
+  expect(shade(224)).toBe(0);
+});
+
 it("grounds both eaves of the service buildings and leaves their loading bays clear", () => {
   const { width, x, z, scale } = mapArea;
   const pixels = infieldMap([], { x: 1, y: 1, z: 0 });

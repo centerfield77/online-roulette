@@ -158,9 +158,12 @@ export function racePlantings() {
     [209, 108, 12], [213, 112, 15], [218, 112, 17], [225, 109, 13], [231, 112, 16],
     [235, 110, 18], [239.5, 110.5, 14], [246, 109, 10], [251, 112, 12],
   ]) plant(x, z, height, 54);
-  // Mature deciduous trees break the roofline just beyond the tall box
-  // hedge. A second, lower group fills the gaps between the root boles,
-  // leaving a clear path for the outside cameras and the mile chute.
+  // Keep some windows through the lower growth to the roofs beyond.
+  // Taller clumps occur together on both sides of a group of trunks.
+  const understory = (s: number) => {
+    const mass = 0.56 * Math.sin(s * 0.158) + 0.31 * Math.cos(s * 0.066) + 0.13 * Math.sin(s * 0.392);
+    return 0.58 + 0.42 * Math.min(1, Math.max(0, 0.42 + mass));
+  };
   for (let s = 734; s < 1680; s += 10 + random() * 15) {
     const depth = 36 + 4.5 * random();
     const count = 1 + Math.floor(random() * 3);
@@ -171,7 +174,8 @@ export function racePlantings() {
       trees.push({ x: p.x, z: p.z, height: h, roadside: true });
       const q = NAKAYAMA_OUTER.pointAt(s + 5.4 * j + 1.9, -depth + 2.4);
       if (nearestCoursePoint(q.x, q.z).clearance > 17) {
-        trees.push({ x: q.x, z: q.z, height: 2.3 + random() * 3.5, shrub: true });
+        const height = (2.3 + random() * 3.5) * understory(s + 5.4 * j + 1.9);
+        trees.push({ x: q.x, z: q.z, height, shrub: true });
       }
     }
   }
@@ -180,7 +184,7 @@ export function racePlantings() {
   for (let s = 734; s < 1690; s += 2.4 + 2.1 * random()) {
     const p = NAKAYAMA_OUTER.pointAt(s, -42 - 6 * random());
     if (nearestCoursePoint(p.x, p.z).clearance < 28) continue;
-    const height = 3.3 + 1.65 * Math.sin(s * 0.069) ** 2 + 2.5 * random();
+    const height = (3.3 + 1.65 * Math.sin(s * 0.069) ** 2 + 2.5 * random()) * (0.24 + 0.76 * understory(s));
     trees.push({x: p.x, z: p.z, height, shrub: true});
   }
   // Shelter belts at both ends of the public enclosure, clear of the
@@ -302,12 +306,14 @@ export function infieldMap(trees: readonly Planting[], sun: { x: number; y: numb
     mark(x, z, radius + 2.4, 1, 0.88, 0.58);
     mark(x + dx * height, z + dz * height, radius + 1.1, 1, 0.64, 0.72);
   }
-  for (const {x, z, height: h, shrub} of trees) {
-    mark(x, z, (shrub ? 0.95 : 0.55) * h, 1, 0.9);
+  for (const {x, z, height: h, shrub, roadside} of trees) {
+    // The pruned street trees stand on narrow boles. Leave daylight
+    // between the base and the shadow of the raised crown.
+    mark(x, z, (shrub ? 0.95 : roadside ? 0.26 : 0.55) * h, 1, 0.9);
     for (let i = 0; i < (shrub ? 1 : 4); i++) {
       const a = x * 2.4 + z + i * 2.4;
-      const rise = (0.39 + i * 0.12) * h;
-      const r = (shrub ? 0.79 : 0.45 + Math.cos(a * 1.2) * 0.05) * h;
+      const rise = (roadside ? 0.52 + i * 0.10 : 0.39 + i * 0.12) * h;
+      const r = (shrub ? 0.79 : (roadside ? 0.36 : 0.45) + Math.cos(a * 1.2) * 0.05) * h;
       mark(x + dx * rise + 0.11*h*Math.sin(a), z + dz * rise + 0.11*h*Math.cos(a), r, 1, 0.64, 0.62);
     }
   }

@@ -1,12 +1,49 @@
 import * as THREE from "three";
 import { createCourseWoods } from "../courseWoods";
+import { racePlantings } from "../infieldLayout";
 import { createCourseUniforms } from "../surfaceCommon";
 
 // One isolated crown and one low shrub. No neighbouring canopy can
 // account for an exposure difference between the sides of this tree.
 jest.mock("../infieldLayout", () => ({
-  racePlantings: () => [{ x: 0, z: 0, height: 12 }, { x: 15, z: 0, height: 2, shrub: true }],
+  racePlantings: jest.fn(() => [{ x: 0, z: 0, height: 12 }, { x: 15, z: 0, height: 2, shrub: true }]),
 }));
+
+it.each([true, false])("connects each street tree fork to its own spray above the hedge (detailed=%s)", detailed => {
+  const map = new THREE.Texture();
+  const ground = 0.38;
+  jest.mocked(racePlantings).mockReturnValueOnce([{ x: 4, z: 9, height: 12, roadside: true }]);
+  const stand = createCourseWoods(map, createCourseUniforms(new THREE.Vector3(0, 1, 0)), detailed, () => ground);
+  try {
+    expect(stand.group.children).toHaveLength(2);
+    const [wood, foliage] = stand.group.children as THREE.InstancedMesh[];
+    const boughs = detailed ? 3 : 2;
+    expect(wood.count).toBe(3 + boughs * 2);
+    expect(foliage.count).toBe(1 + boughs);
+    const pose = new THREE.Matrix4();
+    // The cylindrical meshes overlap by four percent at each end.
+    function end(i: number, side: number) {
+      wood.getMatrixAt(i, pose);
+      return new THREE.Vector3(0, side * 0.5 / 1.08, 0).applyMatrix4(pose);
+    }
+    const fork = end(1, 1);
+    expect(fork.y).toBeGreaterThan(ground + 3.4);
+    for (let i = 0; i <= boughs; i++) {
+      const stem = i === 0 ? 2 : 1 + i * 2;
+      expect(end(stem, -1).distanceTo(fork)).toBeLessThan(1e-5);
+      if (i) expect(end(stem, 1).distanceTo(end(stem + 1, -1))).toBeLessThan(1e-5);
+      const tip = end(i === 0 ? stem : stem + 1, 1);
+      foliage.getMatrixAt(i, pose);
+      const local = tip.applyMatrix4(pose.invert());
+      expect(Math.hypot(local.x, local.z)).toBeLessThan(1e-5);
+      expect(local.y).toBeGreaterThan(0.1);
+      expect(local.y).toBeLessThan(0.5);
+    }
+  } finally {
+    stand.dispose();
+    map.dispose();
+  }
+});
 
 it.each([true, false])("connects the trunk to the root flare without a gap or a step (detailed=%s)", detailed => {
   const map = new THREE.Texture();
