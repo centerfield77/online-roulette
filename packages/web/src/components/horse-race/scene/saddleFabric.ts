@@ -74,6 +74,32 @@ export function saddleContact(cloth: THREE.BufferGeometry, seat: THREE.BufferGeo
 
 type Shader = Parameters<THREE.MeshStandardMaterial["onBeforeCompile"]>[0];
 
+// Approximate the fraction of sky hidden by a nearby segment of the
+// rider. Positions, normals and joints are all in the horse's body frame.
+const SEAT_COVER = /* glsl */ `
+  float seatBlocker(vec3 p, vec3 n, vec3 a, vec3 b, float radius) {
+    vec3 axis = b - a;
+    float t = clamp(dot(p - a, axis) / max(0.0001, dot(axis, axis)), 0.0, 1.0);
+    vec3 ray = a + t * axis - p;
+    float invDist = inversesqrt(max(dot(ray, ray), radius * radius));
+    float facing = clamp((dot(n, ray) + 0.46 * radius) * invDist, 0.0, 1.0);
+    return facing * radius * radius * invDist * invDist;
+  }
+
+  float seatCover(vec3 p, vec3 n) {
+    vec3 pelvis = 0.5 * (uRider[0] + uRider[6]);
+    vec3 chest = 0.5 * (uRider[3] + uRider[9]);
+    float cover = 0.72 * seatBlocker(p, n, pelvis, chest, 0.21);
+    for (int side = 0; side < 2; ++side) {
+      int i = 6 * side;
+      float thigh = seatBlocker(p, n, uRider[i], uRider[i+1], 0.106);
+      float boot = seatBlocker(p, n, uRider[i+1], uRider[i+2], 0.087);
+      cover += 0.78 * max(thigh, boot);
+    }
+    return min(0.84, cover);
+  }
+`;
+
 /** The stirrup is fixed but the heel rocks. Recover the foot axis from
  * the ankle joint, keeping the ambient shadow in the same body frame. */
 export function shadeSaddle(shader: Shader, shade: CoatShade, cloth: boolean) {
@@ -82,7 +108,7 @@ export function shadeSaddle(shader: Shader, shade: CoatShade, cloth: boolean) {
   shader.vertexShader = varying + `
     uniform bool uMounted;
     uniform vec3 uRider[12];
-    ${cloth ? "attribute float contact;" : ""}
+    ${cloth ? "attribute float contact;" : SEAT_COVER}
     float bootCover(vec3 p) {
       vec3 ankle = p.z < 0.0 ? uRider[2] : uRider[8];
       vec2 stirrup = vec2(${STIRRUP_TREAD.x}, ${STIRRUP_TREAD.y});
@@ -97,6 +123,7 @@ export function shadeSaddle(shader: Shader, shade: CoatShade, cloth: boolean) {
     if (uMounted && ${cloth ? "position.x > -0.12" : "uv.x > 7.9 && uv.x < 8.9"}) {
       vTackShade = max(vTackShade, 0.73 * bootCover(transformed));
     }
+    ${cloth ? "" : "if (uMounted && uv.x > 8.9) vTackShade = seatCover(transformed, normal);"}
     #include <project_vertex>
   `);
   shader.fragmentShader = varying + shader.fragmentShader.replace("#include <aomap_fragment>", `

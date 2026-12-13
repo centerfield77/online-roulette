@@ -46,9 +46,11 @@ export function workedLeather(color: string, roughness: number, saddle?: CoatSha
           float stitch = mix(0.36, smoothstep(-0.18, 0.64, cos(866.0 * arc)),
             1.0 - smoothstep(0.001, 0.004, footprint));
           float wear = top * (1.0 - smoothstep(0.08, 0.29, abs(arc - 0.33)));
-          diffuseColor.rgb *= 0.66 + 0.42 * top + wear * (0.23 + 0.19 * wax) - 0.56 * seam * detail;
+          diffuseColor.rgb *= 0.66 + 0.27 * top + wear * (0.10 + 0.12 * wax) - 0.56 * seam * detail;
           diffuseColor.rgb += vec3(0.090, 0.060, 0.034) * seam * stitch * detail;
-          polish = 0.11 * wear - 0.05 * seam + 0.05 * top;
+          // The grippy seat scatters the sky more than a waxed strap.
+          // Only the patches rubbed by the rider take a slight polish.
+          polish = 0.055 * wear - 0.05 * seam - 0.17;
           relief = -0.0008 * seam;
         } else if (vStrap.x > 7.9) {
           vec2 cut = vStrap - vec2(8.0, 0.0);
@@ -103,6 +105,17 @@ export function workedLeather(color: string, roughness: number, saddle?: CoatSha
       `).replace("#include <roughnessmap_fragment>", `
         #include <roughnessmap_fragment>
         roughnessFactor += 0.21 * (wax - 0.5) + 0.12 * pores.r - 0.036 - polish;
+        if (vStrap.x > 8.9) roughnessFactor = max(0.56, roughnessFactor);
+      `).replace("#include <lights_physical_fragment>", `
+        #include <lights_physical_fragment>
+        if (vStrap.x > 8.9) {
+          // Fine fibres screen neighbouring facets at grazing angles.
+          // Keep some shine on the rubbed grain and the raised binding.
+          float rolled = 1.0 - smoothstep(0.003, 0.012, abs(vStrap.y));
+          float grain = 0.27 + 0.21 * wax + 0.10 * pores.g + 0.25 * rolled;
+          material.specularColor *= grain;
+          material.specularF90 *= 0.26 * grain + 0.12 * rolled;
+        }
       `).replace("#include <normal_fragment_maps>", `
         #include <normal_fragment_maps>
         vec3 dx = dFdx(-vViewPosition), dy = dFdy(-vViewPosition);
@@ -276,6 +289,7 @@ function cutSaddle() {
   // Raised welt around the cantle. Sample the seat itself so both sides
   // continue to agree with its rolled rear edge.
   const seatEdge: Point[] = [];
+  const seatOrigin = 9.404; // Start the pattern at U=9 on the rear edge (x=-0.404).
   const leather = seat.getAttribute("position");
   for (let i = 5; i < leather.count; i += 24) {
     seatEdge.push([leather.getX(i), leather.getY(i) + 0.002, leather.getZ(i) + 0.002]);
@@ -283,10 +297,15 @@ function cutSaddle() {
       const k = i - 5 + j;
       const dy = leather.getY(k) - leather.getY(i);
       const dz = Math.abs(leather.getZ(k)) - leather.getZ(i);
-      seat.attributes.uv.setXY(k, 9 + leather.getX(i) + 0.404, Math.sign(dy) * Math.hypot(dy, dz));
+      seat.attributes.uv.setXY(k, seatOrigin + leather.getX(i), Math.sign(dy) * Math.hypot(dy, dz));
     }
   }
   const welt = piping(seatEdge, 0.0053, 5);
+  // The rounded edge is sewn from the same hide. Give it the seat's
+  // coordinates so it shares its finish and the rider's moving shade.
+  for (let i = 0; i < welt.attributes.uv.count; i++) {
+    welt.attributes.uv.setXY(i, seatOrigin + welt.attributes.position.getX(i), 0.006 * (welt.attributes.uv.getY(i) - 0.5));
+  }
   // On the inside the flap lies on the number cloth; ahead of the cloth it
   // drapes onto the shoulder. Its head is tucked beneath the saddle skirt.
   const flap = new THREE.PlaneGeometry(1, 1, 14, 10);

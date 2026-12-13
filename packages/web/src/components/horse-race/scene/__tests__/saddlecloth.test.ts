@@ -4,6 +4,13 @@ import { saddleclothFor } from "../saddlecloth";
 import { boundPanel, saddleContact, shadeSaddle } from "../saddleFabric";
 import { CoatShade } from "../coatShade";
 import { JockeyArticulation } from "../jockeyPose";
+import { fitSaddle, workedLeather } from "../horseTack";
+
+// The ESM-only merge combines the two number panels after the leather
+// has been cut. A single panel suffices to exercise the seat geometry.
+jest.mock("three/examples/jsm/utils/BufferGeometryUtils.js", () => ({
+  mergeGeometries: ([left]: THREE.BufferGeometry[]) => left.clone(),
+}));
 
 describe("race saddlecloth", () => {
   it("joins at the spine and keeps both rear bindings outside the croup", () => {
@@ -96,6 +103,44 @@ describe("race saddlecloth", () => {
       expect(shader.uniforms.uRider.value[8]).toBe(pose.sides[1].ankle.position);
       expect(shader.vertexShader.includes("attribute float contact")).toBe(cloth);
     }
+  });
+
+  it("鞍の座面と左右の玉縁を同じ革で仕立て、騎手の腰と脚で空からの光を遮る", () => {
+    const shade = new CoatShade();
+    shade.bind(new JockeyArticulation(new THREE.Group(), 18).sides);
+    const body = new THREE.Group();
+    const leather = workedLeather("#332018", 0.53, shade);
+    const iron = new THREE.MeshStandardMaterial();
+    fitSaddle(body, (g, m) => new THREE.Mesh(g, m), leather, iron);
+    const seat = body.children.filter((part): part is THREE.Mesh => {
+      if (!(part instanceof THREE.Mesh) || part.material !== leather) return false;
+      part.geometry.computeBoundingBox();
+      return part.geometry.boundingBox!.min.x < -0.38 && part.geometry.boundingBox!.max.x > 0.24;
+    });
+    expect(seat).toHaveLength(3);
+    for (const part of seat) {
+      const { uv, position } = part.geometry.attributes;
+      let error = 0;
+      for (let i = 0; i < uv.count; i++) {
+        error = Math.max(error, Math.abs(uv.getX(i) - position.getX(i) - 9.404));
+      }
+      expect(error).toBeLessThan(0.00001);
+    }
+    const shader = { ...THREE.ShaderLib.standard, uniforms: {} } as Parameters<typeof shadeSaddle>[0];
+    leather.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
+    expect(shader.vertexShader).toContain("uMounted && uv.x > 8.9");
+    expect(shader.vertexShader).toContain("vTackShade = seatCover(transformed, normal)");
+    const fragment = shader.fragmentShader;
+    expect(fragment).toContain("if (vStrap.x > 8.9) roughnessFactor = max(");
+    // Apply the grazing response after Three sets the default reflectance
+    // and before either the sun or the sky samples it.
+    const response = fragment.indexOf("material.specularF90 *=");
+    expect(response).toBeGreaterThan(fragment.indexOf("#include <lights_physical_fragment>"));
+    expect(response).toBeLessThan(fragment.indexOf("#include <lights_fragment_begin>"));
+    expect(shader.uniforms.uRider).toBe(shade.uRider);
+    for (const part of body.children) if (part instanceof THREE.Mesh) part.geometry.dispose();
+    leather.dispose();
+    iron.dispose();
   });
 
   it("separates the race colors from the runner's cap", () => {
