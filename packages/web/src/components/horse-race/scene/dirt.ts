@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { DIRT_1200_TURF_END, DIRT_ENTRY_SKEW } from "../../../utils/trackPath";
 import { createSandRelief, createSandWear } from "./courseRelief";
+import { STALL_WEAR_GLSL } from "./stallWear";
 import { HOOF_MARKS_GLSL } from "./hoofMarks";
 import { getNoise3D, NOISE3D_GLSL } from "./noise3d";
 import { createSandHarrow, HARROW_LENGTH, HARROW_SPAN } from "./sandHarrow";
@@ -36,7 +37,10 @@ const SAND = /* glsl */ `
 
   float edge = 1.0 - smoothstep(halfWidth - 1.14, halfWidth, abs(track.y));
   float line = (0.09 + 0.91 * smoothstep(-4.5, halfWidth - 4.1, track.y + 2.6 * (rut.r - 0.5))) * edge;
+  float press = stallWear(xz, earth.rg) * edge;
+  line += (1.0 - line) * press;
   float churn = smoothstep(0.30, 0.68, 0.37 * rut.r + 0.33 * rake.g + 0.30 * grit.g) * line;
+  churn = max(churn, press * (0.54 + 0.46 * grit.g));
   // A roller pass survives in patches. Loose sand obscures the
   // grooves even in the lanes untouched by hooves.
   float intact = smoothstep(0.31, 0.73, 0.34 * earth.g + 0.45 * rake.g + 0.21 * grit.g);
@@ -190,7 +194,7 @@ export function createDirtMaterial(uniforms: CourseUniforms, options: {
       varying vec4 vRaceCoord;
       varying vec3 vWorld;
     ` +
-      NOISE3D_GLSL + SURFACE_GLSL + TURF_PATCH_COORD_GLSL + SAND_VERGE_GLSL + HOOF_MARKS_GLSL +
+      NOISE3D_GLSL + SURFACE_GLSL + STALL_WEAR_GLSL + TURF_PATCH_COORD_GLSL + SAND_VERGE_GLSL + HOOF_MARKS_GLSL +
       surfaceShadow(shader.fragmentShader)
         .replace("#include <map_fragment>", SAND)
         .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>

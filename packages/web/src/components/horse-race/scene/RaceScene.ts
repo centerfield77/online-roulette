@@ -38,6 +38,7 @@ import { PATROL_TOWER_X } from "./infieldLayout";
 import { acquireNoise3D, releaseNoise3D } from "./noise3d";
 import { CinemaGradePass, CinematicBlurPass, DepthFogPass, LayerOverlayPass, LensFlarePass } from "./postprocess";
 import { createRustyMetalMaterial } from "./rust";
+import { placeStallWear } from "./stallWear";
 import { CLEAR_SKY, OVERCAST_SKY, overcastAmount } from "./surfaceCommon";
 import { loadGateModel, releaseGateDetail, StartingGate, type GateModel } from "./startingGate";
 import { furlongLayout, FurlongPoles } from "./furlongPole";
@@ -1356,6 +1357,7 @@ export class RaceScene {
     const previous = this.gate;
     this.gate = new StartingGate(this.lanes, this.laneWidth, this.gateModel, this.horses.map(horse => horse.spec.number));
     placeOnTrack(this.gate.group, this.startX, 0, 0, this.path);
+    placeStallWear(this.environment.uniforms, this.gate.group, this.lanes, this.laneWidth);
     this.courseExtras?.placeGateCrew(this.gate.group, this.lanes, this.laneWidth, this.halfWidth);
     this.courseEquipment.add(this.gate.group);
     receiveStandShadow(this.gate.group, this.environment.uniforms);

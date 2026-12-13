@@ -4,6 +4,7 @@ import type { GroundContact } from "./groundContact";
 import { TurfContact } from "./turfContact";
 import { surfaceShadow } from "./surfaceShadow";
 import { createBladeAtlas } from "./courseRelief";
+import { STALL_WEAR_GLSL } from "./stallWear";
 import { HOOF_MARKS_GLSL } from "./hoofMarks";
 import { getNoise3D, NOISE3D_GLSL } from "./noise3d";
 import { COURSE_UNIFORMS_GLSL, SKY_GLSL, SURFACE_GLSL, WET_REFLECTION_GLSL, WIND_GLSL, type CourseUniforms } from "./surfaceCommon";
@@ -13,6 +14,7 @@ import { CUT_PIGMENT_GLSL, MOWING_GLSL, TURF_COVER_GLSL } from "./turfCover";
 // The lower surface and the tips must agree on where dense and sparse
 // groups lie. Use world coordinates so a camera cut can't move the roots.
 const SWARD_GLSL = /* glsl */ `
+  ${STALL_WEAR_GLSL}
   uniform sampler2D uTurfWear;
   // On a long lens the tips merge into a patch of light. Project the
   // moving nap onto both the physical leaves and the cut surface, with
@@ -128,9 +130,13 @@ const TURF_COLOR = /* glsl */ `
 
   float traffic = turfMargin(vRaceCoord.z, cover.patchiness.g);
   float line = laneLoad(track.y, cover.patchiness.r, vRaceTangent, runs);
+  float press = stallWear(xz, cover.patchiness);
+  line += (1.0 - line) * press;
   vec2 strikes = oldStrikes(xz, track.y, vRaceTangent, cover.patchiness) * survivingPrint(line);
   float wear = line * (0.08 + 0.92 * pressedLane(runs, cover.rootDensity));
   float trampled = wear * smoothstep(0.23, 0.69, 0.47 * thatch.r + 0.30 * runs.g + 0.23 * (1.0 - thatch.b));
+  wear = max(wear, press);
+  trampled = max(trampled, press * (0.52 + 0.48 * thatch.g));
   // Filter out the narrow shoe groove before the larger depression.
   // Only a broken lip or a fresh cut through the roots exposes soil.
   vec2 span = fwidth(track);
@@ -403,6 +409,7 @@ const BLADE_VERTEX = /* glsl */ `
   } else {
     worn = racingTraffic(root.y, patchGrowth.r) * edgeCover * (0.22 + 0.78 * (1.0 - clump));
   }
+  worn = max(worn, stallWear(anchor.xz, patchGrowth.rg) * edgeCover);
   float angle = aBlade.w * 6.28318;
   vec2 axis = vec2(cos(angle), sin(angle));
   vec2 across = axis * position.x * uBladeWidth * (13.3 + 6.3 * aBlade.z) * smoothstep(0.0, 0.50, coverage);

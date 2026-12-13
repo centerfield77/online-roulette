@@ -22,6 +22,8 @@ export interface CourseUniforms {
   uCloudDrift: { value: THREE.Vector4 };
   /** 平行光源のシャドウマップが覆う幅と奥行き（m） */
   uShadowSpan: { value: THREE.Vector2 };
+  uStallFrame: { value: THREE.Vector4 };
+  uStallGrid: { value: THREE.Vector2 };
   /** 遠くのラチの影。コース上でラチがある区画だけに画像を割り当てる。 */
   uRailArea: { value: THREE.Vector4 };
   uRailCells: { value: THREE.DataTexture | null };
@@ -48,6 +50,8 @@ export const createCourseUniforms = (sunDirection: THREE.Vector3): CourseUniform
   uCloudCover: { value: CLEAR_SKY.cloudCover },
   uCloudDrift: { value: new THREE.Vector4(0, 0, 0, 0) },
   uShadowSpan: { value: new THREE.Vector2() },
+  uStallFrame: { value: new THREE.Vector4() },
+  uStallGrid: { value: new THREE.Vector2() },
   uRailArea: { value: new THREE.Vector4(0, 0, 0, 0) },
   uRailCells: { value: null },
   uRailAtlas: { value: null },
