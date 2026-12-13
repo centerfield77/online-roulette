@@ -94,6 +94,38 @@ it("keeps the mouth corners and cheek facing forwards under a hard clench", () =
   material.dispose();
 });
 
+it.each([-1, 0, 1])("keeps the lip opening inside the jaw hinge under pressure, profile %i", profile => {
+  const face = faceShape(new THREE.Vector3(-profile, profile, profile));
+  const { position, lipLine, uv } = face.attributes;
+  const [breath, clench] = face.morphAttributes.position!;
+  let hinge = 0, upper = 0, lower = 0, held = 0;
+  const lift = [0, 0];
+  for (let i = 0; i < position.count; i++) {
+    const z = uv.getY(i), fromSeam = uv.getX(i) - lipLine.getX(i);
+    if (position.getX(i) < 0.080 || Math.abs(z) > 0.018) continue;
+    const drop = position.getY(i) - breath.getY(i);
+    const press = clench.getY(i) - position.getY(i);
+    if (Math.abs(z) < 0.008) {
+      if (Math.abs(fromSeam) < 0.0008) hinge = Math.max(hinge, drop);
+      if (fromSeam > 0.003) upper = Math.max(upper, drop);
+      if (fromSeam < -0.005 && fromSeam > -0.007) {
+        lower = Math.max(lower, drop);
+        held = Math.max(held, press);
+      }
+    } else if (fromSeam > 0.008 && fromSeam < 0.018) {
+      const side = z > 0 ? 1 : 0;
+      lift[side] = Math.max(lift[side], press);
+    }
+  }
+  expect(hinge).toBeGreaterThan(0.001);
+  expect(hinge).toBeLessThan(0.006);
+  expect(upper).toBeLessThan(0.0002);
+  expect(lower).toBeGreaterThan(0.009);
+  expect(held).toBeGreaterThan(0.0006);
+  expect(Math.sign(lift[1] - lift[0])).toBe(profile);
+  face.dispose();
+});
+
 it.each([-1, 0, 1])("moves the jaw and cheeks independently on rider profile %i", profile => {
   const face = faceShape(new THREE.Vector3(profile, -profile, profile));
   const mesh = new THREE.Mesh(face, new THREE.MeshBasicMaterial());
