@@ -9,7 +9,6 @@ import { createFinishTiming } from "./finishTiming";
 import type { ClothFlags } from "./clothFlag";
 import { createFlagMaterial, createFlagUniforms } from "./flag";
 import { createFlagCloth } from "./flagTextures";
-import { FINISH_X } from "./environment";
 import { loadModel, takeNode, type ModelNode } from "./models";
 import { createRustyMetalMaterial } from "./rust";
 import { createTrackCamera } from "./trackCamera";
@@ -65,9 +64,6 @@ function finishCrest() {
   });
   return geometry.translate(0, 5.60, 0.046);
 }
-
-/** パトロールタワーを立てる x（内馬場側。ほかの備品はここを避けて置く） */
-export const PATROL_TOWER_X = [FINISH_X + 90, FINISH_X - 260, FINISH_X - 520];
 
 export interface CoursePropModels {
   furlongPole: ModelNode;

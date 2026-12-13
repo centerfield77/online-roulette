@@ -1,9 +1,9 @@
 import * as THREE from "three";
 import { planBroadcast } from "../../../../utils/raceCamera";
-import { DIRT_HALF_WIDTH, FINISH_S, NAKAYAMA_DIRT, nearestCoursePoint, racePathFor } from "../../../../utils/trackPath";
+import { DIRT_HALF_WIDTH, FINISH_S, NAKAYAMA_DIRT, nearestCoursePoint, racePathFor, tracksideOffset } from "../../../../utils/trackPath";
 import { createInfield } from "../infield";
 import {
-  chaseBeamHeight, chaseOffset, infieldMap, mapArea, racePlantings, serviceBuildings,
+  chaseBeamHeight, chaseOffset, infieldMap, mapArea, PATROL_TOWER_X, racePlantings, serviceBuildings,
   serviceOffset, serviceSpurs, vergeCoverOffset, vergeCoverRuns,
 } from "../infieldLayout";
 import { createCourseUniforms } from "../surfaceCommon";
@@ -202,7 +202,41 @@ it("grounds both eaves of the service buildings and leaves their loading bays cl
   }
 });
 
-it("keeps trees clear of the low backstretch and bend cameras", () => {
+it.each(["turf", "dirt"] as const)("keeps the %s third turn in view past the patrol towers", surface => {
+  const path = racePathFor(surface, 1200);
+  const { cuts } = planBroadcast(path, 1200);
+  // course_props.py: the aerial is at 14.04 m. A square around the
+  // rotated feet also covers the roof at every orientation.
+  const towers = PATROL_TOWER_X.map(s => {
+    const p = NAKAYAMA_DIRT.pointAt(s, tracksideOffset(NAKAYAMA_DIRT, s, DIRT_HALF_WIDTH + 9, 4.5));
+    return new THREE.Box3(
+      new THREE.Vector3(p.x - 1.6, p.y - 0.3, p.z - 1.6),
+      new THREE.Vector3(p.x + 1.6, p.y + 14.1, p.z + 1.6)
+    );
+  });
+  const sight = new THREE.Ray();
+  const hit = new THREE.Vector3();
+  for (const [i, cut] of cuts.entries()) {
+    if (cut.shot !== "thirdTurn" && cut.shot !== "fourthTurn") continue;
+    sight.origin.copy(cut.position);
+    // The tail of the field can still be on the preceding section.
+    for (let s = cut.from - 36; s <= cuts[i + 1].from; s += 1) {
+      for (const lateral of [-11, -6, 0, 6, 11]) {
+        const horse = path.pointAt(s, lateral);
+        for (const height of [0, 1.5, 3]) {
+          sight.direction.set(horse.x, horse.y + height, horse.z).sub(sight.origin);
+          const distance = sight.direction.length();
+          sight.direction.normalize();
+          for (const tower of towers) {
+            if (sight.intersectBox(tower, hit)) expect(sight.origin.distanceTo(hit)).toBeGreaterThan(distance);
+          }
+        }
+      }
+    }
+  }
+});
+
+it("keeps trees clear of the backstretch and bend cameras", () => {
   const foliage = trees.map(tree => ({
     ...tree, top: tree.height + Math.max(0, nearestCoursePoint(tree.x, tree.z).y),
   }));

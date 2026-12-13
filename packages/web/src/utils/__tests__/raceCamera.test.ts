@@ -99,6 +99,24 @@ describe("中山の中継カメラ", () => {
 });
 
 describe("望遠で馬群を追うときの構図", () => {
+  it.each(["turf", "dirt"] as const)("%sの残り600mをスタンドから捉え、向正面から3角まで画面上の進行方向を保つ", surface => {
+    for (const distance of [1200, 1600, 2000, 3200]) {
+      const path = racePathFor(surface, distance);
+      const { cuts } = planBroadcast(path, distance);
+      const bend = cutAt(cuts, FINISH_S - 600);
+      expect(bend.shot).toBe("thirdTurn");
+      expect(bend.position.z).toBeLessThan(0);
+      expect(bend.position.y).toBeGreaterThan(25);
+      for (const remaining of [690, 660, 620, 600, 580]) {
+        const s = FINISH_S - remaining;
+        const { position } = cutAt(cuts, s);
+        const p = path.pointAt(s);
+        const side = (position.z - p.z) * p.dirX - (position.x - p.x) * p.dirZ;
+        expect(side).toBeGreaterThan(0);
+      }
+    }
+  });
+
   it("芝1200mの外回りは、内馬場から先頭に寄り、合流は引きで映す", () => {
     const path = racePathFor("turf", 1200);
     const { cuts } = planBroadcast(path, 1200);

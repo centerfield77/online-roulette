@@ -1,4 +1,5 @@
-import { DIRT_HALF_WIDTH, NAKAYAMA_DIRT, NAKAYAMA_OUTER, nearestCoursePoint } from "../../../utils/trackPath";
+import { THIRD_TURN_CAMERA } from "../../../utils/raceCamera";
+import { DIRT_HALF_WIDTH, FINISH_S, NAKAYAMA_DIRT, NAKAYAMA_OUTER, nearestCoursePoint } from "../../../utils/trackPath";
 import { boundaryHouses } from "./courseBoundary";
 
 // The public infield lies behind the chase course. Keep the sightlines from
@@ -11,6 +12,9 @@ export const chaseOffset = serviceOffset + 3.64;
 export const chaseSegment = 4;
 export const bankRail = { from: 64, to: 164 };
 export const serviceSpurs = [50, 288] as const;
+// ダート内側のパトロールタワー。3角の合流を見るスタンドの望遠と
+// 4角の撮影台のどちらからも馬群を遮らないよう、奥の塔はカーブの後半に置く。
+export const PATROL_TOWER_X = [FINISH_S + 90, FINISH_S - 260, FINISH_S - 368];
 export const chaseBeamHeight = 0.89;
 const chasePoint = (s: number) => NAKAYAMA_DIRT.pointAt(s, chaseOffset);
 // Each station is the end of a segment. Preserve the turnout every
@@ -135,6 +139,18 @@ export function racePlantings() {
       if (z < 250 && serviceSpurs.some(road => Math.abs(x - road) < 4)) continue;
       trees.push({ x, z, height: Math.min(3.8, tree.height * (0.11 + 0.20 * random())), shrub: true });
     }
+  }
+  // The two groves at the west end of the infield slope down towards
+  // the bend. Keep the sightline from the top of the stand to the inside
+  // of the dirt course open. Prune the original planting after seeding
+  // its undergrowth so other stands of trees keep their positions.
+  for (const tree of trees) {
+    if (tree.shrub || tree.x < -85 || tree.x > 9 || tree.z < 112 || tree.z > 227) continue;
+    const clearance = nearestCoursePoint(tree.x, tree.z).clearance;
+    const range = Math.hypot(tree.x - THIRD_TURN_CAMERA.x, tree.z - THIRD_TURN_CAMERA.z);
+    // Leave room for the grade and the branches above the crown.
+    const canopy = THIRD_TURN_CAMERA.y * clearance / (clearance + range);
+    tree.height = Math.min(tree.height, Math.max(3.2, (canopy - 2.3) * 0.85));
   }
   // ターフビジョン裏の植栽。高さを変えながら通路（z=117、半幅4m）の手前に根元を収める。
   for (const [x, z, height] of [

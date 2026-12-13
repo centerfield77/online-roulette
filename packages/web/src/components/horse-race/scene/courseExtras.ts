@@ -1,5 +1,4 @@
 import * as THREE from "three";
-import { PATROL_TOWER_X } from "./courseProps";
 import { DIRT_HALF_WIDTH, NAKAYAMA_DIRT, NAKAYAMA_OUTER, nearestCoursePoint, tracksideOffset, type CoursePath } from "../../../utils/trackPath";
 import { patrolTowerShade } from "./sceneryShade";
 import { TRACK, COURSE_END, COURSE_START, FINISH_X, POND, STANDS, TRACK_HALF_WIDTH, sceneryGroundY, trackMatrix, VISION_BASE } from "./environment";
@@ -12,7 +11,7 @@ import { centroidColors } from "./centroidColors";
 import { createInfieldBed, hedgeBatches, seatHedge, seatPlanting, shadePlanter, softenCanopy } from "./coursePlanting";
 import { hedgeShade, staggerHedgeJoints } from "./hedgeProfile";
 import { createInfield } from "./infield";
-import { serviceSpurs } from "./infieldLayout";
+import { PATROL_TOWER_X, serviceSpurs } from "./infieldLayout";
 import { createGateCrew } from "./gateCrew";
 import { gateStaffLayout } from "./gateStaffLayout";
 import { cullStaticBatch } from "./staticBatch";

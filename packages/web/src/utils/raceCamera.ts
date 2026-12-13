@@ -19,6 +19,9 @@ export interface BroadcastCut {
   position: Point3;
 }
 
+// 3角の合流を見下ろすスタンド上の中継席。内馬場の植栽も同じ視線に合わせる。
+export const THIRD_TURN_CAMERA = { x: FINISH_S - 184, y: 34, z: -24 } as const;
+
 /** 進路と残距離から中継区間を決める。途中の決勝線通過はスタンドを背景にした引きで見せる。 */
 function sector(p: TrackPoint, start: number, s: number, line: TrackPoint): RaceShot {
   if (s - start < 19) return "start";
@@ -98,8 +101,10 @@ export function planBroadcast(course: CoursePath, distance: number, fieldSize = 
       case "standPass": position = { x: line.x - 70, y: line.y + 9.5, z: 71 }; break;
       case "backstretch": position = tripod(course, stationS, 57, 10); break;
       case "backstretchClose": position = tripod(course, (from + until) * 0.5 + 26, 59, 5.6); break;
-      case "firstTurn":
-      case "thirdTurn": position = tripod(course, stationS, -28, 9.4); break;
+      case "firstTurn": position = tripod(course, stationS, -28, 9.4); break;
+      // 2023年スプリンターズSの残り600m付近。向正面と同じ進行方向の
+      // まま、スタンドの4角寄りから外回りの合流と後続まで見渡す。
+      case "thirdTurn": position = { ...THIRD_TURN_CAMERA }; break;
       case "fourthTurn": position = tripod(course, until - 8, -30, 12.5); break;
       case "headOn": position = tripod(course, FINISH_S - 128, -19.5, 4.9); break;
       case "finish": position = { x: line.x, y: line.y + 8.8, z: -35.5 }; break;
