@@ -179,11 +179,26 @@ export function createDirtMaterial(uniforms: CourseUniforms, options: {
             vec2 uv = (vWorld.xz + (filmNormal.xz - n.xz) * 0.32) * uMirrorUv.z + uMirrorUv.xy;
             visibility -= texture2D(uMirror, uv).r * 0.94;
           }
-          // The far bank and low rail cut the sky at grazing incidence.
-          // Shorter views into the water retain the colour of the bottom.
-          float openSky = smoothstep(0.015, 0.14, dot(toEye, n));
-          float gloss = (puddle * 0.44 + damp * 0.12 + uWetness * 0.024) * mix(0.62, 1.0, openSky);
-          outgoingLight = wetReflection(outgoingLight, vWorld, filmNormal, gloss * visibility);
+          // Project the reflection onto the opposite rail. Near the far
+          // edge a grazing ray sees the turf and the dark bank instead of
+          // open sky. A ray leaving a foreground puddle clears the rail.
+          vec3 ray = reflect(-toEye, filmNormal);
+          float across = dot(ray.xz, side);
+          float run = (halfWidth - clamp(across * 9.0, -1.0, 1.0) * track.y) / max(0.11, abs(across));
+          float altitude = dot(ray, n) * run;
+          // The open infield (+lateral) leaves more sky visible between
+          // the posts than the tree line and grandstand on the outer side.
+          float infield = smoothstep(-0.16, 0.26, across);
+          float bankShade = (1.0 - smoothstep(0.22, 2.34, altitude))
+            * (1.0 - smoothstep(0.095, 0.22, dot(toEye, n))) * (1.0 - 0.73 * infield);
+          vec3 verge = mix(vec3(0.042, 0.071, 0.044), vec3(0.129, 0.166, 0.132), earth.r);
+          vec3 reflected = mix(skyColor(ray), verge, bankShade * (0.95 - 0.23 * puddle));
+          float fresnel = 0.02 + 0.98 * pow(1.0 - clamp(dot(toEye, filmNormal), 0.0, 1.0), 5.0);
+          float gloss = puddle * 0.44 + damp * 0.12 + uWetness * 0.024;
+          // The standard environment probe also sees an unobstructed sky.
+          // Occlude its specular contribution, preserving the sand below.
+          outgoingLight -= totalSpecular * (0.88 * uWetness * bankShade);
+          outgoingLight = mix(outgoingLight, reflected, fresnel * gloss * visibility);
           outgoingLight *= 1.0 - 0.38 * puddle * (1.0 - visibility);
           #include <opaque_fragment>`);
   };
