@@ -1,6 +1,31 @@
 import * as THREE from "three";
 import { NECK_ANGLE } from "../horseAnatomy";
-import { HorseMane, ManeContact } from "../horseMane";
+import { groomedMane, HorseMane, ManeContact } from "../horseMane";
+
+it("draws both sides of the dense mane before sparse tips without relying on multisampling", () => {
+  const map = new THREE.Texture();
+  const material = groomedMane("#130b04", "#54381a", map, new ManeContact());
+  const mane = new HorseMane(47, material);
+  expect(material.transparent).toBe(true);
+  expect(material.forceSinglePass).toBe(true);
+  expect(material.depthWrite).toBe(true);
+  for (const { geometry } of [mane.crest, mane.forelock]) {
+    const layers = geometry.getAttribute("hairRibbon");
+    const seen = new Set<number>();
+    const index = geometry.getIndex()!;
+    let previous = -1;
+    for (let i = 0; i < index.count; i++) {
+      const layer = layers.getZ(index.getX(i));
+      if (layer < previous) throw Error("A translucent lock would occlude the dense layer");
+      seen.add(layer);
+      previous = layer;
+    }
+    expect([...seen]).toEqual([-1, 0, 1]);
+    geometry.dispose();
+  }
+  material.dispose();
+  map.dispose();
+});
 
 // The hair map runs from root (v = 1) to tip (v = 0).
 function sample(mesh: THREE.Mesh, v: number) {

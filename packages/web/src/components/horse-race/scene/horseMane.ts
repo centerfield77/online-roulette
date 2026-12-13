@@ -27,7 +27,7 @@ export function groomedMane(color: string, body: string, map: THREE.Texture, con
     vertexColors: true, roughness: 0.67, specularIntensity: 0.24,
     sheen: 0.26, sheenRoughness: 0.75,
     sheenColor: new THREE.Color(color).lerp(new THREE.Color("#8b776b"), 0.48),
-    map, alphaTest: 0.19, alphaToCoverage: true, side: THREE.DoubleSide,
+    map, alphaTest: 0.19, transparent: true, side: THREE.DoubleSide, forceSinglePass: true,
   });
   material.onBeforeCompile = shader => {
     centroidColors(shader);
@@ -72,16 +72,20 @@ export function groomedMane(color: string, body: string, map: THREE.Texture, con
       float density = mix(sampledDiffuseColor.a, 1.0, roots);
       density *= 1.0 - rim * (0.68 + 0.31 * split);
       density *= 1.0 - split * (0.24 + 0.46 * tips) * (1.0 - tuft);
-      // Gradually lose the sparse flyaways below a pixel. Keep the solid
-      // underlayer in wider shots. Alpha-to-coverage resolves the edges.
-      float fine = (1.0 - smoothstep(0.70, 2.46, footprint)) * (0.82 - 0.18 * tips);
-      diffuseColor.a = density * mix(1.0, fine, fineHair);
+      // Preserve fractional coverage on a pan even without MSAA. The
+      // opaque roots are submitted first, then locks, then loose hairs.
+      float area = min(1.0, 1.45 / max(0.001, footprint));
+      float fine = (0.82 - 0.18 * tips) * area;
+      float strand = mix(density, sampledDiffuseColor.a * (1.0 - 0.52 * tips),
+        0.73 * smoothstep(0.39, 1.68, footprint));
+      diffuseColor.a = max(base * (1.0 - 0.52 * rim),
+        strand * mix(sqrt(area), fine, fineHair));
       diffuseColor.rgb *= 0.79 + sampledDiffuseColor.g * 0.49 - 0.25 * roots + 0.20 * tuft;
     `).replace("#include <alphatest_fragment>", `
-      diffuseColor.a = smoothstep(alphaTest - 0.08, alphaTest + 0.57, diffuseColor.a);
-      // Large targets may run without multisampling. Don't write depth
-      // for stray fragments too faint to cover a single MSAA sample.
-      if (diffuseColor.a < 0.12) discard;
+      float coverage = clamp(diffuseColor.a, 0.0, 1.0);
+      diffuseColor.a = mix(coverage, smoothstep(0.09, 0.86, coverage),
+        max(undercoat, 0.59 * (1.0 - fineHair)));
+      if (diffuseColor.a < 0.04) discard;
     `).replace("#include <normal_fragment_begin>", `
       #include <normal_fragment_begin>
       // Project the rest normal across the bent lock. A bundle of round
@@ -144,7 +148,10 @@ function crestSection(x: number) {
 // Bake rest and swept shapes separately. Wind lifts and straightens the
 // same lock around the neck rather than pulling its tip through the skin.
 function locks(seed: number, forelock: boolean) {
-  const positions: number[] = [], colors: number[] = [], uvs: number[] = [], indices: number[] = [];
+  const positions: number[] = [], colors: number[] = [], uvs: number[] = [];
+  // Keep vertex and morph order stable, but lay down both sides of
+  // the dense crest before a translucent wisp can write depth over it.
+  const layers: [number[], number[], number[]] = [[], [], []];
   const ribbons: number[] = [];
   const draft: number[] = [], waveA: number[] = [], waveB: number[] = [], wind: number[] = [];
   const shoulderSin: number[] = [], shoulderCos: number[] = [], stream: number[] = [];
@@ -154,6 +161,7 @@ function locks(seed: number, forelock: boolean) {
 
   function layer(side: number, count: number, kind: "locks" | "under" | "wisps" | "poll") {
     const wisps = kind === "wisps", under = kind === "under", behindEars = kind === "poll";
+    const indices = layers[under ? 0 : wisps ? 2 : 1];
     const steps = under ? 5 : wisps ? 6 : 8;
     for (let i = 0; i < count; i++) {
       const u = (i + 0.06 + 0.88 * random()) / count, span = Math.sin(u * Math.PI);
@@ -294,7 +302,7 @@ function locks(seed: number, forelock: boolean) {
   }
   g.setAttribute("freeHair", free);
   g.setAttribute("hairRibbon", new THREE.Int8BufferAttribute(ribbons, 3, true));
-  g.setIndex(indices);
+  g.setIndex(layers.flat());
   g.computeVertexNormals();
   g.morphTargetsRelative = true;
   const shapes = [draft, waveA, waveB, wind];
