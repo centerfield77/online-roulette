@@ -76,3 +76,33 @@ export function sewSleeve(torso: THREE.Mesh, sleeve: THREE.BufferGeometry, chest
   }
   sleeve.computeVertexNormals();
 }
+
+/** Gather a little extra cloth on the outside of the upper arm as the
+ * elbow bends. Bake both silhouettes before splitting the print seam, so
+ * normals and shadows follow the cloth and the armhole stays sewn shut. */
+export function gatherSleeve(sleeve: THREE.BufferGeometry, side: number, seed: number) {
+  const { position, normal, uv } = sleeve.attributes;
+  const bent = sleeve.clone();
+  const target = bent.attributes.position;
+  const phase = (seed % 29) * 0.13;
+  const p = new THREE.Vector3(), n = new THREE.Vector3();
+  for (let i = 0; i < position.count; i++) {
+    const s = (0.390 - uv.getY(i)) / 0.386;
+    if (s <= 0.16 || s >= 0.56) continue;
+    const a = 2 * Math.PI * uv.getX(i);
+    const exposed = THREE.MathUtils.smoothstep(side * Math.sin(a), -0.47, 0.62);
+    const loose = exposed * THREE.MathUtils.smoothstep(s, 0.16, 0.29)
+      * (1 - THREE.MathUtils.smoothstep(s, 0.32, 0.56));
+    const fold = 32 * s + 1.8 * Math.cos(a + 6 * s) + phase;
+    n.fromBufferAttribute(normal, i);
+    p.fromBufferAttribute(position, i).addScaledVector(n, loose * (0.005 + 0.0035 * Math.cos(fold)));
+    position.setXYZ(i, p.x, p.y, p.z);
+    p.addScaledVector(n, loose * (0.004 + 0.006 * Math.sin(fold)));
+    target.setXYZ(i, p.x, p.y, p.z);
+  }
+  sleeve.computeVertexNormals();
+  bent.computeVertexNormals();
+  sleeve.morphAttributes.position = [target];
+  sleeve.morphAttributes.normal = [bent.attributes.normal];
+  bent.dispose();
+}

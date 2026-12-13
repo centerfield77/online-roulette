@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { contour, sweptForm } from "../horseAnatomy";
 import { BREECHES_SIDES } from "../jockeyBreeches";
-import { armholeVertex, cutArmholes, sewSleeve, SLEEVE_SIDES } from "../jockeySilks";
+import { armholeVertex, cutArmholes, gatherSleeve, sewSleeve, SLEEVE_SIDES } from "../jockeySilks";
 
 it("sews a matching sleeve around every open edge of both shoulders", () => {
   const chest = new THREE.Bone();
@@ -40,4 +40,30 @@ it("sews a matching sleeve around every open edge of both shoulders", () => {
   }
   expect(edges.size).toBe(0);
   torso.geometry.dispose();
+});
+
+it.each([-1, 1])("gathers sleeve %i away from the body without shifting its seams", side => {
+  const sleeve = sweptForm([[0, 0, side * 0.2, 0.07, 0.065], [0, -0.26, side * 0.2, 0.05, 0.05],
+    [0.15, -0.46, side * 0.2, 0.035, 0.035]], SLEEVE_SIDES);
+  const { uv, position } = sleeve.attributes;
+  const original = position.clone();
+  for (let i = 0; i < uv.count; i++) uv.setY(i, 0.004 + 0.386 * uv.getY(i));
+  gatherSleeve(sleeve, side, 27);
+  const [flexed] = sleeve.morphAttributes.position!;
+  const [normals] = sleeve.morphAttributes.normal!;
+  const rest = new THREE.Vector3(), bent = new THREE.Vector3();
+  let travel = 0;
+  for (let i = 0; i < uv.count; i++) {
+    rest.fromBufferAttribute(position, i);
+    bent.fromBufferAttribute(flexed, i);
+    if (uv.getY(i) > 0.389 || uv.getY(i) < 0.16 || side * rest.z <= 0.15) {
+      expect(rest).toEqual(new THREE.Vector3().fromBufferAttribute(original, i));
+      expect(bent).toEqual(rest);
+    }
+    travel = Math.max(travel, rest.distanceTo(bent));
+  }
+  expect(normals.array.every(Number.isFinite)).toBe(true);
+  expect(travel).toBeGreaterThan(0.004);
+  expect(travel).toBeLessThanOrEqual(0.0101);
+  sleeve.dispose();
 });

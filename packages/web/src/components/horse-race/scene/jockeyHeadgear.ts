@@ -65,13 +65,18 @@ export function helmetCover() {
     const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
     const a = Math.atan2(z, x);
     const seam = Math.pow(Math.abs(Math.cos(a * 3)), 80);
-    const tension = Math.sin(a * 23 + 2 * y) * (1 - THREE.MathUtils.smoothstep(y, 0.0, 0.36));
+    // The cover is held down by the band. The loose cloth just above it
+    // gathers into uneven pleats, leaving the fitted edge and button fixed.
+    const nearBand = THREE.MathUtils.smoothstep(y, 0, 0.12) * (1 - THREE.MathUtils.smoothstep(y, 0.15, 0.65));
+    const tension = Math.sin(a * 19 + 1.5 * Math.cos(5 * a + 3 * y) + 2 * y) * nearBand;
     // Bias-cut cloth tightens across the crown. Each seam has a soft
     // raised fold either side of the pressed join near the elastic.
     const flank = Math.cos(3 * a) ** 32;
     const gather = 0.56 + 0.44 * (1 - THREE.MathUtils.smoothstep(y, 0.18, 0.96));
-    const radius = 1 + 0.014 * tension + (0.024 * flank - 0.048 * seam) * gather;
-    p.setXYZ(i, x * radius * 0.132, 0.139 * y + 0.015 * x - 0.005 * z * z,
+    // Ease the crown above the temples and flatten the dome a little.
+    const rise = Math.max(0, y) * (1 - y);
+    const radius = 1 + 0.023 * tension + (0.021 * flank - 0.044 * seam) * gather + 0.124 * rise;
+    p.setXYZ(i, x * radius * 0.132 - 0.014 * rise, 0.139 * y + 0.015 * x - 0.005 * z * z + 0.010 * rise,
       z * radius * 0.119);
   }
   shell.computeVertexNormals();
