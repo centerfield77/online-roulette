@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { racePlantings } from "./infieldLayout";
+import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 import { canopyExposure } from "./sceneryShade";
 import { COURSE_UNIFORMS_GLSL, WIND_GLSL, type CourseUniforms } from "./surfaceCommon";
 import { LEAF_EDGE_GLSL, TREE_CROWN_GLSL } from "./treeCrown";
@@ -9,12 +10,12 @@ import { LEAF_EDGE_GLSL, TREE_CROWN_GLSL } from "./treeCrown";
 function foliageMaterial(atlas: THREE.Texture, uniforms: CourseUniforms) {
   const material = new THREE.MeshBasicMaterial({ map: atlas, alphaTest: 0.32, alphaToCoverage: true, side: THREE.DoubleSide });
   material.onBeforeCompile = shader => {
-    Object.assign(shader.uniforms, uniforms);
+    Object.assign(shader.uniforms, uniforms, noise3DUniform());
     shader.vertexShader = COURSE_UNIFORMS_GLSL + WIND_GLSL + TREE_CROWN_GLSL + `
       attribute vec4 spray;
       attribute vec2 canopySun;
       varying vec3 vTint;
-      varying vec3 vTip;
+      varying vec4 vTip;
       varying float vCrown;
     ` + shader.vertexShader
       .replace("#include <uv_vertex>", `
@@ -27,8 +28,10 @@ function foliageMaterial(atlas: THREE.Texture, uniforms: CourseUniforms) {
         float u = mix(uv.x, 1.0 - uv.x, step(0.5, swing));
         // Keep the whole crown on the main stem. Draw lateral sprays from
         // either shoulder of the crown so they do not grow duplicate trunks.
-        float low = tile == 3.0 ? 0.17 : 0.213;
-        float high = tile == 3.0 ? 0.992 : 0.875;
+        // Include all the hanging tips. Cropping the atlas level with
+        // the first fork left a straight cut through the lower leaves.
+        float low = tile == 3.0 ? 0.052 : 0.127;
+        float high = tile == 3.0 ? 0.992 : 0.884;
         vec2 sampleUV = vec2(mix(0.006, 0.994, u), mix(low, high, uv.y));
         if (lateral > 0.0) {
           float edge = tile == 3.0 ? 0.08 : 0.006;
@@ -44,13 +47,16 @@ function foliageMaterial(atlas: THREE.Texture, uniforms: CourseUniforms) {
         vec2 right = vec2(dir.y, -dir.x);
         vec2 size = vec2(length(world[0].xyz), length(world[1].xyz));
         vec2 c = uv * 2.0 - 1.0;
-        vTip = vec3(c, lateral);
+        vTip = vec4(c, lateral, seed);
         vec3 lobe = crownRelief(uv, seed) * (0.83 * vCrown);
         float mound = max(0.0, 1.0 - dot(c, c) * 0.74) * (1.0 + 0.34 * lobe.z);
         float curl = sin(uv.x * 8.0 + seed * 17.0) * (0.075 - 0.034 * vCrown);
         float taper = (tile == 3.0 ? 0.21 : 0.08) * uv.y * uv.y;
+        // Only the foliage bows out from the branch. Keep the trunk
+        // pinned at the fork when the camera sees it from another side.
+        float bow = mix(smoothstep(0.0, 0.39, uv.y), 1.0, lateral);
         p.xz += right * size.x * (0.5 * c.x * (1.0 - taper) + (swing - 0.5) * uv.y * 0.17 + lobe.x)
-              + dir * (size.x * 0.18 * mound);
+              + dir * (size.x * 0.22 * mound * bow);
         p.y += size.y * (uv.y * (0.97 + curl) + lobe.y + c.x * (seed - 0.5) * (0.21 * uv.y + 0.16 * lateral));
         // A gust travels through adjoining trees. The finer branches have
         // a shorter natural period and move more than a central crown.
@@ -61,9 +67,11 @@ function foliageMaterial(atlas: THREE.Texture, uniforms: CourseUniforms) {
         float light = max(0.0, dot(normalWS, uSunDir));
         // Lower branches sit in the shade of the outer crown. The soft
         // falloff keeps separate sprays from reading as flat cutouts.
-        float sky = 0.34 + 0.55 * smoothstep(0.05, 0.92, uv.y);
+        // Leaves over open lawn receive reflected skylight from below,
+        // even when direct sunlight cannot penetrate the canopy.
+        float sky = 0.54 + 0.35 * smoothstep(0.05, 0.92, uv.y);
         float transmission = max(0.0, -dot(dir, uSunDir.xz)) * max(0.0, 1.0 - mound);
-        vec3 tint = mix(vec3(0.43, 0.76, 1.01), vec3(1.16, 1.08, 0.78), spray.z);
+        vec3 tint = mix(vec3(0.58, 0.80, 1.01), vec3(1.16, 1.08, 0.78), spray.z);
         // Interpolate the sun exposure baked at the branch and at its
         // highest leaves. The shaded interior still receives skylight.
         vec2 base = world[3].xz;
@@ -71,14 +79,14 @@ function foliageMaterial(atlas: THREE.Texture, uniforms: CourseUniforms) {
                         + 0.21 * sin(dot(base, vec2(-0.83, 0.31)) + 1.7 * c.y);
         float open = mix(canopySun.x, canopySun.y, smoothstep(0.12, 0.91, uv.y));
         float sunlit = (0.67 * light + 0.32 * transmission) * (1.0 - uCloudCover) * open;
-        vec3 indirect = vec3(0.85, 0.95, 1.07) * sky * (0.57 + 0.46 * open);
+        vec3 indirect = vec3(0.85, 0.95, 1.07) * sky * (0.72 + 0.33 * open + 0.22 * (gap - 0.5));
         vec3 direct = vec3(1.22, 1.08, 0.83) * sunlit * (0.39 + 1.25 * gap) * (1.0 + 0.44 * lobe.z);
         vTint = tint * spray.w * (indirect + direct);
-        vTint *= mix(vec3(1.0), vec3(0.76, 0.80, 0.86), uWetness);
+        vTint *= mix(vec3(1.0), vec3(0.88, 0.89, 0.93), uWetness);
         vec4 mvPosition = viewMatrix * vec4(p, 1.0);
         gl_Position = projectionMatrix * mvPosition;
       `);
-    shader.fragmentShader = "varying vec3 vTint;\nvarying vec3 vTip;\nvarying float vCrown;\n" + shader.fragmentShader
+    shader.fragmentShader = NOISE3D_GLSL + "varying vec3 vTint;\nvarying vec4 vTip;\nvarying float vCrown;\n" + shader.fragmentShader
       .replace("#include <alphatest_fragment>", LEAF_EDGE_GLSL)
       .replace("#include <color_fragment>", `
         #include <color_fragment>
@@ -92,7 +100,50 @@ function foliageMaterial(atlas: THREE.Texture, uniforms: CourseUniforms) {
         float rim = max(abs(vTip.x) + 0.24 * curve.y, vTip.y + 0.16 * curve.x);
         diffuseColor.a *= 1.0 - smoothstep(0.44, 0.84, edge - fringe);
         diffuseColor.a *= 1.0 - vCrown * smoothstep(0.77, 0.97, rim - 0.54 * fringe);
-        diffuseColor.rgb *= vTint;`);
+        // Fade the short photographed stump into the solid branch.
+        // A light gap should show the trunk, not a second flat one.
+        float stump = 1.0 - smoothstep(0.09, 0.18, abs(vTip.x));
+        float foot = vTip.y - 0.29 * stump + 0.49 * fringe;
+        diffuseColor.a *= 1.0 - vCrown * (1.0 - vTip.z) * (1.0 - smoothstep(-0.96, -0.79, foot));
+        // At high magnification the atlas runs out of detail below the
+        // canopy. Part small clusters of leaves in branch space so gaps
+        // follow the wind. Fade out before they fall below a pixel.
+        vec2 dx = dFdx(vTip.xy), dy = dFdy(vTip.xy);
+        float fine = (1.0 - smoothstep(0.009, 0.027, max(length(dx), length(dy))))
+          * (1.0 - smoothstep(-0.72, 0.07, vTip.y)) * vCrown;
+        if (fine > 0.0) {
+          vec3 needle = textureGrad(uNoise3D, vec3(vTip.xy * 1.28, vTip.w),
+            vec3(dx * 1.28, 0.0), vec3(dy * 1.28, 0.0)).rgb;
+          float tips = smoothstep(0.26, 0.72, 0.35 * needle.r + 0.45 * needle.g + 0.20 * (1.0 - needle.b));
+          diffuseColor.a *= mix(1.0, min(1.0, 0.14 + 1.22 * tips), fine);
+          diffuseColor.rgb *= 1.0 + (tips - 0.5) * fine * 0.71;
+        }
+        diffuseColor.rgb *= vTint;
+        diffuseColor.rgb += vec3(0.005, 0.009, 0.007) * vCrown * (0.48 + 5.0 * fringe);`);
+  };
+  return material;
+}
+
+// Use the existing mipmapped volume on the timber only. Bark coordinates
+// follow each branch and meet across the longitudinal seam of the mesh.
+function barkMaterial() {
+  const material = new THREE.MeshStandardMaterial({ roughness: 0.96, vertexColors: true });
+  material.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, noise3DUniform());
+    const bark = "centroid varying vec3 vBark;\n";
+    shader.vertexShader = bark + shader.vertexShader.replace("#include <begin_vertex>", `
+      #include <begin_vertex>
+      vec3 base = instanceMatrix[3].xyz;
+      float along = uv.y * length(instanceMatrix[1].xyz);
+      vBark = vec3(position.xz * 0.58 + base.xz * 0.16 + vec2(0.048, -0.04) * sin(along * 4.2),
+        base.y * 0.31 + along * 0.47);`);
+    shader.fragmentShader = bark + NOISE3D_GLSL + shader.fragmentShader.replace("#include <color_fragment>", `
+      #include <color_fragment>
+      vec3 bark = noise3(vBark).rgb;
+      float ridge = 0.41 * bark.r + 0.36 * bark.g + 0.23 * (1.0 - bark.b);
+      diffuseColor.rgb *= 0.42 + 1.06 * smoothstep(0.25, 0.71, ridge);
+      // Patches of pale lichen scatter light in the sheltered creases.
+      diffuseColor.rgb += vec3(0.046, 0.054, 0.031) * smoothstep(0.61, 0.86, bark.r + 0.31 * (bark.g - 0.5));`);
   };
   return material;
 }
@@ -104,16 +155,21 @@ export function createCourseWoods(
 ) {
   const group = new THREE.Group();
   const foliage = foliageMaterial(atlas, uniforms);
-  const bark = new THREE.MeshStandardMaterial({ roughness: 0.96, vertexColors: true });
-  const limb = new THREE.CylinderGeometry(0.55, 1, 1, 6, 2, true);
+  const bark = barkMaterial();
+  const limb = new THREE.CylinderGeometry(0.64, 1, 1, detailed ? 8 : 6, 2, true);
   // Darken the root flare and the junction of each fork. A shallow
   // longitudinal ridge catches sunlight on just one face of the bark.
   const uv = limb.getAttribute("uv");
+  const stem = limb.getAttribute("position");
   const grain = new THREE.BufferAttribute(new Float32Array(uv.count * 3), 3);
   for (let i = 0; i < uv.count; i++) {
     const angle = 2 * Math.PI * uv.getX(i);
     const rise = uv.getY(i);
-    const light = (0.45 + 0.41 * rise + 0.25 * Math.sin(Math.PI * rise)) * (1 + 0.21 * Math.sin(2 * angle + rise));
+    const rib = Math.sin(3 * angle + rise) + 0.62 * Math.cos(2 * angle - rise);
+    const bulge = 1 + 0.073 * rib * (1 - 0.53 * rise);
+    stem.setX(i, stem.getX(i) * bulge);
+    stem.setZ(i, stem.getZ(i) * bulge);
+    const light = (0.77 + 0.18 * rise + 0.12 * Math.sin(Math.PI * rise)) * (1 + 0.16 * rib);
     grain.setXYZ(i, light, light * 0.97, light * 0.93);
   }
   limb.setAttribute("color", grain);
@@ -130,7 +186,7 @@ export function createCourseWoods(
   crown.setAttribute("canopySun", canopySun);
   const pose = new THREE.Object3D(), matrix = new THREE.Matrix4(), direction = new THREE.Vector3();
   const up = new THREE.Vector3(0, 1, 0);
-  const wood = new THREE.Color("#594638");
+  const wood = new THREE.Color();
   let index = 0, leaf = 0;
   let seed = 18272;
   const random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
@@ -165,10 +221,10 @@ export function createCourseWoods(
     }
     const tile = roadside ? (roll < 0.045 ? 0 : roll < 0.19 ? 3 : 1) :
       roll < 0.07 ? 0 : roll < 0.13 ? 2 : roll < 0.71 ? 1 : 3;
-    const w = h * (tile === 3 ? 0.43 + random() * 0.41 : 0.69 + random() * 0.43);
-    const base = (tile === 3 ? 0.1 : roadside ? 0.29 : 0.21) + random() * 0.13;
-    const radius = h * (0.016 + random() * 0.018);
-    const slope = (random() - 0.5) * h * 0.15;
+    const w = h * (tile === 3 ? 0.56 + random() * 0.31 : 0.69 + random() * 0.43);
+    const base = (tile === 3 ? 0.12 : roadside ? 0.29 : 0.21) + random() * 0.13;
+    const radius = h * (0.013 + random() * 0.012);
+    const slope = (random() - 0.5) * h * (tile === 3 ? 0.08 : 0.15);
     root.set(x, y - 0.24, z);
     fork.set(x + slope, y + h * base, z + slope * Math.sin(x + z));
     tip.lerpVectors(root, fork, 0.24);
@@ -176,11 +232,15 @@ export function createCourseWoods(
     tip.z += 0.37 * radius * Math.cos(1.75 * z);
     // The lower bole is in the shadow of its own crown. Neighbouring
     // trees shade the exposed side of the fork and its branches as well.
-    const barkLight = 0.50 + 0.50 * exposure(tree, fork.x, fork.y, fork.z);
-    branch(root, tip, radius * 1.55, 0.34 * barkLight);
+    wood.set(tile === 3 ? "#736655" : "#7d7262");
+    const barkLight = 0.65 + 0.35 * exposure(tree, fork.x, fork.y, fork.z);
+    branch(root, tip, radius * 1.58, 0.60 * barkLight);
     root.copy(tip);
-    branch(root, fork, radius, 0.53 * barkLight);
-    spray(tree, fork.x, fork.y - radius, fork.z, w * 0.93, h * (1 - base), tile, hue, roadside ? 0.77 : 0.94);
+    branch(root, fork, radius, 0.82 * barkLight);
+    // Replace the photographed trunk with the physical fork. Lower the
+    // atlas by the cropped length while keeping the tree top in place.
+    const skirt = tile === 3 ? 0.16 : 0.081;
+    spray(tree, fork.x, fork.y - h * skirt, fork.z, w * 0.93, h * (1 - base + skirt), tile, hue, roadside ? 0.77 : 0.94);
     // Stagger the live branch tips around the trunk. Size differences and
     // independent wind phase make the silhouette distinct even for one species.
     const phase = random() * Math.PI * 2;
@@ -190,7 +250,7 @@ export function createCourseWoods(
       const width = w * (0.33 + 0.29 * random());
       const rise = (1 - base) * h * (0.22 + 0.16 * i + 0.105 * Math.sin(a));
       tip.set(fork.x + r * Math.cos(a), fork.y + rise, fork.z + r * Math.sin(a));
-      branch(fork, tip, radius * (0.35 + random() * 0.27), 0.56 * barkLight);
+      branch(fork, tip, radius * (0.35 + random() * 0.27), 0.71 * barkLight);
       // The central crown screens the lower tips on its far side.
       const sun = uniforms.uSunDir.value;
       const facingSun = sun.x * Math.cos(a) + sun.z * Math.sin(a);

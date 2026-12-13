@@ -8,6 +8,29 @@ jest.mock("../infieldLayout", () => ({
   racePlantings: () => [{ x: 0, z: 0, height: 12 }, { x: 15, z: 0, height: 2, shrub: true }],
 }));
 
+it.each([true, false])("connects the trunk to the root flare without a gap or a step (detailed=%s)", detailed => {
+  const map = new THREE.Texture();
+  const stand = createCourseWoods(map, createCourseUniforms(new THREE.Vector3(1, 1, 0)), detailed, () => 0);
+  try {
+    const wood = stand.group.children[0] as THREE.InstancedMesh<THREE.CylinderGeometry>;
+    const flare = new THREE.Matrix4(), trunk = new THREE.Matrix4();
+    wood.getMatrixAt(0, flare);
+    wood.getMatrixAt(1, trunk);
+    const top = new THREE.Vector3(0, 0.5, 0);
+    const foot = top.clone().negate();
+    expect(foot.clone().applyMatrix4(flare).y).toBeLessThan(0);
+    expect(top.applyMatrix4(flare).y).toBeGreaterThan(foot.applyMatrix4(trunk).y);
+    const { radiusTop, radiusBottom } = wood.geometry.parameters;
+    const diameter = (matrix: THREE.Matrix4, r: number) => 2 * r * new THREE.Vector3().setFromMatrixColumn(matrix, 0).length();
+    const ratio = diameter(flare, radiusTop) / diameter(trunk, radiusBottom);
+    expect(ratio).toBeGreaterThan(0.92);
+    expect(ratio).toBeLessThan(1.08);
+  } finally {
+    stand.dispose();
+    map.dispose();
+  }
+});
+
 it.each([true, false])("shades the far side of each fork without moving the branches (detailed=%s)", detailed => {
   const map = new THREE.Texture();
   const make = (sunX: number) => createCourseWoods(map,
