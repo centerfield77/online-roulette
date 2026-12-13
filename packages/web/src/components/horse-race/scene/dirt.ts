@@ -114,7 +114,24 @@ const SAND = /* glsl */ `
   sediment = mix(sediment, vec3(0.49, 0.39, 0.33), exposed);
   sediment *= 1.0 - 0.34 * compact + 0.22 * (grit.r - 0.50);
   sediment *= 1.0 - 0.23 * bank * (0.64 + 0.63 * grit.g);
-  diffuseColor.rgb = sand * sediment * mineral * max(0.12, tone + relief - churn * 0.15)
+  // Low rays in a long shot catch the shaded sides of the ridges. Fade
+  // the broad roller passes by distance, independent of render resolution.
+  float dryReach = smoothstep(116.0, 246.0, distance(cameraPosition, vWorld))
+    * (1.0 - smoothstep(0.15, 0.70, uWetness));
+  float rolled = 0.83 + dot(earth.rg - 0.5, vec2(0.105, 0.08)) + 0.075 * (rut.r - 0.5)
+    + dot(grit.rg - 0.5, vec2(0.18, 0.41)) + 0.115 * (rake.g - 0.5);
+  // The wear mip averages the depression and the thrown lip together.
+  // As a pixel covers several cm of track, keep the darker pit most
+  // visible on loose ground that has lost its roller imprint.
+  vec2 trackDx = dFdx(track), trackDy = dFdy(track);
+  float bedArea = abs(trackDx.x * trackDy.y - trackDx.y * trackDy.x);
+  float unresolved = smoothstep(0.0007, 0.0022, bedArea);
+  float shoeDepth = 0.64 + unresolved * (0.75 * (1.0 - intact) + 0.42 * broken);
+  float furrows = 1.12 * harrow.r - shoeDepth * pit + 0.46 * thrown
+    - 0.16 * gouge + 0.07 * spill - 0.13 * clump - 0.10 * churn;
+  float bedTone = mix(tone + relief - churn * 0.15, rolled + furrows, dryReach);
+  sediment = mix(sediment, vec3(0.56, 0.495, 0.428), 0.26 * dryReach);
+  diffuseColor.rgb = sand * sediment * mineral * max(0.12, bedTone)
     * mix(vec3(1.0), vec3(0.53, 0.49, 0.43), uWetness) * (1.0 - 0.18 * damp - 0.10 * puddle - 0.09 * rim);
   // A broken lip of damp soil, with loose roots from the adjoining turf.
   float fromGrass = track.x + track.y * ${DIRT_ENTRY_SKEW} - (${DIRT_1200_TURF_END.toFixed(3)});
