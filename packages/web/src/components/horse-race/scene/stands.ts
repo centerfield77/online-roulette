@@ -275,7 +275,12 @@ export const createCrowdMaterial = (uniforms: LitCrowd) => {
           // Lean into the approach, then turn with the field. Different
           // spectators pick up different horses in the pack.
           vec2 target = uField - origin.xz - vec2(3.5 + 11.0 * aEnergy + 1.5 * sin(3.27*aPhase), 0.0);
-          float attention = 1.0 - smoothstep(34.0,133.0,length(target));
+          // Infield spectators face the other way and watch the home
+          // straight across the full width of both tracks.
+          float range = facing.y < 0.0
+            ? length(vec3(target.x, 0.22 * target.y, 3.1 * max(0.0, 50.0 + target.y)))
+            : length(target);
+          float attention = 1.0 - smoothstep(34.0,133.0,range);
           float urge = attention * (0.52 + 0.48 * aEnergy);
           float follow = dot(across,target) / max(13.0,length(target));
           scan = mix(0.41 * scan, follow, urge);

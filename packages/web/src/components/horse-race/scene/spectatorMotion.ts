@@ -5,6 +5,7 @@ export interface RaceViewer {
   x: number;
   z: number;
   terraceY?: number;
+  infield?: boolean;
   phase: number;
   energy: number;
   yaw: number;
@@ -69,20 +70,28 @@ export function sampleRaceViewer(
   viewer: RaceViewer, time: number, leadX: number, leadZ: number, excitement: number,
   upsetTime: number, pose: Float32Array, expression: Float32Array, slot: number,
 ) {
-  const { x, z, phase, energy, yaw, gesture } = viewer;
+  const { x, z, phase, energy, yaw, gesture, infield } = viewer;
   const lens = gesture === "camera", phone = gesture === "cap" || gesture === "coat";
   const paper = gesture === "paper";
   // Photographers follow the leader. Some bettors keep watching a horse a
   // few lengths behind and only start to react as it comes level with them.
   const delayed = Math.sin(phase * 3.27);
   const dx = leadX - x - (lens ? 0 : 3.5 + 11 * energy + 1.5 * delayed);
-  const dz = Math.max(8, leadZ - z);
-  const distance = Math.hypot(dx, dz);
+  // From the pavilion, the far edge of the home straight is over 100 m
+  // away. React to the time left until the horse draws level, but pan
+  // through the actual, much smaller angle seen from that distance.
+  const side = infield ? -1 : 1;
+  const depth = side * (leadZ - z);
+  const dz = Math.max(8, depth);
+  const distance = infield
+    ? Math.hypot(dx, 0.22 * dz, Math.max(0, 50 - depth) * 3.1)
+    : Math.hypot(dx, dz);
   const near = 1 - ease(distance, 27, lens ? 153 : 121);
   const lift = 1 - ease(distance, 33 + 12 * energy, lens ? 102 : 75);
   const scan = Math.sin(time * (0.72 + 0.16 * energy) + phase);
   const check = ease(Math.sin(0.96 * time + phase * 1.82), 0.74, 0.96) * (1 - near);
-  const tracking = Math.max(-1.26, Math.min(1.26, Math.atan2(dx, dz) - yaw));
+  const localYaw = infield ? yaw - Math.PI : yaw;
+  const tracking = Math.max(-1.26, Math.min(1.26, Math.atan2(side * dx, dz) - localYaw));
   // The crowd reacts in small bursts. Some fans follow the leader all the
   // way through, others put their phone down or study a ticket after it passes.
   const release = 2 + 19 * energy + 6 * delayed;

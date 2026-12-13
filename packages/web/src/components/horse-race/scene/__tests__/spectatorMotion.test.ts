@@ -44,6 +44,22 @@ it("raises a camera before a phone and pans past the winning line", () => {
   expect(sample("camera", 7, 293).pose[0]).toBeGreaterThan(0.5);
 });
 
+it("tracks the home straight from across the infield without turning to the back straight", () => {
+  function fromLawn(leadX: number, leadZ: number, yaw = 0) {
+    const pose = new Float32Array(4);
+    sampleRaceViewer({
+      gesture: "camera", x: 240, z: 120, infield: true, phase: 0, energy: 0.8,
+      yaw: Math.PI + yaw, throwAt: 1000,
+    }, 7, leadX, leadZ, 1, -100, pose, new Float32Array(4), 0);
+    return pose;
+  }
+  expect(fromLawn(215, 10)[0]).toBeCloseTo(Math.atan2(25, 110), 2);
+  expect(fromLawn(240, 10, 0.3)[0]).toBeCloseTo(-0.3);
+  expect(fromLawn(265, 10)[0]).toBeLessThan(-0.2);
+  for (const z of [10, 45]) expect(fromLawn(240, z)[2]).toBe(1);
+  expect(fromLawn(240, 390)[2]).toBeLessThan(0.2);
+});
+
 it("braces for a burst and lets some photographers review it while others keep panning", () => {
   const pose = (x: number, energy: number) => sample("camera", 7, x, -100, 0, energy).pose;
   expect(pose(260, 0.2)[2]).toBe(1);
