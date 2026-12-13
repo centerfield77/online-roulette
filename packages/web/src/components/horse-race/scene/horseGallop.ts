@@ -50,8 +50,8 @@ export function poseThigh(thigh: Group, upper: Group, hock: Group,
 // the chest while the hind foot sweeps forward in a lower, flatter arc.
 type SwingKey = [time: number, reach: number, velocity: number, height: number, rise: number, angle: number, spin: number];
 const fore: SwingKey[] = [
-  [0, -1, 0, 0, 0, -0.34, 0],
-  [0.116, -1.39, 0, 0.170, 2.13, -1.33, -7.8],
+  [0, -1, 0, 0, 0, 0, 0],
+  [0.116, -1.39, 0, 0.170, 2.13, -1.94, -7.8],
   [0.30, -0.78, 4.7, 0.514, 1.72, -2.27, 0],
   [0.455, 0.01, 5.82, 0.674, 0, -2.12, 2.44],
   [0.614, 1.036, 6.07, 0.533, -1.23, -0.984, 9.68],
@@ -60,8 +60,8 @@ const fore: SwingKey[] = [
   [1, 1, 0, 0, 0, 0, 0],
 ];
 const hind: SwingKey[] = [
-  [0, -1, 0, 0, 0, -0.34, 0],
-  [0.219, -1.64, 0, 0.214, 0.91, -1.078, -1.42],
+  [0, -1, 0, 0, 0, 0, 0],
+  [0.219, -1.64, 0, 0.214, 0.91, -1.36, 4.2],
   [0.335, -1.48, 3.96, 0.289, 0, -1.14, 0.64],
   [0.457, -0.816, 7.5, 0.306, 0.37, -0.93, 3.52],
   [0.568, 0.03, 7.34, 0.352, -0.07, -0.265, 6.21],
@@ -72,6 +72,27 @@ const hind: SwingKey[] = [
 
 function hermite(t: number, dt: number, a: number, b: number, va: number, vb: number) {
   return MathUtils.lerp(a, b, t * t * (3 - 2 * t)) + dt * t * (1 - t) * ((1 - t) * va - t * vb);
+}
+
+// Horan et al. measured heel lift to 90° of rotation at 1,000 fps.
+// Approximate the limb and speed trends around 40 km/h, holding the
+// endpoints outside the measured speed range. https://doi.org/10.3390/ani11092588
+function breakover(front: boolean, leading: boolean, speed: number, cadence: number,
+  cycle: number, stance: number, recovery: SwingKey) {
+  const pace = MathUtils.clamp(speed * 3.6, 24, 56) - 40;
+  const ms = (front ? 30 : 28.5) - (leading ? 1.5 : 0) - pace * (front ? 0.28 : 0.38);
+  // Toe-off occurs partway through the turn. Keep angular velocity
+  // continuous both there and as the hoof starts to fold under the body.
+  const duration = ms * 0.001 * cadence;
+  const vertical = 0.58 * duration;
+  const elapsed = cycle - stance;
+  const spin = -0.51 / duration;
+  if (elapsed <= vertical) {
+    const u = Math.max(0, 1 + (elapsed - vertical) / duration);
+    return hermite(u, duration, 0, -Math.PI / 2, 0, spin);
+  }
+  const dt = recovery[0] * (1 - stance) - vertical;
+  return hermite((elapsed - vertical) / dt, dt, -Math.PI / 2, recovery[5], spin, recovery[6] / (1 - stance));
 }
 
 /** A horse reuses one target for all four legs. All outputs are determined
@@ -91,26 +112,24 @@ export class GallopLeg {
     const effort = MathUtils.smoothstep(speed, 3, 15);
     const bias = ((leading ? 0.055 : -0.055) + (front ? 0.04 : -0.024)) * effort;
     const t = this.swing = Math.max(0, (cycle - stance) / (1 - stance));
-    let x: number, lift: number, pitch: number;
+    const keys = front ? fore : hind;
+    let x: number, lift: number;
+    let pitch = t < keys[1][0] ? breakover(front, leading, speed, cadence, cycle, stance, keys[1]) : 0;
     if (cycle <= stance) {
       const contact = cycle / stance;
       this.load = Math.sin(Math.PI * contact) ** 2;
-      // Lock the toe to the course as the heel peels away. Include slope
-      // in the rolling radius so the contact point stays fixed downhill.
-      pitch = -0.34 * MathUtils.smoothstep(contact, 0.72, 1);
       x = half * (1 - 2 * contact);
       lift = 0;
     } else {
       this.load = 0;
-      const keys = front ? fore : hind;
       let i = 1;
-      while (i < keys.length - 1 && t > keys[i][0]) i++;
+      while (i < keys.length - 1 && t >= keys[i][0]) i++;
       const a = keys[i - 1], b = keys[i], dt = b[0] - a[0], u = (t - a[0]) / dt;
       // Match ground velocity at both ends, even as the duty factor changes.
       const v = -2 * (1 - stance) / stance;
       x = half * hermite(u, dt, a[1], b[1], i === 1 ? v : a[2], i === keys.length - 1 ? v : b[2]);
       lift = (0.62 + 0.38 * effort) * hermite(u, dt, a[3], b[3], a[4], b[4]);
-      pitch = hermite(u, dt, a[5], b[5], a[6], b[6]);
+      if (i > 1) pitch = hermite(u, dt, a[5], b[5], a[6], b[6]);
     }
     if (front) {
       // The leading carpus folds further and slightly later. Keep the
@@ -135,6 +154,8 @@ export class GallopLeg {
           + (impact - 0.061) * MathUtils.smoothstep(t, 0.78, 1);
       }
     }
+    // Lock the toe to the course as the heel peels away. Include slope
+    // in the rolling radius so the contact point stays fixed downhill.
     const tilt = Math.atan(grade);
     const pivot = TOE * Math.cos(tilt) + SOLE_DEPTH * Math.sin(tilt);
     const roll = pivot - TOE * Math.cos(tilt + pitch) - SOLE_DEPTH * Math.sin(tilt + pitch);

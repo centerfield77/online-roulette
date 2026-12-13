@@ -155,7 +155,7 @@ it.each([true, false])("locks the toe on a slope as the fetlock descends and reb
   }
 });
 
-it.each([true, false])("matches ground speed across release and touchdown (front = %s)", front => {
+it.each([true, false])("matches toe speed to the ground across release and touchdown (front = %s)", front => {
   const gait = new GallopLeg(), step = 1e-6;
   const point = (cycle: number) => {
     gait.sample(front, false, (cycle + 1) % 1, speed, cadence, 0);
@@ -166,9 +166,41 @@ it.each([true, false])("matches ground speed across release and touchdown (front
     const v0 = b.clone().sub(a).divideScalar(step);
     const v1 = c.clone().sub(b).divideScalar(step);
     expect(v1.distanceTo(v0)).toBeLessThan(0.004);
-    expect(v1.x * cadence).toBeCloseTo(-speed, 2);
+    // The fetlock rotates around the toe during release. Check the
+    // velocity of the shoe's contact point on both sides of the boundary.
+    const toe = (p: Vector3) => p.x + TOE * Math.cos(p.z) + SOLE_DEPTH * Math.sin(p.z);
+    expect((toe(b) - toe(a)) / step * cadence).toBeCloseTo(-speed, 2);
+    expect((toe(c) - toe(b)) / step * cadence).toBeCloseTo(-speed, 2);
+    if (time > 0) expect(v1.z * cadence).toBeLessThan(-30);
   }
   for (let i = 0; i < 200; i++) expect(point(i / 200).y).toBeGreaterThanOrEqual(0);
+});
+
+it.each([true, false])("rolls from heel lift through vertical faster at race speed (front = %s)", front => {
+  const gait = new GallopLeg();
+  const duration = (leading: boolean, velocity: number) => {
+    const rate = gallopCadence(velocity / 16, 211), stance = gallopStance(front, velocity);
+    let start = NaN, pitch = 0;
+    for (let tick = -250; tick < 500; tick++) {
+      const cycle = stance + tick * rate / 10000;
+      gait.sample(front, leading, cycle, velocity, rate, 0);
+      expect(gait.target.z).toBeLessThanOrEqual(pitch);
+      pitch = gait.target.z;
+      if (pitch < 0 && Number.isNaN(start)) start = tick;
+      if (pitch <= -Math.PI / 2) {
+        expect(start).toBeLessThan(0);
+        expect(tick).toBeGreaterThan(0);
+        return (tick - start) / 10;
+      }
+    }
+    throw new Error("hoof never turned through 90 degrees");
+  };
+  const slow = duration(false, 8), mean = duration(false, 40 / 3.6), fast = duration(false, 17);
+  expect(mean).toBeGreaterThan(27);
+  expect(mean).toBeLessThan(31);
+  expect(slow).toBeGreaterThan(mean);
+  expect(fast).toBeLessThan(mean);
+  expect(duration(true, 17)).toBeLessThan(fast);
 });
 
 it.each([30, 60, 120])("holds each planted toe on the actual curved path at %d fps", fps => {
