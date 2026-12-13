@@ -198,14 +198,14 @@ export class HorseModel {
     this.neck.position.set(...NECK_ROOT);
     this.neck.rotation.z = NECK_ANGLE;
     this.body.add(this.neck);
-    this.mane = new HorseMane(seed, hairCards);
+    const face = fitHeadPortrait(headShape(seed), HEAD_SIDES);
+    const surface = headSurface(face);
+    this.mane = new HorseMane(seed, hairCards, surface.rim(0.11, 0).y);
     this.neck.add(this.mane.crest);
     this.head.position.set(NECK_LENGTH, 0, 0);
     this.head.rotation.z = -1.6;
     this.coatUniforms.uHeadToNeck.value = this.head.quaternion;
     this.neck.add(this.head);
-    const face = fitHeadPortrait(headShape(seed), HEAD_SIDES);
-    const surface = headSurface(face);
     const fringe = mesh(faceFringe(face, surface), eyeMat);
     fringe.castShadow = false;
     this.muzzle = mesh(face, faceMat);

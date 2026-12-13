@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { NECK_ANGLE } from "../horseAnatomy";
+import { headShape, headSurface, NECK_ANGLE } from "../horseAnatomy";
 import { groomedMane, HorseMane, ManeContact } from "../horseMane";
 
 it("draws both sides of the dense mane before sparse tips without relying on multisampling", () => {
@@ -113,7 +113,6 @@ it.each([47, 157])("recovers lock centres from both edges at rest and in the win
       let error = 0, lengthError = 0;
       for (let i = 0; i < position.count; i++) {
         lengthError = Math.max(lengthError, Math.abs(p.fromBufferAttribute(along, i).length() - 1));
-        if (!hairRibbon.getX(i)) continue; // raised centre ridge
         const scale = [0.04, 0.02, 0.004][hairRibbon.getZ(i) + 1];
         const centre = hairRibbon.getX(i) < 0 ? a : b;
         mesh.getVertexPosition(i, centre).addScaledVector(p.fromBufferAttribute(span, i), -scale * hairRibbon.getX(i));
@@ -196,6 +195,41 @@ it("keeps the underlayer narrow and the short poll locks spread over both sides 
   }
 });
 
+it.each([0, 0xffffffff, 3303216448])("carries the forelock across the poll and above the browband (seed %i)", seed => {
+  const face = headShape(seed), { rim } = headSurface(face);
+  const material = new THREE.MeshPhysicalMaterial();
+  const mane = new HorseMane(seed, material, rim(0.11, 0).y);
+  const { forelock } = mane;
+  const { position, hairRibbon, uv } = forelock.geometry.attributes;
+  const a = new THREE.Vector3(), b = new THREE.Vector3();
+  // Cut through the lock edges between the ears, partway down the
+  // forehead and over the 12 mm band, including the gallop extremes.
+  for (const speed of [1.5, 17]) for (const phase of [0, Math.PI / 2, Math.PI, Math.PI * 1.5]) {
+    mane.update(0, speed, phase, 1, true);
+    for (const x of [-0.012, 0.04, 0.11]) {
+      const surface = rim(x, 0).y + (x === 0.11 ? 0.012 : 0);
+      let exposed = 0, height = 0;
+      for (let i = 0; i < position.count; i++) {
+        if (hairRibbon.getZ(i) !== 0 || hairRibbon.getX(i) !== -1 || uv.getY(i) === 0) continue;
+        forelock.getVertexPosition(i, a);
+        forelock.getVertexPosition(i + 2, b);
+        if (a.x > x || b.x <= x) continue;
+        a.lerp(b, (x - a.x) / (b.x - a.x));
+        if (Math.abs(a.z) > 0.045) continue;
+        height = Math.max(height, a.y - surface);
+        if (a.y > surface) exposed++;
+      }
+      expect(height).toBeLessThan(0.055);
+      expect(exposed).toBeGreaterThan(14);
+    }
+  }
+  expect(forelock.geometry.getIndex()!.count / 3).toBeLessThanOrEqual(2370);
+  forelock.geometry.dispose();
+  mane.crest.geometry.dispose();
+  face.dispose();
+  material.dispose();
+});
+
 it("breaks up the crest with narrow locks without increasing the race mesh triangle count", () => {
   const crest = new HorseMane(42, new THREE.MeshPhysicalMaterial()).crest.geometry;
   const ribbon = crest.getAttribute("hairRibbon"), uv = crest.getAttribute("uv");
@@ -203,8 +237,7 @@ it("breaks up the crest with narrow locks without increasing the race mesh trian
   let narrow = 0, wide = 0;
   for (let i = 0; i < pos.count; i++) {
     if (uv.getY(i) !== 1 || ribbon.getZ(i) !== 0 || ribbon.getX(i) !== -1) continue;
-    const end = ribbon.getX(i + 1) === 0 ? i + 2 : i + 1;
-    if (pos.getX(end) - pos.getX(i) < 0.018) narrow++;
+    if (pos.getX(i + 1) - pos.getX(i) < 0.018) narrow++;
     else wide++;
   }
   expect(narrow).toBeGreaterThan(wide);

@@ -45,13 +45,11 @@ function fitHairFrames(g: THREE.BufferGeometry) {
       return p;
     };
     let odd = 0;
-    for (let first = 0; first < position.count;) {
-      // Broad forelocks add a centre vertex. Never take a tangent across
-      // the gap between the tip of one lock and the root of the next.
-      const last = first + (hairRibbon.getX(first + 1) === 0 ? 2 : 1);
-      const step = last - first + 1;
-      const before = uv.getY(first) === 1 ? 0 : -step;
-      const after = uv.getY(first) === 0 ? 0 : step;
+    for (let first = 0; first < position.count; first += 2) {
+      // Never take a tangent across the gap between a tip and the next root.
+      const last = first + 1;
+      const before = uv.getY(first) === 1 ? 0 : -2;
+      const after = uv.getY(first) === 0 ? 0 : 2;
       prev.copy(point(a, first + before)).add(point(b, last + before));
       next.copy(point(a, first + after)).add(point(b, last + after));
       if (swept && poses[6] && hairRibbon.getZ(first) >= 0) {
@@ -75,7 +73,6 @@ function fitHairFrames(g: THREE.BufferGeometry) {
         along.setXYZ(i, next.x, next.y, next.z);
         span.setXYZ(i, a.x, a.y, a.z);
       }
-      first += step;
     }
     g.setAttribute(swept ? "sweptTangent" : "lockTangent", along);
     g.setAttribute(swept ? "sweptSpan" : "lockSpan", span);
@@ -267,7 +264,8 @@ function crestSection(x: number) {
 
 // Bake rest and swept shapes separately. Wind lifts and straightens the
 // same lock around the neck rather than pulling its tip through the skin.
-function locks(seed: number, forelock: boolean) {
+function locks(seed: number, brow?: number) {
+  const forelock = brow !== undefined;
   const positions: number[] = [], colors: number[] = [], uvs: number[] = [];
   // Keep vertex and morph order stable, but lay down both sides of
   // the dense crest before a translucent wisp can write depth over it.
@@ -313,9 +311,10 @@ function locks(seed: number, forelock: boolean) {
 
   function layer(side: number, count: number, kind: "locks" | "under" | "wisps" | "poll") {
     const wisps = kind === "wisps", under = kind === "under", behindEars = kind === "poll";
+    const freedom = !forelock ? 1 : under ? 0.08 : wisps ? 0.52 : 0.32;
     function intervals(i: number) {
+      if (forelock) return behindEars ? 14 : under ? 8 : wisps ? 10 : 12;
       if (under) return 5;
-      if (forelock) return wisps ? 6 : 8;
       if (!wisps) return i < 14 ? 6 : 8;
       if (i < 12) return 6;
       return i >= count - 8 ? 7 : 9;
@@ -325,11 +324,9 @@ function locks(seed: number, forelock: boolean) {
       const base = positions.length / 3;
       const poll = forelock ? 0 : THREE.MathUtils.smoothstep(u, 0.84, 1);
       const clearHands = forelock ? 0 : 1 - THREE.MathUtils.smoothstep(u, 0.08, 0.36);
-      // Round cross sections are shaded in the fragment shader. Spend
-      // the extra column of the wide locks on lengthwise subdivisions
-      // in the airborne wisps, especially between the poll and the grip.
+      // Shade the round cross section in the fragment shader and spend
+      // the available vertices on the curves along each strand instead.
       const broad = kind === "locks" && !forelock && i % 6 === 0;
-      const columns = !wisps && !under && forelock ? 2 : 1;
       const steps = intervals(i);
       const width = (forelock ? 0.12 : 0.82) * (wisps ? 0.34 : broad ? 2.37 : 1.92) / count
         * (0.74 + random() * 0.53) * (1 - 0.28 * poll);
@@ -358,6 +355,12 @@ function locks(seed: number, forelock: boolean) {
       const crest = THREE.MathUtils.smoothstep(u, 0.28, 0.51) * (1 - 0.83 * poll);
       const tuft = THREE.MathUtils.smoothstep(group + 2.1 * loose, -0.25, 1.33);
       const catchWind = under ? 0 : crest * tuft * (wisps ? 1 : broad ? 0.63 : 0.86);
+      // Carry the hair from behind the poll, over the forehead and past
+      // the browband. The centre grows longer and sweeps to one side.
+      const whorl = -0.054 + 0.006 * group;
+      const end = under ? 0.143 + 0.030 * span + 0.051 * (length - 1)
+        : 0.168 + 0.073 * span + 0.117 * (length - 1) + 0.020 * Math.cos(parting) + 0.038 * comb * (u - 0.5);
+      const loft = under ? 0.004 : 0.019 + 0.006 * group + 0.022 * loose;
       for (let j = 0; j <= steps; j++) {
         // The arc changes direction fastest partway along its length.
         // Bring the vertices closer there while leaving both ends fixed.
@@ -366,11 +369,11 @@ function locks(seed: number, forelock: boolean) {
         const arch = Math.sin(Math.PI * t);
         const free = t * t * envelope * length * (behindEars ? 0.38 : 1 - 0.49 * clearHands);
         const flutter = free * (wisps ? 1.12 : 0.76);
-        for (let k = 0; k <= columns; k++) {
-          const edge = k / columns - 0.5;
+        for (let k = 0; k < 2; k++) {
+          const edge = k - 0.5;
           // Keep enough surface near the tip to filter the separate tufts.
           const across = edge * width * (1 - (under ? 0.71 : wisps ? 0.49 : 0.78) * t * t);
-          const ridge = (1 - (2 * edge) ** 2) * arch * Math.min(0.004, width * 0.19) + across * twist * t;
+          const ridge = across * twist * t;
           const ripple = curl * Math.sin(7.8 * t + phase) * t;
           if (behindEars) {
             // These shorter hairs ride with the skull in the gap between
@@ -379,19 +382,32 @@ function locks(seed: number, forelock: boolean) {
             // Follow the curve behind each ear. The outer tufts fan out
             // along the sides of the poll instead of vanishing into it.
             const fan = Math.abs(u - 0.5) * 2;
-            const x = -0.037 - 0.104 * Math.sin(1.62 * t) + 0.40 * ripple - (rise + 0.009 * group) * arch;
-            const y = 0.117 - t * (0.222 + 0.045 * span) * length + 0.36 * ripple;
+            // The rear locks grow across the whorl before falling back.
+            // Overlap the front roots, including when seen from above.
+            const x = 0.002 - 0.143 * Math.sin(1.62 * t) + 0.40 * ripple
+              - (rise + 0.009 * group + 0.039 * (1 - t)) * arch;
+            const y = 0.151 - t * (0.256 + 0.045 * span) * length
+              + 0.31 * t * (1 - t) ** 6 + 0.021 * arch + 0.36 * ripple;
             const z = (u - 0.5) * (0.076 + 0.178 * t) + across + 0.62 * ripple;
             positions.push(x + 3.7 * z * z + 0.032 * t * t * fan - ridge, y, z);
             draft.push(-0.017 * free, -0.030 * free, 0);
           } else if (forelock) {
-            // The roots start between the ears. The centre parts over the
-            // browband and separates into curled tips above the eyes.
-            const x = -0.018 + t * (0.161 + 0.080 * span) * length + 0.32 * ripple;
-            const z = (u - 0.5) * (0.071 + 0.083 * t) + across + 0.012 * t * comb + curl * t * arch + 0.64 * ripple;
-            const y = 0.129 + 0.047 * t + (under ? 0.043 : 0.054) * arch - 1.7 * z * z + ridge + 0.29 * ripple;
-            positions.push(x, y + (wisps ? 0.024 : 0.008) * free, z);
-            draft.push(-0.033 * free, (0.010 + 0.024 * loose) * free, -0.021 * free * comb);
+            // Clear the steep rise between the ears before turning down
+            // over this horse's brow. Change the reach at the free end
+            // only, so even short locks emerge together at the whorl.
+            const x = whorl + t * (0.172 + (end - whorl - 0.172) * t) + 0.23 * ripple;
+            const spread = (u - 0.5) * (0.090 + 0.024 * t);
+            const drape = (under ? 0 : 0.003) * Math.sin(parting + 8.4 * u + 3.6 * t) * arch;
+            const z = spread + across + 0.037 * t * comb + drape + curl * t * arch + 0.57 * ripple;
+            const slope = THREE.MathUtils.lerp(0.181, brow, THREE.MathUtils.smoothstep(x, 0, 0.090));
+            const crown = slope - (slope - 0.110 - 0.006 * group) * (1 - t) ** 5;
+            // The dense layer stays close to the skin and rests on the
+            // leather. Only the longer, lighter locks catch the wind.
+            const band = 1 - THREE.MathUtils.smoothstep(Math.abs(x - 0.11), 0.006, 0.067);
+            const y = crown + loft * arch - (4.1 - 1.9 * t) * z * z + ridge + 0.19 * ripple;
+            positions.push(x, y + (under ? 0.011 : 0.004) * band + (wisps ? 0.022 : 0.008) * free, z);
+            const blown = free * (under ? 0.13 : 1);
+            draft.push(-(0.018 + 0.032 * loose) * blown, (0.011 + 0.033 * loose) * blown, -0.017 * blown * comb);
           } else {
             const root = 0.214 + 0.765 * u + across;
             // At rest the weight of a lock pulls its free end back along
@@ -430,20 +446,20 @@ function locks(seed: number, forelock: boolean) {
             shoulderSin.push(-trunk * y, trunk * x, 0);
             shoulderCos.push(trunk * x, trunk * y, 0);
           }
-          const sway = flutter * (forelock ? 0.48 : 1);
+          const sway = flutter * freedom;
           const wave = phase + 3.38 * t + 0.24 * group;
           const tilt = Math.sin(wave) * sway, roll = Math.cos(wave) * sway;
           waveA.push(0.021 * tilt, 0.040 * tilt, 0.024 * roll);
           waveB.push(0.021 * roll, 0.040 * roll, -0.024 * tilt);
-          wind.push(0, 0.008 * side * free, (forelock ? 0.022 : 0.037) * free);
+          wind.push(0, 0.008 * side * free, (forelock ? 0.029 : 0.037) * free);
           const light = (under ? 0.68 : 1) * tint * (0.47 + 0.87 * t + 0.36 * arch) * (1 - 0.61 * edge * edge);
           colors.push(light, light * 0.98, light * 0.95);
           // Three signed bytes: across the ribbon (-1..1), stable phase
           // and layer (-1 dense, 0 groomed, 1 flyaway).
           ribbons.push(254 * edge, Math.round(127 * uvStart), wisps ? 127 : under ? -127 : 0);
-          uvs.push(uvStart + k / columns * (wisps ? 0.006 : 0.026) + 0.0025 * Math.sin(4.2 * t + phase), 1 - t);
-          if (j < steps && k < columns) {
-            const p = base + j * (columns + 1) + k, q = p + columns + 1;
+          uvs.push(uvStart + k * (wisps ? 0.006 : 0.026) + 0.0025 * Math.sin(4.2 * t + phase), 1 - t);
+          if (j < steps && k === 0) {
+            const p = base + j * 2, q = p + 2;
             if (side > 0) indices.push(p, q, p + 1, p + 1, q, q + 1);
             else indices.push(p, p + 1, q, p + 1, q + 1, q);
           }
@@ -496,10 +512,10 @@ function locks(seed: number, forelock: boolean) {
   return { geometry: g, stops };
 }
 
-function hairMesh(seed: number, forelock: boolean, material: THREE.MeshPhysicalMaterial) {
-  const { geometry, stops } = locks(seed, forelock);
+function hairMesh(seed: number, material: THREE.MeshPhysicalMaterial, brow?: number) {
+  const { geometry, stops } = locks(seed, brow);
   const part: THREE.Mesh = new THREE.Mesh(geometry, material);
-  if (!forelock) {
+  if (brow === undefined) {
     // A thin flyaway can cover just a fraction of a pixel. Keep it
     // depth-tested against the neck and the opaque part of the mane
     // without moving the rail behind it into the camera's focal plane.
@@ -545,10 +561,10 @@ export class HorseMane {
   private crosswind = 0;
   private pressure = 0;
 
-  constructor(seed: number, material: THREE.MeshPhysicalMaterial) {
+  constructor(seed: number, material: THREE.MeshPhysicalMaterial, brow = 0.186) {
     this.offset = (seed % 179) * 0.002 - 0.18;
-    this.crest = hairMesh(seed, false, material);
-    this.forelock = hairMesh(seed ^ 0x2bc15, true, material);
+    this.crest = hairMesh(seed, material);
+    this.forelock = hairMesh(seed ^ 0x2bc15, material, brow);
     this.crest.name = "Mane";
     this.forelock.name = "Forelock";
     for (const part of [this.crest, this.forelock]) {
