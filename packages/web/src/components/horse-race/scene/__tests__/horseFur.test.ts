@@ -61,7 +61,8 @@ it("前腕の毛と艶が同じ方向を向き、遠景では前腕専用の読�
 
 it("庇が直射光を遮っても空の反射は残り、手綱と隣の馬の陰では弱まる", () => {
   const seed = 4115619848, coat = racingCoat(seed), texture = new THREE.DataTexture();
-  const material = createCoatMaterial(createCoatUniforms(texture, seed), {
+  const uniforms = createCoatUniforms(texture, seed);
+  const material = createCoatMaterial(uniforms, {
     color: coat.body, roughness: 0.64, dapple: coat.dapple, gear: raceGear(seed), space: "part", neck: texture,
     skin: { socks: 0, darkPoints: coat.darkPoints, webbing: 0, trim: "#fff", coat: texture },
   });
@@ -86,7 +87,12 @@ it("庇が直射光を遮っても空の反射は残り、手綱と隣の馬の�
   expect(reflection).toContain("ambient = ambient * (1.0 - bodyShade");
   expect(reflection).not.toContain("standSun");
   expect(tack).toBeGreaterThan(sky);
-  expect(source.indexOf("ambient * vPackSky")).toBeGreaterThan(tack);
+  expect(shader.uniforms.uPack.value).toBe(uniforms.pack.lobes);
+  expect(shader.uniforms.uPackReturn.value).toBe(uniforms.pack.returnLight);
+  expect(shader.vertexShader).toContain("varying vec3 vPackBounce;");
+  expect(source).toContain("varying vec3 vPackBounce;");
+  expect(source).toContain("neighbour *= localSky");
+  expect(source.indexOf("ambient * (vec3(vPackSky) + 0.68 * vPackBounce)")).toBeGreaterThan(tack);
   runner.geometry.dispose();
   material.dispose();
   texture.dispose();
