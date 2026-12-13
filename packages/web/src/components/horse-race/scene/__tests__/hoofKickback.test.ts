@@ -37,6 +37,59 @@ it("uses the actual surface on a turf start and clears all traces on replays and
   fx.dispose();
 });
 
+it("芝の踏み切りでは芝片と土煙に同じ風が吹き、蹄跡は土煙が消えた後も残る", () => {
+  const fx = kickback();
+  const pool = (name: string) =>
+    fx.points.getObjectByName(name) as THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>;
+  const cloud = pool("sand-plume"), clods = pool("hoof-fragments");
+  const wind = cloud.material.uniforms.turfWind.value as THREE.Vector2;
+  fx.setWind({ directionDeg: 90, speedMps: 3 });
+  expect(clods.material.uniforms.turfWind.value).toBe(wind);
+  expect(wind.x).toBeCloseTo(0);
+  expect(wind.y).toBeCloseTo(3);
+  fx.emit(2, 0, 7, 17, -0.6, 0.8, "turf", 0.04);
+  const { geometry } = cloud;
+  const velocity = geometry.getAttribute("velocity");
+  expect(geometry.instanceCount).toBe(1);
+  expect(geometry.getAttribute("launch").getX(0)).toBe(2);
+  expect(geometry.getAttribute("launch").getZ(0)).toBe(7);
+  expect(velocity.getX(0)).toBeGreaterThan(0);
+  expect(velocity.getZ(0)).toBeLessThan(0);
+  expect(geometry.getAttribute("particle").getW(0)).toBeCloseTo(-0.04 * velocity.getX(0) / 0.6);
+  expect(velocity.getW(0)).toBeLessThan(1);
+  fx.update(1);
+  expect(cloud.visible).toBe(false);
+  expect(pool("hoof-impressions").visible).toBe(true);
+  fx.dispose();
+});
+
+it("湿った芝では土煙が弱まり、重馬場や低速では芝片だけが飛ぶ", () => {
+  const fx = kickback();
+  const plume = fx.points.getObjectByName("sand-plume") as THREE.Mesh<THREE.InstancedBufferGeometry>;
+  const random = jest.spyOn(Math, "random").mockReturnValue(0.73);
+  const kick = (wet: number, speed = 17) => {
+    fx.setStyle("turf", wet);
+    random.mockClear();
+    fx.emit(1, 0, -1, speed, 1, 0);
+    expect(fx.points.getObjectByName("hoof-fragments")!.visible).toBe(true);
+    return {
+      density: plume.visible ? plume.geometry.getAttribute("particle").getZ(0) : 0,
+      randomCalls: random.mock.calls.length,
+    };
+  };
+  try {
+    const dry = kick(0), damp = kick(0.35), wet = kick(0.7);
+    expect(dry.density).toBeGreaterThan(damp.density);
+    expect(damp.density).toBeGreaterThan(0);
+    expect(wet.density).toBe(0);
+    expect(kick(0, 2).density).toBe(0);
+    expect(dry.randomCalls).toBe(wet.randomCalls);
+  } finally {
+    random.mockRestore();
+    fx.dispose();
+  }
+});
+
 it("separates suspended dust from the low spray and suppresses the haze on a wet or slow track", () => {
   const fx = kickback();
   const cloud = fx.points.getObjectByName("sand-plume") as THREE.Mesh<THREE.InstancedBufferGeometry>;

@@ -727,6 +727,7 @@ export class RaceScene {
   /** 会場の風（向きと強さ）。旗のなびき方・尻尾の流れ・芝と木の揺れが変わる */
   setWind(wind: RaceWind) {
     this.wind.set(wind);
+    this.dust.setWind(wind);
   }
 
   setSaddlecloth(design: Saddlecloth) {
