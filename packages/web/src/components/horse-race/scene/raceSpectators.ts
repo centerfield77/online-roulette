@@ -299,25 +299,47 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, supp
             transformed.x += reach * lead * (0.063 + 0.073 * strike);
             pitch = (0.49 - 0.74 * traits.x - 0.25 * mood.z - 0.47 * pose.w) * (1.0 - mood.w);
           } else {
-            // A firmer wrist on the raised side and an independently
-            // folded elbow at rest. The shoulder itself stays anchored.
-            float low = 1.0 - smoothstep(0.0,0.75,reachArm);
-            float inward = side * forearm * (0.39 + 0.42 * traits.y) * (1.0 - 0.4 * reachArm);
+            // Each fist has its own resting bend. Let the free hand
+            // hang lower while the other arm braces for a shout.
+            float other = side < 0.0 ? pose.z : mood.w;
+            float loose = side < 0.0 ? traits.z : traits.x;
+            float low = 1.0 - smoothstep(0.0,0.85,reachArm);
+            vec3 wrist = vec3(side*0.225,1.347,0.327) + vec3(side*0.133,0.529,-0.142)*reachArm;
+            if (part == 9.0 && surface.y < -1.0) {
+              // Relax the last two knuckles before the arm comes down.
+              // Keep the finger roots in the palm and the thumb across
+              // them. The short thumb never reaches the upper knuckles.
+              float tip = smoothstep(0.15,0.96,-surface.y-1.0);
+              float ease = tip * low * (0.44+0.56*loose);
+              float thumb = 1.0-smoothstep(1.391,1.409,position.y);
+              transformed.y += 0.033 * ease * (1.0-thumb);
+              transformed.z += 0.022 * ease;
+              transformed.x -= 0.014 * ease * thumb * side;
+            }
+            // Rotate the hand and cuff as one about the wrist, without
+            // opening a gap or twisting individual fingers at the seam.
+            float angle = side * (0.035 + 0.49 * loose - 0.23 * low) * forearm;
+            mat2 roll = mat2(cos(angle),sin(angle),-sin(angle),cos(angle));
+            transformed.xy = wrist.xy + roll * (transformed.xy - wrist.xy);
+            n.xy = roll * n.xy;
+            float inward = side * forearm * (0.38 + 1.17 * loose) * (1.0 - 0.26 * reachArm);
             vec2 axis = normalize(vec2(1.0,inward));
             mat2 curl = mat2(axis,vec2(-axis.y,axis.x));
-            vec2 wrist = vec2(side*(0.225+0.133*reachArm),0.327-0.142*reachArm);
-            transformed.xz = wrist + curl * (transformed.xz - wrist);
+            transformed.xz = wrist.xz + curl * (transformed.xz - wrist.xz);
             n.xz = curl * n.xz;
-            float flex = forearm * low * (0.42 + 0.38 * traits.x + side * (style.x > 0.5 ? 0.32 : -0.32));
+            float flex = forearm * low * (0.36 + 1.05 * loose + 0.21 * other - 0.11 * mood.y);
             mat2 fold = mat2(cos(flex),sin(flex),-sin(flex),cos(flex));
             vec2 elbow = vec2(1.082,0.156) + vec2(0.49,0.045) * reachArm;
             transformed.yz = elbow + fold * (transformed.yz - elbow);
             n.yz = fold * n.yz;
-            // The elbow sits wider than the shoulder as the fist falls
-            // back towards the sternum. Keep some forearm in silhouette.
-            float tuck = mix(0.061 * upperArm,-0.069 - 0.095 * traits.y,forearm);
-            transformed.x += side * (1.0-reachArm) * tuck;
-            pitch = (0.13 + 0.30 * style.y + 0.10 * side) * (1.0 - reachArm);
+            // Let the elbow travel in an arc past the shoulder instead
+            // of shortening the upper arm halfway up the straight chord.
+            float arc = 4.0 * reachArm * (1.0 - reachArm);
+            transformed.z += arc * upperArm * (0.115 - 0.027 * forearm);
+            float tuck = mix(0.031 * upperArm,-0.056 - 0.085 * traits.y,forearm);
+            transformed.x += side * (tuck * (1.0-reachArm) - 0.056 * reachArm * upperArm
+              - (0.036 + 0.089 * loose) * arc * forearm);
+            pitch = (0.034 + 0.18 * style.y + 0.06 * side) * (1.0 - reachArm);
           }
           pitch *= upperArm;
           mat2 swing = mat2(cos(pitch),sin(pitch),-sin(pitch),cos(pitch));
@@ -519,6 +541,15 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, supp
         float hands = fist ? max(pose.z,mood.w) : clapping ? mood.w : 0.0;
         float rise = mood.z * (0.031 + 0.041 * mood.y) + 0.053 * hands;
         transformed.y += pelvis * (rise - 0.166 * crouch - 0.025 * abs(load));
+        if (fist && arm) {
+          // On the apron a forward lean can carry the lowered hand
+          // through the top rail. Draw the whole forearm back as the
+          // palm descends, keeping every finger in the cuff's frame.
+          float rail = ${STANDS.front + 6.35} - instanceMatrix[3].z;
+          float close = smoothstep(0.0,0.39,rail) * (1.0-smoothstep(0.58,0.95,rail));
+          float retract = close * (1.0-smoothstep(0.0,0.49,reachArm));
+          transformed.z -= retract * (0.068 + 0.24 * crouch) * forearm;
+        }
         n.xz = pan * n.xz;
         mat3 body = mat3(instanceMatrix);
         // The crowd instances do not scale equally across and up. Normals

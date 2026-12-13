@@ -226,13 +226,28 @@ export function sampleRaceViewer(
     const contact = ease(rhythm, -0.91, 0.84);
     pose[slot + 2] = (waiting + (contact - waiting) * active) * (1 - toss);
   } else if (gesture === "cheer") {
-    // The other fist follows a little later and often stops at the
-    // chest. Ticket releases always use the original throwing hand.
-    const punch = reaction * (0.12 + 0.87 * anticipation);
-    const answer = reaction * (0.03 + 0.89 * ease(energy, 0.38, 0.97) *
-      ease(pulse - 0.46 * Math.cos(cadence), -0.91, 1.09));
-    const left = Math.sin(phase * 5.3) < -0.19;
-    pose[slot + 2] = Math.max(toss, left ? answer : punch);
+    // Some call early down the straight, others wait until their runner
+    // reaches the rail. Relax the trailing hand first after the pass.
+    const eager = 0.5 + 0.5 * Math.sin(phase * 2.31);
+    const start = -15 - 42 * eager;
+    const attack = ease(dx, start, start + 14);
+    const settle = 1 - ease(dx, release, release + 8 + 17 * eager);
+    const urge = attack * reaction;
+    // A short thrust, a held fist and a slower drop. The other hand
+    // may stay tucked over the chest for a whole burst of shouting.
+    // Tie the arm beat to an individual, not just to their energy.
+    // Neighbours with the same cadence need not raise the same hand
+    // as the horse passes. Leave the gaze on the original runner.
+    const timing = Math.sin(x * 4.22 + z * 2.68 + phase * 0.91);
+    const cycle = cadence + 1.78 * timing + 0.46 * Math.sin(beat * 1.58 + delayed);
+    const peak = ease(Math.sin(cycle + 0.29 * Math.sin(cycle)), -0.65, 0.89);
+    const reply = ease(Math.sin(cycle - 0.71 - 0.62 * eager), -0.43, 0.82);
+    const height = 0.65 + 0.22 * energy + 0.125 * delayed;
+    const punch = urge * settle * (0.12 + (height - 0.12) * peak);
+    const answer = urge * settle * settle * reply * ease(energy, 0.28, 0.87)
+      * (0.43 + 0.21 * eager);
+    const left = Math.sin(phase * 5.3) + 0.61 * timing < -0.19;
+    pose[slot + 2] = toss + (1 - toss) * (left ? answer : punch);
     secondArm = left ? punch : answer;
   } else if (phone) {
     // A phone can shoot over a neighbour's shoulder or just above

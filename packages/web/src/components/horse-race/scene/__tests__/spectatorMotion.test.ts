@@ -129,6 +129,37 @@ it("keeps an upset ticket gesture synchronized and alters expressions independen
   expect(still.expression[1]).toBeGreaterThan(sample("camera", 0.094, 260).expression[1]);
 });
 
+it("lets an early supporter fall quiet while a late one cheers the following horse", () => {
+  const peak = (phase: number, x: number) => {
+    let highest = 0;
+    for (let frame = 0; frame < 180; frame++) {
+      const { pose, expression } = sample("cheer", frame / 60, x, -100, phase, 0.67);
+      highest = Math.max(highest, pose[2], expression[3]);
+    }
+    return highest;
+  };
+  expect(peak(3, 232)).toBeGreaterThan(0.6);
+  expect(peak(2.4, 232)).toBe(0);
+  expect(peak(3, 295)).toBeLessThan(0.1);
+  expect(peak(2.4, 295)).toBeGreaterThan(0.6);
+  expect(peak(2.4, 320)).toBe(0);
+});
+
+it("separates the arm beats of equally excited neighbours without delaying their ticket releases", () => {
+  const arms = (x: number, time: number, finish: number) => {
+    const pose = new Float32Array(4), mood = new Float32Array(4);
+    sampleRaceViewer({ gesture: "cheer", x, z: -17, phase: 0, energy: 0.67, yaw: 0.14, throwAt: 1.3 },
+      time, 263, 9, 1, finish, pose, mood, 0);
+    return Math.max(pose[2], mood[3]);
+  };
+  const first = (x: number) => Array.from({ length: 120 }, (_, i) => arms(x, i/60, -100))
+    .findIndex(lift => lift > 0.73);
+  const a = first(260), b = first(260.71);
+  expect(Math.min(a, b)).toBeGreaterThanOrEqual(0);
+  expect(Math.abs(a-b)).toBeGreaterThan(10);
+  for (const x of [260, 260.71]) expect(arms(x, 1.5, 1.3)).toBe(1);
+});
+
 it("closes the lid faster than it opens and holds it shut across a frame", () => {
   const lid = (time: number) => sample("clap", time, 260).expression[0];
   expect(lid(0)).toBe(0);
