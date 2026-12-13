@@ -29,7 +29,8 @@ const FILTER = /* glsl */ `
 
       // Four inner samples and two offset outer squares. Together with
       // the core this uses the same 16 depth reads as Three's soft PCF.
-      float r = max(1.55 / size.x, (0.047 + 0.051 * uCloudCover) / uShadowSpan.x);
+      float overcast = smoothstep(0.20, 0.93, uCloudCover);
+      float r = max(1.55 / size.x, mix(0.034, 0.104, overcast) / uShadowSpan.x);
       vec2 axis = vec2(0.391, 0.128) * r;
       float disc = 0.0;
       for (int i = 0; i < 4; ++i) {
@@ -38,12 +39,15 @@ const FILTER = /* glsl */ `
         disc += courseBlocker(map, p, 1.48 * (axis + vec2(-axis.y, axis.x)), slope).y;
         axis = vec2(-axis.y, axis.x);
       }
-      float penumbra = 0.15 * core.y + 0.85 * disc / 12.0;
-      // Open sky illuminates the translucent outer shadow. The small
-      // contact patch beneath a loaded shoe remains fully occluded.
-      float indirect = 0.095 + 0.21 * uCloudCover;
+      // The hemisphere already supplies blue skylight in full shade.
+      // Only let the broader, cloud-scattered sun wrap around a blocker.
+      float penumbra = mix(core.y, disc / 12.0, mix(0.65, 0.88, overcast));
+      float indirect = 0.025 + 0.27 * overcast;
       float blocked = core.x - core.y + (1.0 - indirect) * penumbra;
-      return 1.0 - power * min(1.0, blocked);
+      // The light camera follows the pack. Fade at its boundary rather
+      // than slicing through a rail or a trailing runner during a pan.
+      vec2 edge = min(p.xy, 1.0 - p.xy) * uShadowSpan.x;
+      return 1.0 - power * min(1.0, blocked) * smoothstep(0.0, 1.6, min(edge.x, edge.y));
     }
     #define getShadow courseShadow
   #endif

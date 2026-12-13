@@ -704,8 +704,10 @@ export class RaceScene {
     const cloudy = overcastAmount(GOING_WETNESS[this.going]);
     const lerp = THREE.MathUtils.lerp;
     // 開けた走路では、曇天でも空全体から反射光が回り込む。
-    this.sun.intensity = paddock ? lerp(3.35, 0.65, cloudy) : lerp(4.00, 0.95, cloudy);
-    this.hemisphere.intensity = paddock ? lerp(0.76, 1.12, cloudy) : lerp(1.00, 1.69, cloudy);
+    // On a clear track the sun models the shoulder and casts a distinct
+    // shadow. Keep the reflected sky on the coat in the backlit run-out.
+    this.sun.intensity = paddock ? lerp(3.35, 0.65, cloudy) : lerp(4.74, 0.95, cloudy);
+    this.hemisphere.intensity = paddock ? lerp(0.76, 1.12, cloudy) : lerp(0.74, 1.69, cloudy);
     this.scene.environmentIntensity = paddock ? lerp(0.32, 0.25, cloudy) : lerp(0.37, 0.43, cloudy);
   }
 
