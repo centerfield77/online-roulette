@@ -15,13 +15,13 @@ function inspect(material: THREE.Material) {
   return shader.uniforms;
 }
 
-function createField() {
+function createField(stripePeriod = 16) {
   const contact = new GroundContact();
   const weather = createCourseUniforms(new THREE.Vector3(0, 1, 0));
   const height = { value: 0.068 };
   const wear = new THREE.Texture();
   const field = new GrassField(weather, {
-    count: 64, contact, wear, period: 112, stripePeriod: 16,
+    count: 64, contact, wear, period: 112, stripePeriod,
     bladeWidth: 0.01, bladeHeight: height, color: "#68763d",
   });
   const material = field.mesh.material as THREE.MeshStandardMaterial;
@@ -32,10 +32,11 @@ function createField() {
   } };
 }
 
-it("keeps the leaf tips and the cut surface on the same growth, wear and weather when the light changes", () => {
-  const { material, weather, wear, dispose } = createField();
+it("keeps the mowing passes, wear and daylight aligned on the blade tips and the cut surface", () => {
+  const stripePeriod = 12;
+  const { material, weather, wear, dispose } = createField(stripePeriod);
   const map = new THREE.Texture();
-  const cut = createTurfMaterial(map, weather, 16, wear);
+  const cut = createTurfMaterial(map, weather, stripePeriod, wear);
   try {
     const surface = inspect(cut);
     const tips = inspect(material);
@@ -43,6 +44,7 @@ it("keeps the leaf tips and the cut surface on the same growth, wear and weather
     weather.uCloudCover.value = 0.93;
     weather.uWetness.value = 1;
     for (const shader of [surface, tips]) {
+      expect(shader.uStripePeriod.value).toBe(stripePeriod);
       expect(shader.uTurfWear.value).toBe(wear);
       expect(shader.uCloudCover.value).toBe(0.93);
       expect(shader.uWetness.value).toBe(1);
