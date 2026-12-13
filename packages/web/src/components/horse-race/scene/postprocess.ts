@@ -738,16 +738,36 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
     vec3 foot = vec3(0.0);
     float best = 0.0;
     bool track = raceExposure && rail == 0.0 && runner == 0.0 && motion > 2.0 * pixel;
+    // The reflection on an upright can be narrower than a shutter
+    // interval. Detect it on either end of the streak too, or half the
+    // stripes remain over the grass. Leave the runner to passingRail.
+    float refine = float(raceExposure) * (1.0 - runner) * smoothstep(0.88, 1.75, stride)
+      * (1.0 - smoothstep(1.5, 3.0, coc / pixel));
+    if (refine > 0.0 && rail < 1.0) {
+      vec2 edge = velocity * 0.42;
+      float coverage = max(texture2D(tColor, vUv - edge).a, texture2D(tColor, vUv + edge).a);
+      refine *= max(rail, clamp(coverage - 1.0, 0.0, 1.0));
+    }
+    // Two samples at the quarters of the interval, opposite each other
+    // on the pupil. Half the radius gives the variance of a uniform disc
+    // across the pan. Balance the offsets even at partial coverage.
+    vec2 railPair = velocity * (0.25 / ${samples}.0) - vec2(-axis.y / uAspect, axis.x) * (0.5 * coc);
+    float balance = refine / (2.0 - refine);
+    jitter *= 1.0 - refine;
     for (int i = 0; i < ${samples}; i++) {
       vec4 stratum = uAperture[i];
       // Decouple pupil radius from shutter time: a growing spiral along a
       // pan smears one side of the highlight and leaves the other sharp.
       float along = stratum.w - 0.5 + jitter;
       float radius = stratum.z * coc;
-      vec2 offset = velocity * along + pupil * stratum.xy;
+      vec2 offset = velocity * along + mix(pupil * stratum.xy, -railPair, balance);
       vec2 sampleUv = clamp(vUv + offset, vec2(0.001), vec2(0.999));
       float sampleDepth = texture2D(tDepth, sampleUv).x;
       vec4 tap = texture2D(tColor, sampleUv);
+      if (refine > 0.0) {
+        vec3 other = texture2D(tColor, vUv + velocity * along + railPair).rgb;
+        tap.rgb = mix(tap.rgb, other, 0.5 * refine);
+      }
       // 手前にあるピントの合ったもの（馬など）が、奥のぼけた背景へにじみ出さないようにする
       float weight = 1.0;
       float dz = (sampleDepth - depth) * depthScale;
