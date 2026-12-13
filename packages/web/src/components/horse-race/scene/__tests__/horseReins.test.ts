@@ -112,6 +112,17 @@ it("clears the actual jugular ridge of a broad neck on both sides while keeping 
         expect(run[i].x).toBeGreaterThan(run[i - 1].x);
         expect(Math.sign(run[i].z)).toBe(Math.sign(hand.z));
       }
+      // Measure the actual bend over the crest. The broad grip rolls
+      // through this region, so either edge alone gives a false kink.
+      const centres: THREE.Vector3[] = [];
+      for (let i = 0; i < p.count; i += 12) {
+        if (uv.getX(i) < 2.47 || uv.getX(i) > 3.11 || hand.z * p.getZ(i) < 0) continue;
+        centres.push(new THREE.Vector3().fromBufferAttribute(p, i).lerp(point.fromBufferAttribute(p, i + 6), 0.5));
+      }
+      expect(centres.length).toBeGreaterThan(14);
+      const tangents = centres.slice(1).map((v, i) => v.clone().sub(centres[i]));
+      const turns = tangents.slice(1).map((v, i) => THREE.MathUtils.radToDeg(v.angleTo(tangents[i])));
+      expect(Math.max(...turns)).toBeLessThan(8);
     }
     let clearance = Infinity, extent = 0, samples = 0;
     for (let i = 0; i < p.count; i++) {

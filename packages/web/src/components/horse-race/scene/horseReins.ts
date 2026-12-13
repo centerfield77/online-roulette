@@ -44,6 +44,7 @@ export class Reins {
   readonly mesh: THREE.Mesh;
   private readonly path = Array.from({ length: spans + 1 }, () => new THREE.Vector3());
   private readonly supports = new Uint8Array(spans + 1);
+  private readonly heights = new Float64Array(spans + 1);
   private readonly tangent = new THREE.Vector3();
   private readonly up = new THREE.Vector3();
   private readonly across = new THREE.Vector3();
@@ -92,7 +93,7 @@ export class Reins {
   // leaving the last point of contact on a tangent to the bit. The
   // same samples serve both as supports and as the final mesh path.
   private followNeck(side: number) {
-    const { path, supports } = this;
+    const { path, supports, heights } = this;
     let count = 0;
     for (let i = 0; i <= spans; i++) {
       while (count > 1) {
@@ -104,11 +105,36 @@ export class Reins {
       }
       supports[count++] = i;
     }
+    // A taut string would kink at each support. Round the leather over
+    // those points without ever shrinking its clearance. Measure outward
+    // displacement from the straight line between the two fixed ends.
+    const grip = path[0].z, bit = path[spans].z;
+    // On the falling side the best contact lies behind the row being
+    // written. Keep those support heights separate from the rounded path.
     for (let i = 1; i < count; i++) {
-      const a = supports[i - 1], b = supports[i];
-      for (let j = a + 1; j < b; j++) {
-        path[j].z = lerp(path[a].z, path[b].z, (fraction[j] - fraction[a]) / (fraction[b] - fraction[a]));
+      const b = supports[i];
+      heights[i] = side * (path[b].z - lerp(grip, bit, fraction[b]));
+    }
+    let row = 1, from = 0, height = 0;
+    for (let i = 1; i < count; i++) {
+      const b = supports[i], to = fraction[b];
+      const end = heights[i];
+      const slope = (end - height) / (to - from);
+      for (; row < spans; row++) {
+        const t = fraction[row];
+        // Maximise hull(u) - (u-t)²/(2r). The candidate u=t guarantees
+        // clearance. On a straight span the optimum is t + r*slope,
+        // clamped to the corner when adjacent tangents straddle it.
+        // Taper r to zero at the glove and bit so the finish stays taut.
+        const r = 1.15 * t * (1 - t);
+        const u = t + r * slope;
+        if (u > to && b !== spans) break;
+        const contact = THREE.MathUtils.clamp(u, from, to);
+        const bow = height + slope * (contact - from) - (contact - t) ** 2 / (2 * r);
+        path[row].z = lerp(grip, bit, t) + side * bow;
       }
+      from = to;
+      height = end;
     }
   }
 
