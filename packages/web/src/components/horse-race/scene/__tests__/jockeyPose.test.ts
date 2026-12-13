@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { NECK_ROOT, NECK_SECTIONS } from "../horseAnatomy";
 import { GallopCarriage, gallopElevation, gallopPitch } from "../horseGait";
 import { JockeyArticulation, SADDLE_SEAT_Y, STIRRUP_TREAD, type JockeyPoseInput } from "../jockeyPose";
 
@@ -315,6 +316,56 @@ describe("騎手の支持とバランス", () => {
       return angle(0.88);
     });
     expect(span(backs)).toBeGreaterThan(THREE.MathUtils.degToRad(12));
+  });
+
+  it("入線後、首筋へ視線を落としてから周囲を見る騎手と、前を向いたままの騎手がいる", () => {
+    const sample = (seed: number) => {
+      const rider = new JockeyArticulation(new THREE.Group(), seed);
+      const pose = (runOut: number) => {
+        rider.pose({ phase: 1.6, speed: 16, effort: 1 - runOut, bodyLift: 0, bodyPitch: 0, neckPitch: 0.6, runOut });
+        return { pitch: rider.head.rotation.z, yaw: rider.head.rotation.y, back: rider.chest.rotation.z,
+          grip: rider.hands[0].clone() };
+      };
+      const atWire = pose(0), low = pose(0.5), rise = pose(0.87);
+      expect(pose(0.5)).toEqual(low);
+      expect(pose(0)).toEqual(atWire);
+      return { atWire, low, rise };
+    };
+    const { atWire, low, rise } = sample(3303216448);
+    expect(atWire.pitch - low.pitch).toBeGreaterThan(0.45);
+    expect(Math.abs(low.yaw)).toBeLessThan(0.12);
+    expect(rise.pitch - low.pitch).toBeGreaterThan(0.45);
+    expect(Math.abs(rise.yaw)).toBeGreaterThan(0.28);
+    expect(rise.back - low.back).toBeGreaterThan(0.21);
+    expect(sample(4077630024).low.pitch - low.pitch).toBeGreaterThan(0.54);
+  });
+
+  it("入線後に顎が一歩ごとに跳ねず、馬の首や両拳に食い込まない", () => {
+    const root = new THREE.Vector3(...NECK_ROOT);
+    const axis = new THREE.Vector3(0, 0, 1);
+    const crest = Math.max(...NECK_SECTIONS.map(section => section[1]));
+    for (const seed of [3303216448, 4115619848, 4077630024]) {
+      const rider = new JockeyArticulation(new THREE.Group(), seed);
+      const carriage = new GallopCarriage(seed);
+      let last = 0, velocity = 0, change = 0, clearance = Infinity, hand = Infinity;
+      for (let i = 0; i <= 240; i++) {
+        const runOut = THREE.MathUtils.smootherstep(i, 0, 240);
+        const phase = 0.231 * i, pitch = gallopPitch(phase, 1);
+        carriage.pose(phase, 1, 1 - runOut, runOut);
+        rider.pose({ phase, speed: 16, effort: 1 - runOut, runOut, neckPitch: carriage.neck,
+          bodyLift: gallopElevation(phase, 1), bodyPitch: pitch });
+        const angle = rider.head.rotation.z + pitch;
+        if (i > 1) change = Math.max(change, Math.abs(angle - last - velocity));
+        velocity = angle - last;
+        last = angle;
+        const chin = v.set(0.172, 0.012, 0).applyQuaternion(rider.head.quaternion).add(rider.head.position);
+        for (const grip of rider.hands) hand = Math.min(hand, chin.distanceTo(grip));
+        clearance = Math.min(clearance, chin.sub(root).applyAxisAngle(axis, -carriage.neck).y - crest);
+      }
+      expect(change).toBeLessThan(0.015);
+      expect(clearance).toBeGreaterThan(0.07);
+      expect(hand).toBeGreaterThan(0.11);
+    }
   });
 
   it("入線後も駆けている間は膝より腰を高く保ち、減速してから鞍に戻る", () => {

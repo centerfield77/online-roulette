@@ -97,6 +97,9 @@ export class JockeyArticulation {
   private readonly chin: number;
   private readonly recovery: number;
   private readonly glanceSide: number;
+  private readonly tuckDepth: number;
+  private readonly tuckAt: number;
+  private readonly lookUpAt: number;
   private readonly armStyle: number;
   private readonly hold: number;
 
@@ -116,6 +119,9 @@ export class JockeyArticulation {
     this.glanceSide = (seed >>> 9) & 1 ? -1 : 1;
     this.armStyle = (Math.imul(seed, 0x85ebca6b) >>> 0) / 0x80000000 - 1;
     this.hold = ((seed >>> 4) % 127) / 126;
+    this.tuckDepth = smootherstep(0.15 + this.recovery * 0.50 - this.chin * 0.65 + this.beat * 0.46, 0.10, 0.93);
+    this.tuckAt = 0.015 + 0.17 * this.hold;
+    this.lookUpAt = 0.41 + 0.29 * this.beat + 0.08 * this.recovery;
     this.pose({ phase: 0, speed: 0, effort: 0, bodyLift: 0, bodyPitch: 0, neckPitch: 0.95 });
   }
 
@@ -123,10 +129,15 @@ export class JockeyArticulation {
     const p = phase + this.beat * 0.32;
     const gallop = smootherstep(speed, 2.8, 10.8);
     const racing = raceElapsed === undefined ? gallop : 1;
-    // runOut is already eased in track distance. Some riders take up the
-    // reins early, others stay low and let their mount run on. Blend both
-    // back into a seated walk without a snap at the end of the run-out.
-    const ease = runOut * (1 + (this.recovery - 0.5) * 1.6 * (1 - runOut));
+    // After crossing, some riders check the hold at the crest before
+    // looking across. Others keep their eyes ahead. All cues use this
+    // horse's distance past the wire so seeking does not repeat a nod.
+    const tuck = gallop * smootherstep(runOut, 0.5 * this.tuckAt, this.tuckAt + 0.21)
+      * (1 - smootherstep(runOut, this.lookUpAt, this.lookUpAt + 0.28));
+    // Leave the shoulder forward for another stride as the irons take
+    // the weight. Opening the hip angle remains monotone in distance.
+    const rise = runOut * (1 - 0.94 * this.tuckDepth * (1 - runOut));
+    const ease = rise * (1 + (this.recovery - 0.5) * 1.6 * (1 - rise));
     // Opening the hip angle is not sitting down. While the horse is still
     // galloping, load the irons first and bring the pelvis forward as the
     // shoulders come back. Only settle into the saddle at lower speeds.
@@ -187,9 +198,11 @@ export class JockeyArticulation {
     // Faster on the send, slower to take the contact back. Keep the
     // stroke locked to the horse even after a cut into the replay.
     const handBeat = stroke + driving * release * 0.24 * extension;
-    const glance = smootherstep(runOut, 0.14, 0.77) * (1 - smootherstep(runOut, 0.89, 1.0));
+    const scanAt = this.lookUpAt + 0.12 * this.tuckDepth;
+    const glance = smootherstep(runOut, scanAt, scanAt + 0.22)
+      * (1 - smootherstep(runOut, 0.76 + 0.19 * this.hold, 1.0 + 0.12 * this.tuckDepth));
     const check = cycle * (ease * 0.087 * Math.sin(0.17 * p + this.beat * 5.0)
-      + glance * this.glanceSide * (0.16 + this.recovery * 0.27));
+      + glance * this.glanceSide * (0.17 + this.recovery * 0.32));
     // A rider adjusts their hold over several strides. The shoulders
     // turn only part of the way with a glance during the run-out.
     const breath = cycle * Math.sin(0.16 * p + this.beat * 6.1);
@@ -241,14 +254,19 @@ export class JockeyArticulation {
     // When the collar drops close to the withers, extend the neck to
     // see over the fists without unfolding the rest of the back.
     const liftNape = 0.13 * driving * smootherstep(2.235 - this.nape.position.y, 0, 0.114);
+    // Share the dip between the collar and the base of the skull.
+    // Delay it until the rider takes up the reins. The height of the
+    // collar changes twice per stride and would make the chin chatter.
+    const lower = tuck * (0.07 + 0.65 * this.tuckDepth) * (1 - 0.85 * press);
     this.nape.rotation.set(lean * 0.48, 0, -0.04 - 0.48 * ride - 0.085 * drive - 0.76 * bodyPitch
-      - 0.238 * press + 0.18 * ready + liftNape);
+      - 0.238 * press + 0.18 * ready + liftNape - 0.42 * lower);
     // Keep the eyes ahead as one shoulder comes up. Each rider raises
     // their chin by a different amount when taking the next hold.
     const sight = catchRein * (0.056 + 0.127 * this.chin) + driving * take * (0.016 + 0.050 * release);
     this.head.rotation.set(lean * 0.28 - 0.020 * lead + 0.27 * twist, -lean * 0.34 + check + 0.045 * breath,
       -0.045 - 0.095 * ride - 0.82 * bodyPitch + this.chin * (0.16 * ride - 0.055 * press + 0.29 * ease)
-      + cycle * (0.018 + 0.014 * drive) * Math.sin(p - 1.8) - press * (0.044 - 0.014 * nod) + sight + 0.22 * liftNape);
+      + cycle * (0.018 + 0.014 * drive) * Math.sin(p - 1.8) - press * (0.044 - 0.014 * nod)
+      + sight + 0.22 * liftNape - lower);
     this.head.position.copy(skullBase).applyQuaternion(this.nape.quaternion).add(this.nape.position)
       .sub(direction.copy(skullBase).applyQuaternion(this.head.quaternion));
 
@@ -267,6 +285,11 @@ export class JockeyArticulation {
     // horse drops its head. Forward of it the grip follows the crest.
     const crestX = NECK_ROOT[0] + 0.396 * neckCos - 0.284 * neckSin;
     const crestY = NECK_ROOT[1] + 0.396 * neckSin + 0.298 * neckCos;
+    // Ease the fists down to the base of the mane as the rider checks
+    // the hold. Ride the crest a little longer with the leading hand.
+    // Solve both arm lengths again from these targets before attaching
+    // the reins, even when the horse lifts its head underneath them.
+    const brace = tuck * this.tuckDepth * (1 - press);
     for (const limb of this.sides) {
       const s = limb.side;
       limb.hip.position.set(0, 0, s * 0.115).applyQuaternion(this.hips.quaternion).add(hip);
@@ -298,6 +321,12 @@ export class JockeyArticulation {
         lerp(2.205 - 0.174 * stand, lerp(1.995, crestY, send), ride)
           + 0.08 * rising * (1 - stand) - s * 0.008 * lead + 0.066 * ready + draw,
         s * lerp(0.180 - 0.049 * stand, 0.123, ride) + 0.060 * lean);
+      if (brace > 0) {
+        const hold = brace * (0.74 + 0.13 * this.leadingSide * s);
+        const hand = limb.grip.position;
+        hand.x = lerp(hand.x, NECK_ROOT[0] + 0.304 * neckCos - 0.348 * neckSin, hold);
+        hand.y = lerp(hand.y, NECK_ROOT[1] + 0.304 * neckSin + 0.348 * neckCos, hold);
+      }
       limb.grip.rotation.set(0.10 * lead, s * 0.10, -0.11 + 0.11 * reach - 0.06 * drive + 2.4 * draw);
       limb.wrist.set(-0.064, 0.012, s * 0.004).applyQuaternion(limb.grip.quaternion).add(limb.grip.position);
       // During the rise the elbow passes over the kneecap. Let it
