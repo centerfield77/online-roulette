@@ -54,35 +54,70 @@ export const createTurfTexture = (
 export const createGroundTexture = (repeat: [number, number]) =>
   createTurfTexture("#4f7a35", "#5a8740", repeat, 1);
 
-/** The helmet carries the runner's original colour. Use a deeper dye on the
- * cloth, and a contrasting second silk so light cap colours do not read as
- * an all-white jacket in the sun. */
-export function racingColours(color: string, accent: string) {
+const silkAccents = ["#ffffff", "#111111", "#ffd23f", "#e53935", "#1e88e5", "#43a047"];
+const lightSilks = ["#fff9ed", "#bcdfef", "#f5ddb1", "#fffdfa", "#f0d9e9", "#cdebdc"];
+const darkSilks = ["#14223a", "#81213e", "#114338", "#44265a", "#183e6c", "#821d2d"];
+const printContrast = 2.5;
+const luminance = (c: THREE.Color) => c.r * 0.213 + c.g * 0.715 + c.b * 0.072;
+const contrast = (a: number, b: number) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+
+/** The cap keeps the original colour. Carry its deeper dye on the body or
+ * on both sleeves and the chest print, even with custom runner colours. */
+export function racingColours(color: string, seed: number) {
   const cloth = new THREE.Color(color);
   const {h, s, l} = cloth.getHSL({ h: 0, s: 0, l: 0 }, THREE.SRGBColorSpace);
   if (s > 0.24 && l > 0.32) {
     cloth.setHSL(h, Math.min(0.85, s * 0.92), Math.min(l, 0.41 + 0.16 * (l - 0.50)), THREE.SRGBColorSpace);
   }
-  const luminance = (c: THREE.Color) => c.r * 0.213 + c.g * 0.715 + c.b * 0.072;
-  const y = luminance(cloth), other = luminance(new THREE.Color(accent));
-  const contrast = (Math.max(y, other) + 0.05) / (Math.min(y, other) + 0.05);
-  return {
-    cloth: "#" + cloth.getHexString(),
-    trim: contrast >= 2.5 ? accent : y > 0.22 ? "#14223a" : "#f5efdf",
-  };
+  const dye = "#" + cloth.getHexString();
+  // Measure the same 8-bit colour the texture and badge will receive.
+  const y = luminance(cloth.set(dye));
+  // Pick the panel layout independently of the chest and sleeve motifs.
+  const roll = Math.imul(seed ^ (seed >>> 16), 0x9e3779b1) >>> 0;
+  const layout = roll >>> 29;
+  const pale = lightSilks[(roll >>> 21) % lightSilks.length];
+  const ink = darkSilks[(roll >>> 18) % darkSilks.length];
+  const accent = silkAccents[(seed >>> 6) % silkAccents.length];
+  const paleY = luminance(new THREE.Color(pale));
+  const inkY = luminance(new THREE.Color(ink));
+  const lightPrint = contrast(y, paleY) >= printContrast ? pale : "#ffffff";
+  // Keep each motif legible on an 18-pixel badge. Very light yellows and
+  // greens need a dark print, even if another light silk was drawn.
+  const trim = contrast(y, luminance(new THREE.Color(accent))) >= printContrast ? accent
+    : contrast(y, inkY) >= printContrast ? ink : "#fff9ed";
+  const canPrintOnWhite = contrast(y, 1) >= printContrast;
+  if (layout < 2 && canPrintOnWhite) {
+    return { cloth: lightPrint, trim: dye, sleeve: dye, sleeveTrim: trim };
+  }
+  if (layout === 2) {
+    const light = contrast(paleY, luminance(new THREE.Color(trim))) >= printContrast;
+    return { cloth: dye, trim, sleeve: trim, sleeveTrim: light ? pale : dye };
+  }
+  if (layout <= 4 && y < 0.59) {
+    // Solve for stripe luminance on a pale sleeve, allowing for 8-bit rounding.
+    const stripeY = (paleY + 0.05) / (printContrast + 0.05) - 0.05;
+    const scale = y > stripeY ? stripeY / y : 1;
+    return { cloth: dye, trim, sleeve: pale, sleeveTrim: "#" + cloth.multiplyScalar(scale).getHexString() };
+  }
+  if (layout === 5 && canPrintOnWhite) {
+    return { cloth: dye, trim, sleeve: dye, sleeveTrim: lightPrint };
+  }
+  return (seed >>> 7) & 1
+    ? { cloth: dye, trim, sleeve: dye, sleeveTrim: trim }
+    : { cloth: dye, trim, sleeve: trim, sleeveTrim: dye };
 }
 
 const SILK_WAIST = 309;
 /** The body wraps from the centre back over the side seams to the centre front.
  * Each sleeve runs from the shoulder to the elastic cuff on the same atlas. */
-export const createSilkTexture = (color: string, pattern: number, accent: string) => {
+export const createSilkTexture = (silks: ReturnType<typeof racingColours>, pattern: number) => {
   const size = 512, waist = SILK_WAIST;
   const { canvas, ctx } = makeCanvas(size, size);
-  ctx.fillStyle = color;
+  ctx.fillStyle = silks.cloth;
   ctx.fillRect(0, 0, size, size);
   ctx.save();
   ctx.beginPath(); ctx.rect(0, 0, size, waist); ctx.clip();
-  ctx.fillStyle = ctx.strokeStyle = accent;
+  ctx.fillStyle = ctx.strokeStyle = silks.trim;
   const panel = (coords: number[][]) => {
     ctx.beginPath(); ctx.moveTo(coords[0][0], coords[0][1]);
     for (const [x, y] of coords.slice(1)) ctx.lineTo(x, y);
@@ -152,10 +187,9 @@ export const createSilkTexture = (color: string, pattern: number, accent: string
   ctx.fillStyle = shade; ctx.fillRect(0, 0, size, waist);
   ctx.restore();
 
-  const contrastSleeve = ((pattern >>> 4) & 1) === 0;
-  ctx.fillStyle = contrastSleeve ? accent : color;
+  ctx.fillStyle = silks.sleeve;
   ctx.fillRect(0, waist, size, size - waist);
-  ctx.fillStyle = contrastSleeve ? color : accent;
+  ctx.fillStyle = silks.sleeveTrim;
   const sleeve = (pattern >>> 15) % 6;
   if (sleeve === 0) {
     for (const x of [128, 384]) ctx.fillRect(x - 52, waist, 104, 200);

@@ -31,7 +31,6 @@ import {
 
 // 競走馬と騎手。馬体は +X 方向を向く。
 
-const SILK_ACCENTS = ["#ffffff", "#111111", "#ffd23f", "#e53935", "#1e88e5", "#43a047"];
 const MARKINGS: CoatMarking[] = ["none", "star", "blaze"];
 
 export interface HorseSpec {
@@ -158,10 +157,8 @@ export class HorseModel {
     const hoofMat = this.track(hoofMaterial(socks, this.coatUniforms.uSand, this.coatUniforms.uSweat, seed));
     const leatherMat = this.track(workedLeather("#332018", 0.53));
     const eyeMat = this.track(polishedGlass("#16100e", "eye", this.coatUniforms.uLid, this.coatUniforms.uFlare));
-    const { cloth, trim: accent } = racingColours(spec.color, SILK_ACCENTS[(seed >>> 6) % SILK_ACCENTS.length]);
-    const silkTex = this.track(
-      createSilkTexture(cloth, seed >>> 3, accent)
-    );
+    const silks = racingColours(spec.color, seed);
+    const silkTex = this.track(createSilkTexture(silks, seed >>> 3));
     this.silkBadge = createSilkBadge(silkTex.image);
     const silkMat = this.track(wovenFabric(new THREE.MeshPhysicalMaterial({
       map: silkTex, roughness: 0.665, sheen: 0.23, sheenColor: "#d5cfca", sheenRoughness: 0.74,
@@ -271,7 +268,7 @@ export class HorseModel {
     this.body.add(panel);
     this.body.add(this.jockey);
     this.rider = this.track(dressJockey(this.jockey, {
-      silk: silkMat, trim: this.track(new THREE.MeshStandardMaterial({ color: accent, roughness: 0.68 })),
+      silk: silkMat, trim: this.track(new THREE.MeshStandardMaterial({ color: silks.trim, roughness: 0.68 })),
       cap: capMat, breeches: breechesMat, boot: bootMat, shaft: shaftMat, skin: skinMat,
       face: this.track(createRiderFace(portraits.rider, (seed >>> 10) % 2, this.coatUniforms)),
       lens: this.track(polishedGlass(["#211a15", "#172629", "#311d0d", "#11141b"][(seed >>> 11) % 4], { goggle: this.coatUniforms })),
