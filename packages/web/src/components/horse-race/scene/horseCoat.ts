@@ -481,6 +481,8 @@ const COAT_COLOR = /* glsl */ `
   float raisedEdge = 0.0;
   vec2 leatherSlope = vec2(0.0);
   float fitting = 0.0;
+  vec2 spraySpots = vec2(0.0);
+  float wetMud = 0.0;
   #ifdef COAT_MUZZLE
     float cavity = 0.0;
     float innerFold = 0.0;
@@ -699,6 +701,7 @@ const COAT_COLOR = /* glsl */ `
         float facing = smoothstep(0.61, 0.93, vCoatPart.x);
         float splash = (0.40 + 0.60 * facing) * (1.0 - smoothstep(0.68, 1.55, vCoatPart.y));
         vec2 marks = sandMarks(spatter, coatGrain, hair, fabric, wet, pixelSpan);
+        spraySpots = marks;
         float dust = low * (0.20 + 0.61 * spatter.r + 0.21 * hair + 0.35 * marks.y);
         float spots = marks.x * (0.17 + 0.73 * wet) + 0.18 * marks.y;
         float stuck = uSand.x * min(0.94, dust + spots * splash);
@@ -986,14 +989,19 @@ const COAT_COLOR = /* glsl */ `
     #endif
     #ifdef COAT_MUZZLE
       ${HOOD}
+      float sprayShield = 0.0;
       if (uSpray > 0.0) {
         // Bind the flecks to the face even as the nostrils open. Keep the
         // airway, eyelids and inside of the mouth free of the sand layer.
         vec4 splash = noise3(vCoatPart * vec3(4.1, 6.1, 6.5) + uGroom);
         float wet = uSand.y;
+        sprayShield = (1.0 - frontLip) * smoothstep(1.0, 1.28, nostril)
+          * (1.0 - lip * (1.0 - smoothstep(0.013, 0.043, abs(split))));
         float exposed = smoothstep(-0.054, 0.090, vCoatPart.y + 0.32 * (vCoatPart.x - 0.22))
           * smoothstep(0.068, 0.25, vCoatPart.x) * (1.0 - socket) * (1.0 - cavity) * (1.0 - mouth);
+        exposed *= mix(1.0, sprayShield, smoothstep(0.35, 0.70, wet));
         vec2 marks = sandMarks(splash, coatGrain, hair, fabric, wet, pixelSpan);
+        spraySpots = marks;
         float deposit = uSpray * exposed * (0.106 * splash.r + 0.19 * marks.y + (0.14 + 0.64 * wet) * marks.x);
         vec3 loam = mix(vec3(0.35, 0.24, 0.135), vec3(0.118, 0.071, 0.041), wet);
         diffuseColor.rgb = mix(diffuseColor.rgb, loam * (0.54 + splash.g), min(deposit, 0.92));
@@ -1007,6 +1015,42 @@ const COAT_COLOR = /* glsl */ `
     float depth = 1.0 - smoothstep(0.024, 0.23, coatLuma);
     float density = clamp(0.45 + 0.35 * coatCloud.g + 0.64 * sweatFilm, 0.0, 1.0);
     diffuseColor.rgb *= 1.0 - 0.29 * sweatFilm - 0.31 * depth * shine * density;
+    #if defined(COAT_SKIN) || defined(COAT_MUZZLE)
+      // Splash from the horse in front reaches above the runner's own
+      // fetlock spray. Accumulate on the breast collar and hood as well
+      // as the hair. Use the same replayable exposure as the rider.
+      float plume = uSpray * smoothstep(0.35, 1.0, uSand.y);
+      if (plume > 0.0) {
+        vec3 rest = vCoatPart;
+        #ifdef COAT_MUZZLE
+          float bridge = smoothstep(-0.10, 0.103, rest.y + 0.17 * (rest.x - 0.22));
+          float impact = bridge * smoothstep(0.025, 0.183, rest.x) * (1.0 - socket) * sprayShield;
+        #else
+          // The throat and shoulders shelter the flank. Low flying sand
+          // reaches the front of the hind legs below the belly.
+          float leading = smoothstep(0.21, 0.81, rest.x) * (1.0 - smoothstep(1.44, 2.00, rest.y));
+          float under = (1.0 - smoothstep(0.51, 1.20, rest.y)) * smoothstep(-0.87, -0.32, rest.x);
+          float impact = max(leading, 0.53 * under);
+        #endif
+        // A second, coarser set of clods survives when individual grains
+        // merge in the long lens. Keep the thin wash around their edges.
+        vec4 chunk = noise3(rest * vec3(2.39, 1.86, 2.53) + uGroom.yzx + 0.025 * (coatCloud.rgb - 0.5));
+        float brokenEdge = 0.31 * (coatGrain.g - 0.5) + 0.22 * (chunk.g - 0.5) + 0.44 * (hair - 0.5);
+        float mudEdge = 0.083 + 0.22 * chunk.a * chunk.a - chunk.b + brokenEdge;
+        float aaMud = 0.045 + min(0.26, 6.4 * pixelSpan);
+        float clay = smoothstep(-aaMud, aaMud, mudEdge);
+        float wash = smoothstep(-0.41, -0.01, mudEdge);
+        float flecks = dot(spraySpots, vec2(1.06, 0.94)) * (0.47 + 0.63 * chunk.r + 1.26 * wash);
+        float fines = smoothstep(0.16, 0.30, coatGrain.g - 0.49 + 0.31 * fibres.r)
+          * (1.0 - smoothstep(0.002, 0.009, pixelSpan));
+        wetMud = min(0.98, plume * impact * (1.02 * clay + 0.26 * wash + flecks
+          + (0.36 + wash) * fines + 0.08 * chunk.r));
+        vec3 mud = mix(vec3(0.082, 0.044, 0.026), vec3(0.356, 0.245, 0.152), chunk.r);
+        diffuseColor.rgb = mix(diffuseColor.rgb, mud * (0.39 + chunk.g + 0.37 * spraySpots.y), wetMud);
+        raisedEdge += 0.00136 * plume * impact * smoothstep(-0.12, 0.07, mudEdge);
+        shine *= 1.0 - wetMud;
+      }
+    #endif
   }
 `;
 
@@ -1037,6 +1081,7 @@ const COAT_ROUGHNESS = /* glsl */ `
   roughnessFactor += napSpread * (0.102 - 0.042 * sweatFilm);
   roughnessFactor = mix(roughnessFactor, 0.30, fitting);
   roughnessFactor = mix(roughnessFactor, 0.81, fabric);
+  roughnessFactor = mix(roughnessFactor, 0.43, wetMud);
 `;
 
 // Directional reflection on the short fibre tips. Normals and tangent share
@@ -1331,7 +1376,7 @@ export const createCoatMaterial = (uniforms: CoatUniforms, options: CoatOptions)
         .replace("#include <skinnormal_vertex>", WRAP_NORMAL + "\n#include <skinnormal_vertex>")
         .replace(
           "#include <project_vertex>", "vCoatSky = vec4(coatProjection.w * coatSky(transformed, normalize(objectNormal), position), hemGap(transformed));\nvReinGap = reinGap(transformed);\n#include <project_vertex>");
-      shader.fragmentShader = "uniform mat4 uRootInverse; uniform vec2 uSand; uniform sampler2D uCoatImage; varying vec4 vCoatSky; varying vec3 vReinGap; centroid varying vec4 vCoatUV;\n"
+      shader.fragmentShader = "uniform mat4 uRootInverse; uniform vec2 uSand; uniform float uSpray; uniform sampler2D uCoatImage; varying vec4 vCoatSky; varying vec3 vReinGap; centroid varying vec4 vCoatUV;\n"
         + WRAP_GLSL + shader.fragmentShader;
       shader.uniforms.uSocks = { value: options.skin.socks };
       shader.uniforms.uWebbing = { value: options.skin.webbing };

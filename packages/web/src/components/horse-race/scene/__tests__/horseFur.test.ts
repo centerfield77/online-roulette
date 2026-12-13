@@ -154,8 +154,11 @@ it("脚と顔の泥粒は変形前の座標に固定し、遠くの細粒は画�
     const shader = { ...THREE.ShaderLib.physical, uniforms: {} } as Parameters<typeof material.onBeforeCompile>[0];
     material.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
     expect(shader.uniforms.uSand).toBe(uniforms.uSand);
-    if (material === face) expect(shader.uniforms.uSpray).toBe(uniforms.uSpray);
+    expect(shader.uniforms.uSpray).toBe(uniforms.uSpray);
     const source = shader.fragmentShader;
+    // Both variants share the same uniform object, but Three only uploads
+    // it if the active material declares it in the fragment program.
+    expect(source.match(/uniform float uSpray;/g)).toHaveLength(1);
     const field = material === skin ? "spatter" : "splash";
     expect(source).toContain(`vec4 ${field} = noise3(vCoatPart *`);
     expect(source).toContain("float pixelSpan = length(fwidth(vCoatPart))");
