@@ -43,6 +43,28 @@ it("額と頬の個体差が大きくても正面から眼窩の縁が見え、�
   }
 });
 
+it("keeps both reflected horizons tangent to the cornea across the whole aperture", () => {
+  const head = headShape(47), face = headSurface(head);
+  const c = Math.cos(EYE.angle), s = Math.sin(EYE.angle), delta = 0.0001;
+  for (const side of [-1, 1]) {
+    const eye = horseEye(face, side);
+    const { position, normal } = eye.attributes;
+    let error = 0;
+    for (let i = 0; i < position.count; i++) {
+      const dx = position.getX(i) - EYE.x, dy = position.getY(i) - EYE.y;
+      const x = c * dx + s * dy, y = c * dy - s * dx;
+      const du = side * (corneaDepth(0, x + delta, y) - corneaDepth(0, x - delta, y)) / (2 * delta);
+      const dv = side * (corneaDepth(0, x, y + delta) - corneaDepth(0, x, y - delta)) / (2 * delta);
+      const n = new THREE.Vector3().fromBufferAttribute(normal, i);
+      error = Math.max(error, Math.abs(n.length() - 1), Math.abs(n.dot(new THREE.Vector3(c, s, du))),
+        Math.abs(n.dot(new THREE.Vector3(-s, c, dv))));
+    }
+    expect(error).toBeLessThan(0.000001);
+    eye.dispose();
+  }
+  head.dispose();
+});
+
 it.each([0, 47, 3303216448, 0xffffffff])("両眼の角膜はまぶたの開口部を覆い、外周は眼窩の下に収まる %i", seed => {
   const head = headShape(seed), surface = headSurface(head);
   for (const side of [-1, 1]) {

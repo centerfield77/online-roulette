@@ -358,26 +358,36 @@ export function headSurface(head: THREE.BufferGeometry) {
 // even where the underlying cheek is triangulated. At the orbital rim it
 // rolls under the skin instead of exposing the back of an ellipsoid.
 export const EYE_SLOPE = 0.083, EYE_CURVE = 18.5;
+const CORNEA_RAKE = 0.285, CORNEA_CURVE_X = 12.35;
 export function corneaDepth(orbit: number, x: number, y: number) {
-  return orbit + 0.0195 - 0.285 * x + EYE_SLOPE * y - 12.35 * x * x - EYE_CURVE * y * y;
+  return orbit + 0.0195 - CORNEA_RAKE * x + EYE_SLOPE * y - CORNEA_CURVE_X * x * x - EYE_CURVE * y * y;
 }
 
 export function horseEye(surface: ReturnType<typeof headSurface>, side: number) {
   const c = Math.cos(EYE.angle), s = Math.sin(EYE.angle);
   const orbit = surface.flank(EYE.x, EYE.y);
-  const points = [EYE.x, EYE.y, side * corneaDepth(orbit, 0, 0)], uv = [0.5, 0.5], indices: number[] = [];
+  const points: number[] = [], normals: number[] = [], uv: number[] = [], indices: number[] = [];
+  function vertex(x: number, y: number, radius: number) {
+    const px = EYE.x + x * c - y * s, py = EYE.y + x * s + y * c;
+    const z = corneaDepth(orbit, x, y);
+    const depth = radius <= 1.02 ? z : THREE.MathUtils.lerp(z, surface.flank(px, py) - 0.0025,
+      THREE.MathUtils.smoothstep(radius, 1.02, 1.33));
+    points.push(px, py, side * depth);
+    uv.push(0.5 + x * 10, 0.5 + y * 17);
+    // Use the cornea's gradient all the way under the lid. Averaging
+    // triangles at the rolled rim otherwise bends reflected straight lines.
+    const nx = CORNEA_RAKE + 2 * CORNEA_CURVE_X * x, ny = 2 * EYE_CURVE * y - EYE_SLOPE;
+    const inv = 1 / Math.hypot(nx, ny, 1);
+    normals.push((c * nx - s * ny) * inv, (s * nx + c * ny) * inv, side * inv);
+  }
+  vertex(0, 0, 0);
   const segments = 36;
   for (const radius of [0.16, 0.32, 0.48, 0.64, 0.78, 0.88, 0.96, 1.02, 1.09, 1.16, 1.24, 1.33]) {
     const row = points.length / 3;
     for (let j = 0; j < segments; ++j) {
       const a = side * j * Math.PI * 2 / segments;
       const x = 0.036 * radius * Math.cos(a), y = 0.020 * radius * Math.sin(a);
-      const px = EYE.x + x * c - y * s, py = EYE.y + x * s + y * c;
-      const z = corneaDepth(orbit, x, y);
-      const depth = radius <= 1.02 ? z : THREE.MathUtils.lerp(z, surface.flank(px, py) - 0.0025,
-        THREE.MathUtils.smoothstep(radius, 1.02, 1.33));
-      points.push(px, py, side * depth);
-      uv.push(0.5 + x * 10, 0.5 + y * 17);
+      vertex(x, y, radius);
       const i = row + j, next = row + (j + 1) % segments;
       if (row === 1) indices.push(0, i, next);
       else indices.push(i - segments, i, next, next, next - segments, i - segments);
@@ -386,8 +396,8 @@ export function horseEye(surface: ReturnType<typeof headSurface>, side: number) 
   const eye = new THREE.BufferGeometry();
   eye.setAttribute("position", new THREE.Float32BufferAttribute(points, 3));
   eye.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+  eye.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
   eye.setIndex(indices);
-  eye.computeVertexNormals();
   return eye;
 }
 
