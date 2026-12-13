@@ -318,11 +318,48 @@ export function headSurface(head: THREE.BufferGeometry) {
   return { flank, rim };
 }
 
+// Curvature in the local frame of the eyelids. The exposed arc is smooth
+// even where the underlying cheek is triangulated. At the orbital rim it
+// rolls under the skin instead of exposing the back of an ellipsoid.
+export const EYE_SLOPE = 0.083, EYE_CURVE = 18.5;
+export function corneaDepth(orbit: number, x: number, y: number) {
+  return orbit + 0.0195 - 0.285 * x + EYE_SLOPE * y - 12.35 * x * x - EYE_CURVE * y * y;
+}
+
+export function horseEye(surface: ReturnType<typeof headSurface>, side: number) {
+  const c = Math.cos(EYE.angle), s = Math.sin(EYE.angle);
+  const orbit = surface.flank(EYE.x, EYE.y);
+  const points = [EYE.x, EYE.y, side * corneaDepth(orbit, 0, 0)], uv = [0.5, 0.5], indices: number[] = [];
+  const segments = 36;
+  for (const radius of [0.16, 0.32, 0.48, 0.64, 0.78, 0.88, 0.96, 1.02, 1.09, 1.16, 1.24, 1.33]) {
+    const row = points.length / 3;
+    for (let j = 0; j < segments; ++j) {
+      const a = side * j * Math.PI * 2 / segments;
+      const x = 0.036 * radius * Math.cos(a), y = 0.020 * radius * Math.sin(a);
+      const px = EYE.x + x * c - y * s, py = EYE.y + x * s + y * c;
+      const z = corneaDepth(orbit, x, y);
+      const depth = radius <= 1.02 ? z : THREE.MathUtils.lerp(z, surface.flank(px, py) - 0.0025,
+        THREE.MathUtils.smoothstep(radius, 1.02, 1.33));
+      points.push(px, py, side * depth);
+      uv.push(0.5 + x * 10, 0.5 + y * 17);
+      const i = row + j, next = row + (j + 1) % segments;
+      if (row === 1) indices.push(0, i, next);
+      else indices.push(i - segments, i, next, next, next - segments, i - segments);
+    }
+  }
+  const eye = new THREE.BufferGeometry();
+  eye.setAttribute("position", new THREE.Float32BufferAttribute(points, 3));
+  eye.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+  eye.setIndex(indices);
+  eye.computeVertexNormals();
+  return eye;
+}
+
 /** Batch the lashes and whiskers with the eyes. Negative U stores the
- * distance down to the closed lid, V the fraction from root to tip.
- * The cornea is a UV sphere, so its U coordinates are always nonnegative. */
+ * distance down to the closed lid, V the fraction from root to tip. */
 export function faceFringe(head: THREE.BufferGeometry, surface: ReturnType<typeof headSurface>) {
   const pos = head.getAttribute("position");
+  const orbit = surface.flank(EYE.x, EYE.y);
   const points: number[] = [], uv: number[] = [], indices: number[] = [];
   let seed = 109;
   const rand = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
@@ -343,8 +380,8 @@ export function faceFringe(head: THREE.BufferGeometry, surface: ReturnType<typeo
       const span = 1 - u * u, lid = (0.83 - 0.19 * u) * span * 0.020;
       const x = EYE.x + u * 0.036 * Math.cos(EYE.angle) - lid * Math.sin(EYE.angle);
       const y = EYE.y + u * 0.036 * Math.sin(EYE.angle) + lid * Math.cos(EYE.angle);
-      hair(x, y, side * (surface.flank(x, y) - 0.002), 0.011 * u + 0.003, 0.002 + rand() * 0.008,
-        side * (0.018 + 0.020 * span * rand()), 0.00054 + 0.00051 * rand(), lid + 0.0126 * span);
+      hair(x, y, side * (corneaDepth(orbit, u * 0.036, lid) - 0.0009), 0.009 * u + 0.003, 0.001 + rand() * 0.007,
+        side * (0.008 + 0.023 * span * rand()), 0.00028 + 0.00037 * rand(), lid + 0.0126 * span);
     }
     for (let i = 0; i < 48; i++) {
       const row = Math.floor((pos.count / HEAD_SIDES - 1) * (0.64 + 0.33 * rand()));

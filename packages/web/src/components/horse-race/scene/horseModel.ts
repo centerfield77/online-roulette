@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { centroidColors } from "./centroidColors";
 import { earMaterial } from "./horseEar";
-import { earShell, EYE, faceFringe, HEAD_SIDES, headShape, headSurface, oval, NECK_ROOT, NECK_LENGTH, noseProjection } from "./horseAnatomy";
+import { earShell, EYE, faceFringe, HEAD_SIDES, headShape, headSurface, horseEye, NECK_ROOT, NECK_LENGTH, noseProjection } from "./horseAnatomy";
 import { hoof, hoofMaterial } from "./horseHoof";
 import { HorseMane, groomedMane, ManeContact } from "./horseMane";
 import { pollProfile } from "./pollProfile";
@@ -214,9 +214,7 @@ export class HorseModel {
     this.poseEars();
     this.head.add(this.ears);
     for (const side of [-1, 1]) {
-      const eye = mesh(oval(0.035, 0.019, 0.015), eyeMat);
-      eye.position.set(EYE.x, EYE.y, side * (surface.flank(EYE.x, EYE.y) + 0.011));
-      eye.rotation.set(-0.24 * side, 0.30 * side, EYE.angle);
+      const eye = mesh(horseEye(surface, side), eyeMat);
       eye.castShadow = false;
       this.head.add(eye);
     }

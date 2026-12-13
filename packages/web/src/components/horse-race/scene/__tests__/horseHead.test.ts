@@ -1,5 +1,6 @@
 import * as THREE from "three";
-import { EYE, faceFringe, HEAD_SIDES, headShape, headSurface, mouthLine, NECK_ANGLE, NECK_ROOT, neckShape } from "../horseAnatomy";
+import { corneaDepth, EYE, faceFringe, HEAD_SIDES, headShape, headSurface, horseEye, mouthLine,
+  NECK_ANGLE, NECK_ROOT, neckShape } from "../horseAnatomy";
 import { shapeRacehorse } from "../horseMuscles";
 import { BIT_RING, fitBridle, Reins } from "../horseTack";
 
@@ -42,6 +43,31 @@ it("額と頬の個体差が大きくても正面から眼窩の縁が見え、�
   }
 });
 
+it.each([0, 47, 3303216448, 0xffffffff])("両眼の角膜はまぶたの開口部を覆い、外周は眼窩の下に収まる %i", seed => {
+  const head = headShape(seed), surface = headSurface(head);
+  for (const side of [-1, 1]) {
+    const eye = horseEye(surface, side);
+    const { position, normal, uv } = eye.attributes;
+    let clearance = Infinity, inset = Infinity;
+    for (let i = 0; i < position.count; i++) {
+      const x = position.getX(i), y = position.getY(i);
+      const depth = side * position.getZ(i) - surface.flank(x, y);
+      const u = ((x - EYE.x) * Math.cos(EYE.angle) + (y - EYE.y) * Math.sin(EYE.angle)) / 0.036;
+      const v = ((y - EYE.y) * Math.cos(EYE.angle) - (x - EYE.x) * Math.sin(EYE.angle)) / 0.020;
+      if (Math.abs(v) < (0.83 - (v > 0 ? 0.19 : -0.16) * u) * (1 - u * u)) {
+        clearance = Math.min(clearance, depth);
+        expect(side * normal.getZ(i)).toBeGreaterThan(0.4);
+      }
+      if (Math.hypot(u, v) > 1.3) inset = Math.min(inset, -depth);
+      expect(uv.getX(i)).toBeGreaterThanOrEqual(0);
+    }
+    expect(clearance).toBeGreaterThan(0.002);
+    expect(inset).toBeGreaterThan(0.002);
+    eye.dispose();
+  }
+  head.dispose();
+});
+
 it("瞬きのときに左右のまつ毛は上まぶたから閉じ位置に沿い、ひげは動かない", () => {
   const head = headShape(47), surface = headSurface(head);
   const fringe = faceFringe(head, surface);
@@ -57,10 +83,12 @@ it("瞬きのときに左右のまつ毛は上まぶたから閉じ位置に沿�
       whiskers++;
     } else {
       sides.add(Math.sign(points.getZ(i)));
-      expect(Math.abs(points.getZ(i))).toBeCloseTo(surface.flank(x, y) - 0.002, 6);
       const dx = x - EYE.x, dy = y - EYE.y;
       const u = (dx * Math.cos(EYE.angle) + dy * Math.sin(EYE.angle)) / 0.036;
-      const closed = dy * Math.cos(EYE.angle) - dx * Math.sin(EYE.angle) - drop;
+      const open = dy * Math.cos(EYE.angle) - dx * Math.sin(EYE.angle);
+      const z = corneaDepth(surface.flank(EYE.x, EYE.y), u * 0.036, open);
+      expect(Math.abs(points.getZ(i))).toBeCloseTo(z - 0.0009, 6);
+      const closed = open - drop;
       expect(closed).toBeCloseTo(-0.0126 * (1 - u ** 2), 6);
     }
   }

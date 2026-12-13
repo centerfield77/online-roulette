@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { centroidColors } from "./centroidColors";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
-import { EYE, EYE_FRAME, maneTexture, MOUTH_GLSL } from "./horseAnatomy";
+import { EYE, EYE_CURVE, EYE_FRAME, EYE_SLOPE, maneTexture, MOUTH_GLSL } from "./horseAnatomy";
 import type { CoatUniforms } from "./horseCoat";
 
 /** All runners share the mane and portrait maps. The coat renders while the photographs load. */
@@ -255,6 +255,7 @@ export function polishedGlass(color: string, surface: "eye" | { goggle: RiderSpr
     shader.uniforms.uEye = { value: surface === "eye" };
     shader.uniforms.uLid = lid;
     shader.uniforms.uFlare = flare;
+    Object.assign(shader.uniforms, noise3DUniform());
     // Both eyes are batched into the head frame. The pupil follows the
     // eye socket, while reflected light travels across the cornea.
     const orbit = "uniform bool uEye; uniform float uLid; centroid varying vec2 vOrbit; centroid varying float vFringe;\n";
@@ -269,8 +270,19 @@ export function polishedGlass(color: string, surface: "eye" | { goggle: RiderSpr
         // ends of the lashes forward. Whiskers have zero lid travel.
         transformed.xy += vec2(${Math.sin(EYE.angle)}, -${Math.cos(EYE.angle)}) *
           drop * uLid * (1.0 + uv.y * 0.24);
-        transformed.z += sign(position.z) * drop * uLid * (0.93 - 1.25 * uLid);
+        // Evaluate z(open - travel) - z(open) on the same surface
+        // as the visible lid. The lash tips turn down during closure.
+        float travel = drop * uLid;
+        float height = vOrbit.y - uv.y * 0.004;
+        transformed.z += sign(position.z) * travel * (${EYE_CURVE} * (2.0 * height - travel) - ${EYE_SLOPE});
         transformed += jawMotion(position, uFlare);
+      } else if (uEye) {
+        vec2 p = vOrbit / vec2(0.036, 0.020);
+        float span = max(0.0, 1.0 - p.x * p.x);
+        float upper = mix(0.83 - 0.19 * p.x, -0.63, uLid) * span;
+        float lower = mix(-0.83 - 0.16 * p.x, -0.63, uLid) * span;
+        float lip = smoothstep(-0.12, 0.10, max(p.y - upper, lower - p.y));
+        transformed.z += sign(position.z) * lip * 0.0017 * (1.0 - smoothstep(0.87, 1.21, length(p)));
       }`);
     shader.fragmentShader = orbit + shader.fragmentShader.replace("#include <opaque_fragment>", `
       vec3 ray = inverseTransformDirection(reflect(-normalize(vViewPosition), normal), viewMatrix);
@@ -281,25 +293,39 @@ export function polishedGlass(color: string, surface: "eye" | { goggle: RiderSpr
       if (uEye) {
         vec2 iris = vOrbit - vec2(0.003, 0.0);
         float rim = 1.0 - smoothstep(0.68, 1.0, length(iris / vec2(0.032, 0.019)));
-        float pupil = 1.0 - smoothstep(0.52, 1.17, length(vec2(0.90 * iris.x + 0.436 * iris.y, -0.436 * iris.x + 0.90 * iris.y) / vec2(0.027, 0.009)));
+        vec2 pupilFrame = vec2(0.90 * iris.x + 0.436 * iris.y, -0.436 * iris.x + 0.90 * iris.y);
+        vec2 oval = pupilFrame / vec2(0.024, 0.0088);
+        vec4 pigment = noise3(vec3(pupilFrame * vec2(3.7, 9.6), 0.28));
+        float fringe = smoothstep(0.0, 0.76, oval.y) * (1.0 - smoothstep(0.19, 0.78, abs(oval.x)));
+        float radius = length(oval) - 0.44 * fringe * pigment.b;
+        float penumbra = 0.053 + min(0.43, fwidth(radius));
+        float pupil = 1.0 - smoothstep(0.86 - penumbra, 0.86 + penumbra, radius);
         // The horizontal pupil stays under a warm iris; the upper lid
         // shades the upper half even when the eye is fully open.
         float angle = atan(iris.y, iris.x + 0.00001);
         float spokes = sin(57.0 * angle + 3.0 * cos(21.0 * angle)) * (1.0 - smoothstep(0.017, 0.19, fwidth(angle)));
-        float amber = (1.0 - smoothstep(-0.011, 0.013, iris.y)) * (0.87 + 0.16 * spokes);
-        outgoingLight = 0.13 * outgoingLight + vec3(0.034, 0.014, 0.006) * rim * (1.0 - pupil) * (0.43 + amber);
+        float amber = (1.0 - smoothstep(-0.011, 0.013, iris.y)) * (0.41 + 0.14 * spokes + pigment.g);
+        outgoingLight = 0.083 * outgoingLight + vec3(0.024, 0.011, 0.0047) * rim * (1.0 - pupil) * (0.28 + amber);
+        outgoingLight += vec3(0.003, 0.002, 0.0018) * (1.0 + pigment.r);
         // The skyline and the breaks between trees interrupt the reflected
         // rail. The superior eyelid cuts the light reaching the cornea.
         float bank = 0.048 * sin(32.0 * ray.z) + 0.067 * sin(19.0 * ray.x) + 0.022 * sin(97.0 * ray.z);
         float canopy = smoothstep(-0.061, 0.118, ray.y - 0.137 - bank);
-        outgoingLight += vec3(0.027, 0.037, 0.053) * canopy * (1.0 - smoothstep(0.21, 0.89, ray.y));
-        float windowLight = pow(max(0.0, dot(ray, normalize(vec3(0.41, 0.85, -0.39)))), 47.0);
-        outgoingLight += vec3(0.42, 0.51, 0.58) * windowLight;
-        vec3 pan = normalize(vViewPosition);
-        vec2 catchlight = vec2(-0.004, 0.007) + 0.006 * pan.xy;
-        float glint = length((iris - catchlight) / vec2(0.0038, 0.0029));
-        outgoingLight += vec3(0.32, 0.39, 0.43) * exp(-glint * glint);
-        outgoingLight += vec3(0.010, 0.013, 0.018) * rail * smoothstep(-0.05, 0.1, bank);
+        float shadedSky = canopy * (1.0 - smoothstep(0.15, 0.94, ray.y));
+        float clouds = noise3(ray * 0.29).r;
+        outgoingLight += vec3(0.072, 0.102, 0.14) * shadedSky * (0.19 + 0.97 * clouds + 0.62 * edge);
+        vec3 view = inverseTransformDirection(normalize(vViewPosition), viewMatrix);
+        vec3 opening = normalize(vec3(view.x + 0.16, 0.59, view.z - 0.12));
+        float windowLight = max(0.0, dot(ray, opening));
+        float broad = pow(windowLight, 41.0);
+        float pin = pow(windowLight, 282.0);
+        outgoingLight += vec3(0.56, 0.66, 0.74) * (0.24 * broad + 0.67 * pin) * (0.41 + clouds);
+        // Reflections run across the iris. Keep the interruptions in
+        // the rail at the same azimuth as the horse turns.
+        float bays = 0.31 + 0.69 * smoothstep(0.18, 0.56, abs(sin(25.0 * ray.z + 14.0 * ray.x)));
+        float resolve = 1.0 - smoothstep(0.05, 0.37, fwidth(ray.y));
+        outgoingLight += vec3(0.018, 0.019, 0.020) * rail * bays * resolve * smoothstep(0.27, 0.63, clouds);
+        outgoingLight += vec3(0.008, 0.007, 0.004) * smoothstep(0.17, 0.48, -ray.y) * (0.38 + edge);
       } else {
         // Light entering straight through the lens reveals more of the
         // rider. At grazing angles the reflected field dominates.
@@ -335,13 +361,26 @@ export function polishedGlass(color: string, surface: "eye" | { goggle: RiderSpr
         float upper = mix((0.83 - 0.19 * p.x) * halfSpan, -0.63 * halfSpan, uLid);
         float lower = mix((-0.83 - 0.16 * p.x) * halfSpan, -0.63 * halfSpan, uLid);
         outgoingLight *= 0.23 + 0.77 * smoothstep(0.01, 0.62, upper - p.y);
-        float gap = min(upper - p.y, p.y - lower);
+        float gap = min(upper - p.y, p.y - lower) - 1.5 * max(abs(p.x) - 1.0, 0.0);
         float aa = clamp(fwidth(gap), 0.025, 0.38);
         float edgeLight = 1.0 - smoothstep(0.015, 0.10 + aa, abs(gap + 0.09));
         float arch = max(0.0, 1.0 - 0.76 * dot(p, p));
         float furrow = 1.0 - smoothstep(0.012, 0.098 + aa, abs(p.y - upper));
-        vec3 lid = vec3(0.022, 0.016, 0.015) * (0.67 + 0.31 * p.y + 0.90 * arch);
-        lid += vec3(0.019, 0.020, 0.023) * edgeLight * (0.49 - 0.34 * p.y);
+        // The lower waterline catches the sky in a broken bright arc.
+        // Keep the tear duct warm and taper the reflection at both ends.
+        float tears = 1.0 - smoothstep(0.006, 0.039 + aa, abs(p.y - lower - 0.032));
+        float corner = smoothstep(0.74, 0.94, p.x) * (1.0 - smoothstep(0.92, 1.12, p.x));
+        vec4 grain = noise3(vec3(vOrbit * vec2(16.0, 31.0), 0.47));
+        float glisten = smoothstep(0.55, 0.79, grain.r + 0.16 * grain.g);
+        float moist = tears * (1.0 - uLid) * smoothstep(0.0, 0.40, halfSpan);
+        outgoingLight += vec3(0.075, 0.084, 0.095) * moist * (0.09 + glisten) * min(1.0, 0.075 / aa);
+        outgoingLight += vec3(0.037, 0.014, 0.009) * corner * (0.52 + grain.r);
+        float folds = 0.5 + 0.5 * sin(20.0 * (p.y - 0.51 * upper) + 3.1 * grain.r);
+        float wrinkle = folds * (1.0 - smoothstep(0.05, 0.20, aa)) * smoothstep(upper, upper + 0.33, p.y);
+        vec3 lid = vec3(0.018, 0.014, 0.013) * (0.66 + 0.12 * p.y + 0.58 * arch);
+        lid *= 0.51 + 0.73 * grain.g + 0.36 * wrinkle;
+        lid += vec3(0.014, 0.015, 0.017) * edgeLight * (0.38 - 0.24 * p.y + 0.39 * grain.r);
+        lid += vec3(0.018, 0.020, 0.023) * uLid * arch * (0.27 + 0.73 * grain.r) * sky;
         lid *= 1.0 - 0.74 * furrow;
         outgoingLight = mix(lid, outgoingLight, smoothstep(-aa, aa, gap) * (1.0 - smoothstep(0.88, 1.0, uLid)));
         if (vFringe > 0.5) outgoingLight = vec3(0.018, 0.012, 0.010) * vFringe + 0.019 * reflectedLight.directDiffuse;
@@ -350,11 +389,11 @@ export function polishedGlass(color: string, surface: "eye" | { goggle: RiderSpr
     `);
     if (surface !== "eye") {
       const { uGroom, uSand, uSpray } = surface.goggle;
-      Object.assign(shader.uniforms, noise3DUniform(), { uGroom, uSand, uSpray });
+      Object.assign(shader.uniforms, { uGroom, uSand, uSpray });
       const lens = "centroid varying vec3 vLens;\n";
       shader.vertexShader = lens + shader.vertexShader.replace("#include <begin_vertex>",
         "#include <begin_vertex>\n vLens = position;");
-      shader.fragmentShader = NOISE3D_GLSL + RIDER_SPRAY + lens + shader.fragmentShader.replace("#include <opaque_fragment>", `
+      shader.fragmentShader = RIDER_SPRAY + lens + shader.fragmentShader.replace("#include <opaque_fragment>", `
         // Opaque deposits sit over the smoked lens and interrupt glints.
         // The upper edge is shielded by the peak of the helmet.
         if (uSpray > 0.0) {
@@ -366,6 +405,7 @@ export function polishedGlass(color: string, surface: "eye" | { goggle: RiderSpr
         #include <opaque_fragment>
       `);
     }
+    shader.fragmentShader = NOISE3D_GLSL + shader.fragmentShader;
   };
   return material;
 }
