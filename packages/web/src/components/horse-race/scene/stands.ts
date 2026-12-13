@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { createSceneryShade } from "./sceneryShade";
 import { CROWD_LIGHT_VERTEX } from "./crowdLight";
+import { spectatorCount, wardrobe } from "./standWardrobe";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 import { COURSE_UNIFORMS_GLSL, NOISE_GLSL, SKY_GLSL, type CourseUniforms } from "./surfaceCommon";
 
@@ -115,7 +116,7 @@ export function createSpectatorGeometry(terrace = false) {
 export function createCrowdVariants() {
   type Spot = { x: number; y: number; z: number; tile: number; mirror: number };
   const cells = new Map<number, Spot[]>();
-  const count = 28;
+  const count = spectatorCount;
   const distance = new Float32Array(count), reverse = new Uint8Array(count);
   const values: number[] = [];
   return {
@@ -202,15 +203,21 @@ export const createCrowdMaterial = (uniforms: LitCrowd) => {
   material.addEventListener("dispose", release);
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
+    if (uniforms.uField) Object.assign(shader.uniforms, wardrobe);
     shader.uniforms.uSupporters = { value: atlas.supporters };
     const crowdVarying = /* glsl */ `
+      ${uniforms.uField ? "#define TRACK_FIELD" : ""}
+      #ifdef TRACK_FIELD
+        centroid varying vec3 vPortrait;
+        centroid varying vec4 vObjects;
+      #endif
       varying vec3 vClothingTint;
       centroid varying vec2 vFigure;
       varying float vExposure;
       varying float vSupporter;
       varying vec4 vRelief;
     `;
-    shader.vertexShader = (uniforms.uField ? "#define TRACK_FIELD\n" : "") + CROWD_LIGHT_VERTEX + crowdVarying + /* glsl */ `
+    shader.vertexShader = crowdVarying + CROWD_LIGHT_VERTEX + /* glsl */ `
       attribute float aPhase;
       attribute float aEnergy;
       #ifndef TRACK_FIELD
@@ -224,6 +231,11 @@ export const createCrowdMaterial = (uniforms: LitCrowd) => {
       uniform float uCloudCover;
       #ifdef TRACK_FIELD
         uniform vec2 uField;
+        uniform vec4 uPortrait[${spectatorCount}], uHands[${spectatorCount}], uHeld[${spectatorCount}];
+        uniform float uHem[${spectatorCount}];
+        vec2 toRegion(vec2 pixel, vec4 box) {
+          return (pixel - box.xy) / box.zw;
+        }
       #endif
     ` + shader.vertexShader
       .replace("#include <uv_vertex>", /* glsl */ `
@@ -251,6 +263,15 @@ export const createCrowdMaterial = (uniforms: LitCrowd) => {
           vMapUv.y = (3.0 - floor(id * 0.25) + 0.0215 + 0.973 * height) * 0.25;
         }
         if (id == 10.0 || id == 3.0) vSupporter = -1.0;
+        #ifdef TRACK_FIELD
+          // Sample the same point on a mirrored or leaning figure. The
+          // extra regions share the existing atlas fetch and mesh.
+          vec2 pixel = vec2(vMapUv.x, 1.0 - vMapUv.y) * (id < 16.0 ? 1024.0 : 887.0) * vec2(1.0, 2.0);
+          int person = int(id);
+          vPortrait = vec3(toRegion(pixel, uPortrait[person]), uHem[person] - pixel.y);
+          vPortrait.xy *= vec2(1.0 - 2.0 * aVariant.z, -1.0);
+          vObjects = vec4(toRegion(pixel, uHands[person]), toRegion(pixel, uHeld[person]));
+        #endif
         vFigure = vec2(uv.x,height);
         vExposure = aVariant.y;
         vClothingTint = vec3(1.0);
@@ -341,11 +362,29 @@ export const createCrowdMaterial = (uniforms: LitCrowd) => {
       `)
       .replace("#include <color_fragment>", /* glsl */ `
         // Retain the photographed face, shoes and cloth folds while varying the coats.
-        vec2 face = (vFigure - vRelief.xy) * vec2(7.3,12.5);
+        #ifdef TRACK_FIELD
+          vec2 face = vPortrait.xy;
+        #else
+          vec2 face = (vFigure - vRelief.xy) * vec2(7.3,12.5);
+        #endif
         float head = 1.0 - smoothstep(0.74,1.2,length(face));
-        float skin = smoothstep(0.044,0.13,diffuseColor.r-diffuseColor.b);
         float fabric = smoothstep(0.14, 0.36, vFigure.y) * (1.0 - smoothstep(0.77, 0.91, vFigure.y));
-        fabric *= (1.0-head) * (1.0 - 0.90*skin);
+        #ifdef TRACK_FIELD
+          // Warm coats share the red/blue ratio of skin. Protect the
+          // hands, papers and cameras by position instead of hue.
+          float props = min(dot(vObjects.xy,vObjects.xy), dot(vObjects.zw,vObjects.zw));
+          float jacket = smoothstep(-8.0,12.0,vPortrait.z);
+          // Separate a yellow sleeve at the edge of a hand or paper.
+          // Both skin and grey newsprint have a much weaker green/blue
+          // contrast than warm wool relative to their red/green contrast.
+          vec3 c = diffuseColor.rgb;
+          float cuff = smoothstep(0.025,0.11, (c.g - c.b) - 0.86 * (c.r - c.g));
+          float protect = (1.0 - smoothstep(0.59,1.14,props)) * (1.0 - cuff);
+          fabric = max(fabric * 0.45, jacket) * (1.0 - head) * (1.0 - protect);
+        #else
+          float skin = smoothstep(0.044,0.13,diffuseColor.r-diffuseColor.b);
+          fabric *= (1.0-head) * (1.0 - 0.90*skin);
+        #endif
         float lightness = dot(diffuseColor.rgb, vec3(0.27, 0.63, 0.10));
         vec3 coat = mix(diffuseColor.rgb, vec3(lightness), 0.78) * vClothingTint;
         float cap = step(vSupporter, -0.5) * smoothstep(0.916, 0.953, vFigure.y);
@@ -355,7 +394,13 @@ export const createCrowdMaterial = (uniforms: LitCrowd) => {
         // Lift dyed wool out of shadow without tinting white form guides.
         float wool = smoothstep(0.003,0.045,lightness) * (1.0 - smoothstep(0.08,0.36,lightness));
         coat += textile * textile * (0.063 * wool);
-        coat = mix(coat, diffuseColor.rgb * dye, bright);
+        #ifdef TRACK_FIELD
+          // Keep the photographed creases while allowing pale and
+          // mustard jackets to take a different dye in the next block.
+          coat = mix(coat, mix(vec3(lightness), diffuseColor.rgb, 0.17) * dye, bright);
+        #else
+          coat = mix(coat, diffuseColor.rgb * dye, bright);
+        #endif
         diffuseColor.rgb *= mix(vec3(1.0), dye * 0.78, cap);
         diffuseColor.rgb = mix(diffuseColor.rgb, coat, fabric);
         float falloff = 0.48 + 0.52 * smoothstep(0.08, 0.88, vFigure.y);
