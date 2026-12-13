@@ -9,7 +9,7 @@ import type { ClothFlags } from "./clothFlag";
 import { createFlagDepthMaterial, createFlagMaterial, createFlagUniforms, type FlagUniforms } from "./flag";
 import { createLeafTips } from "./paddockFlowers";
 import { centroidColors } from "./centroidColors";
-import { createInfieldBed, hedgeBatches, seatPlanting, shadePlanter, softenCanopy, varyHedgeCrest } from "./coursePlanting";
+import { createInfieldBed, hedgeBatches, seatHedge, seatPlanting, shadePlanter, softenCanopy } from "./coursePlanting";
 import { hedgeShade, staggerHedgeJoints } from "./hedgeProfile";
 import { createInfield } from "./infield";
 import { serviceSpurs } from "./infieldLayout";
@@ -159,6 +159,15 @@ const DETAIL_VERTEX = /* glsl */ `
   #endif
   vExtraWorld = (extraModel * vec4(transformed, 1.0)).xyz;
   vExtraHeight = transformed.y;
+  #ifdef USE_COLOR
+    // The shared geometry repeats every six metres. Carry the same
+    // exposure through a joint in either direction, including the skirt.
+    vec2 site = mix(hedgeSites.xy, hedgeSites.zw, 0.5 + position.x / 6.0);
+    float tip = smoothstep(0.04, 1.52, position.y);
+    vec3 newLeaf = mix(vec3(0.60, 0.81, 1.06), vec3(1.29, 1.11, 0.71), site.y);
+    vColor.rgb *= mix(vec3(0.64, 0.70, 0.75), newLeaf, tip)
+      * mix(0.57, 1.41, site.x);
+  #endif
   // The boundary hedges are taller than their original planting modules.
   mat3 basis = mat3(extraModel);
   vec3 scale2 = vec3(dot(basis[0], basis[0]), dot(basis[1], basis[1]), dot(basis[2], basis[2]));
@@ -176,8 +185,15 @@ const FOLIAGE = {
     // orientation of each smaller shoot, in world space across module joins.
     vec3 row = vExtraWorld;
     row.xz = mat2(0.87, 0.49, -0.49, 0.87) * row.xz;
-    vec4 canopy = texture(uDetail, row / vec3(47.3, 28.4, 41.0));
-    vec4 branch = texture(uDetail, row / 13.9 + 0.18);
+    #ifdef USE_COLOR
+      // The green channel contains individual leaf colours. Average
+      // neighbouring texels before using it over a metre-wide branch.
+      vec4 canopy = textureLod(uDetail, row / vec3(47.3, 28.4, 41.0), 2.45);
+      vec4 branch = texture(uDetail, row / vec3(9.2, 4.6, 9.2) + 0.18);
+    #else
+      vec4 canopy = texture(uDetail, row / vec3(47.3, 28.4, 41.0));
+      vec4 branch = texture(uDetail, row / 13.9 + 0.18);
+    #endif
     // Shoots spread out from the branches in horizontal fans. Limit the
     // distortion to less than one leaf so their edges stay readable.
     vec4 leafBroad = texture(uDetail, vExtraWorld / vec3(4.6, 2.45, 4.6) + 0.048 * canopy.brg);
@@ -224,6 +240,12 @@ const FOLIAGE = {
     float openSky = smoothstep(0.03, 0.76, vExtraNormal.y);
     float exposed = smoothstep(0.26, 0.74, 0.55 * branch.r + 0.45 * leafClump);
     float young = smoothstep(0.26, 0.78, 0.37 * leafFine.g + 0.63 * leafBroad.g) * exposed;
+    #ifdef USE_COLOR
+      // On a sheared hedge the pale, sun-facing shoots are confined to
+      // shallow ledges. Keep yellow highlights out of the shaded recesses.
+      warmth = 0.10 + 0.62 * warmth;
+      young *= 0.38 + 0.43 * openSky;
+    #endif
     leafColor *= mix(vec3(0.55, 0.77, 0.98), vec3(1.19, 0.98, 0.65), warmth);
     leafColor *= 0.56 + 0.57 * exposed + 0.33 * smoothstep(0.04, 0.34, leafDepth);
     leafColor *= mix(vec3(0.46, 0.45, 0.53), vec3(0.76, 0.81, 0.85), crown);
@@ -233,11 +255,7 @@ const FOLIAGE = {
     // neighbouring sections. Keep the woody interior cool in the hollows.
     float swell = smoothstep(0.29, 0.69, 0.39 * canopy.r + 0.46 * branch.r + 0.15 * leafBroad.b);
     #ifdef USE_COLOR
-      // A belt of older dark foliage can span several modules. The lower
-      // branches merge in shade, while the new growth catches open sky.
-      float flushAge = smoothstep(0.22, 0.74, canopy.b * 0.61 + branch.g * 0.39);
-      vec3 tone = mix(vec3(0.53,0.68,0.9), vec3(1.47,1.21,0.82), flushAge);
-      leafColor *= mix(vec3(0.81,0.85,0.86), tone, 0.31 + 0.69 * crown);
+      swell = 0.23 + 0.63 * swell;
     #endif
     float foot = smoothstep(0.01, 0.66, vExtraHeight + 0.36 * (leafBroad.r - 0.5) + 0.25 * (swell - 0.5));
     leafColor *= mix(vec3(0.42, 0.32, 0.29), vec3(1.0), foot);
@@ -317,7 +335,7 @@ const createDetailMaterial = (
     Object.assign(shader.uniforms, uniforms, { uDetail: { value: detail } });
     const varyings = "varying vec3 vExtraWorld;\nvarying vec3 vExtraNormal;\nvarying float vExtraHeight;\n";
     shader.vertexShader =
-      varyings +
+      "#ifdef USE_COLOR\nattribute vec4 hedgeSites;\n#endif\n" + varyings +
       shader.vertexShader.replace("#include <begin_vertex>", DETAIL_VERTEX);
     shader.fragmentShader =
       varyings + "uniform sampler3D uDetail;\n" +
@@ -380,6 +398,13 @@ function createCourseShadows() {
       }
     }
   }
+  // Adjacent skirts share diffuse skylight occlusion. A taller boundary
+  // screens a wider strip of grass from the sky. Keep the three offset
+  // lobes cast by the upper branches independent of this contact shadow.
+  const hedgePatch: typeof patch = (matrix, center, length, width, strength, steps) => {
+    const skirt = center.lengthSq() === 0 ? 1.15 * matrix.elements[5] : 0;
+    patch(matrix, center, length, width + skirt, strength, steps);
+  };
   return {
     patrolTowers(sun: THREE.Vector3) {
       for (const x of PATROL_TOWER_X) {
@@ -396,7 +421,7 @@ function createCourseShadows() {
           for (const z of [-2.74, 2.74]) {
             patch(matrix, new THREE.Vector3(0, 0, z), 3.2, 1.25, 0.42, 2);
           }
-        } else if (node === "HedgeSegment") hedgeShade(matrix, sun, patch);
+        } else if (node === "HedgeSegment") hedgeShade(matrix, sun, hedgePatch);
         else if (node === "FlowerBed") patch(matrix, center, 11.8, 5.5, 0.75, 4);
         else patch(matrix, center, 5.8, 4.7, 0.65, 3);
       }
@@ -639,8 +664,7 @@ export class CourseExtras {
       const a = NAKAYAMA_OUTER.pointAt(s, verge);
       const b = NAKAYAMA_OUTER.pointAt(s + 1, verge);
       if (s % 158 > 9) {
-        const heightScale = 2.10 + 0.09 * Math.sin(s / 12) + 0.17 * Math.sin(s / 47);
-        placements.push({ node: "HedgeSegment", path: NAKAYAMA_OUTER, x: s, z: verge, y: -0.20, heightScale });
+        placements.push({ node: "HedgeSegment", path: NAKAYAMA_OUTER, x: s, z: verge, heightScale: 2.10 });
       }
       s += 5.88 / Math.max(0.65, Math.hypot(b.x - a.x, b.z - a.z));
     }
@@ -710,14 +734,13 @@ export class CourseExtras {
       new THREE.Matrix4(), placement.path ?? path
     );
     if (placement.heightScale) matrix.elements[5] *= placement.heightScale;
-    matrix.elements[13] = sceneryGroundY(matrix.elements[12], matrix.elements[14]) + (placement.y ?? 0);
     if (placement.node === "HedgeSegment") {
-      seatPlanting(matrix, 3, 0.6, sceneryGroundY);
-      varyHedgeCrest(matrix, placement.x);
       // Alternate the two hand-modelled faces without changing the grade
       // or opening a gap between the matching end profiles.
       if (Math.sin(placement.x * 2.37) > 0) matrix.multiply(HEDGE_HALF_TURN);
+      return matrix;
     }
+    matrix.elements[13] = sceneryGroundY(matrix.elements[12], matrix.elements[14]) + (placement.y ?? 0);
     if (placement.node === "FlowerBed") {
       seatPlanting(matrix, 4, 1.5, sceneryGroundY);
       matrix.elements[13] -= 0.05; // Bury the footing below the clipped grass.
@@ -749,7 +772,10 @@ export class CourseExtras {
     for (const [name, matrices] of byNode) {
       const node = this.models.nodes.get(name);
       if (!node) continue;
-      if (name === "HedgeSegment") staggerHedgeJoints(matrices);
+      if (name === "HedgeSegment") {
+        staggerHedgeJoints(matrices);
+        for (const matrix of matrices) seatHedge(matrix, sceneryGroundY);
+      }
       if (name === "ShrubCluster" || name === "HedgeSegment" || name === "SteepleHedge" || name === "SteepleFence" || name === "FlowerBed") {
         contact.plantings(matrices, name, this.uniforms.uSunDir.value);
       }

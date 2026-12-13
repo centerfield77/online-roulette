@@ -1,0 +1,65 @@
+import * as THREE from "three";
+import { hedgeBatches, seatHedge } from "../coursePlanting";
+import { staggerHedgeJoints } from "../hedgeProfile";
+
+// The geometry in this test is already welded, with no atlas or GLTF loader.
+jest.mock("three/examples/jsm/utils/BufferGeometryUtils.js", () => ({}));
+jest.mock("../paddockFlowers", () => ({}));
+
+it.each([1, 2.1])("勾配上で反転した生け垣の輪郭と日当たりが継ぎ目で連続する（高さ倍率 %s）", height => {
+  const ground = (x: number, z: number) => 2.3 - x * 0.04 + z * 0.03;
+  const row = Array.from({ length: 10 }, (_, i) =>
+    new THREE.Matrix4().makeRotationY(i % 2 * Math.PI)
+      .scale(new THREE.Vector3(1, height, 1)).setPosition(i * 6, ground(i * 6, 21), 21));
+  staggerHedgeJoints(row);
+  for (const matrix of row) seatHedge(matrix, ground);
+  const side = new THREE.PlaneGeometry(6, 1.37, 20, 1).translate(0, 0.685, 0.6);
+  const body = new THREE.MeshStandardMaterial({ vertexColors: true });
+  const leaves = new THREE.MeshStandardMaterial();
+  let seed = 731;
+  const random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
+  const batches = hedgeBatches(side, row, body, leaves, false, random);
+  try {
+    const joints = new Map<number, number[]>();
+    const openings: number[] = [], growth: number[] = [];
+    // One body and one leafy skirt per profile, no draw per plant.
+    expect(batches).toHaveLength(4);
+    for (const mesh of batches) {
+      if (mesh.material !== body) continue;
+      const sites = mesh.geometry.getAttribute("hedgeSites");
+      expect(sites.count).toBe(mesh.count);
+      for (let i = 0; i < mesh.count; i++) {
+        const matrix = new THREE.Matrix4();
+        mesh.getMatrixAt(i, matrix);
+        for (const end of [-3, 3]) {
+          const base = new THREE.Vector3(end, 0, 0).applyMatrix4(matrix);
+          expect(base.y).toBeLessThan(ground(base.x, base.z));
+          const crown = new THREE.Vector3(end, 1.6, 0).applyMatrix4(matrix);
+          const light = end < 0 ? sites.getX(i) : sites.getZ(i);
+          const young = end < 0 ? sites.getY(i) : sites.getW(i);
+          openings.push(light);
+          growth.push(young);
+          const key = Math.round(crown.x * 100);
+          const other = joints.get(key);
+          if (other) {
+            expect(crown.y).toBeCloseTo(other[0], 5);
+            expect(light).toBeCloseTo(other[1], 5);
+            expect(young).toBeCloseTo(other[2], 5);
+          } else joints.set(key, [crown.y, light, young]);
+        }
+      }
+    }
+    expect(joints.size).toBe(row.length + 1);
+    for (const values of [openings, growth]) {
+      expect(Math.max(...values) - Math.min(...values)).toBeGreaterThan(0.4);
+    }
+  } finally {
+    for (const mesh of batches) {
+      mesh.dispose();
+      mesh.geometry.dispose();
+    }
+    side.dispose();
+    body.dispose();
+    leaves.dispose();
+  }
+});

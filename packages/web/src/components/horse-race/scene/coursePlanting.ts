@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
+import { mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { createCourseFlowers } from "./paddockFlowers";
 import { clippedHedge, roundBrushFence, setHedgeNormals } from "./hedgeProfile";
 
@@ -19,19 +19,37 @@ export function seatPlanting(
   e[13] -= 0.025;
 }
 
-/** Match the crest at the shared ends of successive six-metre modules.
- * Vary the height smoothly without opening a gap below either end. */
-export function varyHedgeCrest(matrix: THREE.Matrix4, x: number) {
-  const tall = matrix.elements[5] > 1.5;
-  // Keep a long sightline along the sheared edge. Individual shoots
-  // break this silhouette without introducing a hump at every joint.
-  const crest = (s: number) => tall
-    ? 0.12 * Math.sin(s * 0.096) + 0.054 * Math.cos(s * 0.19) - 0.19
-    : 0.083 * Math.sin(s * 0.081) + 0.039 * Math.cos(s * 0.21);
-  const left = crest(x - 3), right = crest(x + 3), embed = Math.abs(right - left) / 2;
-  matrix.elements[1] += (right - left) / 6;
-  matrix.elements[13] -= embed;
-  matrix.elements[5] += ((left + right) / 2 + embed) / 1.6;
+/** The clipped faces alternate direction. Sample the two ends in world
+ * metres after fitting the row, so both neighbours inherit the same light
+ * and spring growth even where a curve stretches the original modules. */
+function hedgeSite(matrix: THREE.Matrix4, end: number) {
+  const e = matrix.elements;
+  const x = e[12] + end * e[0], z = e[14] + end * e[2];
+  const opening = 0.5 + 0.32 * Math.sin(0.29 * x + 0.36 * z) + 0.18 * Math.cos(0.39 * x - 0.31 * z);
+  const growth = 0.5 + 0.31 * Math.cos(0.17 * x - 0.21 * z) + 0.19 * Math.sin(0.46 * x + 0.22 * z);
+  return { x, z, opening, growth };
+}
+
+/** Re-seat a section after the stagger has moved its centre along the
+ * grade. Sink the tall row a little deeper, then match the shearing
+ * height at the shared ends without opening a gap below either end. */
+export function seatHedge(matrix: THREE.Matrix4, ground: (x: number, z: number) => number) {
+  const e = matrix.elements;
+  const tall = e[5] > 1.5;
+  e[13] = ground(e[12], e[14]) - (tall ? 0.20 : 0);
+  seatPlanting(matrix, 3, 0.6, ground);
+  const crest = (end: number) => {
+    const { x, z, opening, growth } = hedgeSite(matrix, end);
+    const tip = 0.27 * (growth - 0.5) + 0.11 * (opening - 0.5);
+    // The outer screen changes height gradually over several cuts.
+    // Scaling whole sections at their centres left stairs at the joins.
+    return tall ? 1.3 * tip - 0.19 + 0.23 * Math.sin(0.022 * x + 0.014 * z)
+      + 0.11 * Math.cos(0.067 * x - 0.041 * z) : tip;
+  };
+  const left = crest(-3), right = crest(3), embed = Math.abs(right - left) / 2;
+  e[1] += (right - left) / 6;
+  e[13] -= embed;
+  e[5] += ((left + right) / 2 + embed) / 1.6;
 }
 
 /** Clipped foliage scatters light over the rounded crown. The original
@@ -97,7 +115,7 @@ function hedgeSprays(source: THREE.BufferGeometry, jump: boolean, tall: boolean,
       const dx = Math.cos(phase), dz = Math.sin(phase);
       // The outer boundary is seen over the full width of the course.
       // Spread the shoots along the face between the taller crowns.
-      const breadth = jump ? (skirt ? 1.51 : 1) : (skirt ? 1.92 : tall ? 1.63 : 1.19);
+      const breadth = jump ? (skirt ? 1.51 : 1) : (skirt ? 2.42 : tall ? 1.63 : 1.19);
       const width = (0.22 + random() * 0.29) * breadth * Math.min(1, sky);
       const trimmed = jump || skirt ? 1 : 1 - 0.65 * THREE.MathUtils.smoothstep(p.y, 1.24, 1.50);
       const height = width * (0.46 + random() * 0.41) * (tall ? 0.51 : 1) * trimmed;
@@ -109,7 +127,7 @@ function hedgeSprays(source: THREE.BufferGeometry, jump: boolean, tall: boolean,
       const flush = jump ? (crown ? 0.47 : 0.32) * (0.58 + randomLight * 0.76)
         : (0.31 + 0.14 * Math.max(0, n.y)) * (0.74 + 0.49 * randomLight) * sky;
       // Keep low sprays in the same shade as the supporting foliage.
-      const light = flush * (skirt && !jump ? 0.73 : 0.23 + 0.77 * THREE.MathUtils.smoothstep(p.y, 0, jump ? 1.55 : 1.34));
+      const light = flush * (skirt && !jump ? 0.47 : 0.23 + 0.77 * THREE.MathUtils.smoothstep(p.y, 0, jump ? 1.55 : 1.34));
       const start = positions.length / 3;
       const flip = random() < 0.5;
       // Pick a spray from the top edge of the evergreen, keeping its cut
@@ -118,7 +136,7 @@ function hedgeSprays(source: THREE.BufferGeometry, jump: boolean, tall: boolean,
       const center = 0.875 + (lift - 0.51) * (0.121 - span) * 4;
       // Anchor the skirt below the grass. Keep staggered sprays hanging
       // over the shadow even where a sloping section is buried deeply.
-      if (skirt) p.y = jump ? 0.035 + height * 0.09 : (tall ? 0.15 : 0.05) + 0.50 * p.y;
+      if (skirt) p.y = jump ? 0.035 + height * 0.09 : (tall ? 0.13 : 0.055) + 0.32 * p.y;
       // The bases disappear into the supporting hedge. Only the ends curl
       // out and catch the light, so the clumps survive a grazing camera angle.
       for (const h of [0, 1]) {
@@ -182,6 +200,14 @@ export function hedgeBatches(
       crown.computeBoundingSphere();
     }
     const hedge = new THREE.InstancedMesh(crown, body, batch.length);
+    if (!jump) {
+      const sites = new THREE.InstancedBufferAttribute(new Float32Array(batch.length * 4), 4);
+      batch.forEach((matrix, i) => {
+        const left = hedgeSite(matrix, -3), right = hedgeSite(matrix, 3);
+        sites.setXYZW(i, left.opening, left.growth, right.opening, right.growth);
+      });
+      crown.setAttribute("hedgeSites", sites);
+    }
     batch.forEach((matrix, i) => hedge.setMatrixAt(i, matrix));
     hedge.castShadow = hedge.receiveShadow = true;
     result.push(hedge);
@@ -195,8 +221,11 @@ export function hedgeBatches(
       const mesh = new THREE.InstancedMesh(geometry, leaves, group.length);
       group.forEach((matrix, i) => {
         mesh.setMatrixAt(i, matrix);
-        const tone = random();
-        mesh.setColorAt(i, new THREE.Color(0.75 + 0.48 * tone, 0.82 + 0.21 * tone, 1.15 - 0.30 * tone));
+        const site = jump ? undefined : hedgeSite(matrix, 0);
+        const variation = random();
+        const tone = site ? THREE.MathUtils.lerp(variation, site.growth, 0.84) : variation;
+        const tint = new THREE.Color(0.75 + 0.48 * tone, 0.82 + 0.21 * tone, 1.15 - 0.30 * tone);
+        mesh.setColorAt(i, site ? tint.multiplyScalar(0.65 + 0.61 * site.opening) : tint);
       });
       mesh.receiveShadow = true;
       result.push(mesh);
