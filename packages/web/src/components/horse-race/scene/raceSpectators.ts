@@ -180,6 +180,18 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, supp
           float seam = smoothstep(1.334,1.389,position.y) * (1.0-upperArm);
           transformed.x *= 1.0 - 0.15 * seam;
           transformed.y -= 0.024 * seam;
+          // A continuous sleeve coordinate follows the two joints even
+          // when the wrist crosses the shoulder on its way overhead.
+          float along = upperArm * 0.43 + forearm * 0.57;
+          float elbow = 1.0 - smoothstep(0.01,0.26,abs(along-0.54));
+          float outside = normal.x * sign(position.x);
+          vFace.xyz = vec3(along, outside, reachArm);
+          // Recover volume lost by interpolating two differently oriented
+          // sections, especially when the elbow swings through chest height.
+          float radius = max(0.35,length(n));
+          float ease = (0.003 + 0.006 * traits.x) * sin(15.0 * along + outside + traits.y);
+          transformed += n * ((0.061 * (1.0-radius) + ease - 0.006 * elbow) / radius)
+            * (1.0-smoothstep(0.80,0.97,along));
         }
         if (part == 5.0 || part == 14.0) {
           float neckline = smoothstep(1.33,1.45,position.y);
@@ -218,6 +230,10 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, supp
           transformed.y -= hem * (0.033 + 0.102 * overcoat + 0.075 * position.x * load);
           transformed.x *= 1.0 + hem * (0.088 * overcoat + 0.046 * traits.x);
           transformed.z += hem * (0.028 * surface.z + 0.064 * crouch);
+          float shoulder = smoothstep(1.07,1.34,position.y) * (1.0-smoothstep(1.34,1.39,position.y));
+          float raiseArm = fist ? mix(mood.w,pose.z,smoothstep(-0.095,0.095,position.x)) : pose.z;
+          transformed.y += shoulder * abs(position.x) * (0.12 * raiseArm - 0.063);
+          transformed.z += shoulder * surface.z * (0.015 * traits.z - 0.032 * raiseArm);
         }
         if (part == 2.0 || footwear) {
           // Stagger the feet without moving the hems off the shoes. The
@@ -740,37 +756,67 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, supp
           diffuseColor.rgb *= 0.43 + 0.76 * knit.r + 0.31 * knit.g;
           diffuseColor.rgb *= 1.0 - 0.32 * smoothstep(1.42,1.49,vCloth.y) * (1.0 - smoothstep(1.5,1.58,vCloth.y));
         } else if (part == 1.0 || part == 7.0) {
-          vec2 folds = noise3(vCloth.xyz * vec3(2.7,6.9,1.87) + vCloth.w).rg;
+          bool sleeve = part == 7.0;
+          vec2 folds = noise3(vCloth.xyz * vec3(1.93,3.77,1.5) + vTraits.xyz).rg;
           vec2 cloth = vec2(clamp(vCloth.x / 0.44, -0.47, 0.47), clamp((1.4-vCloth.y)/0.61, 0.0, 1.0));
-          if (part == 7.0) cloth.x = abs(fract(vCloth.x * 5.7 + vCloth.z * 3.0) * 2.0 - 1.0) - 0.5;
-          cloth += (folds - 0.5) * 0.065;
+          if (sleeve) cloth = vec2(vFace.y * 0.45,vFace.x);
+          cloth += (folds - 0.5) * 0.023;
           vec2 pixel = vOutfit.xy + cloth * vOutfit.zw;
           vec2 clothUV = vec2(pixel.x/1024.0,1.0-pixel.y/2048.0);
           vec3 luma = vec3(0.27,0.64,0.09);
           float weave = dot(texture2D(uPeople, clothUV).rgb,luma);
           float broad = dot(textureLod(uPeople, clothUV, 3.75).rgb,luma);
           float detail = clamp((weave-broad)/(broad+0.021),-0.49,0.6);
-          float zip = (1.0 - smoothstep(0.005,0.013,abs(vCloth.x))) * smoothstep(0.056,0.13,vCloth.z);
-          float seam = abs(fract(vCloth.y * (7.4 + vTraits.z*4.8) + 0.38 * folds.x + abs(vCloth.x)*0.52) - 0.5);
-          float quilting = mix(0.49, 1.04, smoothstep(0.015,0.17,seam));
-          float lining = smoothstep(1.22, 1.38, vCloth.y) * (1.0 - smoothstep(0.04,0.17,abs(vCloth.x)));
-          // Wrinkles are carried by the local cloth coordinates even
-          // when a sleeve moves from chest height to a raised hand.
-          float raised = smoothstep(0.29, 0.77, folds.x);
-          float teeth = 0.5 + 0.5 * sin(282.0 * vCloth.y);
-          // Keep individual fabric fibres, not the repeated dark grid
-          // from a single jacket stretched across the entire front row.
-          diffuseColor.rgb *= (0.73 + 0.43 * detail + 0.21 * min(1.0, weave * vCloth.w)) * (1.0 - 0.34 * zip);
-          diffuseColor.rgb += vec3(0.038,0.044,0.051) * zip * (0.68 + 0.43 * teeth) * raised;
-          diffuseColor.rgb *= (0.62 + 0.78 * folds.y) * mix(1.0, quilting, smoothstep(0.54,0.91,vTraits.x));
-          diffuseColor.rgb *= 1.0 - 0.74 * lining;
+          float across = sleeve ? vFace.y * 0.067 : abs(vCloth.x);
+          float along = sleeve ? 1.364 - 0.58 * vFace.x : vCloth.y;
+          float puff = smoothstep(0.36,0.75,vTraits.x);
+          float elbow = sleeve ? 1.0-smoothstep(0.0,0.21,abs(vFace.x-0.53)) : 0.0;
+          // Offset the compressed line and the highlight on either side
+          // of each filled panel. Filter before repeating at long range.
+          float channel = along * (7.2 + 3.7*vTraits.z) + across * (0.19 + 1.33*vTraits.y)
+            + 0.11 * (folds.x - 0.5) + elbow * (0.28*vFace.z - 0.16);
+          float clear = 1.0 - smoothstep(0.10,0.49,fwidth(channel));
+          float seam = fract(channel)-0.5;
+          float valley = 1.0 - smoothstep(0.014,0.116,abs(seam));
+          float roll = 1.0 - smoothstep(0.017,0.237,abs(seam + 0.14));
+          float panel = 0.21 * roll - 0.51 * valley - 0.17 * sin(seam * 6.283);
+          // Longer diagonal folds stretch from the armpit; denser ones
+          // gather at the elbow and below the rib cage.
+          float strain = sleeve ? 0.22 + 0.73 * elbow + 0.24 * vFace.z
+            : 0.38 + 0.47 * smoothstep(0.08,0.21,across);
+          float fold = along * (12.3 + 3.6*vTraits.y) + across * (sleeve ? 3.9 : 6.1)
+            + 0.50 * sin(along * 14.3 + 3.5*vTraits.z) + 0.41 * folds.x;
+          float crest = fract(fold)-0.5;
+          float wrinkle = 0.18 * (1.0-smoothstep(0.0,0.23,abs(crest+0.15)))
+            - 0.35 * (1.0-smoothstep(0.0,0.14,abs(crest)));
+          float visible = 1.0-smoothstep(0.12,0.58,fwidth(fold));
+          diffuseColor.rgb *= (0.72 + 0.14 * detail + 0.13 * min(1.0, weave * vCloth.w));
+          diffuseColor.rgb *= (0.83 + 0.34 * folds.y) * (1.0 + puff * clear * panel)
+            * (1.0 + visible * strain * wrinkle);
+          if (sleeve) {
+            float piping = 1.0 - smoothstep(0.005,0.014,abs(across-0.041));
+            diffuseColor.rgb *= 1.0 - 0.18 * piping * clear - 0.21 * elbow * (0.5-0.5*vFace.y);
+          }
           if (part == 1.0) {
             // The open edges follow the local fabric, exposing a separate
             // knit layer. A soft contact shadow sits under each lapel.
             float width = (0.031 + 0.055 * vTraits.y) * smoothstep(0.73,1.35,vCloth.y);
-            float edge = abs(vCloth.x + 0.022 * (folds.x - 0.5)) - width;
+            float centre = vCloth.x + 0.005 * (folds.x - 0.5) + 0.003 * sin(22.0*vCloth.y+vTraits.z*6.28);
+            float edge = abs(centre) - width;
             float front = smoothstep(0.044,0.123,vCloth.z);
             float open = front * (1.0 - smoothstep(0.26,0.34,vTraits.x));
+            float lining = smoothstep(1.21,1.38,vCloth.y) * (1.0-smoothstep(0.045,0.16,abs(centre)));
+            diffuseColor.rgb *= 1.0 - 0.69 * lining;
+            float zip = abs(centre) - open * width;
+            float tape = 1.0 - smoothstep(0.009,0.014,abs(zip));
+            float coil = 1.0 - smoothstep(0.002,0.006,abs(zip));
+            float teeth = 0.65 + 0.27 * cos(790.0*vCloth.y) * (1.0-smoothstep(0.001,0.005,fwidth(vCloth.y)));
+            diffuseColor.rgb *= 1.0 - front * (0.35*tape + 0.42*coil);
+            diffuseColor.rgb += vec3(0.09,0.102,0.11) * coil * teeth * front;
+            vec2 tab = vec2(centre,vCloth.y-1.248-0.059*vTraits.y);
+            float slider = 1.0 - smoothstep(0.007,0.011,max(abs(tab.x),abs(tab.y)*0.47));
+            diffuseColor.rgb = mix(diffuseColor.rgb,vec3(0.126,0.139,0.155)
+              * (0.33+1.91*smoothstep(-0.008,0.008,tab.x)),slider * (front-open));
             vec3 knit = mix(vec3(0.038,0.043,0.057),vec3(0.81,0.75,0.63),smoothstep(0.24,0.78,vTraits.z));
             knit *= 1.0 - 0.68 * smoothstep(1.25,1.37,vCloth.y);
             knit *= (0.49 + 0.68 * folds.y) * (0.49 + 0.51 * smoothstep(-0.021,0.0,-edge));

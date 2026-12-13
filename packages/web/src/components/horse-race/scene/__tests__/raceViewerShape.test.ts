@@ -84,13 +84,20 @@ it.each(["cheer","clap","paper"] as const)("bends entire %s sleeve rings and loc
     const { surface, color } = geometry.attributes;
     const sleeve = Array.from({length: surface.count}, (_, i) => i).filter(i => surface.getW(i) === 7);
     const sides = detailed ? 11 : gesture === "paper" ? 9 : 6;
-    expect(sleeve.length).toBe(2 * 12 * sides);
+    const rings = detailed ? 15 : 12;
+    expect(sleeve.length).toBe(2 * rings * sides);
     for (let offset = 0; offset < sleeve.length; offset += sides) {
-      const ring = offset / sides % 12;
+      const ring = offset / sides % rings;
       const weights = sleeve.slice(offset,offset+sides).map(i => [color.getY(i),color.getZ(i)]);
       expect(weights.every(([u,v]) => u === weights[0][0] && v === weights[0][1])).toBe(true);
       if (ring < 2) expect(weights[0]).toEqual([0,0]);
-      if (ring >= 6) expect(weights[0]).toEqual([1,1]);
+      if (ring >= 2 && ring <= rings-6) {
+        // Intermediate bicep and elbow sections must turn progressively.
+        const previous = sleeve[offset-sides];
+        expect(weights[0][0]).toBeGreaterThan(color.getY(previous));
+        expect(weights[0][1]).toBeGreaterThanOrEqual(color.getZ(previous));
+      }
+      if (ring >= rings-6) expect(weights[0]).toEqual([1,1]);
     }
     geometry.dispose();
   }

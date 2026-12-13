@@ -163,9 +163,11 @@ export function spectatorGeometry(style: Outfit | "cheer" | "clap", detailed = f
   // Both rows face the same telephoto lens. Give the terrace jackets
   // the same neckline so that their collars can turn behind the jaw.
   const shapedProfile = detailed || setting === "race";
+  const ribs: Ring[] = atRail ? [[0,1.15,lean*0.61,fit+0.005,0.143]] : [];
+  const chest: Ring[] = atRail ? [[0,1.307,lean*0.95,0.213,0.151]] : [];
   form("#ffffff", 1, detailed ? 14 : shapedProfile ? 10 : 8, ...skirt,
-    [0,0.94,lean*0.14,0.211,0.147,0.95], [0,1.055,lean*0.35,fit,0.134,0.87],
-    [0,1.246,lean*0.79,0.202,0.155], [0,1.364,lean,0.214,0.117],
+    [0,0.94,lean*0.14,0.211,0.147,0.95], [0,1.055,lean*0.35,fit,0.134,0.87], ...ribs,
+    [0,1.246,lean*0.79,0.202,0.155], ...chest, [0,1.364,lean,0.214,0.117],
     [0,shapedProfile ? 1.386 : 1.402,lean,0.159,0.095], [0,shapedProfile ? 1.399 : 1.439,lean,0.081,0.087,0.53]);
   // Two poses per articulated sleeve. Each cuff is perpendicular to its
   // forearm, even when the newspaper is held almost horizontally.
@@ -195,17 +197,21 @@ export function spectatorGeometry(style: Outfit | "cheer" | "clap", detailed = f
     const hem: Ring[] = shapedCuff ? [[0,9,0,0.041,0.043,0.96],[0,10,0,0.031,0.033,0.63],
       [0,11,0,0.027,0.028,0.19]] : [];
     const sides = atRail ? 11 : detailed || photographer || reader || filming ? 9 : 6;
-    form("#ffffff", 7, sides, [0,0,0,0.047,0.057], [0,1,0,0.078,0.088],
+    const bicep: Ring[] = atRail ? [[0,1.38,0,0.084,0.091], [0,1.78,0,0.073,0.078,0.94]] : [];
+    const elbowFold: Ring[] = atRail ? [[0,4.34,0,0.063,0.068,0.9]] : [];
+    form("#ffffff", 7, sides, [0,0,0,0.047,0.057], [0,1,0,0.078,0.088], ...bicep,
       [0,2,0,0.072,0.084], [0,3,0,0.072,0.076,0.76],
-      [0,4,0,0.067,0.075], [0,5,0,0.054,0.062], [0,6,0,0.059,0.064,0.89],
+      [0,4,0,0.067,0.075], ...elbowFold, [0,5,0,0.054,0.062], [0,6,0,0.059,0.064,0.89],
       [0,7,0,0.045,0.051,0.51], [0,8,0,0.043,0.046,0.83], ...hem);
     const tangent = new THREE.Vector3(), depth = new THREE.Vector3(), width = new THREE.Vector3();
     function sample(path: THREE.Vector3[], i: number, out: THREE.Vector3) {
-      const k = positions[i+1], ring = Math.min(k, path.length-1);
-      tangent.subVectors(path[Math.min(ring+1, path.length-1)], path[Math.max(ring-1, 0)]).normalize();
+      const k = positions[i+1], ring = Math.min(Math.floor(k), path.length-1);
+      const next = path[Math.min(ring+1, path.length-1)];
+      const split = k % 1;
+      tangent.subVectors(next, split ? path[ring] : path[Math.max(ring-1, 0)]).normalize();
       depth.set(0, -tangent.z, tangent.y).normalize();
       width.crossVectors(tangent, depth);
-      out.copy(path[ring]).addScaledVector(width, positions[i]).addScaledVector(depth, positions[i+2]);
+      out.copy(path[ring]).lerp(next, split).addScaledVector(width, positions[i]).addScaledVector(depth, positions[i+2]);
       if (k === 11) out.addScaledVector(tangent, -0.008);
     }
     const original = new THREE.Vector3(), moved = new THREE.Vector3();
@@ -215,9 +221,10 @@ export function spectatorGeometry(style: Outfit | "cheer" | "clap", detailed = f
       // colour. Store elbow and shoulder weights in the two spare channels.
       // Every point on the cuff must rotate as rigidly as the palm.
       if (setting === "race") {
-        const ring = positions[i+1];
-        colors[i+1] = bend[ring] ?? 1;
-        colors[i+2] = ring < 2 ? 0 : ring === 2 ? 0.85 : 1;
+        const station = positions[i+1];
+        const ring = Math.floor(station);
+        colors[i+1] = THREE.MathUtils.lerp(bend[ring] ?? 1, bend[ring+1] ?? 1, station-ring);
+        colors[i+2] = station <= 2 ? Math.max(0,station-1)*0.85 : 1;
       }
       sample(rest, i, original);
       sample(active, i, moved);
