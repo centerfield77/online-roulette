@@ -711,6 +711,7 @@ export class RaceScene {
   /** ターフビジョンに出すレースの情報（着順や時計はシーンがレースの進み具合から決める） */
   setVision(info: VisionInfo) {
     this.visionInfo = info;
+    this.courseProps?.setFinishBanner(info, this.distanceMeters);
     this.environment.vision.setInfo({ ...info, distanceMeters: this.distanceMeters });
   }
 
@@ -1205,7 +1206,7 @@ export class RaceScene {
     this.buildCourseMarks();
   }
 
-  /** ゴール線と標識・備品。距離が変わるとハロン棒の本数と発走委員の台の位置が変わる */
+  /** 決勝線はゴール板の鏡の中心。走路には帯を描かず、芝や砂の蹄跡をそのまま残す。 */
   private buildCourseMarks() {
     const distanceMeters = this.distanceMeters;
     this.courseProps?.releaseInstances();
@@ -1226,12 +1227,6 @@ export class RaceScene {
       return m;
     };
 
-    const white = track(new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.5 }));
-    const finish = this.path.pointAt(FINISH_X);
-    const line = add(new THREE.PlaneGeometry(0.5, this.halfWidth * 2), white, false);
-    line.rotation.x = -Math.PI / 2;
-    line.position.set(finish.x, finish.y + 0.035, finish.z);
-    line.receiveShadow = true;
     // ゲート車・係員・救急車は発走地点に合わせて置き直す
     this.courseExtras?.layout(this.startX, this.path);
     if (this.courseProps) {
@@ -1245,6 +1240,7 @@ export class RaceScene {
     );
     const red = track(createRustyMetalMaterial({ paint: "#d32f2f", rust: 0.12, scale: 2, roughness: 0.4, metalness: 0.1 }));
     // ゴール板は内ラチ側だけ（スタンド側のカメラから馬越しに見える）
+    const finish = this.path.pointAt(FINISH_X);
     const pole = add(new THREE.CylinderGeometry(0.1, 0.1, 5, 10), paintedWhite);
     pole.position.set(finish.x, finish.y + 2.5, finish.z + this.halfWidth + 1.2);
     const disc = add(new THREE.CylinderGeometry(0.9, 0.9, 0.08, 32), red);
@@ -1282,6 +1278,7 @@ export class RaceScene {
       this.courseMarks.add(object);
     };
     // ゴール板は内ラチのすぐ内側、ゴール線の真横（スタンド側のカメラから馬越しに見える）
+    props.setFinishBanner(this.visionInfo, distanceMeters);
     place(props.finishPost(), FINISH_X, this.halfWidth + 1.5, true);
     // ハロン棒はゴールから 200m ごと。数字は残り距離を 100m 単位で表す
     for (let remain = 200; remain < Math.min(distanceMeters, this.path.circumference); remain += 200) {

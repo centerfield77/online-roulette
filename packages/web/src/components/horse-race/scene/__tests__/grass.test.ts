@@ -11,7 +11,7 @@ it("leaves the short dirt start at its original cut and restores the full turf w
   const height = { value: 0.068 };
   const wear = new THREE.Texture();
   const field = new GrassField(createCourseUniforms(new THREE.Vector3(0,1,0)), {
-    count: 64, contact, wear, period: 112, stripePeriod: 16, finishX: 260, trackHalfWidth: 13.5,
+    count: 64, contact, wear, period: 112, stripePeriod: 16,
     bladeWidth: 0.01, bladeHeight: height, color: "#68763d",
   });
   try {

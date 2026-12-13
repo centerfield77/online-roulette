@@ -123,27 +123,90 @@ export const createFurlongNumberAtlas = (): {
   return { texture, cellUv, dispose };
 };
 
+/** One atlas for the two printed panels either side of the winning post.
+ * Changing the runners or updating the odds doesn't require a repaint. */
+export function createFinishBanner() {
+  const { canvas, ctx } = makeCanvas(1536, 256);
+  const texture = toSignTexture(canvas);
+  let printed = "";
+  function print(round: string, title: string, course: string) {
+    const key = JSON.stringify([round, title, course]);
+    if (printed === key) return;
+    printed = key;
+    const paper = ctx.createLinearGradient(0, 0, 0, 128);
+    paper.addColorStop(0, "#9daba6");
+    paper.addColorStop(0.05, "#dadbd1");
+    paper.addColorStop(0.24, "#f6f4ec");
+    paper.addColorStop(0.87, "#dfdfd8");
+    paper.addColorStop(1, "#9caca3");
+    for (const [i, label] of [title, course].entries()) {
+      ctx.save();
+      ctx.translate(0, i * 128);
+      ctx.fillStyle = paper;
+      ctx.fillRect(0, 0, 1536, 128);
+      ctx.fillStyle = "#126c68";
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(162, 0);
+      ctx.bezierCurveTo(142, 84, 360, 95, 448, 128);
+      ctx.lineTo(0, 128);
+      ctx.fill();
+      ctx.fillStyle = "#94b537";
+      ctx.beginPath();
+      ctx.moveTo(58, 0);
+      ctx.quadraticCurveTo(145, 84, 362, 128);
+      ctx.lineTo(249, 128);
+      ctx.fill();
+      ctx.fillStyle = "#13344c";
+      ctx.font = 'bold 72px "Hiragino Sans", "Noto Sans JP", sans-serif';
+      ctx.textAlign = "center";
+      // The inner rail uprights are 3 m apart. Keep the text within
+      // each opening when viewed from the finish camera.
+      ctx.fillText(i ? "NAKAYAMA" : round, i ? 634 : 438, 84, i ? 482 : 168);
+      ctx.fillText(label, i ? 1230 : 941, 84, i ? 456 : 652);
+      // Folded hems and eyelets along the edges of the print.
+      for (const y of [10, 118]) for (let x = 18; x < 1536; x += 150) {
+        ctx.fillStyle = "#f8f5ea";
+        ctx.fillRect(x - 4, y - 4, 8, 9);
+        ctx.fillStyle = "#36504f";
+        ctx.fillRect(x - 3, y - 3, 6, 6);
+      }
+      ctx.restore();
+    }
+    texture.needsUpdate = true;
+  }
+  return { texture, print, dispose: () => texture.dispose() };
+}
+
 /** Enamel and the mirrored slit on the twin panels of the winning post. */
 export const createFinishPostArt = () => {
   const { canvas, ctx } = makeCanvas(384, 768);
-  const enamel = ctx.createLinearGradient(0, 0, 384, 32);
-  enamel.addColorStop(0, "#204d45");
-  enamel.addColorStop(0.44, "#54917c");
-  enamel.addColorStop(0.48, "#d5e0d7");
-  enamel.addColorStop(0.5, "#5d747a");
-  enamel.addColorStop(0.54, "#24574e");
-  enamel.addColorStop(1, "#214b45");
+  const enamel = ctx.createLinearGradient(0, 0, 0, 768);
+  enamel.addColorStop(0, "#102932");
+  enamel.addColorStop(0.22, "#336459");
+  enamel.addColorStop(0.71, "#21534d");
+  enamel.addColorStop(1, "#102c30");
   ctx.fillStyle = enamel;
   ctx.fillRect(0, 0, 384, 768);
-  for (const x of [20, 154, 228, 365]) {
-    ctx.fillStyle = "#c7bea2";
-    ctx.fillRect(x, 46, 3, 685);
+  for (const x of [16, 131, 253, 368]) {
+    ctx.fillStyle = "#b8b6a2";
+    ctx.fillRect(x, 46, 2, 701);
+    for (let y = 175; y < 755; y += 137) {
+      ctx.fillStyle = "#17242b";
+      ctx.fillRect(x - 4, y, 10, 10);
+      ctx.fillStyle = "#abc0b9";
+      ctx.fillRect(x - 3, y, 8, 6);
+    }
   }
+  ctx.fillStyle = "#0a242c";
+  ctx.fillRect(142, 81, 100, 687);
+  ctx.fillStyle = "#d4d9cc";
+  for (const x of [144, 236]) ctx.fillRect(x, 80, 5, 688);
   ctx.fillStyle = "#e6e3d3";
   ctx.font = "600 62px sans-serif";
   ctx.textAlign = "center";
-  ctx.fillText("中", 87, 424);
-  ctx.fillText("山", 295, 424);
+  ctx.fillText("中", 76, 424);
+  ctx.fillText("山", 308, 424);
   const texture = toSignTexture(canvas);
   return { texture, dispose: () => texture.dispose() };
 };

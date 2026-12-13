@@ -1,7 +1,8 @@
 import * as THREE from "three";
 import { createCourseFlowers } from "./paddockFlowers";
 import { createSignTexture } from "./textures";
-import { createFinishPostArt, createFurlongNumberAtlas } from "./courseSignTextures";
+import { createFinishBanner, createFinishPostArt, createFurlongNumberAtlas } from "./courseSignTextures";
+import type { VisionInfo } from "./turfVision";
 import type { ClothFlags } from "./clothFlag";
 import { createFlagMaterial, createFlagUniforms } from "./flag";
 import { createFlagCloth } from "./flagTextures";
@@ -121,6 +122,7 @@ export class CourseProps {
   private readonly flagCloth = createFlagCloth();
   private readonly furlongAtlas = createFurlongNumberAtlas();
   private readonly finishArt = createFinishPostArt();
+  private readonly banner = createFinishBanner();
   private readonly finishBed = createCourseFlowers(9.8, 1.25, 0.33, [0, 4, 1, 4, 0, 6]);
   /** 物理エンジンで布を動かす旗。物理エンジンを読み込むまでは null で、旗は頂点シェーダーでなびかせる */
   private clothFlags: ClothFlags | null = null;
@@ -130,7 +132,12 @@ export class CourseProps {
     sunDirection: THREE.Vector3
   ) {
     this.flagUniforms = createFlagUniforms(sunDirection);
-    this.disposables.push(this.furlongAtlas, this.finishArt, this.flagCloth, this.finishBed);
+    this.disposables.push(this.furlongAtlas, this.finishArt, this.flagCloth, this.finishBed, this.banner);
+  }
+
+  setFinishBanner(info: VisionInfo | null, distance: number) {
+    const course = `${info?.surface ?? ""} ${distance.toLocaleString("en-US")}m`.trim();
+    this.banner.print(info ? `${info.raceNumber}R` : "", info?.title || "中山競馬場", course);
   }
 
   /** 物理エンジンの旗に切り替える（次に組み立てる旗から物理で動かす） */
@@ -301,21 +308,88 @@ export class CourseProps {
     archFrame.add(panel);
     this.instanceDisposables.push(signGeometry, name, nameMat);
 
-    // Low planted borders flank the timing slit on both sides.
+    // The vertical mirror faces the stand. A narrow polished strip picks
+    // up the sky and ground from the same environment as the rail tubes.
+    const silver = new THREE.BoxGeometry(0.205, 3.73, 0.055);
+    const glass = new THREE.MeshStandardMaterial({
+      color: "#abc1c3", metalness: 0.91, roughness: 0.14, envMapIntensity: 1.1,
+    });
+    const mirror = new THREE.Mesh(silver, glass);
+    mirror.position.set(0, 2.295, 0.198);
+    mirror.receiveShadow = true;
+    group.add(mirror);
+    this.instanceDisposables.push(silver, glass);
+    this.addFinishHardware(group);
+
+    // Step the beds down towards the track. Offset the second row so
+    // the flowers mask the base rather than ending along a ruler edge.
     const planter = new THREE.BoxGeometry(9.8, 0.32, 1.25);
-    const bed = new THREE.InstancedMesh(planter, this.material("PlantingBorder", new THREE.Color("#536e60")), 3);
-    const flowers = new THREE.InstancedMesh(this.finishBed.geometry, this.finishBed.material, 3);
+    const bed = new THREE.InstancedMesh(planter, this.material("PlantingBorder", new THREE.Color("#2f443e")), 6);
+    const flowers = new THREE.InstancedMesh(this.finishBed.geometry, this.finishBed.material, 6);
     flowers.name = "Winning post flowers";
     for (const [i, side] of [0, -1, 1].entries()) {
-      const height = side ? 0.92 : 1.42;
-      const matrix = new THREE.Matrix4().makeScale(side ? 0.68 : 1, height, 1);
-      bed.setMatrixAt(i, matrix.setPosition(side * 8.26, height * 0.16, 0));
-      flowers.setMatrixAt(i, matrix.setPosition(side * 8.26, 0, 0));
+      for (let row = 0; row < 2; row++) {
+        const x = side * 8.26, z = row ? 0.59 : -0.22;
+        const height = row ? 0.19 : side ? 0.65 : 0.47;
+        const matrix = new THREE.Matrix4().makeScale(side ? 0.68 : 1, height / 0.32, 0.65);
+        bed.setMatrixAt(i * 2 + row, matrix.setPosition(x, height * 0.5, z));
+        const scale = row ? 1.15 : 1.48;
+        const flip = row ? -1 : 1;
+        matrix.makeScale((side ? 0.68 : 1) * flip, scale, 0.75 * flip);
+        flowers.setMatrixAt(i * 2 + row, matrix.setPosition(x, height - 0.33 * scale, z));
+      }
     }
+    bed.receiveShadow = true;
     flowers.receiveShadow = true;
     group.add(bed, flowers);
     this.instanceDisposables.push(planter, bed, flowers);
     return group;
+  }
+
+  private addFinishHardware(group: THREE.Group) {
+    // One batch for the enamelled uprights, footing plates, timing
+    // slit surround and the folded returns behind the two banners.
+    const blocks: [number, number, number, number, number, number, string][] = [];
+    for (const side of [-1, 1]) {
+      const x = side * 2.21;
+      blocks.push(
+        [side * 2.127, 1.42, 0.318, 0.055, 1.89, 0.063, "#d4dfdc"],
+        [x, 0.58, 0.15, 0.406, 0.38, 0.49, "#143853"],
+        [x, 0.78, 0.15, 0.416, 0.047, 0.507, "#8ca1a4"],
+        [x, 2.36, 0.15, 0.383, 0.026, 0.414, "#0c3148"],
+        [side * 0.129, 2.22, 0.181, 0.044, 3.84, 0.136, "#d0d5ca"],
+        [side * 0.164, 2.22, 0.145, 0.03, 3.84, 0.117, "#1b313a"],
+        [side * 8.23, 0.535, 0.27, 6.42, 0.566, 0.089, "#274539"],
+      );
+    }
+    blocks.push([0, 4.118, 0.18, 0.354, 0.093, 0.164, "#193347"]);
+    const block = new THREE.BoxGeometry();
+    const hardware = new THREE.InstancedMesh(block, this.material("FinishHardware", new THREE.Color(0xffffff)), blocks.length);
+    blocks.forEach(([x, y, z, w, h, d, tint], i) => {
+      hardware.setMatrixAt(i, new THREE.Matrix4().makeScale(w, h, d).setPosition(x, y, z));
+      hardware.setColorAt(i, new THREE.Color(tint));
+    });
+    hardware.receiveShadow = hardware.castShadow = true;
+
+    const panels = new THREE.PlaneGeometry(6.38, 0.53, 60, 4);
+    const left = panels.clone();
+    const front = this.signMaterial("FinishBanner", this.banner.texture);
+    for (const [i, geometry] of [left, panels].entries()) {
+      const { position, uv } = geometry.attributes;
+      for (let v = 0; v < position.count; v++) {
+        const u = uv.getX(v), t = uv.getY(v);
+        const belly = Math.sin(5 * Math.PI * u) ** 2 * Math.sin(Math.PI * t);
+        position.setZ(v, 0.027 * belly + 0.005 * Math.sin(87 * u + 3 * t));
+        uv.setY(v, (1 - i + 0.01 + 0.98 * t) / 2);
+      }
+      geometry.computeVertexNormals();
+      const panel = new THREE.Mesh(geometry, front);
+      panel.position.set(i ? 8.23 : -8.23, 0.535, 0.332);
+      panel.receiveShadow = true;
+      group.add(panel);
+    }
+    group.add(hardware);
+    this.instanceDisposables.push(block, hardware, panels, left);
   }
 
   patrolTower() {

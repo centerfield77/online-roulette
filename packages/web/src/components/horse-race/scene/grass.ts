@@ -234,7 +234,6 @@ const TRACK_GLSL = /* glsl */ `
   uniform vec3 uTrackSamples[33];
   uniform vec2 uTrackTangent[33];
   uniform float uStripStart;
-  uniform float uLapLength;
   uniform float uTurfEnd;
   vec3 trackToWorld(vec3 p, out vec2 forward) {
     float u = clamp((p.x - uStripStart) * 0.25, 0.0, 31.9999);
@@ -335,10 +334,6 @@ const BLADE_VERTEX = /* glsl */ `
   vBladeMean *= compression;
   vBladeStraw = 0.45 * (1.0 - clump) + 0.27 * worn - 0.49 * rise + 0.38 * strikes.r;
   vBladeFold = dot(axis, eye.xz + uSunDir.xz) * t;
-  // ゴール線は芝の上から白く塗ってある
-  // 周回コースなので、ゴール線との距離は 1 周の長さで折り返して測る
-  float fromFinish = abs(mod(root.x - uFinish.x + uLapLength * 0.5, uLapLength) - uLapLength * 0.5);
-  vBladePaint = (1.0 - step(0.25, fromFinish)) * (1.0 - step(uFinish.y, abs(root.y)));
 `;
 
 export interface GrassFieldOptions {
@@ -350,9 +345,6 @@ export interface GrassFieldOptions {
   period: number;
   /** 芝の面と葉で共有する刈り込みの縞の周期（m） */
   stripePeriod: number;
-  /** ゴール線の x 座標と、ゴール線を引く走路の半幅（線の上の葉は白く塗る） */
-  finishX: number;
-  trackHalfWidth: number;
   bladeHeight: THREE.IUniform<number>;
   bladeWidth: number;
   color: THREE.ColorRepresentation;
@@ -381,7 +373,6 @@ export class GrassField {
   private readonly stripStart = {value: Infinity};
   private readonly turfEnd = {value: 1e8};
   private readonly fullTurf = {value: 1};
-  private readonly lapLength = {value: 1667.1};
   private path?: CoursePath;
 
   constructor(uniforms: CourseUniforms, options: GrassFieldOptions) {
@@ -432,11 +423,10 @@ export class GrassField {
         uZone: this.zone,
         uPeriod: { value: options.period },
         uStripePeriod: { value: options.stripePeriod },
-        uFinish: { value: new THREE.Vector2(options.finishX, options.trackHalfWidth) },
         uBladeHeight: options.bladeHeight,
         uFullTurf: this.fullTurf,
         uBladeWidth: { value: options.bladeWidth },
-        uTurfEnd: this.turfEnd, uTrackSamples: {value: this.samples}, uTrackTangent: {value: this.tangents}, uStripStart: this.stripStart, uLapLength: this.lapLength,
+        uTurfEnd: this.turfEnd, uTrackSamples: {value: this.samples}, uTrackTangent: {value: this.tangents}, uStripStart: this.stripStart,
       });
       // Under MSAA a pixel centre can lie far outside a subpixel triangle.
       // Interpolate at a covered sample to avoid black/white pinpricks.
@@ -448,10 +438,9 @@ export class GrassField {
         varying float vBladeStraw;
         centroid varying vec2 vBladeUv;
         centroid varying vec3 vBladeWorld;
-        varying float vBladePaint;
       `;
       shader.vertexShader =
-        leafVaryings + "attribute vec4 aBlade;\nuniform float uCenter;\nuniform vec2 uZone;\nuniform float uPeriod;\nuniform vec2 uFinish;\nuniform float uBladeHeight;\nuniform float uBladeWidth;\n" +
+        leafVaryings + "attribute vec4 aBlade;\nuniform float uCenter;\nuniform vec2 uZone;\nuniform float uPeriod;\nuniform float uBladeHeight;\nuniform float uBladeWidth;\n" +
         // 頂点シェーダーでは風の関数だけ使う（SURFACE_GLSL の凹凸関数はフラグメント専用の dFdx を含む）
         COURSE_UNIFORMS_GLSL +
         NOISE3D_GLSL +
@@ -507,7 +496,7 @@ export class GrassField {
               shade -= unresolved * glint * (1.0 - 1.0 / (1.0 + 3.8 * glint));
               vec3 average = mix(vec3(0.69, 1.02, 0.84), vec3(1.04, 0.99, 0.66), clamp(vBladeStraw, 0.0, 1.0));
               tips = mix(tips, cutPigment(diffuseColor.rgb * average), 0.69 * unresolved);
-              diffuseColor.rgb = mix(tips, vec3(0.9), vBladePaint) * max(0.12 * uFullTurf, shade);`
+              diffuseColor.rgb = tips * max(0.12 * uFullTurf, shade);`
           )
           // 裏面でも法線を反転させない（両面とも地面と同じ明るさにする）
           .replace("#include <normal_fragment_begin>", "#include <normal_fragment_begin>\n  normal = normalize(vNormal);")
@@ -535,7 +524,6 @@ export class GrassField {
     if (this.path === path && this.stripStart.value === start) return;
     this.path = path;
     this.stripStart.value = start;
-    this.lapLength.value = path.circumference;
     this.samples.forEach((sample, i) => {
       const p = path.pointAt(start + i * 4);
       sample.set(p.x, p.y, p.z);

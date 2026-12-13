@@ -333,8 +333,6 @@ export const createEnvironment = (sunDirection: THREE.Vector3, options: Environm
       // 注視点の前後 56 まで葉を生やす（望遠のカットでも遠くの芝まで葉が立って見える）
       period: 112,
       stripePeriod: TURF_STRIPE_PERIOD,
-      finishX: FINISH_X,
-      trackHalfWidth: TRACK_HALF_WIDTH,
       bladeHeight,
       bladeWidth: 0.010,
       color: "#68763d",
