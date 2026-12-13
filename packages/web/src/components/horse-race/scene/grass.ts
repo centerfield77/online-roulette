@@ -165,15 +165,19 @@ const TURF_COLOR = /* glsl */ `
   vec3 pitch = mix(cover.color, base, coverage);
   // Smooth, pale cut ends around a short dark tear. Preserve the
   // fraction of disturbed ground through the telephoto mip levels.
-  float pressureMark = strikes.r * (0.54 + 0.64 * wear);
-  float hole = min(1.0, strikes.g * (0.65 + 0.69 * wear + 0.44 * stubble));
-  // Pressed leaves reflect the sky along the direction of travel.
-  // The uncut tufts around the hollow screen its roots at low angles.
+  float pressureMark = min(1.0, strikes.r * (0.65 + 0.69 * wear));
+  float hole = min(1.0, strikes.g * (0.72 + 0.54 * wear + 0.42 * stubble + 0.53 * trampled));
+  // The laid stems reflect the sky along the direction of travel.
+  // Keep that silver edge off the bare roots at the toe of each print.
   float silver = clamp(0.41 + 0.43 * nap + 0.52 * streak, 0.0, 1.0);
-  pitch *= 1.0 - pressureMark * (0.57 - 0.47 * silver);
-  pitch += vec3(0.091, 0.092, 0.041) * pressureMark * silver;
+  float rim = max(0.0, pressureMark - hole);
+  pitch *= 1.0 - pressureMark * (0.63 - 0.50 * silver);
+  pitch += vec3(0.136, 0.139, 0.061) * rim * silver;
+  // The broken root mat in the depression is the same soil as the
+  // broad scuff above, shaded by its depth and slower to dry.
+  vec3 rootShade = exposed * (0.33 + 0.22 * thatch.r) * (1.0 - 0.29 * uWetness);
   float screened = healthy * (1.0 - smoothstep(0.08, 0.46, viewHeight));
-  pitch = mix(pitch, vec3(0.081, 0.052, 0.018) * (0.73 + 0.51 * thatch.r), hole * (1.0 - 0.51 * screened));
+  pitch = mix(pitch, rootShade, hole * (1.0 - 0.43 * screened));
   diffuseColor.rgb = wetTurf(mix(cover.color, pitch, traffic), moisture);
   // The end of the chute collects sand dragged back onto the short grass.
   // Work in ribbon coordinates so the crossed turf loops stay untouched.
@@ -218,8 +222,15 @@ export function createTurfMaterial(map: THREE.Texture, uniforms: CourseUniforms,
             + vec3(tilt.x, 0.0, tilt.y));
           normal = normalize(mat3(viewMatrix) * turfNormal);`)
         .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
-          roughnessFactor = mix(roughnessFactor, 0.49, moisture) - 0.13 * trampled * traffic;`)
-        .replace("#include <opaque_fragment>", `outgoingLight = wetReflection(outgoingLight, vTurfWorld, turfNormal, uWetness * 0.13);
+          roughnessFactor = mix(roughnessFactor, 0.59, moisture) - 0.13 * trampled * traffic;`)
+        .replace("#include <opaque_fragment>", `if (uWetness > 0.0) {
+            // The sky is reflected by many damp leaves within one
+            // pixel. Average their normals as the blades merge, keeping
+            // a brighter sheen on the flattened edges of the prints.
+            vec3 wetNormal = normalize(mix(turfNormal, n, traffic * (0.71 - 0.40 * stems)));
+            float gloss = 0.13 + traffic * (0.021 * trampled + 0.038 * rim - 0.034 * hole);
+            outgoingLight = wetReflection(outgoingLight, vTurfWorld, wetNormal, uWetness * gloss);
+          }
           #include <opaque_fragment>`);
   };
   return material;
@@ -311,6 +322,7 @@ const BLADE_VERTEX = /* glsl */ `
   // GroundContact will shade both the turf and the leaf tips. Its map
   // is only needed here to bend the stems underneath a planted hoof.
   float fieldLight = mix(1.0, 0.74, uWetness) * mowingLight(anchor.xz) * (1.0 - 0.44 * pressed);
+  fieldLight *= tuftLight(patchGrowth);
   vBladeShade = mix(1.0, light, coverage) * fieldLight * (0.89 + 0.26 * clump - 0.22 * worn);
   // The shoe holds the leaves flat. As each tip springs up it flashes
   // in the direction of travel, then returns to the surrounding growth.
@@ -332,7 +344,7 @@ const BLADE_VERTEX = /* glsl */ `
   float compression = 1.0 - min(0.78, 0.31 * strikes.r + 0.94 * strikes.g);
   vBladeShade *= compression;
   vBladeMean *= compression;
-  vBladeStraw = 0.45 * (1.0 - clump) + 0.27 * worn - 0.49 * rise + 0.38 * strikes.r;
+  vBladeStraw = 0.45 * (1.0 - clump) + 0.27 * worn - 0.49 * rise + 0.47 * max(0.0, strikes.r - strikes.g);
   vBladeFold = dot(axis, eye.xz + uSunDir.xz) * t;
 `;
 

@@ -20,6 +20,12 @@ export const MOWING_GLSL = /* glsl */ `
   float rootCover(vec3 patchGrowth) {
     return smoothstep(0.24, 0.78, dot(patchGrowth, vec3(0.23, 0.38, 0.39)));
   }
+  // At a low angle individual blades merge. Preserve the contrast
+  // between taller patches and the shaded stems around them on both layers.
+  float tuftLight(vec3 patchGrowth) {
+    float rise = 0.78 * patchGrowth.g + 0.22 * patchGrowth.b;
+    return 1.0 + (0.38 - 0.16 * uCloudCover) * (rise - 0.5);
+  }
   float mowingLight(vec2 xz) {
     float across = xz.x + 0.106 * xz.y + 0.48 * sin(xz.y * 0.039);
     float band = sin(across * 6.283185 / uStripePeriod);
@@ -96,7 +102,8 @@ export const TURF_COVER_GLSL = MOWING_GLSL + CUT_PIGMENT_GLSL + /* glsl */ `
     float broad = smoothstep(0.008, 0.12, length(fwidth(xz)));
     vec3 roots = mix(vec3(0.063, 0.124, 0.028), vec3(0.114, 0.141, 0.039), dry);
     base = mix(base, roots, 0.09 + 0.18 * broad);
-    base *= 1.0 + 0.42 * (density - 0.5) + 0.21 * (cover - 0.5) + 0.21 * (crown - 0.5);
+    base *= 1.0 + 0.42 * (density - 0.5) + 0.21 * (cover - 0.5)
+      + (0.24 + 0.28 * broad) * (crown - 0.5);
     // Dense growth reads cooler than the sparse, faded cut ends. Keep
     // the colour change on the scale of the roots, not individual leaves.
     float straw = smoothstep(0.08, 0.94, dry * 0.68 + 0.32 * (1.0 - growth.g));
@@ -104,7 +111,7 @@ export const TURF_COVER_GLSL = MOWING_GLSL + CUT_PIGMENT_GLSL + /* glsl */ `
     // A long lens averages away the individual tips. Keep larger
     // areas with different root coverage legible across the whole bend.
     float stand = smoothstep(0.29, 0.72, growth.g * 0.78 + cover * 0.22);
-    base *= (0.84 + 0.28 * stand) * mowingLight(xz);
+    base *= (0.84 + 0.28 * stand) * mowingLight(xz) * tuftLight(patchGrowth);
     // Short cut fibres catch the sun when viewed against the nap. Scatter
     // light along the local lay of the grass on both sides of the rail.
     vec2 lay = (stubble.rg - 0.5) + 0.46 * (patchGrowth.gr - 0.5);

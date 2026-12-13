@@ -1,25 +1,63 @@
 import * as THREE from "three";
 import { DIRT_CHUTE, DIRT_1200_TURF_END, NAKAYAMA_OUTER } from "../../../../utils/trackPath";
-import { GrassField } from "../grass";
+import { createTurfMaterial, GrassField } from "../grass";
 import { GroundContact } from "../groundContact";
 import { createCourseUniforms } from "../surfaceCommon";
 
-jest.mock("../noise3d", () => ({ getNoise3D: () => null, NOISE3D_GLSL: "" }));
+jest.mock("../noise3d", () => {
+  const volume = {};
+  return { getNoise3D: () => volume, NOISE3D_GLSL: "" };
+});
 
-it("leaves the short dirt start at its original cut and restores the full turf without rebuilding the field", () => {
+function inspect(material: THREE.Material) {
+  const shader = { uniforms: {}, vertexShader: "", fragmentShader: "" } as THREE.WebGLProgramParametersWithUniforms;
+  material.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
+  return shader.uniforms;
+}
+
+function createField() {
   const contact = new GroundContact();
+  const weather = createCourseUniforms(new THREE.Vector3(0, 1, 0));
   const height = { value: 0.068 };
   const wear = new THREE.Texture();
-  const field = new GrassField(createCourseUniforms(new THREE.Vector3(0,1,0)), {
+  const field = new GrassField(weather, {
     count: 64, contact, wear, period: 112, stripePeriod: 16,
     bladeWidth: 0.01, bladeHeight: height, color: "#68763d",
   });
+  const material = field.mesh.material as THREE.MeshStandardMaterial;
+  return { field, material, weather, wear, height, dispose() {
+    field.dispose();
+    wear.dispose();
+    contact.dispose();
+  } };
+}
+
+it("keeps the leaf tips and the cut surface on the same growth, wear and weather when the light changes", () => {
+  const { material, weather, wear, dispose } = createField();
+  const map = new THREE.Texture();
+  const cut = createTurfMaterial(map, weather, 16, wear);
   try {
-    const shader = { uniforms: {}, vertexShader: "", fragmentShader: "" } as THREE.WebGLProgramParametersWithUniforms;
-    const material = field.mesh.material as THREE.MeshStandardMaterial;
-    material.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
-    expect(shader.uniforms.uTurfWear.value).toBe(wear);
-    const { uFullTurf, uTurfEnd, uBladeHeight, uTrackSamples, uStripStart } = shader.uniforms;
+    const surface = inspect(cut);
+    const tips = inspect(material);
+    expect(surface.uNoise3D.value).toBe(tips.uNoise3D.value);
+    weather.uCloudCover.value = 0.93;
+    weather.uWetness.value = 1;
+    for (const shader of [surface, tips]) {
+      expect(shader.uTurfWear.value).toBe(wear);
+      expect(shader.uCloudCover.value).toBe(0.93);
+      expect(shader.uWetness.value).toBe(1);
+    }
+  } finally {
+    dispose();
+    cut.dispose();
+    map.dispose();
+  }
+});
+
+it("leaves the short dirt start at its original cut and restores the full turf without rebuilding the field", () => {
+  const { field, material, height, dispose } = createField();
+  try {
+    const { uFullTurf, uTurfEnd, uBladeHeight, uTrackSamples, uStripStart } = inspect(material);
     const geometry = field.mesh.geometry as THREE.InstancedBufferGeometry;
     const roots = geometry.getAttribute("aBlade");
     field.setCenter(0, NAKAYAMA_OUTER, Infinity);
@@ -40,8 +78,6 @@ it("leaves the short dirt start at its original cut and restores the full turf w
     expect(geometry.getAttribute("aBlade")).toBe(roots);
     expect(material.depthWrite).toBe(false);
   } finally {
-    field.dispose();
-    wear.dispose();
-    contact.dispose();
+    dispose();
   }
 });
