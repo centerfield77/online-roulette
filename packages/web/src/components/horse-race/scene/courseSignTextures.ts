@@ -38,6 +38,38 @@ export const toSignTexture = (canvas: HTMLCanvasElement): THREE.CanvasTexture =>
 
 export type FurlongFace = "turf" | "outer" | "dirt";
 
+// The plate fills 94% of its atlas cell. Bake the shadow just inside
+// the folded edge so it filters with the digits during a fast pan.
+function enamelPlate(ctx: CanvasRenderingContext2D, cell: number, face: FurlongFace) {
+  const half = cell / 2, r = 0.47 * cell;
+  const outer = face === "outer";
+  const glaze = ctx.createLinearGradient(0, -r, 0, r);
+  glaze.addColorStop(0, outer ? "#a8172a" : "#c3c5be");
+  glaze.addColorStop(0.09, outer ? "#c51e32" : "#f2f2eb");
+  glaze.addColorStop(0.66, outer ? "#b9162c" : "#ebece6");
+  glaze.addColorStop(1, outer ? "#961727" : "#c9cdc2");
+  ctx.fillStyle = glaze;
+  ctx.fillRect(-half, -half, cell, cell);
+  const rim = (radius: number, color: string, width: number) => {
+    ctx.beginPath();
+    if (face === "dirt") ctx.roundRect(-radius, -radius, 2 * radius, 2 * radius, 0.07 * radius);
+    else ctx.arc(0, 0, radius, 0, 2 * Math.PI);
+    ctx.lineWidth = width;
+    ctx.strokeStyle = color;
+    ctx.stroke();
+  };
+  rim(r - 2, "rgba(39,35,24,0.54)", 4);
+  rim(r - 5, "rgba(255,251,227,0.48)", 1.8);
+  // Recessed fasteners clear the type on both the square and round signs.
+  const d = face === "dirt" ? r - 13 : (r - 11) / Math.SQRT2;
+  for (const x of [-d, d]) for (const y of [-d, d]) {
+    ctx.fillStyle = "rgba(34,30,24,0.68)";
+    ctx.fillRect(x - 2, y - 2, 4, 5);
+    ctx.fillStyle = "#b6b5aa";
+    ctx.fillRect(x - 1.5, y - 2, 3, 2.5);
+  }
+}
+
 /** 同じ距離でも芝の共用区間、外回り専用区間、ダートで色が異なる。
  * 8×8のうち白地の赤数字に36枚、外回りとダートに200m刻みで各10枚を使う。
  * 最下段は支柱などの頂点色をそのまま出せるよう白のまま残す。 */
@@ -53,12 +85,12 @@ export function createFurlongNumberAtlas() {
     const col = i % 8, row = Math.floor(i / 8);
     const outer = i >= 36 && i < 46;
     const number = i < 36 ? i + 1 : 2 * (1 + (i - 36) % 10);
-    ctx.fillStyle = outer ? "#bd1730" : "#faf9f6";
-    ctx.fillRect(col * cell, row * cell, cell, cell);
-    ctx.fillStyle = outer ? "#faf9f6" : i >= 46 ? "#158ac6" : "#b00f29";
-    ctx.font = `700 ${number < 10 ? 225 : 201}px Arial, sans-serif`;
     ctx.save();
-    ctx.translate((col + 0.5) * cell, (row + 0.5) * cell + 13);
+    ctx.translate((col + 0.5) * cell, (row + 0.5) * cell);
+    enamelPlate(ctx, cell, outer ? "outer" : i >= 46 ? "dirt" : "turf");
+    ctx.fillStyle = outer ? "#faf9f6" : i >= 46 ? "#096aa8" : "#b00f29";
+    ctx.font = `700 ${number < 10 ? 225 : 201}px Arial, sans-serif`;
+    ctx.translate(0, 13);
     if (number < 10) ctx.scale(1.17, 1);
     ctx.fillText(String(number), 0, 0, cell * 0.708);
     ctx.restore();
