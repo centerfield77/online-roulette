@@ -68,3 +68,32 @@ it.each([-1, 1] as const)("flexes sleeve %i independently and preserves the armh
   expect(held(SLEEVE_SIDES / 4).distanceTo(held(3 * SLEEVE_SIDES / 4))).toBeGreaterThan(0.11);
   sleeve.dispose();
 });
+
+it.each([-1, 1] as const)("前腕の外側は手を引くと袖口の手前でたるみ、内側は手首に沿う (%i)", side => {
+  const sleeve = sweptForm(Array.from({ length: 17 }, (_, i) =>
+    [0.035 * i, 0, side * 0.21, 0.041, 0.037]), SLEEVE_SIDES);
+  const { position, uv } = sleeve.attributes;
+  for (let i = 0; i < uv.count; i++) uv.setY(i, 0.004 + 0.386 * uv.getY(i));
+  gatherSleeve(sleeve, side, 27);
+  shapeElbow(sleeve, side);
+  const held = sleeve.morphAttributes.position![side < 0 ? 0 : 1];
+  const dip = sleeve.getAttribute("silkPleat");
+  let raised = 0, tucked = 0, inside = 0, relief = 0;
+  for (let i = 0; i < position.count; i++) {
+    if (uv.getY(i) < 0.044 || uv.getY(i) > 0.098) continue;
+    const dz = side * (held.getZ(i) - position.getZ(i));
+    if (side * position.getZ(i) < 0.21) {
+      inside = Math.max(inside, Math.abs(dz));
+    } else {
+      raised = Math.max(raised, dz);
+      tucked = Math.min(tucked, dz);
+      relief = Math.max(relief, Math.abs(dip.getX(i) - dip.getY(i)));
+    }
+  }
+  expect(raised).toBeGreaterThan(0.002);
+  expect(raised).toBeLessThan(0.009);
+  expect(tucked).toBeLessThan(-0.002);
+  expect(inside).toBeLessThan(raised * 0.5);
+  expect(relief).toBeGreaterThan(0.1);
+  sleeve.dispose();
+});

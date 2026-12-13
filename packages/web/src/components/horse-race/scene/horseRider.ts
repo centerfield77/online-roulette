@@ -200,8 +200,8 @@ function fitClothes(rig: JockeyArticulation, limb: JockeySide, seed: number, tor
     section(s, e, 0.29, 0.063, 0.058), section(s, e, 0.46, 0.058, 0.052),
     section(s, e, 0.59, 0.052, 0.046),
     fold(0, 0.048), fold(0.25, 0.046), fold(0.5, 0.046), fold(0.75, 0.048), fold(1, 0.049),
-    section(e, wrist, 0.49, 0.047, 0.044, 1), section(e, wrist, 0.66, 0.042, 0.039, 1),
-    section(e, wrist, 0.80, 0.040, 0.040, 1), section(e, wrist, 0.86, 0.043, 0.042, 1),
+    section(e, wrist, 0.49, 0.047, 0.043, 1), section(e, wrist, 0.66, 0.041, 0.037, 1),
+    section(e, wrist, 0.80, 0.038, 0.035, 1), section(e, wrist, 0.86, 0.039, 0.037, 1),
     section(e, wrist, 0.89, 0.036, 0.035, 1), section(e, wrist, 0.92, 0.037, 0.036, 1),
     section(e, wrist, 1.01, 0.035, 0.035, 1), section(e, wrist, 1.03, 0.033, 0.033, 1),
   ], rig.bones.indexOf(shoulder), rig.bones.indexOf(elbow), "sleeve");
@@ -803,14 +803,14 @@ export function wovenFabric(
         float seam = shoulder * (1.0 - smoothstep(0.0, 0.013 + aa, along)) * min(1.0, 0.018 / aa);
         // The cuff is stitched across a gathered sleeve. Let the edge
         // follow its slack instead of engraving a rigid circular groove.
-        float cuffLine = along - 0.928 + 0.0048 * sin(3.0 * angle + 0.6) + 0.0027 * sin(7.0 * angle);
+        float cuffLine = along - 0.938 + 0.0048 * sin(3.0 * angle + 0.6) + 0.0027 * sin(7.0 * angle);
         float cuff = abs(cuffLine);
         float trim = (1.0 - jacket) * (1.0 - smoothstep(0.0, 0.006 + aa, cuff)) * min(1.0, 0.008 / aa);
         float fillet = shoulder * (1.0 - smoothstep(0.001, 0.006 + aa, abs(along - 0.019))) * min(1.0, 0.009 / aa);
         float joinPhase = 102.0 * angle;
         float stitches = 0.5 + 0.5 * cos(joinPhase) * (1.0 - smoothstep(1.0, 3.0, fwidth(joinPhase)));
         float outerPanel = smoothstep(-0.2, 0.85, sign(cp.z) * sin(angle));
-        shade += (0.39 - 0.19 * outerPanel) * seam + 0.30 * trim - (0.11 + 0.13 * stitches) * fillet;
+        shade += (0.39 - 0.19 * outerPanel) * seam + (0.26 - 0.08 * stitches) * trim - (0.11 + 0.13 * stitches) * fillet;
         ridge += (0.29 - 0.13 * outerPanel) * seam + 0.23 * trim - 0.13 * fillet;
         // Bias-cut sleeves taper from the upper arm to a gathered cuff.
         // Stitching runs along the inside edge of the flattened seam.
@@ -839,7 +839,9 @@ export function wovenFabric(
         float fan = biasCut + sin(2.0 * angle + 7.0 * along) + 0.6 * slack * tensionPull;
         float fanMask = mix(0.68 + 0.32 * elbow,
           smoothstep(-0.03, 0.125, abs(cp.z)) * smoothstep(-0.02, 0.13, cp.y + 0.137), jacket);
-        float loose = (0.52 + 0.25 * gathering) * slack * fanMask
+        float gatheredCuff = (1.0 - jacket) * smoothstep(0.856, 0.914, along)
+          * (1.0 - smoothstep(0.921, 0.938, along));
+        float loose = ((0.52 + 0.25 * gathering) * slack * fanMask + 0.44 * gatheredCuff)
           * (1.0 - smoothstep(0.87, 2.8, fwidth(fan)));
         float dartShade = loose * pow(0.5 + 0.5 * cos(fan), 7.0);
         float dartLip = loose * pow(0.5 + 0.5 * cos(fan - 1.26), 4.0);
@@ -896,6 +898,15 @@ export function wovenFabric(
           * (1.0 - smoothstep(0.015, 0.05, wrapWidth));
         crease += wrapMask * (1.0 - smoothstep(0.0, 0.014 + wrapWidth, abs(wrapLine - 0.029)));
         highlight += wrapMask * (1.0 - smoothstep(0.0, 0.018 + wrapWidth, abs(wrapLine)));
+        // The loose skin of cloth above the wrist turns back towards the
+        // elbow. Shade the sheltered side of that return, with the same
+        // strain and cut as the two shapes in shapeElbow.
+        float wristFold = along - 0.861 + 0.046 * cos(angle);
+        float wristAA = max(0.001, fwidth(wristFold));
+        float sleeveEnd = outerPanel * (1.0 - jacket) * (0.28 + 0.55 * silkLoad)
+          * (1.0 - smoothstep(0.015, 0.055, wristAA)) * (1.0 - smoothstep(0.842, 0.904, along));
+        crease = max(crease, sleeveEnd * (1.0 - smoothstep(0.0, 0.019 + wristAA, abs(wristFold + 0.034))));
+        highlight = max(highlight, sleeveEnd * (1.0 - smoothstep(0.0, 0.024 + wristAA, abs(wristFold))));
         // Where the upper body folds forward, the loose panel doubles
         // back on itself before disappearing into the waistband.
         float flank = cp.y - 0.010 + 0.51 * cp.x;

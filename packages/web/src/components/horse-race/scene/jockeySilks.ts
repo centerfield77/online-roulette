@@ -39,9 +39,13 @@ export function layWarp(cloth: THREE.BufferGeometry, sides: number, flexed = 0) 
     thread.setXYZ(i, b.x, b.y, b.z);
     if (row < 2 || row > last - 2) continue;
     const panel = sides === SLEEVE_SIDES ? (0.390 - uv.getY(i)) / 0.386 : (uv.getY(i) - 0.405) / 0.59;
-    const limit = sides === SLEEVE_SIDES ? 0.9 : 0.54;
+    // Keep the changing relief of the forearm almost to the cuff.
+    // The final rings turn under the glove and have their own ribbing.
+    const fade = sides === SLEEVE_SIDES
+      ? THREE.MathUtils.smoothstep(panel, 0.845, 0.90)
+      : THREE.MathUtils.smoothstep(panel, 0.42, 0.54);
     const mask = THREE.MathUtils.smoothstep(panel, 0.04, 0.18)
-      * (1 - THREE.MathUtils.smoothstep(panel, limit - 0.12, limit));
+      * (1 - fade);
     pleats.setXY(i, mask * depth(i, position, normal), mask * depth(i, bent, bentNormal));
   }
   cloth.setAttribute("silkWarp", thread);
