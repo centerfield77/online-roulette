@@ -985,10 +985,24 @@ const CINEMA_FRAGMENT = /* glsl */ `
       // wash out eyes, tack and the shadows below a horse.
       color += vec3(0.0031, 0.0033, 0.0036) * shadow;
       color *= 1.0 + 0.072 * mids;
+      if (uFocus > 0.0) {
+        // Restore the separation of dark coats and sunlit turf that is
+        // lost in the filmic output curve. Anchor the toe, roll off the
+        // boost before the white rail and keep the board on its own curve.
+        float y = dot(color, weights);
+        float toe = smoothstep(0.005, 0.036, y) * (1.0 - smoothstep(0.045, 0.19, y));
+        float body = smoothstep(0.085, 0.40, y) * (1.0 - smoothstep(0.45, 1.6, y));
+        float floorRGB = min(color.r, min(color.g, color.b));
+        float headroom = clamp(floorRGB / max(0.002, y), 0.0, 1.0);
+        // Reintroduce colour only where no channel is near black.
+        color += (color - vec3(y)) * (0.09 + 0.25 * body) * headroom;
+        color *= 1.0 + 0.13 * body - 0.18 * toe;
+      }
     }
     // 周辺減光（横長の画面に合わせた楕円）
     vec2 v = centered * vec2(uAspect, 1.0) / uAspect;
-    color *= mix(1.0, 1.0 - smoothstep(0.25, 0.75, length(v) * 1.1), 0.55 * uAmount);
+    float falloff = uBroadcast && uFocus > 0.0 ? 0.23 : 0.55;
+    color *= 1.0 - smoothstep(0.25, 0.75, length(v) * 1.1) * falloff * uAmount;
     gl_FragColor = vec4(max(color, 0.0), 1.0);
     // Three applies these only when drawing to the display. If labels
     // follow, keep HDR linear until OutputPass has composited them.
