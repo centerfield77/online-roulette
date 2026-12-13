@@ -111,6 +111,16 @@ it("芦毛の頬と首の境目で毛根と筋肉の陰影を同じ変形前の�
     expect(shader.uniforms.uGroom).toBe(uniforms.uGroom);
     const rest = material === skin ? "vCoatPart" : "vPoll.xyz";
     const blend = material === skin ? "1.0" : "join";
+    // Both the pigment and its reflection must follow the same rows.
+    // Only the tangent sees the flexion. Texels stay tied to the hide.
+    const rows = material === skin ? "rows = neckRows(pelt)" : "comb = neckRows(vPoll.xyz)";
+    const grain = material === skin ? "across" : "comb.y";
+    const source = shader.fragmentShader;
+    expect(source).toContain(rows);
+    expect(source).toContain(`ex * dFdy(${grain}) - ey * dFdx(${grain})`);
+    const growth = source.slice(source.indexOf("vec2 neckRows("), source.indexOf("vec3 followHair("));
+    expect(growth).toContain("neckPlane(p.xy)");
+    expect(growth).not.toMatch(/texture|noise3|gl_FragCoord|vViewPosition/);
     expect(shader.fragmentShader).toContain(`neckDetail(${rest}, ${blend}, coatRelief, raisedEdge)`);
     expect(shader.fragmentShader).toContain("ridge(jugular(rest.xy)");
     if (material === skin) expect(shader.fragmentShader).toContain("greyNeck(pelt, coatCloud,");

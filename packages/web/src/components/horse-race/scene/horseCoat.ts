@@ -217,18 +217,29 @@ const COAT_RELIEF = /* glsl */ `
     vec2 delta = rest - vec2(${NECK_ROOT[0]}, ${NECK_ROOT[1]});
     return vec2(dot(delta, axis), dot(delta, vec2(-axis.y, axis.x)));
   }
-  float neckGrain(vec3 p) {
+  vec2 neckRows(vec3 p) {
     // Round the change of direction at the base of the neck. A hard
     // corner gives two different tangents on either side of a single hair.
     float bend = p.x - 0.69;
     float grain = p.y - 0.15 * p.x + 0.56 * p.z - 0.046 * sin(6.8 * p.x + 0.68 * p.y)
       - 0.092 * sin(3.5 * p.x - 1.6 * p.y) - 0.435 * (bend + sqrt(bend * bend + 0.0081));
-    // The short hairs fan out from the cheek towards the withers and
-    // down towards the throat. Use the same curved rows on the poll so
-    // the strands and their reflection travel together through a nod.
+    // Increase the number of roots along the neck, rather than scaling
+    // the whole UV about the origin. The hair stays short through the
+    // bend, without a pinched patch where it meets the shoulder.
     vec2 neck = neckPlane(p.xy);
+    float run = smoothstep(-0.17, 0.275, neck.x);
+    float throat = smoothstep(-0.185, 0.22, -neck.y);
+    float span = max(neck.x + 0.43, 0.0);
+    float roots = span * span / (span + 0.28);
+    float along = dot(p, vec3(1.0, 0.26, 0.31)) + roots * (3.33 + 0.26 * throat);
+    // From the mane the rows curve down the side of the neck. Under
+    // the jaw they turn back along the throat. The same rows supply
+    // the head and the tangent of the moving reflection at the poll.
     float fan = smoothstep(-0.075, 0.34, neck.x) - 0.57 * smoothstep(0.37, 0.80, neck.x);
-    return grain + 0.49 * neck.y * fan - 0.23 * p.z * smoothstep(-0.06, 0.58, neck.x);
+    grain += 0.49 * neck.y * fan - 0.23 * p.z * smoothstep(-0.06, 0.58, neck.x);
+    grain += run * ((0.38 - 0.53 * throat) * (0.44 - neck.x)
+      + 0.024 * sin(10.7 * neck.x - 4.2 * neck.y + 1.1 * (uGroom.x - 0.5)));
+    return vec2(along, grain);
   }
   // Reconstruct a row of hair on the deformed surface. In profile
   // the row can collapse to a point, and it reverses on the far side
@@ -267,8 +278,11 @@ const COAT_RELIEF = /* glsl */ `
     // pigment changes would punch pits into the whole muscle underneath.
     float mask = side * smoothstep(0.009, 0.043, low.r - low.b);
     float muscle = clamp((base - 0.126) * 4.63, -0.37, 0.29);
-    relief += mask * (0.88 * fine + 0.84 * muscle);
-    bump += (0.00017 * fine + 0.0048 * muscle) * mask;
+    // Let the diffuse colour carry the fine texture. A stripe of studio
+    // light must not stay painted across the neck as it flexes.
+    float hairs = 0.88 * mask * fine;
+    relief += hairs + 0.30 * mask * muscle;
+    bump += (0.00017 * fine + 0.0028 * muscle) * mask;
     // The splenius fans out below the mane. The hollow at its lower
     // border and the deeper groove below the brachiocephalicus shade
     // the roots even when the profile is turned away from the sun.
@@ -277,9 +291,9 @@ const COAT_RELIEF = /* glsl */ `
     float band = ridge(rest.xy - vec2(1.125, 1.907), vec2(0.082, 0.213), 0.91);
     float channel = ridge(jugular(rest.xy), vec2(0.046, 0.20), 0.0);
     float breadth = smoothstep(0.049, 0.154, abs(rest.z)) * side;
-    relief += breadth * (0.16 * splenius - 0.30 * hollow + 0.21 * band - 0.18 * channel);
-    bump += breadth * (0.009 * splenius - 0.005 * hollow + 0.006 * band - 0.0013 * channel);
-    return mask * 0.88 * fine;
+    relief -= breadth * (0.095 * hollow + 0.10 * channel);
+    bump += breadth * (0.006 * splenius - 0.003 * hollow + 0.004 * band - 0.0013 * channel);
+    return hairs;
   }
   #ifdef COAT_DAPPLE
     // A grey retains dark roots along the mane and a mixture of white
@@ -390,15 +404,17 @@ const COAT_COLOR = /* glsl */ `
     vec3 pelt = vCoatPos;
   #endif
   float pixelSpan = length(fwidth(vCoatPart));
-  float along = pelt.x + 0.26 * pelt.y + 0.31 * pelt.z;
-  float across = pelt.y - 0.15 * pelt.x + 0.56 * pelt.z;
   #ifdef COAT_SKIN
-    across = neckGrain(pelt);
+    vec2 rows = neckRows(pelt);
     float down = (1.0 - smoothstep(0.77, 1.24, pelt.y)) * smoothstep(0.29, 0.46, abs(pelt.x));
     float limbX = pelt.x - (pelt.x < 0.0 ? -0.64 : 0.62);
-    across = mix(across, 0.91 - limbX + 0.74 * pelt.z, down);
-    along += down * (pelt.y - 1.0);
-  #elif defined(COAT_MUZZLE)
+    float across = mix(rows.y, 0.91 - limbX + 0.74 * pelt.z, down);
+    float along = rows.x + down * (pelt.y - 1.0);
+  #else
+    float along = pelt.x + 0.26 * pelt.y + 0.31 * pelt.z;
+    float across = pelt.y - 0.15 * pelt.x + 0.56 * pelt.z;
+  #endif
+  #ifdef COAT_MUZZLE
     // Map the two sides onto a shared sheet across the forehead. Bend
     // the grain around the root in rest space, without an angular UV seam.
     vec2 tuft = pelt.xz - vec2(0.205 + 0.072 * uGroom.x, 0.027 * (uGroom.y - 0.5));
@@ -406,7 +422,7 @@ const COAT_COLOR = /* glsl */ `
     float twist = (0.95 - 1.9 * uGroom.z) * exp(-132.0 * dot(tuft, tuft));
     along = mix(along, pelt.x + twist * tuft.y, face);
     across = mix(across - 0.018 * sin(16.0 * pelt.x - pelt.y), pelt.z - twist * tuft.x, face);
-  #else
+  #elif !defined(COAT_SKIN)
     across -= 0.018 * sin(16.0 * pelt.x - pelt.y);
   #endif
   vec4 coatCloud = noise3(pelt * vec3(0.84, 0.97, 1.07) + uGroom);
@@ -461,7 +477,7 @@ const COAT_COLOR = /* glsl */ `
     // Crossfade two fixed sets of fibres. Interpolating coordinates
     // would stretch a single strand across the joint as the head turns.
     float join = vPoll.w;
-    vec2 comb = vec2(dot(vPoll.xyz, vec3(1.0, 0.26, 0.31)), neckGrain(vPoll.xyz));
+    vec2 comb = neckRows(vPoll.xyz);
     vec4 rootsAtPoll = noise3(vPoll.xyz * vec3(0.84, 0.97, 1.07) + uGroom);
     vec4 grainAtPoll = noise3(vec3(comb * vec2(2.1, 6.8), vPoll.z * 4.2) + uGroom.zxy);
     vec2 uvAtPoll = comb * vec2(3.8, 4.7) + 0.065 * rootsAtPoll.rg + uGroom.xy;
@@ -640,9 +656,8 @@ const COAT_COLOR = /* glsl */ `
       float pocket = ridge(vCoatPart.xy - vec2(0.414, 1.246), vec2(0.095, 0.159), 0.31);
       float sternum = ridge(vCoatPart.zy - vec2(0.0, 1.31), vec2(0.069, 0.236), 0.0)
         * smoothstep(0.76, 0.88, vCoatPart.x);
-      float channel = ridge(vCoatPart.xy - vec2(-0.74, 1.37), vec2(0.067, 0.24), -0.30)
-        + 0.76 * ridge(vCoatPart.xy - vec2(1.19 + 0.062 * (uGroom.y - 0.5), 1.87),
-          vec2(0.054, 0.20), 0.78 + 0.20 * uGroom.x);
+      // The jugular is already shaded in neckDetail at its actual position.
+      float channel = ridge(vCoatPart.xy - vec2(-0.74, 1.37), vec2(0.067, 0.24), -0.30);
       diffuseColor.rgb *= (1.0 - 0.36 * inner)
         * (1.0 - 0.19 * pocket - 0.16 * channel - 0.30 * sternum);
       // A tensioned girth follows the animated rib cage at every point. Rest
@@ -1145,6 +1160,15 @@ const COAT_LIGHT = /* glsl */ `
     // Spread the solar lobe along both axes. Its peak falls in inverse
     // proportion to its area so broad highlights retain the coat colour.
     float spread = 1.0 + 1.90 * napSpread;
+    #if defined(COAT_SKIN) || defined(COAT_MUZZLE)
+      // The short, splayed tips reflect a wider patch of sky than
+      // the slick back. Wet locks gather into a narrower highlight.
+      float neckScatter = vNeckUV.z * (1.0 - 0.62 * sweatFilm);
+      #ifdef COAT_MUZZLE
+        neckScatter *= join;
+      #endif
+      spread += 0.52 * neckScatter;
+    #endif
     #ifdef COAT_SKIN
       // Coarser hairs fan out below the cannon. Broaden their glint
       // as the joint rolls over the hoof, less so when matted by mud.
@@ -1188,7 +1212,7 @@ const COAT_LIGHT = /* glsl */ `
       vec3 fibreNormal = normalize(peltNormal + flow * (lay - 0.31 * tilt) + crossFlow * ridgeTilt);
       vec3 light = vec3(0.31, 0.36, 0.42);
       #ifdef ENVMAP_TYPE_CUBE_UV
-        float blur = 0.32 + 0.18 * (1.0 - resolved) - 0.075 * sweatFilm + 0.16 * napSpread;
+        float blur = 0.32 + 0.18 * (1.0 - resolved) - 0.075 * sweatFilm + 0.16 * napSpread + 0.068 * neckScatter;
         light = min(getIBLRadiance(viewDir, fibreNormal, blur), vec3(2.5));
       #endif
       vec3 tint = sqrt(max(vec3(0.0), diffuseColor.rgb));
