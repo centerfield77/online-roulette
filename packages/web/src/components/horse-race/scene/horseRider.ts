@@ -5,7 +5,8 @@ import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 import type { CoatUniforms } from "./horseCoat";
 import { NUMBER_CLOTH, shadeSaddle } from "./saddleFabric";
 import { faceShape } from "./jockeyFace";
-import { racingGlove } from "./jockeyGlove";
+import { fitGloveCuff, racingGlove } from "./jockeyGlove";
+import { gloveLeather } from "./jockeyGloveLeather";
 import { shapeElbow } from "./jockeyElbow";
 import { shadeClothes } from "./jockeyShade";
 import { fitRiderContact, goggleStud, helmetCover, helmetElastic, poseRiderFace, racingGoggle } from "./jockeyHeadgear";
@@ -197,6 +198,7 @@ function fitClothes(rig: JockeyArticulation, limb: JockeySide, seed: number, tor
     section(e, wrist, 0.89, 0.036, 0.035, 1), section(e, wrist, 0.92, 0.037, 0.036, 1),
     section(e, wrist, 1.01, 0.035, 0.035, 1), section(e, wrist, 1.03, 0.033, 0.033, 1),
   ], rig.bones.indexOf(shoulder), rig.bones.indexOf(elbow), "sleeve");
+  fitGloveCuff(arm, SLEEVE_SIDES, limb.grip, rig.bones.indexOf(limb.grip));
   sewSleeve(torso, arm, rig.chest, limb.side, seed);
   const armIndex = arm.getAttribute("skinIndex"), armWeights = arm.getAttribute("skinWeight");
   const uv = arm.getAttribute("uv"), chest = rig.bones.indexOf(rig.chest);
@@ -212,7 +214,7 @@ function fitClothes(rig: JockeyArticulation, limb: JockeySide, seed: number, tor
   return {thigh, shaft, arm};
 }
 
-function fitBootAndGlove(limb: JockeySide, mat: Materials, mesh: MeshFactory, seed: number) {
+function fitBootAndGlove(limb: JockeySide, mat: Materials, mesh: MeshFactory, seed: number, glove: THREE.Material) {
   const {tread, grip, side} = limb;
   // The ball of the foot is (0,0,0). The sole is tangent to the top of the
   // iron there; flexion takes place about this point, including at the break.
@@ -250,7 +252,7 @@ function fitBootAndGlove(limb: JockeySide, mat: Materials, mesh: MeshFactory, se
     g.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
     tread.add(mesh(g, mat.shaft));
   }
-  for (const part of racingGlove(side, !!(seed & 0x1000))) grip.add(mesh(part, mat.shaft));
+  for (const part of racingGlove(side, !!(seed & 0x1000))) grip.add(mesh(part, glove));
 }
 
 function makeJacket(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory, seed: number) {
@@ -543,6 +545,7 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory, see
  * grip details are rigid at their actual contact joints. */
 export function dressJockey(jockey: THREE.Group, mat: Materials, mesh: MeshFactory, seed = 0): JockeyRig {
   const rig = new JockeyArticulation(jockey, seed);
+  rig.bones.push(rig.sides[0].grip, rig.sides[1].grip);
   // Cut the garments on a flexed rider. This keeps the crotch and sleeve folds
   // rounded across the larger range of racing poses instead of baking a
   // standing rider's crease into the neutral shape.
@@ -550,8 +553,9 @@ export function dressJockey(jockey: THREE.Group, mat: Materials, mesh: MeshFacto
   const torso = makeJacket(rig, mat, mesh, seed);
   shadeClothes(rig, torso, mat.silk, mat.breeches);
   const expression = fitHead(rig, mat, mesh, seed);
+  const glove = gloveLeather(mat.silk);
   const clothes = rig.sides.map(limb => {
-    fitBootAndGlove(limb, mat, mesh, seed);
+    fitBootAndGlove(limb, mat, mesh, seed, glove);
     return fitClothes(rig, limb, seed, torso);
   });
   jockey.updateWorldMatrix(true, true);
@@ -594,7 +598,10 @@ export function dressJockey(jockey: THREE.Group, mat: Materials, mesh: MeshFacto
   function applyWind(input: JockeyPoseInput, wind: THREE.Vector3, yaw: number) {
     fillJacket(torso.morphTargetInfluences!, input.speed, input.raceElapsed ?? input.expressionTime ?? 0, seed, wind, yaw);
   }
-  return {torso, hips: rig.hips.position, head: rig.head, hands: rig.hands, sides: rig.sides, pose, applyWind, dispose: () => skeleton.dispose()};
+  return {
+    torso, hips: rig.hips.position, head: rig.head, hands: rig.hands, sides: rig.sides, pose, applyWind,
+    dispose() { skeleton.dispose(); glove.dispose(); },
+  };
 }
 
 const fabricDepth = { cap: 0.14, silk: 1, breeches: 1, saddlecloth: 0.32 };
@@ -1036,5 +1043,5 @@ export function wovenFabric(
     `);
     if (cut === "saddlecloth") shadeSaddle(shader, shade, true);
   };
-  return Object.assign(material, { strain });
+  return Object.assign(material, { strain, uSand, uSpray });
 }

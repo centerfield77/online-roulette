@@ -1,7 +1,60 @@
 import * as THREE from "three";
-import { racingGlove } from "../jockeyGlove";
+import { sweptForm } from "../horseAnatomy";
+import { fitGloveCuff, racingGlove } from "../jockeyGlove";
+import { gloveLeather } from "../jockeyGloveLeather";
+import { SLEEVE_SIDES } from "../jockeySilks";
 
 describe("手綱を握る手袋", () => {
+  it("勝負服と手袋が同じ馬場水分量と泥はね量を参照する", () => {
+    const uSand = { value: new THREE.Vector2() }, uSpray = { value: 0 };
+    const glove = gloveLeather({ uSand, uSpray });
+    const shader = { ...THREE.ShaderLib.standard, uniforms: {} } as Parameters<typeof glove.onBeforeCompile>[0];
+    glove.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
+    expect(shader.uniforms.uSand).toBe(uSand);
+    expect(shader.uniforms.uSpray).toBe(uSpray);
+    glove.dispose();
+  });
+
+  it("肘と手首が異なる方向に動いても袖の端が手首の革帯に収まる", () => {
+    const forearm = new THREE.Bone(), grip = new THREE.Bone();
+    grip.position.set(0.55, 1.98, -0.123);
+    grip.rotation.set(0.03, -0.10, -0.08);
+    const sleeve = sweptForm(Array.from({ length: 6 }, (_, i) =>
+      [0.34 + i * 0.03, 2.00, -0.123, 0.036, 0.036]), SLEEVE_SIDES);
+    const count = sleeve.getAttribute("position").count;
+    sleeve.setAttribute("skinIndex", new THREE.Uint16BufferAttribute(new Uint16Array(4 * count), 4));
+    const weights = new THREE.BufferAttribute(new Float32Array(4 * count), 4);
+    for (let i = 0; i < count; i++) weights.setY(i, 1);
+    sleeve.setAttribute("skinWeight", weights);
+    fitGloveCuff(sleeve, SLEEVE_SIDES, grip, 1);
+    const material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
+    const skin = new THREE.SkinnedMesh(sleeve, material);
+    grip.updateMatrixWorld();
+    skin.bind(new THREE.Skeleton([forearm, grip]));
+    const parts = racingGlove(-1, true);
+    const band = new THREE.Mesh(parts[6], material);
+    const point = new THREE.Vector3(), centre = new THREE.Vector3(), ray = new THREE.Raycaster();
+    for (const angle of [-0.27, 0.31]) {
+      forearm.rotation.z = -angle;
+      grip.rotation.z = angle;
+      forearm.updateMatrixWorld();
+      grip.updateMatrixWorld();
+      for (let i = count - 2 * SLEEVE_SIDES; i < count; i++) {
+        grip.worldToLocal(skin.getVertexPosition(i, point));
+        centre.set(point.x, 0.013, 0);
+        const distance = point.distanceTo(centre);
+        ray.set(centre, point.sub(centre).normalize());
+        const clearance = ray.intersectObject(band)[0].distance - distance;
+        expect(clearance).toBeGreaterThan(0);
+        expect(clearance).toBeLessThan(0.008);
+      }
+    }
+    parts.forEach(part => part.dispose());
+    skin.skeleton.dispose();
+    sleeve.dispose();
+    material.dispose();
+  });
+
   for (const side of [-1, 1] as const) {
     it(`${side < 0 ? "左" : "右"}の留め具が手首から甲の両端まで浮かずに沿う`, () => {
       const parts = racingGlove(side, true);
