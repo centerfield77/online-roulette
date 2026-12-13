@@ -6,19 +6,24 @@ import { STIRRUP_TREAD } from "./jockeyPose";
 // sweptForm runs in XY. Turn its section so that station X is now
 // across the horse and the broad face of the iron points forwards.
 type Station = [across: number, up: number, aft: number, thickness: number, width: number];
-const bow = (profile: Station[]) => sweptForm(profile, 8).rotateY(-Math.PI / 2);
+const sides = 8;
+const bow = (profile: Station[]) => sweptForm(profile, sides).rotateY(-Math.PI / 2);
 
 export function racingStirrup() {
+  // The tread follows the sole. The bow hangs much closer to upright:
+  // leaning it back by the same angle as the boot puts the eye and
+  // leather inside the rider's shin as the ankle flexes.
+  const eyeOffset = 0.046;
   const branches = bow([
     [-0.058, -0.004, 0, 0.004, 0.015],
-    [-0.058, 0.015, 0, 0.004, 0.008],
-    [-0.052, 0.052, 0, 0.0035, 0.006],
-    [-0.033, 0.086, 0, 0.0036, 0.007],
-    [-0.013, 0.096, 0, 0.004, 0.012],
-    [0.012, 0.096, 0, 0.004, 0.012],
-    [0.033, 0.086, 0, 0.0036, 0.007],
-    [0.052, 0.052, 0, 0.0035, 0.006],
-    [0.058, 0.015, 0, 0.004, 0.008],
+    [-0.058, 0.015, -0.006, 0.004, 0.008],
+    [-0.052, 0.052, -0.026, 0.0035, 0.006],
+    [-0.033, 0.086, -0.041, 0.0036, 0.007],
+    [-0.013, 0.096, -eyeOffset, 0.004, 0.012],
+    [0.012, 0.096, -eyeOffset, 0.004, 0.012],
+    [0.033, 0.086, -0.041, 0.0036, 0.007],
+    [0.052, 0.052, -0.026, 0.0035, 0.006],
+    [0.058, 0.015, -0.006, 0.004, 0.008],
     [0.058, -0.004, 0, 0.004, 0.015],
   ]);
   const eye = sweptForm([
@@ -30,25 +35,38 @@ export function racingStirrup() {
     [0.016, 0.110, 0, 0.003, 0.004],
     [0.016, 0.101, 0, 0.003, 0.004],
     [0.009, 0.096, 0, 0.003, 0.004],
-  ], 6);
+  ], 6).translate(eyeOffset, 0, 0);
 
-  // Fold the leather through the eye. The cut edge and the return
-  // remain visible from either side, including under the rider's leg.
+  // Both leaves of the leather disappear under the front skirt of
+  // the saddle. Run down the front of the shin and double back around
+  // the upper bar of the eye, clear of the shaft of the boot.
   const strap = bow([
-    [-0.207, 0.164, 0.108, 0.003, 0.014],
-    [-0.148, 0.162, 0.080, 0.003, 0.014],
-    [-0.064, 0.140, 0.032, 0.003, 0.014],
-    [-0.014, 0.111, 0.004, 0.002, 0.012],
-    [0, 0.1045, 0, 0.002, 0.012],
-    [0.007, 0.109, 0, 0.002, 0.012],
-    [0.005, 0.117, 0, 0.002, 0.012],
-    [-0.007, 0.121, 0.004, 0.002, 0.012],
-    [-0.044, 0.137, 0.024, 0.0025, 0.013],
+    [-0.209, 0.155, 0.035, 0.003, 0.014],
+    [-0.165, 0.153, 0.008, 0.003, 0.014],
+    [-0.125, 0.125, -0.041, 0.003, 0.014],
+    [-0.070, 0.111, -0.055, 0.0026, 0.014],
+    [-0.019, 0.108, -eyeOffset, 0.0024, 0.012],
+    [0, 0.107, -eyeOffset, 0.0022, 0.012],
+    [0.0056, 0.111, -eyeOffset, 0.0022, 0.012],
+    [0.004, 0.116, -eyeOffset, 0.0022, 0.012],
+    [-0.003, 0.1175, -eyeOffset, 0.0022, 0.012],
+    [-0.020, 0.117, -eyeOffset, 0.0024, 0.012],
+    [-0.070, 0.119, -0.057, 0.0026, 0.014],
+    [-0.125, 0.133, -0.043, 0.003, 0.014],
+    [-0.165, 0.161, 0.006, 0.003, 0.014],
+    [-0.209, 0.163, 0.035, 0.003, 0.014],
   ]);
-  // The leather shader uses distance along the strap and signed width.
-  const uv = strap.getAttribute("uv");
-  for (let i = 0; i < uv.count; i++) {
-    uv.setXY(i, 5 + 0.3 * (1 - uv.getY(i)), Math.sin(2 * Math.PI * uv.getX(i)));
+  // Keep stitch spacing constant through the tight fold around the eye.
+  const { uv, position } = strap.attributes;
+  const previous = new THREE.Vector3(), center = new THREE.Vector3(), opposite = new THREE.Vector3();
+  let distance = 0;
+  for (let i = 0; i < uv.count; i += sides) {
+    center.fromBufferAttribute(position, i).lerp(opposite.fromBufferAttribute(position, i + sides / 2), 0.5);
+    if (i) distance += center.distanceTo(previous);
+    previous.copy(center);
+    for (let k = 0; k < sides; k++) {
+      uv.setXY(i + k, 5 + distance, Math.sin(2 * Math.PI * uv.getX(i + k)));
+    }
   }
   const tread = contour([
     [-0.022, -0.002, -0.006, 0.052], [-0.019, 0, -0.009, 0.060],
