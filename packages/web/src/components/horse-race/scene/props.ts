@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { DIRT_HALF_WIDTH, FINISH_S, NAKAYAMA_DIRT, TURF_HALF_WIDTH } from "../../../utils/trackPath";
 import { LED_MODULE_SIZE, LEDS_PER_MODULE } from "./ledTextures";
 import { VISION_HOOD_DEPTH, VISION_REVEAL_DEPTH } from "./visionDimensions";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
@@ -83,9 +84,13 @@ export const createConcreteMaterial = (uniforms: CourseUniforms, options: Concre
 
 // スタンド方向に反射する視線が、約115m先の客席の面に当たる位置。
 // 映像と着順の境目をまたぐので、どちらもワールド座標で求める。
+const dirtZ = NAKAYAMA_DIRT.pointAt(FINISH_S).z;
+const railZ = new THREE.Vector4(-TURF_HALF_WIDTH, TURF_HALF_WIDTH, dirtZ - DIRT_HALF_WIDTH, dirtZ + DIRT_HALF_WIDTH);
 export const LED_VERTEX_GLSL = /* glsl */ `
   varying vec4 vLedView;
+  varying vec4 vRailHeight;
   varying vec3 vPanelSun;
+  uniform vec4 uRailZ;
   uniform vec3 uSunDir;
   void ledView() {
     vPanelSun = uSunDir * mat3(modelMatrix);
@@ -94,6 +99,8 @@ export const LED_VERTEX_GLSL = /* glsl */ `
     float distanceToPlane = -dot(incident, modelMatrix[2].xyz);
     vLedView.zw = incident.xy / max(1.0, distanceToPlane);
     vLedView.xy = world.xy + 115.0 * vLedView.zw;
+    // 発光面は -Z 向き。反射光線が各ラチの真上を通る高さを求める。
+    vRailHeight = world.y + (world.z - uRailZ) * vLedView.w;
   }
 `;
 
@@ -103,6 +110,7 @@ export const LED_VERTEX_GLSL = /* glsl */ `
  */
 export const LED_MODULE_GLSL = /* glsl */ `
   varying vec4 vLedView;
+  varying vec4 vRailHeight;
   varying vec3 vPanelSun;
   uniform sampler2D uLedModules;
   uniform vec2 uModuleCount;
@@ -150,13 +158,30 @@ export const LED_MODULE_GLSL = /* glsl */ `
     reflection += vec3(0.83, 0.94, 1.0) * (0.010 * fascia + 0.014 * lintel);
     return reflection * (1.0 + 0.64 * wet);
   }
-  vec3 panelLight(vec2 block, vec4 tile) {
+  // 高い中継カメラからは下段にダート、中段に芝と白いラチが映る。
+  // 防眩面のぼけを反射距離に比例させる。着順の横罫線とは独立に、
+  // 設置角度の小さなずれによってパネルごとに位置が変わる。
+  vec3 courseReflection(vec4 tile, float wet) {
     float field = 1.0 - smoothstep(-1.5, 3.5, vLedView.y);
+    float tilt = (tile.b - 0.5) * 7.2;
+    vec4 h = vRailHeight + tilt * vec4(1.0, 0.72, 0.63, 0.38);
+    vec4 spread = vec4(1.56, 1.24, 1.06, 0.83) * (1.0 - 0.42 * wet) + fwidth(vRailHeight);
+    vec4 below = 1.0 - smoothstep(-spread, spread, h);
+    float turf = max(0.0, below.x - below.y);
+    float sand = max(0.0, below.z - below.w);
+    vec4 bars = 1.0 - smoothstep(vec4(0.0), spread, abs(h - 1.04));
+    // 光沢のある白いラチは短い反射の筋を残し、砂は芝より暖色を帯びる。
+    float rail = dot(bars, vec4(0.74, 1.0, 0.92, 0.63));
+    vec3 ground = mix(vec3(0.003, 0.004, 0.002), vec3(0.004, 0.009, 0.005), turf);
+    ground = mix(ground, vec3(0.018, 0.016, 0.012), sand);
+    vec3 glint = vec3(0.013, 0.015, 0.016) * rail * (1.0 + 0.56 * wet);
+    return (ground + glint) * field * (1.0 - 0.53 * uCloudCover);
+  }
+  vec3 panelLight(vec2 block, vec4 tile) {
     float wet = uWetness * uWetness;
-    float light = 0.91 + 3.8 * (tile.r - 0.5);
+    float light = 0.91 + 5.8 * (tile.r - 0.5);
     vec3 matte = vec3(0.011, 0.013, 0.016) * light * (1.0 - 0.34 * wet);
-    matte += vec3(0.005, 0.006, 0.003) * field * (1.0 - 0.62 * uCloudCover);
-    matte += galleryReflection(tile, wet);
+    matte += courseReflection(tile, wet) + galleryReflection(tile, wet);
     // 奥まった画面の四隅では側板と庇の双方に遮られ、外光が届きにくい。
     vec2 gap = min(block, uModuleCount - block) * ${LED_MODULE_SIZE};
     vec2 shade = smoothstep(vec2(0.0), vec2(${VISION_REVEAL_DEPTH}, ${VISION_HOOD_DEPTH}), gap);
@@ -183,7 +208,7 @@ export const LED_MODULE_GLSL = /* glsl */ `
     // 8灯ごとに横の遮光板。線の密度が上がったら平均に戻す。
     vec2 led = block * ${LEDS_PER_MODULE.toFixed(1)};
     // パネルの継ぎ目では発光部のほか、外光を反射する面も奥まる。
-    float seam = 1.0 - module.g * 0.32 * fine;
+    float seam = 1.0 - module.g * 0.41 * fine;
     seam *= louvreMask(led.y / 8.0);
     float shift = (module.b - 0.5) * 0.22;
     vec3 emit = color * vec3(1.0 - shift, 1.0, 1.0 + shift);
@@ -191,7 +216,10 @@ export const LED_MODULE_GLSL = /* glsl */ `
     // 斜めからは発光部が奥のマスクに隠れ、カバーの反射が相対的に強くなる。
     float facing = smoothstep(0.2, 0.97, inversesqrt(1.0 + dot(vLedView.zw, vLedView.zw)));
     vec3 housing = panelLight(block, module) * (1.6 - 0.6 * facing);
-    float gain = 0.58 + 0.55 * facing;
+    // 正面に比べて斜めからはルーバーと開口の重なりが大きい。
+    // 手前から奥へ輝度を連続的に落とし、外光の反射は減衰させない。
+    float aperture = dot(abs(vLedView.zw), vec2(0.18, 0.31));
+    float gain = (0.58 + 0.55 * facing) * max(0.86, 1.047 - aperture);
     // Preserve the dark mask and the colour of the source. Moving a
     // fraction of the light into the surround keeps flat fields uniform.
     float scatter = 0.15 + 0.041 * uWetness;
@@ -232,6 +260,7 @@ export interface LedModules {
 
 /** LED モジュールのユニフォーム（画面と中継映像の枠で共有する） */
 export const ledModuleUniforms = (modules: LedModules) => ({
+  uRailZ: { value: railZ },
   uSunDir: modules.daylight.uSunDir,
   uSkyTop: modules.daylight.uSkyTop,
   uSkyHorizon: modules.daylight.uSkyHorizon,

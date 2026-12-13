@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { DIRT_HALF_WIDTH, FINISH_S, NAKAYAMA_DIRT, TURF_HALF_WIDTH } from "../../../../utils/trackPath";
 import { TurfVision } from "../turfVision";
 import { CLEAR_SKY, createCourseUniforms, OVERCAST_SKY } from "../surfaceCommon";
 import { VISION_VIDEO_WIDTH, VISION_WIDTH } from "../visionDimensions";
@@ -73,6 +74,11 @@ it("keeps the panel out of the picture during live, photo and result, including 
       expect(shader.uniforms[name]).toBe(daylight[name]);
       expect(video.material.uniforms[name]).toBe(daylight[name]);
     }
+    // The reflected rails must continue onto the adjoining picture.
+    const rails = shader.uniforms.uRailZ.value as THREE.Vector4;
+    expect(video.material.uniforms.uRailZ.value).toBe(rails);
+    const dirt = NAKAYAMA_DIRT.pointAt(FINISH_S).z;
+    expect(rails.toArray()).toEqual([-TURF_HALF_WIDTH, TURF_HALF_WIDTH, dirt - DIRT_HALF_WIDTH, dirt + DIRT_HALF_WIDTH]);
     const panelMap = (panel.material as THREE.MeshBasicMaterial).map!;
     expect(panelMap.image.width).toBe(2373);
     expect(panelMap.image.height).toBe(960);
