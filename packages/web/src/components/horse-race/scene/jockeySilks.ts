@@ -112,13 +112,20 @@ export function cutJacket(seed: number) {
     // doubled layer over the waistband. Keep the leading shoulder taut.
     const flankLine = y - 0.01 + 0.51 * x + 0.014 * Math.cos(26 * z + phase);
     const drape = 0.012 * bump(flankLine, 0.029) - 0.006 * bump(flankLine + 0.039, 0.020);
-    const depth = 0.012 * blades - 0.008 * spine + 1.21 * belt + cloth * (ridge + flank * drape);
+    // A bias-cut panel pulls towards the rear armhole on each side.
+    // Its raised edge stops at the tuck instead of crossing the back.
+    const dart = y + 0.070 + 0.58 * x + 0.012 * Math.sin(21 * z + phase);
+    const fullness = flank * smoothstep(y, -0.120, -0.068) * (1 - smoothstep(y, -0.001, 0.073));
+    const lap = 0.009 * bump(dart, 0.023) - 0.005 * bump(dart - 0.027, 0.018);
+    const depth = 0.012 * blades - 0.008 * spine + 1.21 * belt
+      + cloth * (ridge + flank * drape) + fullness * lap;
     const px = x + normal.getX(i) * depth, py = y + normal.getY(i) * depth, pz = z + normal.getZ(i) * depth;
     position.setXYZ(i, px, py, pz);
     // Ease the fabric as the hands come back. The motion vanishes
     // below the lowest row of the armholes, before cutting them.
     const give = (1 - smoothstep(y, 0.006, 0.065)) * (gather * 0.004 * Math.sin(107 * fold)
-      + cloth * (0.003 + 0.008 * bump(bias + 0.016, 0.026) - 0.005 * bump(cross, 0.022)));
+      + cloth * (0.003 + 0.008 * bump(bias + 0.016, 0.026) - 0.005 * bump(cross, 0.022))
+      + fullness * (0.005 * bump(dart - 0.012, 0.020) - 0.003 * bump(dart + 0.018, 0.014)));
     loose.setXYZ(i, px + normal.getX(i) * give, py + normal.getY(i) * give, pz + normal.getZ(i) * give);
   }
   cutArmholes(jacket);
@@ -204,7 +211,7 @@ export function sewSleeve(torso: THREE.Mesh, sleeve: THREE.BufferGeometry, chest
       const outer = THREE.MathUtils.smoothstep(side * Math.sin(a), -0.49, 0.58);
       const phase = 5 * a + side * (3.3 * t + 0.72 * Math.sin(3 * a) + bias);
       const draw = 0.5 + 0.5 * Math.cos(phase);
-      const depth = (0.0065 * draw ** 3 - 0.0030 * Math.sin(phase)) * outer * Math.sin(t * Math.PI);
+      const depth = (0.009 * draw ** 3 - 0.0046 * Math.sin(phase)) * outer * Math.sin(t * Math.PI);
       const i = row * SLEEVE_SIDES + col;
       p.fromBufferAttribute(arm, i).addScaledVector(tangent.fromBufferAttribute(normal, i), depth);
       arm.setXYZ(i, p.x, p.y, p.z);
@@ -241,10 +248,16 @@ export function gatherSleeve(sleeve: THREE.BufferGeometry, side: number, seed: n
     const pleat = s - 0.402 + 0.061 * Math.cos(a) + 0.009 * Math.sin(2 * a + phase);
     const tuck = Math.exp(-((pleat / 0.020) ** 2));
     const roll = Math.exp(-(((pleat + 0.028) / 0.024) ** 2));
+    // A lengthwise fold runs between the two darts. Its leading edge
+    // rolls outward as the elbow comes back under the rider.
+    const grain = Math.cos(a) + 1.95 * (s - 0.32) + 0.12 * Math.sin(phase);
+    const bow = Math.exp(-((grain / 0.31) ** 2));
+    const trough = Math.exp(-(((grain - 0.33) / 0.24) ** 2));
     p.fromBufferAttribute(position, i).addScaledVector(n,
-      loose * (0.005 + 0.002 * Math.cos(fold) + 0.010 * edge - 0.006 * dart + 0.006 * roll - 0.006 * tuck));
+      loose * (0.005 + 0.002 * Math.cos(fold) + 0.010 * edge - 0.006 * dart + 0.006 * roll - 0.006 * tuck
+        + 0.006 * bow - 0.004 * trough));
     position.setXYZ(i, p.x, p.y, p.z);
-    p.addScaledVector(n, loose * (0.004 + 0.006 * Math.sin(fold)));
+    p.addScaledVector(n, loose * (0.004 + 0.006 * Math.sin(fold) + 0.003 * bow - 0.004 * trough));
     target.setXYZ(i, p.x, p.y, p.z);
   }
   sleeve.computeVertexNormals();

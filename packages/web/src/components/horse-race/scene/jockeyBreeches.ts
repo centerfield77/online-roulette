@@ -142,6 +142,7 @@ export function makeBreeches(
   }
   crotch.push(seat[half]);
 
+  const legs: { start: number; end: number }[] = [];
   for (const [sideIndex, limb] of rig.sides.entries()) {
     const thigh = thighs[sideIndex], leg = rig.bones.indexOf(limb.hip);
     const thighAxis = new THREE.Vector3().subVectors(limb.knee.position, limb.hip.position).normalize();
@@ -178,6 +179,7 @@ export function makeBreeches(
         1 - THREE.MathUtils.smootherstep(Math.floor(i / sides), 0, 5));
     }
     sew(opening, ring(i => offset + i));
+    legs.push({ start: offset, end: offset + pos.count - sides });
     for (const index of thigh.getIndex()!.array) faces.push(offset + index);
   }
   // Relax only the sewn hip panel and the top of the thigh. Averaging across
@@ -237,13 +239,14 @@ export function makeBreeches(
   g.setAttribute("skinWeight", new THREE.Float32BufferAttribute(weights, 4));
   g.setIndex(faces);
   g.computeVertexNormals();
-  tailorBreeches(g, seatRows, insideJacket);
+  tailorBreeches(g, seatRows, insideJacket, legs);
   return g;
 }
 
 /** Work on the joined shell after relaxation so a crease can cross the
  * hip seam. Keep the overlap and the hem itself locked to the jacket. */
-function tailorBreeches(g: THREE.BufferGeometry, seatRows: number[][], overlap: number[]) {
+function tailorBreeches(g: THREE.BufferGeometry, seatRows: number[][], overlap: number[],
+  legs: { start: number; end: number }[]) {
   const { position, normal, uv } = g.attributes;
   const band = new Float32Array(position.count).fill(0.36);
   const p = new THREE.Vector3(), prev = new THREE.Vector3();
@@ -260,6 +263,24 @@ function tailorBreeches(g: THREE.BufferGeometry, seatRows: number[][], overlap: 
     }
   }
   g.setAttribute("hemDistance", new THREE.BufferAttribute(band, 1));
+  // A planar thigh coordinate turns back on itself over the kneecap.
+  // Measure the cut from the boot up each meridian of the curved leg,
+  // before folding it. Keep the same cutting line for the cloth shader.
+  const cuff = new Float32Array(position.count).fill(0.24);
+  for (const leg of legs) {
+    for (let col = 0; col < BREECHES_SIDES; col++) {
+      let distance = 0;
+      const end = leg.end + col;
+      prev.fromBufferAttribute(position, end);
+      for (let i = end; i >= leg.start && distance < 0.24; i -= BREECHES_SIDES) {
+        p.fromBufferAttribute(position, i);
+        distance += p.distanceTo(prev);
+        cuff[i] = Math.min(distance, 0.24);
+        prev.copy(p);
+      }
+    }
+  }
+  g.setAttribute("cuffDistance", new THREE.BufferAttribute(cuff, 1));
   const bump = (d: number, width: number) => Math.exp(-((d / width) ** 2));
   const smooth = THREE.MathUtils.smoothstep;
   for (let i = 0; i < position.count; i++) {
@@ -278,19 +299,20 @@ function tailorBreeches(g: THREE.BufferGeometry, seatRows: number[][], overlap: 
     // Stretch over the outer quadriceps and gather above the boot.
     // Let the folds fall away around the point of the knee.
     const thigh = bump(a - 0.207, 0.081) * (0.006 * bump(b - 0.052, 0.042) - 0.003 * bump(b + 0.031, 0.037));
-    const fold = a - 0.333 + b * 0.41;
-    const knee = (0.0055 * bump(fold, 0.013) - 0.004 * bump(fold + 0.019, 0.011)
-      + 0.004 * bump(fold + 0.036, 0.016)) * (1 - smooth(a, 0.360, 0.395)) * smooth(b, -0.058, -0.008);
-    // Extra cotton concertinas above the boot. It piles on the bent
-    // side of the knee but lies smooth over the kneecap. Shape the folded
-    // edges after relaxation so they remain visible in silhouette.
-    const boot = a - 0.302 - 0.28 * b + 0.015 * Math.sin(36 * b);
-    const gathered = smooth(b, -0.084, -0.026) * (1 - smooth(b, 0.012, 0.082))
-      * (0.006 * bump(boot, 0.021) - 0.003 * bump(boot + 0.021, 0.012)
-        + 0.004 * bump(boot + 0.044, 0.019));
+    const fold = a - 0.327 + b * 0.55 + 0.53 * Math.abs(b);
+    const knee = (0.0041 * bump(fold, 0.020) - 0.0027 * bump(fold + 0.023, 0.013))
+      * (1 - smooth(a, 0.350, 0.395)) * smooth(b, -0.065, -0.025) * (1 - smooth(b, 0.025, 0.080));
+    // The boot top traps the cloth against the shin. Roll a little of
+    // it back over the leather while keeping the tucked edge inside.
+    const boot = cuff[i] - 0.055 - 0.012 * Math.sin(27 * a + 12 * b);
+    const gathered = smooth(cuff[i], 0.019, 0.036) * (0.44 + 0.56 * smooth(a, 0.38, 0.449))
+      * (0.008 * bump(boot, 0.015) - 0.003 * bump(boot - 0.021, 0.012));
+    const fan = a - 0.176 + 0.78 * b + 0.014 * Math.sin(26 * b);
+    const pinch = smooth(b, -0.060, -0.005) * (1 - smooth(b, 0.069, 0.115))
+      * (0.0068 * bump(fan, 0.024) - 0.0047 * bump(fan + 0.029, 0.021));
     const hemFold = 0.0055 * bump(crease + 0.037, 0.026) - 0.004 * bump(crease + 0.012, 0.014);
     const height = welt + smooth(band[i], 0.018, 0.052) * shape
-      + outer * taut * (1.30 * hip + hemFold + thigh + 1.34 * knee + gathered);
+      + taut * (gathered + outer * (1.30 * hip + hemFold + thigh + pinch + knee));
     p.addScaledVector(prev.fromBufferAttribute(normal, i), height);
     position.setXYZ(i, p.x, p.y, p.z);
   }

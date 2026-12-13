@@ -1,6 +1,37 @@
 import * as THREE from "three";
 import { JockeyArticulation } from "../jockeyPose";
-import { jockeyShade } from "../jockeyShade";
+import { jockeyShade, shadeClothes } from "../jockeyShade";
+
+it("鐙に荷重した側の膝のしわだけが深まり、シーク後も同じ姿勢で元に戻る", () => {
+  const rider = new THREE.Group();
+  const rig = new JockeyArticulation(rider, 47);
+  const silk = new THREE.MeshPhysicalMaterial(), breeches = new THREE.MeshStandardMaterial();
+  const jacket = new THREE.Mesh(new THREE.BufferGeometry(), silk);
+  const reach = new THREE.Uniform(new THREE.Vector2(0.11, 0.23));
+  silk.onBeforeCompile = shader => { shader.uniforms.uStrain = reach; };
+  shadeClothes(rig, jacket, silk, breeches);
+  const compile = (mat: THREE.Material) => {
+    const shader = { ...THREE.ShaderLib.standard, uniforms: {} } as Parameters<typeof mat.onBeforeCompile>[0];
+    mat.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
+    return shader.uniforms.uStrain;
+  };
+  expect(compile(silk)).toBe(reach);
+  const knees = compile(breeches);
+  const input = { phase: 1.36, speed: 16, effort: 0.97, bodyLift: 0.029, bodyPitch: 0.007, neckPitch: 0.54 };
+  rig.pose(input);
+  const press = knees.value.clone();
+  const left = rig.sides[0];
+  left.ankle.position.y -= 0.10;
+  expect(knees.value.x).toBeLessThan(press.x);
+  expect(knees.value.y).toBe(press.y);
+  rig.pose({ ...input, phase: 4.3, bodyLift: -0.03, bodyPitch: -0.012 });
+  expect(knees.value.y).toBeLessThan(press.y);
+  rig.pose(input);
+  expect(knees.value).toEqual(press);
+  silk.dispose();
+  breeches.dispose();
+  jacket.geometry.dispose();
+});
 
 it("keeps jacket, sleeves and head in one frame during a turn and a replay seek", () => {
   const owner = new THREE.Group();

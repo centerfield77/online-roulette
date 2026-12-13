@@ -1,4 +1,4 @@
-import type { Material, Mesh } from "three";
+import { MathUtils, Vector2, type Material, type Mesh } from "three";
 import type { JockeyArticulation } from "./jockeyPose";
 
 // Keep the shade attached to the joints even when a replay seeks directly
@@ -10,6 +10,23 @@ export function jockeyShade(rig: JockeyArticulation, jacket: Mesh) {
     uSkull: { value: rig.head.matrix },
     uLimbs: { value: rig.sides.flatMap(({ hip, knee, shoulder, elbow, grip }) =>
       [hip.position, knee.position, shoulder.position, elbow.position, grip.position]) },
+  };
+}
+
+// The upper and lower leg have fixed lengths. As the hip drops onto
+// the irons, the shortened hip-to-ankle span measures how much cloth
+// folds at each knee. Sample the same pose as the joint shadow on a seek.
+function kneeCompression(rig: JockeyArticulation) {
+  const pressure = new Vector2();
+  return {
+    get value() {
+      for (let i = 0; i < 2; i++) {
+        const { hip, ankle } = rig.sides[i];
+        const span = hip.position.distanceToSquared(ankle.position);
+        pressure.setComponent(i, 1 - MathUtils.smoothstep(span, 0.247, 0.386));
+      }
+      return pressure;
+    },
   };
 }
 
@@ -65,11 +82,13 @@ const garmentShade = /* glsl */ `
 
 export function shadeClothes(rig: JockeyArticulation, jacket: Mesh, silk: Material, breeches: Material) {
   const volumes = jockeyShade(rig, jacket);
+  const knees = kneeCompression(rig);
   for (const cloth of [silk, breeches]) {
     const weave = cloth.onBeforeCompile;
     cloth.onBeforeCompile = (shader, renderer) => {
       weave.call(cloth, shader, renderer);
       Object.assign(shader.uniforms, volumes);
+      if (cloth === breeches) shader.uniforms.uStrain = knees;
       const cut = cloth === breeches ? "#define JOCKEY_TROUSERS\n" : "";
       shader.vertexShader = cut + garmentShade + shader.vertexShader.replace("#include <project_vertex>", `
         #include <project_vertex>

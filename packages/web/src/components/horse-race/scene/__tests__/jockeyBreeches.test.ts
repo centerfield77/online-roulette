@@ -96,6 +96,24 @@ const poses: [string, JockeyPoseInput][] = [
 describe("騎手の上着とキュロットの縫い目", () => {
   const { rider, rig, torso, trousers } = dressedRider();
 
+  it("ブーツの内側から膝頭まで、曲げた膝の両側で布に沿った距離が単調に増える", () => {
+    const distance = trousers.geometry.getAttribute("cuffDistance");
+    const ends = inspectSurface(trousers.geometry).filter(ring => ring.every(i => distance.getX(i) === 0));
+    expect(ends).toHaveLength(2);
+    for (const ring of ends) {
+      expect(ring).toHaveLength(BREECHES_SIDES);
+      for (const index of ring) {
+        let end = index;
+        while (distance.getX(end) < 0.11) {
+          const upper = end - BREECHES_SIDES;
+          expect(distance.getX(upper)).toBeGreaterThan(distance.getX(end));
+          end = upper;
+        }
+        expect(end).toBeGreaterThan(0);
+      }
+    }
+  });
+
   it("深く伏せて横風を受けても、腰から背中の布は折れ返らず裾が全周でつながる", () => {
     const { rider, rig, torso, trousers } = dressedRider();
     const wind = new THREE.Vector3(1, 0, 3);
