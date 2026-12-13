@@ -108,6 +108,7 @@ export const LED_MODULE_GLSL = /* glsl */ `
   uniform vec2 uModuleCount;
   uniform float uModulesPerTile;
   uniform vec3 uSkyHorizon;
+  uniform vec3 uSkyTop;
   uniform float uCloudCover;
   uniform float uWetness;
   // 3in1素子の丸い開口。1灯が2画素以下になる前に平均輝度へ移行し、モアレを防ぐ。
@@ -130,29 +131,37 @@ export const LED_MODULE_GLSL = /* glsl */ `
     vec2 sunlit = smoothstep(-width, width, toFrame - shadow);
     return sunlit.x * sunlit.y * incidence * (1.0 - smoothstep(0.08, 0.90, uCloudCover));
   }
-  // 防眩処理した表面には、空・軒下・客席の通路が幅のある弱い反射として残る。
-  // モジュールのごく小さな取り付け角の違いで、映り込みが少しずつずれる。
+  // スタンドの前縁とガラス面。防眩面では輪郭が広がり、雨で濡れると
+  // 反射が絞られる。手前の幕板と奥の窓で視差を変える。
+  vec3 galleryReflection(vec4 tile, float wet) {
+    vec2 tilt = (tile.rb - 0.5) * 7.2;
+    vec2 gallery = vLedView.xy + tilt;
+    vec2 windows = gallery + 9.0 * vLedView.zw;
+    float blur = mix(2.6, 1.55, wet);
+    float fascia = 1.0 - smoothstep(0.0, blur, abs(gallery.y - 8.56));
+    float lintel = 1.0 - smoothstep(0.0, blur, abs(windows.y - 18.04));
+    float panes = smoothstep(17.9, 20.0, windows.y) * (1.0 - smoothstep(22.2, 24.0, windows.y));
+    float aisle = 1.0 - smoothstep(0.0, 4.1, abs(mod(gallery.x - 3.0, 18.0) - 9.0));
+    float seats = smoothstep(1.0, 3.2, gallery.y) * (1.0 - smoothstep(14.0, 17.0, gallery.y));
+    float glass = 0.65 + 0.18 * cos(0.79 * windows.x) + 0.17 * sin(0.158 * windows.x);
+    vec3 sky = mix(uSkyHorizon, uSkyTop, 0.32);
+    vec3 reflection = uSkyHorizon * (0.003 + seats * (0.005 + aisle * 0.009));
+    reflection += sky * (0.043 * panes * glass + 0.042 * smoothstep(26.0, 32.0, gallery.y));
+    reflection += vec3(0.83, 0.94, 1.0) * (0.010 * fascia + 0.014 * lintel);
+    return reflection * (1.0 + 0.64 * wet);
+  }
   vec3 panelLight(vec2 block, vec4 tile) {
-    vec2 stand = vLedView.xy + (tile.rb - 0.5) * 16.0;
-    float sky = smoothstep(13.0, 28.0, stand.y);
-    float aisle = 1.0 - smoothstep(0.0, 4.5, abs(mod(stand.x - 3.0, 18.0) - 9.0));
-    float fascia = 1.0 - smoothstep(0.0, 3.0, abs(stand.y - 8.5));
-    float field = 1.0 - smoothstep(-1.5, 3.5, stand.y);
-    // Only the black mask and the protective face reflect the environment.
-    // A wet cover picks up the long bands of sky between the stand decks.
-    // The LEDs keep their own white point even under a grey sky.
-    float gallery = smoothstep(3.0, 5.0, stand.y) * (1.0 - smoothstep(15.0, 19.0, stand.y));
-    float deck = 0.5 + 0.5 * cos(stand.y * 1.25 - 0.7);
+    float field = 1.0 - smoothstep(-1.5, 3.5, vLedView.y);
     float wet = uWetness * uWetness;
-    float light = 0.75 + 3.2 * (tile.r - 0.5) + 0.25 * aisle + 0.54 * fascia;
-    float reflection = 0.005 + sky * 0.029 + gallery * (0.005 + deck * 0.011 + 0.007 * aisle);
-    vec3 matte = vec3(0.010, 0.011, 0.012) * max(0.0, light) * (1.0 - 0.34 * wet);
+    float light = 0.91 + 3.8 * (tile.r - 0.5);
+    vec3 matte = vec3(0.011, 0.013, 0.016) * light * (1.0 - 0.34 * wet);
     matte += vec3(0.005, 0.006, 0.003) * field * (1.0 - 0.62 * uCloudCover);
-    matte += uSkyHorizon * reflection * (1.0 + 0.54 * wet);
-    vec2 edge = min(block, uModuleCount - block);
-    float shade = smoothstep(0.0, 0.16, min(edge.x, edge.y));
-    vec3 direct = vec3(0.034, 0.031, 0.026) * panelSunlight(block) * (1.0 - 0.58 * wet);
-    return matte * (0.50 + 0.50 * shade) + direct;
+    matte += galleryReflection(tile, wet);
+    // 奥まった画面の四隅では側板と庇の双方に遮られ、外光が届きにくい。
+    vec2 gap = min(block, uModuleCount - block) * ${LED_MODULE_SIZE};
+    vec2 shade = smoothstep(vec2(0.0), vec2(${VISION_REVEAL_DEPTH}, ${VISION_HOOD_DEPTH}), gap);
+    vec3 direct = vec3(0.043, 0.041, 0.039) * panelSunlight(block) * (1.0 - 0.58 * wet);
+    return matte * (0.31 + 0.69 * shade.x * shade.y) + direct;
   }
   // 遮光板の幅は行間の約2割。投影された画素の上下端で積分値を引き、
   // ズーム中も線幅を保つ。遠景では平均値に収束させる。
@@ -185,7 +194,7 @@ export const LED_MODULE_GLSL = /* glsl */ `
     float gain = 0.58 + 0.55 * facing;
     // Preserve the dark mask and the colour of the source. Moving a
     // fraction of the light into the surround keeps flat fields uniform.
-    float scatter = 0.118 + 0.046 * uWetness;
+    float scatter = 0.15 + 0.041 * uWetness;
     vec3 light = gain * (emit * seam * (1.0 - scatter) + scatter * surround);
     // A soft shoulder on the camera response preserves the difference
     // between a sunlit white rail, a yellow number and a white glyph.
@@ -205,13 +214,13 @@ const LED_FRAGMENT = /* glsl */ `
     // The video may not yet be available. Keep unlit glass across that
     // part of the screen instead of stretching the first column into it.
     float activePanel = step(0.0, vMapUv.x);
-    vec3 surround = mix(nearLight, farLight, 0.36) * activePanel;
+    vec3 surround = mix(nearLight, farLight, 0.46) * activePanel * diffuse;
     diffuseColor.rgb = applyLedModules(diffuseColor.rgb * activePanel, surround, vScreenUv);
   }
 `;
 
 export interface LedModules {
-  daylight: Pick<CourseUniforms, "uCloudCover" | "uSkyHorizon" | "uWetness" | "uSunDir">;
+  daylight: Pick<CourseUniforms, "uCloudCover" | "uSkyHorizon" | "uSkyTop" | "uWetness" | "uSunDir">;
   texture: THREE.Texture;
   /** 画面に並ぶモジュールの数（横, 縦） */
   count: THREE.Vector2;
@@ -222,6 +231,7 @@ export interface LedModules {
 /** LED モジュールのユニフォーム（画面と中継映像の枠で共有する） */
 export const ledModuleUniforms = (modules: LedModules) => ({
   uSunDir: modules.daylight.uSunDir,
+  uSkyTop: modules.daylight.uSkyTop,
   uSkyHorizon: modules.daylight.uSkyHorizon,
   uCloudCover: modules.daylight.uCloudCover,
   uWetness: modules.daylight.uWetness,

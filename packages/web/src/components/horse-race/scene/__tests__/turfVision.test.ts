@@ -69,7 +69,7 @@ it("keeps the panel out of the picture during live, photo and result, including 
     // Both follow weather changes without rebuilding the screen.
     const shader = { uniforms: {}, vertexShader: "", fragmentShader: "" } as THREE.WebGLProgramParametersWithUniforms;
     (panel.material as THREE.MeshBasicMaterial).onBeforeCompile(shader, {} as THREE.WebGLRenderer);
-    for (const name of ["uCloudCover", "uWetness", "uSkyHorizon", "uSunDir"] as const) {
+    for (const name of ["uCloudCover", "uWetness", "uSkyTop", "uSkyHorizon", "uSunDir"] as const) {
       expect(shader.uniforms[name]).toBe(daylight[name]);
       expect(video.material.uniforms[name]).toBe(daylight[name]);
     }
