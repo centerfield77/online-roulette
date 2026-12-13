@@ -13,40 +13,55 @@ function texture(data: Uint8ClampedArray) {
   return map;
 }
 
-function randomSource() {
-  let seed = 8163;
+function randomSource(seed = 8163) {
   return () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
 }
 
-/** Compression of the grass and breaks through to the roots, left by
- * previous fields. One texel is 31.25 mm. Wrap each impression at the
- * edge of the strip, then let mipmaps integrate the disturbed area. */
-export function createTurfWear() {
+/** Previous fields leave runs of prints with a common stride. One texel
+ * is 31.25 mm. Filter along the view direction on a low telephoto shot
+ * without washing out edges perpendicular to it. */
+function previousFields(surface: "turf" | "sand") {
+  const sand = surface === "sand";
   const width = 1536, height = 512;
   const data = new Uint8Array(width * height * 2);
-  const random = randomSource();
+  const random = randomSource(sand ? 71982 : 8163);
   const press = (x: number, y: number, force: number) => {
-    const length = 5.8 + random() * 5.2, radius = 3.1 + random() * 1.9;
+    const length = 5.2 + random() * 6.6, radius = 2.9 + random() * 2.1;
     const skew = (random() - 0.5) * 0.36;
     const torn = Math.max(0, force * 1.24 + random() - 1.01);
+    const slip = (random() - 0.5) * 0.47;
+    const toe = 0.04 + random() * 0.34;
     for (let i = Math.floor(x - length); i <= x + length; i++) {
       const a = (i - x) / length;
-      const centre = y + (i - x) * skew;
+      const centre = y + (i - x) * skew + radius * a * a * slip;
       for (let j = Math.floor(centre - radius); j <= centre + radius; j++) {
         const b = (j - centre) / radius;
-        const core = 1 - a * a - b * b;
+        const edge = (random() - 0.5) * 0.38;
+        const core = 1 - a * a - b * b + edge;
         if (core <= 0) continue;
         const k = 2 * (((j + height) % height) * width + (i + width) % width);
-        // The toe tears a shorter, rough-edged hole in the flattened mat.
-        const root = Math.max(0, 1 - 2.6 * (a - 0.17) ** 2 - 2.1 * b * b + (random() - 0.5) * 0.56);
-        data[k] = Math.max(data[k], 255 * core * force);
-        data[k + 1] = Math.max(data[k + 1], Math.min(255, 310 * root * torn));
+        if (sand) {
+          // The shoe digs into loose sand and throws a broken bank
+          // behind the heel. Sand on the lip cannot also hold water.
+          const pit = Math.max(0, 1 - 2.6 * (a - 0.16) ** 2 - 2.3 * b * b + edge);
+          const lip = Math.max(0, 1 - Math.abs(core - 0.39) * 2.9) * (0.67 - a * 0.55);
+          const relief = (pit - lip) * force * (0.72 + 0.53 * random());
+          if (Math.abs(relief) * 255 <= data[k] + data[k + 1]) continue;
+          data[k] = Math.min(255, Math.max(0, relief * 255));
+          data[k + 1] = Math.min(255, Math.max(0, -relief * 255));
+        } else {
+          // Pressed grass trails the toe. Only a short, off-centre
+          // break through the roots exposes soil between the stems.
+          const root = Math.max(0, 1 - 3.3 * (a - toe) ** 2 - 2.7 * (b - slip) ** 2 + edge * 1.96);
+          data[k] = Math.max(data[k], Math.min(255, 255 * core * force));
+          data[k + 1] = Math.max(data[k + 1], Math.min(2 * data[k], 255, 310 * root * torn));
+        }
       }
     }
   };
   // Offset successive pairs of prints to either side of a drifting
   // centreline. Vary stride and load independently for each runner.
-  for (let runner = 0; runner < 135; runner++) {
+  for (let runner = 0; runner < (sand ? 102 : 135); runner++) {
     const step = 186 + 44 * random(), start = random() * height;
     const drift = (random() - 0.5) * 0.057, load = 0.40 + 0.60 * random();
     for (let x = random() * step; x < width; x += step) {
@@ -61,9 +76,16 @@ export function createTurfWear() {
   map.wrapS = map.wrapT = THREE.RepeatWrapping;
   map.minFilter = THREE.LinearMipmapLinearFilter;
   map.magFilter = THREE.LinearFilter;
+  map.anisotropy = 4;
   map.needsUpdate = true;
   return map;
 }
+
+/** Red: pressed stems, green: exposed roots. */
+export const createTurfWear = () => previousFields("turf");
+
+/** Red: depressed sand, green: displaced lip. */
+export const createSandWear = () => previousFields("sand");
 
 /** Eight tufts, each with independent stems, bent tips and translucent
  * midribs. RGB stores light, straw content and the curl of the leaf,

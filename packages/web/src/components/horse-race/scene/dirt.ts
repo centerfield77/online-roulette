@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { DIRT_1200_TURF_END, DIRT_ENTRY_SKEW } from "../../../utils/trackPath";
-import { createSandRelief } from "./courseRelief";
+import { createSandRelief, createSandWear } from "./courseRelief";
 import { HOOF_MARKS_GLSL } from "./hoofMarks";
 import { getNoise3D, NOISE3D_GLSL } from "./noise3d";
 import { SURFACE_GLSL, type CourseUniforms } from "./surfaceCommon";
@@ -65,6 +65,13 @@ const SAND = /* glsl */ `
   float overlap = smoothstep(1.16, 1.66, abs(pass));
   float combed = (overlap * 0.15 - pressure * 0.21) * imprint * (1.0 - smoothstep(0.23, 0.79, px));
   float closeDetail = 1.0 - smoothstep(0.085, 0.30, length(fwidth(track)));
+  // The harrow leaves broken runs of older hoofprints. Keep the
+  // depressions and displaced sand registered to the same course
+  // coordinates as the new prints, including on the bends.
+  vec2 worn = texture2D(uSandWear, (graded + (earth.bg - 0.5) * vec2(0.51, 0.27)) / vec2(48.0,16.0)).rg;
+  float traffic = min(1.0, 0.17 * edge + 0.54 * line + 0.84 * churn) * (1.0 - 0.55 * intact);
+  float pit = worn.r * traffic;
+  float thrown = worn.g * traffic;
   vec3 strike = hoofMarks(track + (rake.rg - 0.5) * 0.18 + (earth.gb - 0.5) * 0.32,
     0.08 + 0.23 * line + 0.64 * churn, 2.1 * (grit.g - 0.5) + 1.7 * (grain - 0.35)) * edge;
   // Broken edges of kicked-up sand persist at distances where an
@@ -81,13 +88,14 @@ const SAND = /* glsl */ `
   // low, compacted lanes. Keep grain visible beneath a thin film of water.
   // Keep equidistant harrow grooves out of the water mask. A reflective
   // film magnifies even a faint, regularly spaced disturbance into bands.
-  float low = 0.36 * earth.r + 0.48 * rut.r + 0.16 * grit.r - 0.063 * line
-    + 0.16 * (rut.g - 0.5) + 0.095 * (rake.g - 0.5) + 0.13 * (grit.g - 0.5) + 0.09 * spill;
+  float low = 0.41 * earth.r + 0.36 * rut.r + 0.23 * grit.r - 0.063 * line
+    + 0.14 * (rut.g - 0.5) + 0.073 * (rake.g - 0.5) + 0.19 * (grit.g - 0.5) + 0.09 * spill
+    + 0.39 * thrown - 0.37 * pit;
   float damp = (1.0 - smoothstep(0.21, 0.60, low)) * uWetness;
   // 重 (0.70) only weeps under pressure. Standing water in the exposed
   // low spots appears on 不良 (1.0), including the depressions left by shoes.
   float seep = smoothstep(0.35, 0.93, uWetness) * closeDetail * (0.54 * strike.x + 0.35 * strike.y);
-  float film = max(seep, (1.0 - smoothstep(0.255, 0.384, low)) * smoothstep(0.70, 1.0, uWetness));
+  float film = max(seep, (1.0 - smoothstep(0.264, 0.364, low)) * smoothstep(0.70, 1.0, uWetness));
   float rim = 4.0 * film * (1.0 - film);
   float puddle = film * clamp(0.71 + 0.45 * grit.r - 0.39 * strike.z * closeDetail - 0.62 * clump, 0.0, 1.0);
   // Sand grains and little clumps of damp sand stand proud of the furrows.
@@ -105,10 +113,11 @@ const SAND = /* glsl */ `
   float mineral = 1.0 + dryGrain * (0.96 * (grains.a - 0.50) + 0.36 * (grains.b - 0.15) - occlusion);
   // Deeper, darker sand comes up along the inside line. Leave ridges pale
   // where the surface has dried after rain.
-  float relief = (combed + wheel + harrow * 0.12 + 0.20 * spill - 0.18 * gouge - 0.28 * clump) * (1.0 - 0.87 * puddle)
+  float relief = (combed + wheel + harrow * 0.12 + 0.20 * spill - 0.18 * gouge - 0.28 * clump
+    + 0.38 * thrown - 0.73 * pit) * (1.0 - 0.87 * puddle)
     + closeDetail * (-strike.x * 0.48 - strike.y * 0.43 + strike.z * 0.28);
-  float tone = 0.945 + dot(earth.rg - 0.5, vec2(0.20, 0.14)) + dot(rut - 0.5, vec2(0.22, 0.44))
-    + dot(grit.rg - 0.5, vec2(0.24, 0.30)) + 0.27 * (rake.g - 0.5);
+  float tone = 0.945 + dot(earth.rg - 0.5, vec2(0.33, 0.21)) + dot(rut - 0.5, vec2(0.20, 0.38))
+    + dot(grit.rg - 0.5, vec2(0.39, 0.41)) + 0.20 * (rake.g - 0.5);
   float exposed = churn * smoothstep(0.28, 0.74, 0.48 * rake.r + 0.32 * grit.g + 0.20 * earth.g);
   // Clumps of dark subsoil break through in the inner lanes. Beyond the
   // track limit the rake leaves coarse sand banked up along the rail.
@@ -137,11 +146,13 @@ export function createDirtMaterial(uniforms: CourseUniforms, options: {
 }) {
   const material = new THREE.MeshStandardMaterial({ map: options.detail, roughness: 0.95 });
   const grains = createSandRelief();
-  material.addEventListener("dispose", () => grains.dispose());
+  const wear = createSandWear();
+  material.addEventListener("dispose", () => { grains.dispose(); wear.dispose(); });
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms, {
       halfWidth: { value: options.trackHalfWidth },
       uSandRelief: { value: grains },
+      uSandWear: { value: wear },
       uMirror: { value: options.wetMirror.texture },
       uMirrorUv: { value: options.wetMirror.transform },
       uMirrorEye: { value: options.wetMirror.eye },
@@ -153,7 +164,7 @@ export function createDirtMaterial(uniforms: CourseUniforms, options: {
         vWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;`);
     shader.fragmentShader = `
       uniform float halfWidth;
-      uniform sampler2D uSandRelief, uMirror;
+      uniform sampler2D uSandRelief, uSandWear, uMirror;
       uniform vec3 uMirrorUv, uMirrorEye;
       varying vec4 vRaceCoord;
       varying vec3 vWorld;
@@ -167,7 +178,7 @@ export function createDirtMaterial(uniforms: CourseUniforms, options: {
           // colour above. Nested screen derivatives are undefined in GLSL.
           float grooveHeight = (depth * (furrow + 0.47 * teeth) * 0.0036
             + imprint * (0.009 * overlap - 0.012 * pressure)) * (1.0 - 0.72 * uWetness);
-          float height = grain * 0.022 + grit.g * 0.017 + grooveHeight + compact * 0.012
+          float height = grain * 0.022 + grit.g * 0.017 + grooveHeight + compact * 0.012 + 0.038 * thrown - 0.052 * pit
             - strike.x * 0.019 - strike.y * 0.014 + strike.z * 0.009 + 0.021 * (spill - gouge) + 0.014 * clump;
           vec3 n = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
           vec3 bed = mix(n, bumpNormal(vWorld, n, height), closeDetail * (1.0 - puddle));

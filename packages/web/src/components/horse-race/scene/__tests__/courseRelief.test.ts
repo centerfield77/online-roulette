@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { createBladeAtlas, createSandRelief, createTurfWear } from "../courseRelief";
+import { createBladeAtlas, createSandRelief, createSandWear, createTurfWear } from "../courseRelief";
 
 it("keeps the broken roots inside broader hoof impressions with no line at the tile boundary", () => {
   const map = createTurfWear();
@@ -27,6 +27,30 @@ it("keeps the broken roots inside broader hoof impressions with no line at the t
   expect(worn).toBeGreaterThan(2 * torn);
   expect(worn).toBeLessThan(0.55 * width * height);
   expect(boundary).toBeLessThan(2 * across / (width - 1));
+  map.dispose();
+});
+
+it("banks displaced sand beside the old prints, leaving only the hollow available for pooling", () => {
+  const map = createSandWear();
+  const { data, width, height } = map.image;
+  expect(map.format).toBe(THREE.RGFormat);
+  expect(map.wrapS).toBe(THREE.RepeatWrapping);
+  expect(map.wrapT).toBe(THREE.RepeatWrapping);
+  expect(map.generateMipmaps).toBe(true);
+  expect(map.anisotropy).toBeGreaterThan(1);
+  let overlap = 0, depressed = 0, banked = 0, sheltered = 0;
+  for (let k = 0; k < data.length; k += 2) {
+    const pit = data[k], lip = data[k + 1];
+    if (pit && lip) overlap++;
+    depressed += pit;
+    banked += lip;
+    if (!pit && !lip) sheltered++;
+  }
+  expect(overlap).toBe(0);
+  expect(depressed).toBeGreaterThan(width * height);
+  expect(banked / depressed).toBeGreaterThan(0.8);
+  expect(banked / depressed).toBeLessThan(1.2);
+  expect(sheltered).toBeGreaterThan(width * height / 2);
   map.dispose();
 });
 
