@@ -126,24 +126,85 @@ export function faceShape(features: THREE.Vector3) {
   g.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
   const poses = [breath, effort];
   g.morphAttributes.position = poses;
-  // Share the curvature of the neck where it enters the back of the skull.
-  // Its rotation centre is 11 mm behind and 17 mm below the face origin.
-  const p = new THREE.Vector3(), n = new THREE.Vector3();
-  const shade = (vertices: typeof pos) => {
-    g.setAttribute("position", vertices);
+  g.morphAttributes.normal = poses.map(p => {
+    g.setAttribute("position", p);
     g.computeVertexNormals();
-    const normals = g.getAttribute("normal");
-    for (let i = 0; i < vertices.count; i++) {
-      p.fromBufferAttribute(vertices, i);
-      const join = THREE.MathUtils.smoothstep(-0.58 * p.x - 0.815 * p.y, 0.044, 0.073);
-      if (!join) continue;
-      p.set(p.x + 0.011, p.y + 0.017, p.z * 1.4).normalize();
-      n.fromBufferAttribute(normals, i).lerp(p, join).normalize();
-      normals.setXYZ(i, n.x, n.y, n.z);
-    }
-    return normals;
-  };
-  g.morphAttributes.normal = poses.map(vertices => shade(vertices).clone());
-  shade(pos);
+    return g.getAttribute("normal").clone();
+  });
+  g.setAttribute("position", pos);
+  g.computeVertexNormals();
   return g;
+}
+
+/** A single band of skin continues from the collar around the jaw. Project
+ * both moving surfaces into the neck's coordinates after the expression
+ * morphs so they share a tangent, pigment and sheen where they meet. */
+export function connectJaw(face: THREE.Object3D, portrait: THREE.Material, nape: THREE.Bone, skin: THREE.MeshStandardMaterial) {
+  const surface = "centroid varying vec4 vCollar; centroid varying vec3 vCollarNormal;\n";
+  for (const part of [portrait, skin]) {
+    const jaw = part !== skin;
+    // Hair is batched in the face's parent group, the neck is in the
+    // nape bone's own frame. Take the relative pose at each draw.
+    const local = jaw ? face : face.parent!;
+    const transform = new THREE.Matrix4();
+    const frame = {
+      get value() { return transform.copy(nape.matrixWorld).invert().multiply(local.matrixWorld); },
+    };
+    const prepare = part.onBeforeCompile;
+    part.customProgramCacheKey = () => jaw ? "jockey-jaw" : "jockey-nape";
+    part.onBeforeCompile = (shader, renderer) => {
+      prepare.call(part, shader, renderer);
+      shader.uniforms.uCollarTone = { value: skin.color };
+      shader.uniforms.uInCollar = frame;
+      shader.vertexShader = surface + "uniform mat4 uInCollar;\n" +
+        shader.vertexShader.replace("#include <project_vertex>", `
+          {
+            bool hair = ${jaw ? "false" : "vHair.x > 0.5"};
+            bool above = ${jaw ? "true" : "hair"};
+            // Follow the skin beneath the hair and lay the last few
+            // millimetres of each lock nearly parallel to the neck.
+            float lift = hair ? mix(-0.003, 0.006, smoothstep(0.005, 0.32, uv.y)) : 0.0;
+            vec3 root = transformed - normal * lift;
+            vec3 p = above ? (uInCollar * vec4(root, 1.0)).xyz : root;
+            float rise = dot(p.xy, vec2(0.58, 0.815));
+            float front = dot(p.xy, vec2(0.815, -0.58));
+            float radius = length(vec2(front, 0.96 * p.z));
+            float roll = smoothstep(0.018, 0.046, rise) * (1.0 - smoothstep(0.089, 0.122, rise));
+            float join = roll * (1.0 - smoothstep(0.070, 0.086, radius));
+            // Ease both profiles onto a common arc. Keep a small difference
+            // in their slopes so there are no coplanar faces when turning.
+            vec3 tube = vec3(front * vec2(0.815, -0.58), p.z);
+            float curve = 0.060 + 0.016 * smoothstep(0.036, 0.100, rise);
+            float fit = join * smoothstep(0.044, 0.057, radius);
+            vec3 move = tube * (fit * 0.91 * (curve - radius) / max(radius, 0.001));
+            p += move;
+            transformed -= normal * lift * (0.59 * (1.0 - smoothstep(0.08, 0.33, uv.y)));
+            transformed += above ? move * mat3(uInCollar) : move;
+            vCollar = vec4(p, hair ? join * (1.0 - smoothstep(0.06, 0.29, uv.y)) : join);
+            // The lower normals follow the throat and the upper ones
+            // turn towards the back of the skull.
+            vec3 skull = vec3(p.xy - vec2(0.073, 0.099), 1.37 * p.z);
+            vec3 outward = mix(tube, skull, 0.82 * smoothstep(0.002, 0.088, rise));
+            vCollarNormal = normalMatrix * (above ? outward * mat3(uInCollar) : outward);
+          }
+          #include <project_vertex>
+        `);
+      shader.fragmentShader = surface + "uniform vec3 uCollarTone;\n" +
+        shader.fragmentShader.replace("#include <lights_physical_fragment>", `
+          if (vCollar.w > 0.0) {
+            float rise = dot(vCollar.xy, vec2(0.58, 0.815));
+            float front = dot(vCollar.xy, vec2(0.815, -0.58));
+            float shade = mix(0.61, 0.40, smoothstep(-0.048, 0.044, front));
+            float muscle = (front - 0.042 + 0.50 * rise) / 0.017;
+            float ridge = (0.48 + 0.52 * uExpression.y) * smoothstep(0.013, 0.056, abs(vCollar.z));
+            shade *= 1.0 + ridge * (0.24 * exp(-muscle * muscle) - 0.25 * exp(-pow2(muscle - 1.29)));
+            vec3 pigment = uCollarTone * shade * (0.885 + 0.23 * noise3(vCollar.xyz * 7.2).g);
+            diffuseColor.rgb = mix(diffuseColor.rgb, pigment, vCollar.w);
+            roughnessFactor = mix(roughnessFactor, 0.79, vCollar.w);
+            normal = normalize(mix(normal, normalize(vCollarNormal), vCollar.w));
+          }
+          #include <lights_physical_fragment>
+        `);
+    };
+  }
 }

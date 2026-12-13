@@ -1,5 +1,43 @@
 import * as THREE from "three";
-import { faceShape } from "../jockeyFace";
+import { connectJaw, faceShape } from "../jockeyFace";
+import { JockeyArticulation } from "../jockeyPose";
+
+it("keeps the jaw and the batched hair roots aligned with the neck through a turn and a replay seek", () => {
+  const rider = new THREE.Group();
+  rider.position.set(426, 2, -83);
+  rider.rotation.set(0.013, 1.21, -0.015);
+  const rig = new JockeyArticulation(rider, 92);
+  const hair = new THREE.Group(), face = new THREE.Object3D();
+  hair.position.set(-0.343, -0.425, 0);
+  face.position.set(0.429, 0.54, 0);
+  face.rotation.z = -0.12;
+  rig.head.add(hair);
+  hair.add(face);
+  const portrait = new THREE.MeshStandardMaterial(), skin = new THREE.MeshStandardMaterial();
+  connectJaw(face, portrait, rig.nape, skin);
+  const compile = (material: THREE.Material) => {
+    const shader = { ...THREE.ShaderLib.standard, uniforms: {} } as Parameters<typeof material.onBeforeCompile>[0];
+    material.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
+    expect(shader.uniforms.uCollarTone.value).toBe(skin.color);
+    return shader.uniforms.uInCollar;
+  };
+  const headFrame = compile(portrait), hairFrame = compile(skin);
+  const sample = (phase: number, runOut: number) => {
+    rig.pose({ phase, speed: 16, effort: 1, turnLean: 0.12, bodyLift: 0.023, bodyPitch: 0.011, neckPitch: 0.48, runOut });
+    rider.updateMatrixWorld();
+    const point = new THREE.Vector3(-0.071, -0.057, 0.041);
+    const fromHair = point.clone().applyMatrix4(face.matrix).applyMatrix4(hairFrame.value);
+    const fromSkull = point.clone().applyMatrix4(headFrame.value);
+    expect(fromHair.distanceTo(fromSkull)).toBeLessThan(1e-8);
+    expect(rig.nape.localToWorld(fromSkull.clone()).distanceTo(face.localToWorld(point))).toBeLessThan(1e-8);
+    return fromSkull;
+  };
+  const reaching = sample(1.58, 0);
+  expect(sample(4.2, 1).distanceTo(reaching)).toBeGreaterThan(0.015);
+  expect(sample(1.58, 0)).toEqual(reaching);
+  portrait.dispose();
+  skin.dispose();
+});
 
 it("draws the cheeks inward behind the mouth when the jaw drops, with the brow fixed", () => {
   for (const width of [-1, 0, 1]) {

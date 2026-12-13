@@ -4,7 +4,7 @@ import { contour, oval, piping, sweptForm } from "./horseAnatomy";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 import type { CoatUniforms } from "./horseCoat";
 import { NUMBER_CLOTH, shadeSaddle } from "./saddleFabric";
-import { faceShape } from "./jockeyFace";
+import { connectJaw, faceShape } from "./jockeyFace";
 import { fitGloveCuff, racingGlove } from "./jockeyGlove";
 import { gloveLeather } from "./jockeyGloveLeather";
 import { shapeElbow } from "./jockeyElbow";
@@ -365,7 +365,7 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory, see
           * (0.57 + 0.43 * smoothstep(-0.008, 0.046, along));
       }
     `);
-    shader.fragmentShader = NOISE3D_GLSL + surface + shader.fragmentShader.replace("#include <color_fragment>", `
+    shader.fragmentShader = NOISE3D_GLSL + "uniform vec4 uExpression;\n" + surface + shader.fragmentShader.replace("#include <color_fragment>", `
       #include <color_fragment>
       float ear = step(0.3, vNape.y);
       float shade = 0.60 + 0.26 * smoothstep(0.003, 0.055, vNape.y) - 0.27 * smoothstep(0.033, 0.095, vNape.x);
@@ -398,17 +398,6 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory, see
     [0.018, 0.030, 0, 0.060, 0.060], [0.032, 0.051, 0, 0.061, 0.064],
     [0.055, 0.080, 0, 0.063, 0.069], [0.081, 0.112, 0, 0.055, 0.058],
   ], 32);
-  // Blend towards the rounded skull above the pivot. The top of the
-  // neck keeps that curvature while the chin turns independently.
-  const { position, normal } = neck.attributes;
-  const point = new THREE.Vector3(), target = new THREE.Vector3(), n = new THREE.Vector3();
-  for (let i = 0; i < position.count; i++) {
-    point.fromBufferAttribute(position, i);
-    const blend = THREE.MathUtils.smoothstep(0.58 * point.x + 0.815 * point.y, -0.012, 0.047);
-    target.set(point.x - 0.073, point.y - 0.099, point.z * 1.4).normalize();
-    n.fromBufferAttribute(normal, i).lerp(target, blend).normalize();
-    normal.setXYZ(i, n.x, n.y, n.z);
-  }
   rig.nape.add(mesh(neck, mat.skin));
   function addShape(g: THREE.BufferGeometry, m: THREE.Material, position: Point) {
     const part = mesh(g, m); part.position.set(...position); head.add(part); return part;
@@ -427,6 +416,7 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory, see
   mat.lens.opacity = 0.50 - 0.17 * features.x;
   const face = addShape(faceShape(features), mat.face, [0.429, 0.54, 0]);
   face.rotation.z = -0.12;
+  if (mat.skin instanceof THREE.MeshStandardMaterial) connectJaw(face, mat.face, rig.nape, mat.skin);
   const helmetCenter: Point = [0.420, 0.593, 0];
   const cap = addShape(helmetCover(seed), mat.cap, helmetCenter);
   const brimSides = 32;
