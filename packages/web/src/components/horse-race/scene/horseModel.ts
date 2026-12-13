@@ -279,6 +279,10 @@ export class HorseModel {
       face: this.track(createRiderFace(portraits.rider, (seed >>> 10) % 2, this.coatUniforms)),
       lens: this.track(goggleMaterial(["#211a15", "#172629", "#311d0d", "#11141b"][(seed >>> 11) % 4], this.coatUniforms)),
     }, mesh, seed));
+    // The double-sided saddlecloth and the jacket have the same morph layout.
+    // Sharing Three's depth material delays the jacket's back-face shader until
+    // the saddlecloth leaves the tight winner shot's shadow frustum.
+    this.rider.torso.customDepthMaterial = this.track(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }));
     this.coatUniforms.shade.bind(this.rider.sides);
     this.reins = new Reins(leatherMat, skin, this.coatUniforms.shade.uReins.value);
     this.body.add(this.reins.mesh);
