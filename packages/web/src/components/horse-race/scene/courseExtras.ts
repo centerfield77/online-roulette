@@ -50,9 +50,6 @@ const NODE_NAMES = [
 ] as const;
 type ExtraNode = (typeof NODE_NAMES)[number];
 
-/** 影を落とさないもの（地面に張りつく花壇と、地面より下に掘り込んだ地下馬道） */
-const NO_SHADOW = new Set<ExtraNode>(["FlowerBed", "TunnelEntrance"]);
-
 /** ノードの +X（前）をどちらへ向けるか（Y 軸まわりの回転） */
 const FACE = {
   /** ゴールの方（+X） */
@@ -729,7 +726,8 @@ export class CourseExtras {
           flowers.name = "Infield flowers";
           flowers.matrixAutoUpdate = false;
           flowers.matrix.copy(matrix);
-          flowers.receiveShadow = true;
+          // 掲示板に寄ったとき、逆光側の縁石と芝に葉のシルエットを残す。
+          flowers.castShadow = flowers.receiveShadow = true;
           target.add(flowers);
         });
       }
@@ -762,7 +760,8 @@ export class CourseExtras {
         const mesh = new THREE.InstancedMesh(part.geometry, this.material(name, part), matrices.length);
         matrices.forEach((m, i) => mesh.setMatrixAt(i, m));
         mesh.computeBoundingSphere();
-        mesh.castShadow = !NO_SHADOW.has(name) && part.materialName !== "CabGlass";
+        // 地面の下の地下馬道と、車の窓は遮光しない。
+        mesh.castShadow = name !== "TunnelEntrance" && part.materialName !== "CabGlass";
         mesh.receiveShadow = true;
         if (name === "ShrubCluster") cullStaticBatch(mesh, 0.8);
         target.add(mesh);
