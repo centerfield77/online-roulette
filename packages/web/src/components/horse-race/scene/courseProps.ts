@@ -10,6 +10,7 @@ import { createFlagCloth } from "./flagTextures";
 import { FINISH_X } from "./environment";
 import { loadModel, takeNode, type ModelNode } from "./models";
 import { createRustyMetalMaterial } from "./rust";
+import { createTrackCamera } from "./trackCamera";
 
 // コース上の標識・備品（ハロン棒・ゴール板・パトロールタワー・発走委員の台と旗・中継カメラ台）。
 // Blender で作った public/models/course-props.glb のノードを、シーン側のマテリアルに差し替えて並べる。
@@ -118,6 +119,7 @@ export class CourseProps {
   private readonly materials = new Map<string, THREE.Material>();
   private readonly disposables: Array<{ dispose: () => void }> = [];
   private instanceDisposables: Array<{ dispose: () => void }> = [];
+  private readonly cameras: ReturnType<typeof createTrackCamera>[] = [];
   /** 旗の布のなびき（flag.ts のシェーダー）と、布の色・凹凸のテクスチャ（flagTextures.ts） */
   private readonly flagUniforms: ReturnType<typeof createFlagUniforms>;
   private readonly flagCloth = createFlagCloth();
@@ -157,6 +159,7 @@ export class CourseProps {
 
   /** 前回の組み立てで複製したジオメトリを捨てる（コースを組み直すたびに呼ぶ） */
   releaseInstances() {
+    this.cameras.length = 0;
     this.regularPost = undefined;
     this.eventPost.mesh.removeFromParent();
     this.instanceDisposables.forEach((d) => d.dispose());
@@ -415,7 +418,20 @@ export class CourseProps {
   }
 
   cameraPlatform() {
-    return this.build(this.models.cameraPlatform);
+    // Keep the deck, railings, sunshade and spreader bars. Replace the fixed
+    // camera and lens in the original asset with an articulated assembly.
+    const model = this.models.cameraPlatform;
+    const parts = model.parts.filter(p => p.materialName !== "Dark" && p.materialName !== "Glass");
+    const platform = this.build({ ...model, parts });
+    const rig = createTrackCamera(this.cameras.length);
+    platform.add(rig.group);
+    this.cameras.push(rig);
+    this.instanceDisposables.push(rig);
+    return platform;
+  }
+
+  followField(target: THREE.Vector3, dt: number) {
+    for (const rig of this.cameras) rig.aim(target, dt);
   }
 
   /** 発走委員の台と、なびく赤い旗 */

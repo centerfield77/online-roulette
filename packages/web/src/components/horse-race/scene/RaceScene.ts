@@ -318,6 +318,7 @@ export class RaceScene {
   private trackX: number[] = [];
   private trackZ: number[] = [];
   private readonly trackPoint = { x: 0, y: 0, z: 0, dirX: 1, dirZ: 0 };
+  private readonly fieldCenter = new THREE.Vector3();
   private readonly trackAhead = { x: 0, y: 0, z: 0, dirX: 1, dirZ: 0 };
   private speeds: number[] = [];
   private winnerCrossed = false;
@@ -1460,7 +1461,7 @@ export class RaceScene {
    * @param dt 馬の動きに使う経過秒数
    * @param realDt 実時間（速さの平滑化に使う）
    */
-  private moveHorses(progresses: number[], order: number[], leaderFraction: number, dt: number, realDt: number) {
+  private moveHorses(progresses: number[], order: number[], leaderFraction: number, dt: number, realDt: number, seek = false) {
     const target = this.race?.target ?? 1;
     const courseLength = FINISH_X - this.startX;
     const elapsed = this.raceT * this.secondsPerUnit;
@@ -1522,6 +1523,15 @@ export class RaceScene {
         }
       }
     });
+    if (this.courseProps && order.length) {
+      // 先頭が入れ替わるたびに中継台のカメラが振れないよう、先団の中央を追う。
+      const count = Math.min(order.length, 3);
+      this.fieldCenter.set(0, 0, 0);
+      for (let i = 0; i < count; i++) this.fieldCenter.add(this.horses[order[i]].root.position);
+      this.fieldCenter.divideScalar(count);
+      this.fieldCenter.y += 1.55;
+      this.courseProps.followField(this.fieldCenter, seek ? 0 : realDt);
+    }
   }
 
   /** レース内部時刻 t の位置へ馬を飛ばす（リプレイの始まりと終わり）。速さも t の時点の速さにそろえる */
@@ -1541,7 +1551,7 @@ export class RaceScene {
     });
     const progresses = this.horses.map((_, i) => this.horseProgress(i));
     const order = this.currentOrder(progresses);
-    this.moveHorses(progresses, order, Math.min(1, (progresses[order[0]] ?? 0) / target), step, step);
+    this.moveHorses(progresses, order, Math.min(1, (progresses[order[0]] ?? 0) / target), step, step, true);
   }
 
   // ----- レース後のニュース -----

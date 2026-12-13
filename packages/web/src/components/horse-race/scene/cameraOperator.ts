@@ -1,5 +1,7 @@
 import * as THREE from "three";
 
+export const MAX_CAMERA_TILT = 0.082;
+
 type Section = [x: number, y: number, z: number, width: number, depth: number, color?: number];
 
 /** All coordinates are relative to the pan axis in course_props.py.
@@ -177,7 +179,7 @@ export function createCameraOperator(index: number) {
   // Follow the small tilt of the camera head without lifting the boots.
   // One relative morph lets the GPU blend from the shoulders through the
   // sleeves and from the collar to the eye. At full tilt the grip rises 5 cm.
-  const fullTilt = 0.082;
+  const fullTilt = MAX_CAMERA_TILT;
   const c = Math.cos(fullTilt) - 1, s = Math.sin(fullTilt);
   const offset = new Float32Array(vertices.length);
   for (let i = sleeveStart; i < vertices.length; i += 3) {
