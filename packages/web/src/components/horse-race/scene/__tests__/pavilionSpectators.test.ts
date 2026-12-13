@@ -40,3 +40,29 @@ it("mixes spectators who can follow the horses into both front rows, repeatably"
     expect(front.every(v => v.infield && Math.cos(v.yaw) < -0.8 && v.throwAt > 100)).toBe(true);
   }
 });
+
+it("leaves gaps between parties and lets people watch the race from different depths", () => {
+  const lawn = crowd.filter(v => v.z < edge - 2.33).sort((a, b) => a.x - b.x);
+  const gaps = lawn.slice(1).filter((v, i) => v.x - lawn[i].x > 2);
+  expect(gaps.length).toBeGreaterThan(3);
+  const active = models.filter(v => v.z < edge - 2.33);
+  expect(active.filter(v => v.z < edge - 6.5).length).toBeGreaterThan(8);
+  expect(active.filter(v => v.z > edge - 5.5).length).toBeGreaterThan(8);
+  expect(lawn.some(a => lawn.some(b => Math.abs(b.x - a.x) < 0.5 && b.z - a.z > 1.4))).toBe(true);
+});
+
+it.each([0, 9, 112, 411, 2048, 4067])("respects lawn capacity and stair clearance with seed %i", seed => {
+  const { models, portraits } = pavilionSpectators(ground, seed);
+  const lawn = [...models, ...portraits].filter(v => v.z < edge - 2.33);
+  expect(lawn).toHaveLength(198);
+  expect(models.filter(v => v.z < edge - 2.33)).toHaveLength(42);
+  let closest = Infinity;
+  for (const [i, { x, z }] of lawn.entries()) {
+    const dx = Math.abs(x - pavilion.x);
+    expect(dx).toBeLessThan(pavilion.width / 2);
+    expect(z).toBeGreaterThan(119.5);
+    if (dx >= 35.2 && dx <= 47.2) expect(z).toBeLessThan(edge - 5.46);
+    for (let j = 0; j < i; j++) closest = Math.min(closest, Math.hypot(x - lawn[j].x, z - lawn[j].z));
+  }
+  expect(closest).toBeGreaterThan(0.61);
+});
