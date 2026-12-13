@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { attendantPhase } from "./gateStaffLayout";
+import { GateContact } from "./gateContact";
 
 // Cross sections on each 256 x 512 tile, measured from the upper left.
 // The final coordinate is the half-depth in metres. Separate leg volumes
@@ -79,14 +80,24 @@ interface Rig {
  * see the same skeleton, clothing and orientation as the field runs by. */
 export class GateAttendants extends THREE.SkinnedMesh<THREE.BufferGeometry, THREE.MeshLambertMaterial> {
   private readonly rigs: Rig[] = [];
+  private readonly feet: GateContact;
 
   constructor(atlas: THREE.Texture, stations: THREE.Matrix4[]) {
     super(new THREE.BufferGeometry(), new THREE.MeshLambertMaterial({
-      map: atlas, alphaTest: 0.32, vertexColors: true, color: 0xbfc3c5,
-      // Retain part of the soft light baked into the clothing under the roof.
-      emissiveMap: atlas, emissive: 0xb1b6bf, shadowSide: THREE.DoubleSide,
+      map: atlas, alphaTest: 0.32, vertexColors: true, color: 0xd2d3d5,
+      shadowSide: THREE.DoubleSide,
     }));
     this.name = "Nakayama gate attendants";
+    // White rails bounce light back onto the shaded faces and uniforms.
+    // Use the shaded albedo, including the boot and helmet occlusion.
+    this.material.onBeforeCompile = shader => {
+      shader.fragmentShader = shader.fragmentShader.replace("#include <aomap_fragment>", `
+        #include <aomap_fragment>
+        reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(0.37, 0.38, 0.40);
+      `);
+    };
+    this.feet = new GateContact(stations.length * 3);
+    this.add(this.feet);
     const pos: number[] = [], uv: number[] = [], faces: number[] = [], colors: number[] = [];
     const boneIds: number[] = [], weights: number[] = [];
     const root = new THREE.Bone();
@@ -106,6 +117,7 @@ export class GateAttendants extends THREE.SkinnedMesh<THREE.BufferGeometry, THRE
       const side = new THREE.Vector3().setFromMatrixColumn(station, 0);
       const out = new THREE.Vector3().setFromMatrixColumn(station, 2);
       const yaw = Math.atan2(out.x, out.z);
+      this.feet.place(origin.x, origin.z, 1.25, 0.87, 0.27, 0, yaw, origin.y);
       const waist = new THREE.Bone(), neck = new THREE.Bone();
       waist.position.copy(origin);
       waist.position.y += hip * scale;
@@ -120,11 +132,24 @@ export class GateAttendants extends THREE.SkinnedMesh<THREE.BufferGeometry, THRE
       for (const [part, rows] of [shape.body, ...shape.legs].entries()) {
         const start = pos.length / 3;
         const base = part === 0 ? 502 : rows[rows.length - 1][0];
+        const depthOffset = part === 0 ? 0 : (part === 1 ? 0.088 : -0.088) * mirror;
+        if (part !== 0) {
+          const [, left, right] = rows[rows.length - 1];
+          point.copy(origin).addScaledVector(side, ((left + right) / 2 - 128) * width * mirror)
+            .addScaledVector(out, depthOffset);
+          this.feet.place(point.x, point.z, 0.49, 0.32, 0.8, 0.13, yaw, origin.y);
+        }
         for (const [row, left, right, depth] of rows) {
           const y = (base - row) * height;
           const rise = THREE.MathUtils.smoothstep(y / scale, 0.68, 1.04);
           const turn = THREE.MathUtils.smoothstep(y / scale, 1.39, 1.54);
           const tone = row < 82 ? 1 : 0.91 + 0.12 * Math.cos(phase);
+          // The helmet brim, trouser cuffs and overhanging jacket shade
+          // their neighbours even when the sun is behind a cloud.
+          const shade = part === 0
+            ? 1 - 0.26 * Math.max(0, 1 - Math.abs(row - 48) / 21)
+            : (0.49 + 0.51 * THREE.MathUtils.smoothstep(y, 0, 0.15))
+              * (1 - 0.33 * THREE.MathUtils.smoothstep(y, 0.53, 0.81));
           // Project the reference obliquely onto the actual elliptical
           // section. Reserve enough cheek for the turn towards the field.
           const angle = Math.PI / 2 - yaw + sign * turn * 0.15;
@@ -133,11 +158,12 @@ export class GateAttendants extends THREE.SkinnedMesh<THREE.BufferGeometry, THRE
           for (let j = 0; j < sides; j++) {
             const a = j * 2 * Math.PI / sides;
             const u = (left + right) * 0.5 + (right - left) * 0.5 * Math.sin(a) * mirror;
-            const depthOffset = part === 0 ? 0 : (part === 1 ? 0.088 : -0.088) * mirror;
             point.copy(origin).addScaledVector(side, (u - 128) * width * mirror)
               .addScaledVector(out, depth * Math.cos(a) + depthOffset);
             pos.push(point.x, origin.y + y, point.z);
-            colors.push(tone, tone, tone);
+            const inward = part === 0 ? 0 : Math.max(0, -Math.sign(depthOffset) * Math.cos(a));
+            const light = tone * shade * (1 - 0.29 * inward) * (rear ? 0.82 : 1);
+            colors.push(light, light, light);
             // Keep the silhouette in the geometry. Sampling across the
             // transparent atlas edge cuts slits in a sleeve as it turns.
             const margin = row < 82 ? 2 : part === 0 ? 6 : 5;
@@ -185,6 +211,7 @@ export class GateAttendants extends THREE.SkinnedMesh<THREE.BufferGeometry, THRE
   }
 
   dispose() {
+    this.feet.dispose();
     this.skeleton.dispose();
     this.geometry.dispose();
     this.material.dispose();

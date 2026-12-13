@@ -3,10 +3,10 @@ import { centroidColors } from "./centroidColors";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { loadModel, takeNode, type ModelNode } from "./models";
 import { createGateDetail, type GateDetail } from "./gateTextures";
-import { gateLeaf, GATE_PIN } from "./startingGateDoor";
-import { createWornPaintMaterial } from "./wornPaint";
+import { gateLeaf, gateLeafFinish, GATE_PIN } from "./startingGateDoor";
+import { createWornPaintMaterial, gateCushion } from "./wornPaint";
 import { axleHeight, axleOffset, gateWheel } from "./gateWheel";
-import { createSceneryShade } from "./sceneryShade";
+import { GateContact } from "./gateContact";
 
 // スタートゲート（発馬機）。Blender で作ったモジュール（public/models/starting-gate.glb）を馬の頭数ぶん並べて組む。
 // glb を読み込む前や読み込めなかったときは、箱を組み合わせた簡易なゲートを使う。
@@ -223,7 +223,7 @@ export class StartingGate {
         });
         break;
       case "GatePad":
-        material = new THREE.MeshStandardMaterial({ color: "#484c49", roughness: 0.65, vertexColors: true });
+        material = gateCushion(getGateDetail());
         break;
       case "GateRubber":
         material = new THREE.MeshStandardMaterial({ color: "#121212", roughness: 0.9 });
@@ -272,19 +272,6 @@ export class StartingGate {
             .scale(0.071, 0.046, 0.071).rotateZ(-Math.PI/2)
             .translate(STALL_FRONT + 0.202, 3.21, position.z).deleteAttribute("uv")
           : part.geometry.clone().applyMatrix4(this.matrix);
-        if (part.materialName === "GatePad") {
-          // The partition's vinyl-covered cushions sit in four recessed
-          // sections. Darken their seams and the inner ends of the stalls.
-          const vertices = geometry.getAttribute("position");
-          const tones = new THREE.BufferAttribute(new Float32Array(vertices.count * 3), 3);
-          for (let i = 0; i < vertices.count; i++) {
-            const x = vertices.getX(i), y = vertices.getY(i);
-            const edge = Math.abs(x / 1.15 - Math.round(x / 1.15)) < 0.012 || Math.abs(y - 1.17) > 0.58;
-            const value = (edge ? 0.29 : 1) * (0.72 + 0.24 * x / STALL_FRONT + 0.17 * (y - 1));
-            tones.setXYZ(i, value, value, value);
-          }
-          geometry.setAttribute("color", tones);
-        }
         const list = staticParts.get(part.materialName) ?? [];
         list.push(geometry);
         staticParts.set(part.materialName, list);
@@ -331,8 +318,7 @@ export class StartingGate {
       [model.doorLeft, model.openAngles.left],
       [model.doorRight, model.openAngles.right],
     ];
-    const steel = this.track(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.51, metalness: 0.22 }));
-    steel.onBeforeCompile = centroidColors;
+    const steel = this.track(gateLeafFinish(getGateDetail()));
     for (const [node, openAngle] of doors) {
       const side = Math.sign(openAngle);
       const hinges = lanes.map((z) => new THREE.Vector3(node.origin.x + GATE_PIN.forward, node.origin.y,
@@ -363,14 +349,14 @@ export class StartingGate {
     rubber.onBeforeCompile = centroidColors;
     const wheels = this.track(new THREE.InstancedMesh(this.track(gateWheel()), rubber, 4));
     wheels.castShadow = wheels.receiveShadow = true;
-    const feet = this.track(createSceneryShade(4 + 3 * (lanes.length + 1), 0.79));
+    const feet = this.track(new GateContact(4 + 4 * (lanes.length + 1) + lanes.length));
     let index = 0;
     for (const side of [-1, 1]) {
       const edge = side > 0 ? top : bottom;
       const axleZ = edge + side * axleOffset;
       for (const x of [STALL_FRONT, STALL_BACK]) {
-        wheels.setMatrixAt(index, this.matrix.makeTranslation(x, axleHeight, axleZ));
-        feet.setMatrixAt(index++, this.matrix.makeScale(1.21, 1, 0.83).setPosition(x, 0.021, axleZ));
+        wheels.setMatrixAt(index++, this.matrix.makeTranslation(x, axleHeight, axleZ));
+        feet.place(x, axleZ, 1.39, 0.97, 0.88);
         // Hub flange and lug nuts on the outside face of the steel disc.
         for (let i = 0; i < 8; i++) {
           const a = i * Math.PI/4;
@@ -390,8 +376,8 @@ export class StartingGate {
     }
     for (let i = 0; i <= lanes.length; i++) {
       const z = top - i*laneWidth;
-      for (const x of [STALL_FRONT, 0, STALL_BACK])
-        feet.setMatrixAt(index++, this.matrix.makeScale(0.61, 1, 0.45).setPosition(x, 0.017, z));
+      feet.place(0, z, 6.48, 1.11, 0.43, 0.56);
+      for (const x of [STALL_FRONT, 0, STALL_BACK]) feet.place(x, z, 0.71, 0.57, 0.79);
       steel(STALL_FRONT + 0.074, 3.85, z, 0.053, 0.59, 0.13);
       add("GateRubber", new THREE.TorusGeometry(0.077, 0.009, 5, 20).rotateY(Math.PI/2),
         STALL_FRONT + 0.202, 3.21, z);
@@ -407,6 +393,8 @@ export class StartingGate {
       }
     }
     for (const z of lanes) {
+      // The open front admits more skylight than the closed rear doors.
+      feet.place(-0.51, z, 6.65, 2 * laneWidth, 0.29, 0.33);
       steel(STALL_FRONT - 0.014, 4.22, z, 0.075, 0.092, laneWidth);
       steel(STALL_FRONT + 0.064, 3.73, z, 0.074, 0.632, 0.48);
       // Folded top edge and mounts behind each enamel number plate.

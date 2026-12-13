@@ -42,9 +42,11 @@ const WORN_COLOR = /* glsl */ `
   float rail = min(abs(vGateFrame.y - 1.84), abs(vGateFrame.y - 2.72));
   float collar = 1.0 - smoothstep(0.03, 0.105, rail);
   float lower = (1.0 - smoothstep(3.45, 3.72, vGateFrame.y));
-  float occlusion = lower * (0.32 * underBeam + 0.34 * inside + 0.17 * collar + 0.27 * foot);
+  float padEdge = 1.0 - smoothstep(0.04, 0.16, abs(vGateFrame.y - 1.17) - 0.6);
+  float occlusion = lower * (0.32 * underBeam + 0.34 * inside + 0.17 * collar + 0.39 * foot);
+  float gateShelter = inside * (0.27 + 0.32 * padEdge) * lower;
   diffuseColor.rgb *= vec3(1.0) - vec3(1.0, 0.98, 0.94) * occlusion;
-  diffuseColor.rgb *= mix(vec3(1.0), vec3(0.93, 0.85, 0.66), foot * wornGrime);
+  diffuseColor.rgb *= mix(vec3(1.0), vec3(0.87, 0.74, 0.52), foot * wornGrime);
 `;
 
 const WORN_ROUGHNESS = /* glsl */ `
@@ -57,7 +59,7 @@ const WORN_NORMAL = /* glsl */ `
   {
     // 塗膜の高さ（剥がれは 1cm ほど凹む）で法線を傾ける。遠くでは凹凸を平らに寄せてちらつかせない
     float wornFine = 1.0 - clamp(length(fwidth(wornCoord)) * 40.0, 0.0, 1.0);
-    vec3 wornNormal = bumpNormal(vWornWorld, normalize(vWornNormal) * faceDirection, wornDetail.a * 0.014 * wornFine);
+    vec3 wornNormal = bumpNormal(vWornWorld, normalize(vWornNormal) * faceDirection, wornDetail.a * 0.005 * wornFine);
     normal = normalize((viewMatrix * vec4(wornNormal, 0.0)).xyz);
   }
 `;
@@ -96,7 +98,56 @@ export const createWornPaintMaterial = (options: WornPaintOptions) => {
       shader.fragmentShader
         .replace("#include <color_fragment>", "#include <color_fragment>\n" + WORN_COLOR)
         .replace("#include <metalnessmap_fragment>", "#include <metalnessmap_fragment>\n" + WORN_ROUGHNESS)
+        .replace("#include <aomap_fragment>", `
+          #include <aomap_fragment>
+          reflectedLight.indirectDiffuse *= 1.0 - gateShelter;
+          reflectedLight.indirectSpecular *= 1.0 - gateShelter;
+        `)
         .replace("#include <normal_fragment_maps>", "#include <normal_fragment_maps>\n" + WORN_NORMAL);
   };
   return material;
 };
+
+/** Four 1.15 m vinyl pads per partition. The broad faces only have corner
+ * vertices in the GLB. Evaluate piping and upholstery relief per fragment
+ * to avoid interpolating a seam across the whole cushion. */
+export function gateCushion(detail: THREE.Data3DTexture) {
+  const material = new THREE.MeshStandardMaterial({ color: "#414441", roughness: 0.59 });
+  material.onBeforeCompile = shader => {
+    shader.uniforms.uPad = { value: detail };
+    const coord = "centroid varying vec3 vPad;\n";
+    shader.vertexShader = coord + shader.vertexShader.replace("#include <begin_vertex>", `
+      #include <begin_vertex>
+      vPad = position;
+    `);
+    shader.fragmentShader = coord + "uniform sampler3D uPad;\n" + BUMP_GLSL + shader.fragmentShader
+      .replace("#include <color_fragment>", `
+        #include <color_fragment>
+        vec2 edge = vec2(abs(mod(vPad.x + 0.575, 1.15) - 0.575), 0.6 - abs(vPad.y - 1.17));
+        float seam = min(edge.x, edge.y);
+        float rim = smoothstep(0.0, 0.10, seam);
+        float cord = 1.0 - smoothstep(0.0, 0.014, abs(seam - 0.042));
+        // Horizontal scuffing at shoulder height, dull dried mud below.
+        vec4 rub = texture(uPad, vPad * vec3(0.48, 2.4, 0.43));
+        float buff = smoothstep(0.27, 0.73, rub.g) * (1.0 - smoothstep(0.09, 0.45, abs(vPad.y - 1.23)));
+        float soil = (1.0 - smoothstep(0.55, 0.98, vPad.y)) * rub.b;
+        float opening = smoothstep(-1.9, 2.34, vPad.x);
+        diffuseColor.rgb *= (0.37 + 0.57 * rim + 0.21 * cord) * (0.57 + 0.42 * opening + 0.18 * rub.g);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.13, 0.095, 0.059), 0.33 * soil);
+      `)
+      .replace("#include <roughnessmap_fragment>", `
+        #include <roughnessmap_fragment>
+        roughnessFactor += 0.16 * soil - 0.19 * buff;
+      `)
+      .replace("#include <normal_fragment_maps>", `
+        #include <normal_fragment_maps>
+        float loft = (0.018 * rim + 0.003 * cord + 0.002 * rub.g) * smoothstep(0.002, 0.04, seam);
+        normal = bumpNormal(-vViewPosition, normal, loft);
+      `)
+      .replace("#include <aomap_fragment>", `
+        #include <aomap_fragment>
+        reflectedLight.indirectSpecular *= 0.27 + 0.56 * rim;
+      `);
+  };
+  return material;
+}
