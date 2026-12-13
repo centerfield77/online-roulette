@@ -827,7 +827,10 @@ const COAT_COLOR = /* glsl */ `
 const COAT_ROUGHNESS = /* glsl */ `
   float napSpread = 0.0;
   #ifdef COAT_SKIN
-    napSpread = vCoatUV.w * (1.0 - fabric);
+    // A sliver at the silhouette may cover an MSAA sample but miss the
+    // pixel centre. Extrapolating this weight below -1/1.9 reverses the
+    // exponent in the solar lobe, overflowing the HDR buffer before bloom.
+    napSpread = clamp(vCoatUV.w * (1.0 - fabric), 0.0, 1.0);
   #endif
   roughnessFactor += (0.052 * (uGroom.y - 0.5) - 0.032 * coatRelief) * shine;
   roughnessFactor += (coatCloud.r - 0.5) * 0.11 + (hair - 0.5) * 0.14;
@@ -1022,14 +1025,14 @@ export const createCoatMaterial = (uniforms: CoatUniforms, options: CoatOptions)
     if (options.skin) {
       Object.assign(shader.uniforms, shade);
       shader.uniforms.uCoatImage = { value: options.skin.coat };
-      const coatVarying = WRAP_GLSL + "varying vec4 vCoatUV; varying vec3 vNeckUV;\n";
+      const coatVarying = WRAP_GLSL + "centroid varying vec4 vCoatUV; varying vec3 vNeckUV;\n";
       shader.uniforms.uWrap = { value: new THREE.Vector2(+options.gear.fore, +options.gear.hind) };
       shader.vertexShader = "attribute vec4 coatProjection; attribute vec4 neckProjection;\n"
         + coatVarying + COAT_SHADE_VERTEX + shader.vertexShader
         .replace("#include <skinnormal_vertex>", WRAP_NORMAL + "\n#include <skinnormal_vertex>")
         .replace(
           "#include <project_vertex>", "vOpenSky = coatProjection.w * coatSky(transformed, normalize(objectNormal), position);\nvReinGap = reinGap(transformed);\n#include <project_vertex>");
-      shader.fragmentShader = "uniform mat4 uRootInverse; uniform vec2 uSand; uniform sampler2D uCoatImage; varying float vOpenSky; varying vec3 vReinGap; varying vec4 vCoatUV;\n"
+      shader.fragmentShader = "uniform mat4 uRootInverse; uniform vec2 uSand; uniform sampler2D uCoatImage; varying float vOpenSky; varying vec3 vReinGap; centroid varying vec4 vCoatUV;\n"
         + WRAP_GLSL + shader.fragmentShader;
       shader.uniforms.uSocks = { value: options.skin.socks };
       shader.uniforms.uWebbing = { value: options.skin.webbing };

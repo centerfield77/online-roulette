@@ -85,9 +85,33 @@ const FOG_FRAGMENT = /* glsl */ `
       * (1.0 - smoothstep(175.0, 240.0, z));
   }
 
+  // One non-finite half float can contaminate the entire bloom pyramid
+  // and subsequent frames. Repair only that texel, before any filtering.
+  vec4 sceneSample(float depth) {
+    ivec2 pixel = ivec2(gl_FragCoord.xy);
+    vec4 base = texelFetch(tDiffuse, pixel, 0);
+    if (!any(isnan(base)) && !any(isinf(base))) return base;
+    // Prefer the same surface across a silhouette. Keep rail coverage
+    // in alpha, including when the damaged sample was at the frame edge.
+    ivec2 limit = textureSize(tDiffuse, 0) - 1;
+    float best = 2.0;
+    vec4 result = vec4(0.0, 0.0, 0.0, 1.0);
+    for (int i = 0; i < 4; ++i) {
+      ivec2 stepPx = i < 2 ? ivec2(1, 0) : ivec2(0, 1);
+      ivec2 at = clamp(pixel + (i % 2 == 0 ? stepPx : -stepPx), ivec2(0), limit);
+      vec4 tap = texelFetch(tDiffuse, at, 0);
+      float gap = abs(texelFetch(tDepth, at, 0).r - depth);
+      if (gap < best && !any(isnan(tap)) && !any(isinf(tap))) {
+        result = tap;
+        best = gap;
+      }
+    }
+    return result;
+  }
+
   void main() {
-    vec4 base = texture2D(tDiffuse, vUv);
     float depth = texture2D(tDepth, vUv).x;
+    vec4 base = sceneSample(depth);
     // 深度からワールド座標を復元する（空は深度を書かないので遠平面上の点になる）
     vec4 view = uProjectionInverse * vec4(vec3(vUv, depth) * 2.0 - 1.0, 1.0);
     vec3 world = (uCameraWorld * vec4(view.xyz / view.w, 1.0)).xyz;

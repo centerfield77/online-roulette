@@ -1,5 +1,23 @@
+import * as THREE from "three";
 import { acquireHorseFur } from "../horseFur";
-import { coatDampness, createCoatUniforms, racingCoat } from "../horseCoat";
+import { coatDampness, createCoatMaterial, createCoatUniforms, racingCoat } from "../horseCoat";
+import { raceGear } from "../raceGear";
+
+it("輪郭の一部だけを覆う三角形でも毛艶の反射幅が負にならない", () => {
+  const texture = new THREE.DataTexture();
+  const material = createCoatMaterial(createCoatUniforms(texture, 42), {
+    color: "#6e4130", roughness: 0.5, dapple: false, gear: raceGear(42), space: "horse", neck: texture,
+    skin: { socks: 0, darkPoints: true, webbing: 0, trim: "#fff", coat: texture },
+  });
+  const shader = { ...THREE.ShaderLib.physical, uniforms: {} } as Parameters<typeof material.onBeforeCompile>[0];
+  material.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
+  for (const source of [shader.vertexShader, shader.fragmentShader]) {
+    expect(source).toContain("centroid varying vec4 vCoatUV");
+  }
+  expect(shader.fragmentShader).toContain("napSpread = clamp(vCoatUV.w * (1.0 - fabric), 0.0, 1.0)");
+  material.dispose();
+  texture.dispose();
+});
 
 it("同じ毛色でも濃淡を分け、パドックとレースで個体の色を保つ", () => {
   const lighter = racingCoat(3741071818), darker = racingCoat(3303216448);
