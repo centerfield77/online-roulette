@@ -19,7 +19,7 @@ function streetAtlas() {
     rect("#373636", x - 2, y - 2, w + 4, h + 5);
     const glass = c.createLinearGradient(x, y, x + 2, y + h);
     glass.addColorStop(0, "#1d2831");
-    glass.addColorStop(0.27, seed % 2 ? "#8194a0" : "#526776");
+    glass.addColorStop(0.27, seed % 2 ? "#97b0c4" : "#536a7d");
     glass.addColorStop(0.5, seed % 3 ? "#536162" : "#374344");
     glass.addColorStop(1, "#242829");
     c.fillStyle = glass;
@@ -82,8 +82,9 @@ function streetAtlas() {
       }
       const edge = c.createLinearGradient(0, 0, 0, 128);
       edge.addColorStop(0, "#10141be5");
-      edge.addColorStop(0.16, "#17171d64");
-      edge.addColorStop(0.34, "#23191907");
+      edge.addColorStop(0.14, "#14192392");
+      edge.addColorStop(0.21, "#1719234e");
+      edge.addColorStop(0.36, "#221d1a0a");
       edge.addColorStop(0.88, "#19181900");
       edge.addColorStop(1, "#29251c47");
       c.fillStyle = edge;
@@ -147,7 +148,12 @@ export function courseHousingGeometry() {
       const base = positions.length / 3;
       function corner([u, y, v]: Point, s: number, t: number) {
         positions.push(x + cos * u + sin * v, y, z - sin * u + cos * v);
-        colors.push(color.r, color.g, color.b);
+        // Retain the darker layer of tiles above the gutter and the cool
+        // occlusion at street level after the smaller textures mip away.
+        const tiles = tile >= 24 && tile < 28;
+        const exposure = tiles ? 0.76 + 0.43 * t
+          : tile < 24 ? 0.43 + 0.57 * THREE.MathUtils.smoothstep(y, 0, 5.1) : 1;
+        colors.push(color.r * exposure, color.g * exposure, color.b * (0.06 + 0.94 * exposure));
         uv.push((tile % 4 + 0.014 + 0.972 * s) / 4, 1 - (Math.floor(tile / 4) + 0.975 - 0.95 * t) / 8);
       }
       corner(a, 0, 0);
@@ -232,6 +238,17 @@ export function courseHousingGeometry() {
         }
       }
       box(0,peak,center,across ? 2*ridge+0.1 : 0.24,0.18,across ? 0.24 : 2*ridge+0.1,slate);
+      // Gutters follow the long eaves. Their return pipes stand proud of
+      // the siding just inside the overhang on each corner.
+      const metal = drain.clone().lerp(ledge, shade * 0.67);
+      for (const sign of [-1, 1]) {
+        const [u,,v] = roof(sign * a, height, 0);
+        box(u, height - 0.084, v, across ? b * 2 : 0.14, 0.16, across ? 0.14 : b * 2, metal);
+        const pipe = across ? w - 0.22 : w + 0.062;
+        const face = sign > 0 ? front : -d;
+        const side = across ? face + sign * 0.066 : face - sign * 0.28;
+        box(pipe * sign, height / 2 - 0.11, side, 0.11, height - 0.14, 0.12, metal);
+      }
     }
     box(0,height-0.105,center,span*2,0.24,run*2,soffit);
     box(0,deck,0,width+0.18,0.13,depth+0.18,drain);
