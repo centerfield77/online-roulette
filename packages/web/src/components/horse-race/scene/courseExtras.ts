@@ -602,7 +602,7 @@ export class CourseExtras {
   readonly group = new THREE.Group();
   private readonly layoutGroup = new THREE.Group();
   private readonly materials = new Map<string, THREE.Material>();
-  private readonly vehicleMaterials = new Set<THREE.Material>();
+  private readonly finishMaterials = new Set<THREE.Material>();
   private readonly disposables: Array<{ dispose: () => void }> = [];
   private layoutDisposables: Array<{ dispose: () => void }> = [];
   private readonly textures = createExtrasTextures();
@@ -649,11 +649,11 @@ export class CourseExtras {
     this.clothFlags = flags;
   }
 
-  /** Include parked vehicles outside the finish camera's view in one offscreen draw. */
-  drawWithVehicles(draw: () => void) {
+  /** Draw even the parts of the finish scenery outside the warm-up camera's frustum. */
+  drawWithFinishScenery(draw: () => void) {
     const culled: THREE.InstancedMesh[] = [];
     this.group.traverse(object => {
-      if (object instanceof THREE.InstancedMesh && object.frustumCulled && this.vehicleMaterials.has(object.material)) {
+      if (object instanceof THREE.InstancedMesh && object.frustumCulled && this.finishMaterials.has(object.material)) {
         culled.push(object);
         object.frustumCulled = false;
       }
@@ -960,6 +960,10 @@ export class CourseExtras {
           created.push(leaves);
         }
         const mesh = new THREE.InstancedMesh(part.geometry, this.material(name, part), matrices.length);
+        // The finish pan first reveals the tower foot just before the
+        // line. Its concrete shader is shared with the tunnel entrance,
+        // but not with the vertex-coloured planters or the scoreboard.
+        if (name === "PhotoFinishTower") this.finishMaterials.add(mesh.material);
         matrices.forEach((m, i) => mesh.setMatrixAt(i, m));
         mesh.computeBoundingSphere();
         // 地面の下の地下馬道と、車の窓は遮光しない。
@@ -1149,7 +1153,7 @@ export class CourseExtras {
       // Leave the seat silhouette visible through the tinted windows.
       const glass = ambulanceGlass || waterGlass ? 0.39 : name === "Glass" || name === "CabGlass" ? 1 : 0;
       reflectVehicleSky(material, this.uniforms, glass);
-      this.vehicleMaterials.add(material);
+      this.finishMaterials.add(material);
     }
     this.materials.set(key, this.track(material));
     return material;

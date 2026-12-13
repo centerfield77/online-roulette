@@ -448,7 +448,7 @@ export class RaceScene {
       this.daylight.dispose();
       this.daylight = probe;
       // The HDR probe changes the cube-UV size in the program key.
-      this.warmLateVehicles();
+      this.warmLateScenery();
     }).catch(error => console.warn("Could not load the outdoor light probe", error));
     this.wind = new CourseWind(this.environment.uniforms);
     this.tickets = new TicketShower(this.environment.ticketThrowers);
@@ -531,7 +531,7 @@ export class RaceScene {
         if (this.gate) this.courseExtras.placeGateCrew(this.gate.group, this.lanes, this.laneWidth, this.halfWidth);
         this.courseEquipment.add(this.courseExtras.group);
         receiveStandShadow(this.courseExtras.group, this.environment.uniforms);
-        this.warmLateVehicles();
+        this.warmLateScenery();
         return this.courseExtras;
       })
       .catch((error) => {
@@ -813,14 +813,14 @@ export class RaceScene {
     } : null, hidden);
   }
 
-  // Either the vehicles or the HDR sky can arrive after the warm-up.
+  // Either the course props or the HDR sky can arrive after the warm-up.
   // compile() alone leaves a blocking uniform lookup on the first draw.
-  private warmLateVehicles() {
+  private warmLateScenery() {
     if (!this.racingLine || !this.courseExtras) return;
     const previous = this.renderer.getRenderTarget();
     try {
       this.renderer.setRenderTarget(this.finishWarmTarget);
-      this.courseExtras.drawWithVehicles(() => this.renderer.render(this.scene, this.camera));
+      this.courseExtras.drawWithFinishScenery(() => this.renderer.render(this.scene, this.camera));
     } finally {
       this.renderer.setRenderTarget(previous);
     }
@@ -856,7 +856,7 @@ export class RaceScene {
         this.sun.position.copy(this.sun.target.position).addScaledVector(dir, 120);
         this.renderer.setRenderTarget(this.finishWarmTarget);
         const draw = () => this.renderer.render(this.scene, camera);
-        if (this.courseExtras && station !== plan.winner) this.courseExtras.drawWithVehicles(draw);
+        if (this.courseExtras && station !== plan.winner) this.courseExtras.drawWithFinishScenery(draw);
         else draw();
       }
       this.environment.vision.copyBroadcast(this.renderer, this.finishWarmTarget);
