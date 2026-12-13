@@ -967,8 +967,7 @@ const CINEMA_FRAGMENT = /* glsl */ `
                 dot(texture2D(tDiffuse, vUv - vec2(0.0, span.y)).rgb, weights));
   }
 
-  float relief(float y, vec2 stepUv) {
-    vec4 sampleY = neighbours(stepUv);
+  float relief(float y, vec4 sampleY) {
     vec4 c = (y - sampleY) / (0.065 + y + sampleY);
     // A tap across the silhouette must contribute neither a dark line
     // on the bright side nor a bright line along the shaded shoulder.
@@ -988,6 +987,7 @@ const CINEMA_FRAGMENT = /* glsl */ `
     vec2 px = 1.0 / vec2(textureSize(tDiffuse, 0));
     vec4 nearY = neighbours(px);
     float local = dot(nearY, vec4(0.25));
+    bool live = uBroadcast && uFocus > 0.0;
     float contrast = (luma - local) / (0.025 + luma + local);
     // Only a light or dark sample outside *all four* neighbours is a
     // candidate. A continuous strand, rail or shadow has support on at
@@ -997,7 +997,7 @@ const CINEMA_FRAGMENT = /* glsl */ `
     float speck = smoothstep(0.10, 0.47, abs(luma - supported) / (0.048 + luma + supported));
     float textureGain = 1.0 - smoothstep(0.10, 0.34, abs(contrast));
     float diffuse = 0.0;
-    if (uBroadcast && uFocus > 0.0) {
+    if (live) {
       float depth = texture2D(tDepth, vUv).r;
       float invZ = uProjectionInverse[2][3] * (2.0 * depth - 1.0) + uProjectionInverse[3][3];
       diffuse = smoothstep(0.095, 0.34, abs(1.0 - uFocus * invZ));
@@ -1049,8 +1049,19 @@ const CINEMA_FRAGMENT = /* glsl */ `
         color *= response * response;
       }
       float radius = clamp(0.0041 / px.y, 2.4, 8.0);
-      gain = 1.14 * contrast * textureGain * (1.0 - edge)
-        + 1.82 * relief(luma, px * radius) * (1.0 - max(edge, fine));
+      vec4 surround = neighbours(px * radius);
+      // A small amount of light scatters across the image of a bright
+      // object. Use the same footprint as the detail pass. A single
+      // hot pixel should not put a second outline on the horse.
+      if (live) {
+        float field = dot(min(surround, vec4(1.35)), vec4(0.25));
+        float spill = mix(local, field, 0.54) - luma;
+        float scatter = (0.026 + 0.037 * uBacklight) * (1.0 - diffuse);
+        color += vec3(1.0, 0.992, 0.978) * (scatter * clamp(spill, -0.4, 0.33));
+      }
+      float detail = live ? mix(0.30, 0.84, smoothstep(0.016, 0.18, luma)) : 1.14;
+      gain = detail * contrast * textureGain * (1.0 - edge)
+        + 1.82 * relief(luma, surround) * (1.0 - max(edge, fine));
     }
     color *= 1.0 + uAmount * gain * (1.0 - diffuse);
     luma = dot(color, weights);
@@ -1107,8 +1118,8 @@ const CINEMA_FRAGMENT = /* glsl */ `
         float floorRGB = min(color.r, min(color.g, color.b));
         float headroom = clamp(floorRGB / max(0.002, y), 0.0, 1.0);
         // Reintroduce colour only where no channel is near black.
-        color += (color - vec3(y)) * (0.09 + 0.25 * body) * headroom;
-        color *= 1.0 + 0.13 * body - 0.18 * toe;
+        color += (color - vec3(y)) * (0.025 + 0.13 * body) * headroom;
+        color *= 1.0 + 0.09 * body - 0.055 * toe;
       }
     }
     // 周辺減光（横長の画面に合わせた楕円）
