@@ -1350,7 +1350,14 @@ export const createCoatMaterial = (uniforms: CoatUniforms, options: CoatOptions)
         .replace("#include <color_fragment>", "#include <color_fragment>\n" + COAT_COLOR)
         .replace("#include <normal_fragment_maps>", "#include <normal_fragment_maps>\n" + COAT_NORMAL)
         .replace("#include <metalnessmap_fragment>", "#include <metalnessmap_fragment>\n metalnessFactor = mix(metalnessFactor, 0.78, fitting);")
-        .replace("#include <opaque_fragment>", COAT_LIGHT + "\n#include <opaque_fragment>")
+        .replace("#include <opaque_fragment>", COAT_LIGHT + `
+          #include <opaque_fragment>
+          #ifdef COAT_SKIN
+            // The HDR target records lower-leg coverage below one, rail
+            // coverage above one. Use rest height even with a folded knee.
+            gl_FragColor.a = smoothstep(0.44, 0.64, vCoatPart.y);
+          #endif
+        `)
         .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\n" + COAT_ROUGHNESS);
   };
   return material;

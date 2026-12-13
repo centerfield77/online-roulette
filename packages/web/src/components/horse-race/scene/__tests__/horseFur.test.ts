@@ -16,6 +16,8 @@ it("輪郭の一部だけを覆う三角形でも毛艶の反射幅が負にな�
     expect(source).toContain("centroid varying vec4 vCoatUV");
   }
   expect(shader.fragmentShader).toContain("napSpread = clamp(vCoatUV.w * (1.0 - fabric), 0.0, 1.0)");
+  expect(shader.fragmentShader).toContain("gl_FragColor.a = smoothstep(0.44, 0.64, vCoatPart.y)");
+  expect(material.transparent).toBe(false);
   material.dispose();
   texture.dispose();
 });

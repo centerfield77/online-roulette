@@ -521,7 +521,7 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
 
   // 馬ごとの向きに沿って軌跡を戻す。間を透かして見える芝やラチは
   // カメラのパンだけで流れ、コーナーや追い越しでも各馬の速度は独立する。
-  vec3 runnerTravel(vec3 world, inout float runner, inout float distal) {
+  vec3 runnerTravel(vec3 world, inout float runner, inout float distal, inout vec3 correction) {
     if (uCount == 0 || any(lessThan(world, uFieldMin)) || any(greaterThan(world, uFieldMax))) return vec3(0.0);
     for (int i = 0; i < ${MAX_HORSES}; ++i) {
       if (i >= uCount) break;
@@ -537,7 +537,8 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
         vec3 travel = uDelta[i].xyz;
         float weight = smoothstep(0.91, 1.18, p.y);
         if (weight < 1.0 && side < 0.20) {
-          travel += limbTravel(i, p, distal) * (1.0 - weight);
+          travel += limbTravel(i, p, distal, correction) * (1.0 - weight);
+          correction *= (1.0 - weight) * mask;
           distal *= 1.0 - weight;
         }
         if (weight > 0.0) travel += upperTravel(i, p, along) * weight;
@@ -545,6 +546,35 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
       }
     }
     return vec3(0.0);
+  }
+
+  // A planted hoof moves across the sensor with the ground. In flight it
+  // can cross the same patch of grass in the opposite direction. A shutter
+  // gather on the turf alone clips both trails at the current silhouette.
+  // Use that gather to locate a nearby leg, then integrate only the part
+  // of its own path that actually passes in front of this pixel.
+  vec3 passingFoot(vec3 ground, vec3 hit, float depth, float pixel) {
+    vec3 point = worldAt(hit.xy, hit.z);
+    float runner = 0.0, distal = 0.0;
+    vec3 correction = vec3(0.0);
+    vec3 travel = runnerTravel(point, runner, distal, correction);
+    if (distal <= 0.0) return ground;
+    vec4 past = uPrevViewProjection * vec4(point - travel - correction, 1.0);
+    vec2 path = (hit.xy - 0.5 - 0.5 * past.xy / past.w) * mix(uShutter, uPanShutter, distal);
+    float span = length(path * vec2(uAspect, 1.0));
+    if (span < 2.0 * pixel) return ground;
+    path *= min(1.0, uMaxMotion / span);
+    vec4 light = vec4(0.0);
+    const int taps = ${samples >= 16 ? 12 : 6};
+    for (int i = 0; i < taps; ++i) {
+      float t = (float(i) + 0.5) / float(taps) - 0.5;
+      vec2 at = vUv + path * t;
+      vec4 sampleColor = texture2D(tColor, at);
+      if (sampleColor.a >= 1.0 || texture2D(tDepth, at).x >= depth) continue;
+      light += vec4(sampleColor.rgb, 1.0) * (1.0 - sampleColor.a);
+    }
+    float amount = distal * smoothstep(2.0, 5.0, span / pixel);
+    return ground + (light.rgb - ground * light.a) * (amount / float(taps));
   }
 
   vec4 railLight(vec2 uv, float depth) {
@@ -609,10 +639,11 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
     // 動きのベクトル: 今の位置を 1 フレーム前のカメラで写した位置との差。
     // 空は無限遠なので、方向だけを写す（w = 0）
     vec4 prevClip;
+    vec3 correction = vec3(0.0);
     if (sky) {
       prevClip = uPrevViewProjection * vec4(normalize(world - uCameraPos), 0.0);
     } else {
-      vec3 travel = rail > 0.5 ? vec3(0.0) : runnerTravel(world, runner, distal);
+      vec3 travel = rail > 0.5 ? vec3(0.0) : runnerTravel(world, runner, distal, correction);
       prevClip = uPrevViewProjection * vec4(world - travel, 1.0);
     }
     vec2 prevUv = prevClip.xy / prevClip.w * 0.5 + 0.5;
@@ -628,7 +659,14 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
     float distant = 1.0 - smoothstep(0.44, 0.91, relative);
     float span = 1.0 + uTracking * (1.0 - runner) * (0.23 * foreground - 0.16 * distant);
     float duration = mix(uShutter, uPanShutter, max(1.0 - runner, distal));
-    vec2 velocity = (vUv - prevUv) * (duration * span);
+    // Keep the exact previous coordinates for history. Only the shutter
+    // follows the instantaneous direction of the accelerating limb.
+    vec2 shutterUv = prevUv;
+    if (any(notEqual(correction, vec3(0.0)))) {
+      vec4 past = prevClip - uPrevViewProjection * vec4(correction, 0.0);
+      shutterUv = 0.5 + 0.5 * past.xy / past.w;
+    }
+    vec2 velocity = (vUv - shutterUv) * (duration * span);
     float motion = length(velocity * vec2(uAspect, 1.0));
     float limit = uMaxMotion * span;
     velocity *= min(1.0, limit / max(motion, 1e-5));
@@ -644,12 +682,12 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
     coc = max(coc, distal * min(0.12 * motion, 1.45 * pixel));
     // The run-out portrait dials back the pan but rails still cross
     // the frame. Expose both sides of each rail as soon as motion resumes.
-    float sweepingRails = float(uCount > 0 && uPanShutter > 0.0);
-    coc = max(coc, rail * sweepingRails * railSpread);
+    bool raceExposure = uCount > 0 && uPanShutter > 0.0;
+    coc = max(coc, rail * float(raceExposure) * railSpread);
     vec3 center = scene.rgb;
     // ぶれもぼけもほとんどない所は、そのまま出す（大半のピクセルはここで終わるので軽い）
     float footprint = max(motion * 0.5, coc) / pixel;
-    bool passing = sweepingRails > 0.0 && runner > 0.0;
+    bool passing = raceExposure && runner > 0.0;
     if (footprint < 0.46) {
       if (passing) center = passingRail(center, world, depth, railSpread);
       gl_FragColor = resolveExposure(center, viewZ, prevUv, prevClip.w, motion, runner);
@@ -683,9 +721,11 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
     pupil[0] = (pupil[0] - squeeze * dot(pupil[0], axis)) * film;
     pupil[1] = (pupil[1] - squeeze * dot(pupil[1], axis)) * film;
     float depthScale = 2.0 * uProjectionInverse[2][3] * uFocusDistance * uFocusDistance;
-    float rolling = distal * smoothstep(2.5, 6.5, footprint);
     float weightSum = mix(1.0, 0.14, smoothstep(0.65, 3.2, footprint));
     vec3 sum = center * weightSum;
+    vec3 foot = vec3(0.0);
+    float best = 0.0;
+    bool track = raceExposure && rail == 0.0 && runner == 0.0 && motion > 2.0 * pixel;
     for (int i = 0; i < ${samples}; i++) {
       vec4 stratum = uAperture[i];
       // Decouple pupil radius from shutter time: a growing spiral along a
@@ -699,28 +739,58 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
       // 手前にあるピントの合ったもの（馬など）が、奥のぼけた背景へにじみ出さないようにする
       float weight = 1.0;
       float dz = (sampleDepth - depth) * depthScale;
+      if (track && tap.a < 1.0 && dz > 0.0) {
+        // A bilinear sliver may carry the depth of the grass. Prefer a
+        // sample well inside the leg, then the nearest one in time.
+        float confidence = smoothstep(0.28, 0.93, 1.0 - tap.a) * (1.0 - abs(along));
+        if (confidence > best) {
+          foot = vec3(sampleUv, sampleDepth);
+          best = confidence;
+        }
+        // Do not count an in-focus leg a second time along the pan.
+        weight = tap.a;
+      }
       if (dz > 0.4) {
         // Also reject sharp foreground edges when the background is panning
         // inside the focus plane. Ignore sub-metre changes along the track.
         float occlusion = smoothstep(0.4, 1.6, dz);
         float sampleCoc = cocAt(sampleDepth);
         float blur = max(max(radius, abs(along) * motion), 0.00001);
-        weight = mix(1.0, min(1.0, sampleCoc / blur), occlusion);
+        weight *= mix(1.0, min(1.0, sampleCoc / blur), occlusion);
         // Thin supports crossing the turf expose neighbouring pixels.
         // Preserve the exclusion of sharp silhouettes on all other taps.
         float coverage = clamp(tap.a - 1.0, 0.0, 1.0);
         // Rail light on a runner is gathered on its own trajectory in
         // passingRail. Do not expose it a second time along the leg.
-        weight = mix(weight, 1.0 - runner, sweepingRails * coverage);
+        weight = mix(weight, 1.0 - runner, float(raceExposure) * coverage);
       }
-      // A rolling toe changes direction within the exposure. Taper its
-      // two endpoints and the grass visible beyond the moving shoe.
-      weight *= 1.0 - rolling * (0.39 * smoothstep(0.21, 0.5, abs(along)) + 0.32 * smoothstep(0.8, 2.4, -dz));
       sum += tap.rgb * weight;
       weightSum += weight;
     }
     vec3 exposed = mix(center, sum / weightSum, smoothstep(0.46, 0.97, footprint));
+    // A toe travelling vertically can clear the horizontal pan entirely.
+    // Probe across the shutter path only near the track, and let a real
+    // depth hit determine the direction of the exposure.
+    if (track && best < 0.54 && world.y < uFieldMax.y && motion > 5.0 * pixel) {
+      vec2 across = vec2(-axis.y / uAspect, axis.x) * (0.23 * motion);
+      for (int j = 0; j < 2; ++j) {
+        vec2 uv = vUv + (j == 0 ? across : -across);
+        float confidence = 0.57 * smoothstep(0.28, 0.93, 1.0 - texture2D(tColor, uv).a);
+        if (confidence <= best) continue;
+        float d = texture2D(tDepth, uv).x;
+        if (d >= depth) continue;
+        foot = vec3(uv, d);
+        best = confidence;
+      }
+    }
+    if (best > 0.0) exposed = mix(exposed, passingFoot(exposed, foot, depth, pixel), smoothstep(0.0, 0.54, best));
     if (passing) exposed = passingRail(exposed, world, depth, railSpread);
+    // Reprojecting the old grass at this point drags a second hoof along
+    // the pan. A single shutter already integrates the whole exposure.
+    if (best > 0.0 || (distal > 0.0 && motion > 2.0 * pixel)) {
+      gl_FragColor = vec4(exposed, viewZ);
+      return;
+    }
     gl_FragColor = resolveExposure(exposed, viewZ, prevUv, prevClip.w, motion, runner);
   }
 `;
@@ -882,7 +952,7 @@ export class CinematicBlurPass extends Pass {
       delta.set(p.x - prev.x, p.y - prev.y, p.z - prev.z, delta.w);
       prev.set(p.x, p.y, p.z);
     }
-    this.limbs.expose(u.uCount.value, this.hasPrevious);
+    this.limbs.expose(u.uCount.value, this.hasPrevious, this.elapsed);
     this.sampling.begin(writeBuffer.width, writeBuffer.height, this.temporalSampling && !this.renderToScreen);
     u.tHistory.value = this.sampling.previous ?? null;
     u.uHasHistory.value = this.hasPrevious && !!this.sampling.previous && this.elapsed > 0 && this.elapsed < 0.065;

@@ -2,6 +2,41 @@ import { Group } from "three";
 import { MAX_HORSES } from "@tainakanchu/roulette-core";
 import { LimbMotion, type LegPose, type UpperBodyPose } from "../limbMotion";
 
+it("蹄の切り返しでは露光中の速度と前の画面に戻す変位を区別する", () => {
+  const motion = new LimbMotion();
+  const data = motion.texture.image.data;
+  const correction = MAX_HORSES * 4 * 16 * 3;
+  let position = 0;
+  const horse = {
+    root: new Group(),
+    getUpperBodyPose() {},
+    getLegPose(index: number, leg: LegPose) {
+      leg.sole.set(position, 0.1, index);
+      leg.fetlock.set(-position, 0.25, index);
+      leg.joint.set(0.2, 0.5, index);
+    },
+  };
+  const draw = (x: number, dt: number, continuous = true) => {
+    position = x;
+    motion.pose(0, horse);
+    motion.expose(1, continuous, dt);
+    return data[8] + data[correction];
+  };
+  draw(0.09, 0, false);
+  expect(draw(0.01, 0.02)).toBeCloseTo(-0.08);
+  // x = 100 t² at -30, -10, 0 and +10 ms. At zero the toe is still.
+  expect(draw(0, 0.01)).toBeCloseTo(0, 6);
+  expect(data[8]).toBeCloseTo(-0.01, 6);
+  expect(draw(0.01, 0.01)).toBeCloseTo(0.02, 6);
+  expect(data[correction + 4]).toBeCloseTo(-0.01, 6);
+  expect(data[correction + 8]).toBe(0);
+  expect(draw(0.1, 0.08)).toBeCloseTo(0.09);
+  expect(draw(0.12, 0.01)).toBeCloseTo(0.02);
+  expect(draw(-0.23, 0.01, false)).toBe(0);
+  expect(draw(-0.20, 0.01)).toBeCloseTo(0.03);
+  motion.texture.dispose();
+});
+
 it("脚を折りたたむときは前膝と蹄の逆向きの動きを描画の間隔で測る", () => {
   const motion = new LimbMotion();
   const root = new Group();
@@ -25,14 +60,14 @@ it("脚を折りたたむときは前膝と蹄の逆向きの動きを描画の�
   const data = motion.texture.image.data;
   const offset = (17 * 4 + 3) * 16;
   motion.pose(17, horse);
-  motion.expose(18, false);
+  motion.expose(18, false, 1 / 60);
   expect(data[offset]).toBeCloseTo(3);
   expect(data[offset + 10]).toBe(0);
   step = 0.05;
   motion.pose(17, horse);
   step = 0.1;
   motion.pose(17, horse);
-  motion.expose(18, true);
+  motion.expose(18, true, 1 / 60);
   expect(data[offset + 10]).toBeCloseTo(0.1);
   expect(data[offset + 13]).toBeCloseTo(0.1);
   expect(data[offset + 14]).toBeCloseTo(0.045);
@@ -46,7 +81,7 @@ it("脚を折りたたむときは前膝と蹄の逆向きの動きを描画の�
   expect(data[upper + 48 + 12]).toBeCloseTo(-0.1);
   step = 0.2;
   motion.pose(17, horse);
-  motion.expose(18, false);
+  motion.expose(18, false, 1 / 60);
   expect(data[offset + 10]).toBe(0);
   expect(data[offset + 14]).toBe(0);
   expect([...data.slice(extra + 8, extra + 16)]).toEqual(Array(8).fill(0));

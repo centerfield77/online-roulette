@@ -9,6 +9,8 @@ it("uses a grey's dark lower-leg pigment at the coronet, independently of white 
     const shader = { ...ShaderLib.standard, uniforms: {} } as Parameters<typeof material.onBeforeCompile>[0];
     material.onBeforeCompile(shader, {} as WebGLRenderer);
     expect(shader.uniforms.uSocks.value).toBe(socks);
+    expect(material.transparent).toBe(false);
+    expect(shader.fragmentShader).toContain("gl_FragColor.a = 0.0;");
     material.dispose();
     return shader.uniforms.uHair.value as Color;
   };

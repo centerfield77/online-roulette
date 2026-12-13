@@ -269,6 +269,8 @@ export function hoofMaterial(socks: number, sand: { value: THREE.Vector2 }, swea
         float glint = 0.34 + 0.46 * smoothstep(-0.18, 0.28, sky) + 0.30 * gleam + 0.65 * mid * (grit.r - 0.5);
         outgoingLight += vec3(0.059, 0.064, 0.069) * metal * (0.22 + 0.78 * polish) * glint * (1.0 - deposit);
         #include <opaque_fragment>
+        // Same HDR coverage tag as the bottom of the cannon in horseCoat.
+        gl_FragColor.a = 0.0;
       `)
       .replace("#include <metalnessmap_fragment>", "#include <metalnessmap_fragment>\nmetalnessFactor = 0.68 * metal;")
       .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
