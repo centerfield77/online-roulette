@@ -130,7 +130,10 @@ export function fitCoatUV(geometry: THREE.BufferGeometry) {
     const level = clamp((across - bottom) / (top - bottom), 0, 1);
     const u = clamp(0.196 + 0.765 * along - 0.086 * (level - 0.5), 0.04, 0.94);
     const crest = 0.63 + 0.35 * u;
-    const throat = 0.035 + 0.47 * smoothstep(u, 0.38, 0.9);
+    // Stay inside the rising lower edge of the neck photograph even
+    // after the per-horse UV offset and the broad mip used for relief.
+    // A sample of the pale backdrop produces a dark rim on both sides.
+    const throat = 0.096 + 0.47 * smoothstep(u, 0.255, 0.855);
     const blend = smoothstep(along, -0.076, 0.25) * (1 - smoothstep(along, 0.76, 0.98))
       * smoothstep(Math.abs(p.getZ(i)), 0.013, 0.114);
     // Short hairs fan out over the shoulder and quarters. Bake the amount
@@ -142,7 +145,10 @@ export function fitCoatUV(geometry: THREE.BufferGeometry) {
     const height = front ? (y - 1.45) / 0.46 : (y - 1.41) / 0.338;
     const nap = (1 - smoothstep(width * width + height * height, 0.21, 1.48))
       * smoothstep(Math.abs(p.getZ(i)), 0.075, 0.212) * (front ? 1 : 0.56);
-    neck.setXYZW(i, u, lerp(throat, crest, level), blend, nap);
+    // The plate is a profile. Let the procedural coat carry the throat
+    // as it turns away, without revealing the barrel plate underneath.
+    const side = blend * smoothstep(level, 0.012, 0.23);
+    neck.setXYZW(i, u, lerp(throat, crest, level), side, nap);
     projection.setXYZW(i, lerp(a[1], b[1], t) / 1536, 1 - v / 1024, weight * (1 - blend), exposure[i]);
   }
   geometry.setAttribute("coatProjection", projection);

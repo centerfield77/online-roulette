@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { fitCoatUV } from "../coatProjection";
-import { barrel } from "../horseAnatomy";
+import { barrel, NECK_ANGLE, NECK_ROOT, NECK_SECTIONS } from "../horseAnatomy";
 
 it("keeps the shoulder and croup on the same coat landmarks on both sides", () => {
   const mesh = new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute([
@@ -14,6 +14,33 @@ it("keeps the shoulder and croup on the same coat landmarks on both sides", () =
   expect(uv.getY(0)).toBe(uv.getY(1));
   expect(uv.getY(2)).toBeCloseTo(1 - 444 / 1024);
   expect([0, 1, 2, 3, 4, 5].map(i => uv.getZ(i))).toEqual([1, 1, 1, 0, 0, 0]);
+  mesh.dispose();
+});
+
+it("fades both profile photographs into the underside of the throat before their edges can mirror", () => {
+  const vertices = [];
+  // At several stations along the neck, travel from the throat around
+  // to the cheek. Use the same section heights as the rest pose.
+  for (const [x, top, bottom, radius] of NECK_SECTIONS.slice(2, 5)) {
+    for (const t of [0, 0.03, 0.12, 0.24, 0.5]) {
+      const y = THREE.MathUtils.lerp(bottom, top, t);
+      const z = radius * 2 * Math.sqrt(t * (1 - t));
+      vertices.push(NECK_ROOT[0] + x * Math.cos(NECK_ANGLE) - y * Math.sin(NECK_ANGLE),
+        NECK_ROOT[1] + x * Math.sin(NECK_ANGLE) + y * Math.cos(NECK_ANGLE), z);
+    }
+  }
+  const mesh = fitCoatUV(new THREE.BufferGeometry()
+    .setAttribute("position", new THREE.Float32BufferAttribute(vertices, 3)));
+  const neck = mesh.getAttribute("neckProjection");
+  const body = mesh.getAttribute("coatProjection");
+  for (let i = 0; i < neck.count; i += 5) {
+    expect(neck.getZ(i)).toBe(0);
+    expect(neck.getZ(i + 1)).toBeLessThan(0.03);
+    expect(body.getZ(i + 1)).toBeLessThan(0.05);
+    expect(neck.getZ(i + 2)).toBeGreaterThan(neck.getZ(i + 1));
+    expect(neck.getZ(i + 3)).toBeGreaterThan(neck.getZ(i + 2));
+    expect(neck.getZ(i + 4)).toBeGreaterThan(0.6);
+  }
   mesh.dispose();
 });
 
