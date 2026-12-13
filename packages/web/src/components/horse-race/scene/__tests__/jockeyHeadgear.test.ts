@@ -37,6 +37,28 @@ it("releases the jaw and breathes deeper while slowing on the run-out", () => {
   expect(high).toBeLessThanOrEqual(1);
 });
 
+it("lets some riders press their lips together while others breathe through the drive", () => {
+  const out = new THREE.Vector4();
+  function range(seed: number) {
+    let tightest = 1, mostOpen = 0, peakStrain = 0;
+    for (let i = 0; i < 300; i++) {
+      poseRiderFace(out, seed, { ...racing, raceElapsed: 53 + i / 60, phase: 0.24 * i });
+      tightest = Math.min(tightest, out.x);
+      mostOpen = Math.max(mostOpen, out.x);
+      peakStrain = Math.max(peakStrain, out.y);
+    }
+    expect(tightest).toBeGreaterThanOrEqual(0);
+    expect(mostOpen).toBeLessThanOrEqual(1);
+    expect(peakStrain).toBeLessThanOrEqual(1);
+    return { tightest, mostOpen, peakStrain };
+  }
+  const braced = range(0), breathing = range(102 * 8);
+  expect(braced.tightest).toBeLessThan(0.04);
+  expect(breathing.tightest).toBeGreaterThan(0.36);
+  expect(breathing.mostOpen).toBeGreaterThan(0.93);
+  expect(braced.peakStrain).toBeGreaterThan(breathing.peakStrain);
+});
+
 it("blinks briefly and continues to breathe without requiring a change in the stride", () => {
   const out = new THREE.Vector4();
   let closed = 0, parting = 0, narrow = 1;

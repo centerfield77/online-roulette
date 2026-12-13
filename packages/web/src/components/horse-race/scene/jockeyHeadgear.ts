@@ -19,18 +19,23 @@ export function poseRiderFace(out: THREE.Vector4, seed: number, input: JockeyPos
   // teeth still needs air as the horse slows below galloping speed.
   const recover = smoothstep(runOut, 0, 0.65);
   const pant = smoothstep(speed, 0.6, 7) * (0.32 + 0.17 * habit + 0.51 * exhale);
-  const racing = drive * (0.045 + 0.16 * habit + (0.32 + 0.29 * habit) * exhale)
-    + push * (0.10 + 0.085 * habit);
-  const opening = THREE.MathUtils.lerp(racing, pant, recover);
+  // A rider who braces the jaw presses the lips together between
+  // breaths. Others draw a quick second breath during the drive.
+  const brace = smoothstep(1 - habit, 0.14, 0.88);
+  const intake = smoothstep(Math.sin(2 * cycle - 0.78), 0.32, 0.95) * (1 - exhale);
+  const pursed = brace * (1 - exhale);
+  const racing = drive * (0.048 + 0.19 * habit + (0.34 + 0.22 * habit) * exhale)
+    + push * (0.095 + 0.082 * habit + 0.17 * intake) - drive * 0.121 * pursed;
+  const opening = THREE.MathUtils.lerp(clamp(racing, 0, 1), pant, recover);
   const strain = (1 - 0.61 * recover) * drive * (0.12 + 0.13 * (1 - habit) + 0.06 * (1 - exhale))
-    + push * (0.57 + 0.12 * Math.sin(phase));
+    + push * (0.38 + 0.18 * brace + 0.11 * Math.sin(phase) + 0.10 * pursed);
   // Fast upper-lid descent, slower return. The eyes lead the head
   // slightly into the bend.
   const period = 3.8 + habit * 2.24;
   const blink = THREE.MathUtils.euclideanModulo(time + offset * period, period);
   const closure = smoothstep(blink, 0, 0.074) * (1 - smoothstep(blink, 0.092, 0.204));
   const gaze = clamp(5 * turnLean + 0.18 * Math.sin(cycle * 0.49), -1, 1);
-  return out.set(opening, strain, closure, gaze);
+  return out.set(opening, Math.min(1, strain), closure, gaze);
 }
 
 /** The seal, chinstrap and ear sit within millimetres of the skin. Bake

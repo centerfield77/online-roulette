@@ -364,9 +364,9 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory, see
       diffuseColor.rgb *= mix(shade * vNeckShade, cartilage, ear) * (1.0 + 0.23 * pores);
       if (vHair > 0.5) {
         vec3 comb = vec3(vNape.x - 0.33 * vNape.y, vNape.y, vNape.z);
-        vec2 locks = noise3(comb * vec3(8.6, 1.2, 7.2)).rg;
+        vec2 locks = noise3(comb * vec3(11.6, 1.1, 8.8)).rg;
         float fringe = 1.0 - smoothstep(0.525, 0.562, vNape.y);
-        diffuseColor.rgb = vec3(0.023, 0.015, 0.011) * (0.18 + 0.96 * locks.x + 0.64 * locks.y)
+        diffuseColor.rgb = vec3(0.017, 0.012, 0.010) * (0.10 + 1.28 * locks.x + 0.74 * locks.y)
           * (0.38 + 0.62 * fringe);
       }
     `);
@@ -416,7 +416,7 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory, see
   visor.geometry.computeVertexNormals();
   visor.rotation.z = -0.018 - 0.014 * ((seed >>> 7) % 4);
   cap.rotation.z = -0.015;
-  cap.scale.y = 0.96 + 0.062 * profile;
+  cap.scale.y = 0.935 + 0.054 * profile;
   helmet.scale.x = 1.0 + 0.042 * profile;
   // Trace the actual widest point on either side of every brim section.
   // An independently fitted arc leaves daylight under the binding in profile.
@@ -447,6 +447,10 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory, see
     }
     fittings.push(mesh(piping(edge, 0.0028, 6), mat.boot));
   }
+  // Tip the whole assembly about the brow. The peak stays just above
+  // the lenses while the binding rises clear of the ears at the back.
+  const brow = new THREE.Vector3(0.517, 0.593, 0);
+  const tilt = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -0.091 - 0.028 * features.y);
   for (const part of fittings) {
     // Mark the cover, peak and button separately from the horse's bridle
     // trim, which shares this material and the racing colour.
@@ -461,29 +465,33 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory, see
         else uv.setX(i, part === cap ? -2 - uv.getX(i) : -1);
       }
     }
+    part.position.sub(brow).applyQuaternion(tilt).add(brow);
+    part.quaternion.premultiply(tilt);
     part.position.add(head.position).sub(helmet.position);
     helmet.add(part);
   }
   head.add(mesh(piping([[0.528, 0.571, -0.013], [0.533, 0.576, 0], [0.528, 0.571, 0.013]], 0.0045, 8), mat.boot));
+  const drop = features.z * 0.006, fit = features.x * 0.006;
+  // Small cushioned return under the jaw where the two straps meet.
+  addShape(oval(0.020, 0.012, 0.043), mat.boot, [0.452, 0.427 - drop, 0]).rotation.z = -0.31;
   for (const s of [-1, 1]) {
     const side = (x: number, y: number, z: number): Point => [x, y, s * z];
     const p = (points: Point[], radius: number, m: THREE.Material) => head.add(mesh(piping(points, radius), m));
     // Cropped hair runs down behind the ear and into the nape.
-    const hair = oval(0.048, 0.035, 0.031);
+    const hair = oval(0.051, 0.047, 0.036);
     const fringe = hair.getAttribute("position");
     for (let i = 0; i < fringe.count; i++) {
       const x = fringe.getX(i), y = fringe.getY(i), z = fringe.getZ(i);
       const lock = Math.sin(478 * z + 103 * x) * THREE.MathUtils.smoothstep(-y, 0.004, 0.03);
-      fringe.setXYZ(i, x + 0.002 * lock, y + 0.004 * lock, z);
+      const taper = THREE.MathUtils.smoothstep(-y, 0.016, 0.044);
+      fringe.setXYZ(i, x + 0.002 * lock + 0.008 * taper, y + 0.005 * lock, z * (1 - 0.37 * taper));
     }
     hair.computeVertexNormals();
     const locks = hairSurface(hair);
-    locks.position.set(...side(0.357, 0.545 + 0.006 * profile, 0.042));
+    locks.position.set(...side(0.359, 0.546 + 0.005 * profile, 0.043));
     locks.rotation.z = 0.29;
     head.add(locks);
     const ear = addShape(earShape(s, earSize), mat.skin, side(0.404, 0.537, 0.084));
-    p([side(0.319, 0.561, 0.051), side(0.345, 0.561, 0.076),
-      side(0.379, 0.562, 0.086), side(0.383, 0.535, 0.082)], 0.012, mat.boot);
     const goggle = racingGoggle(s);
     const eye = side(0.508, 0.558, 0.048);
     const lens = addShape(goggle.lens, mat.lens, eye);
@@ -498,31 +506,33 @@ function fitHead(rig: JockeyArticulation, mat: Materials, mesh: MeshFactory, see
       part.scale.copy(lens.scale);
     }
     addShape(goggleStud(0.0059), mat.shaft, side(0.473, 0.565, 0.100));
-    // Flat elastic, a folded keeper and the two snaps beside each lens.
+    // A flat elastic wraps over the short hair at the nape, under the
+    // raised back of the shell. Keep the strap continuous past the ear.
     head.add(mesh(sweptForm([
       [0.488, 0.563, 0.085 * s, 0.014, 0.006], [0.465, 0.566, 0.099 * s, 0.014, 0.006],
       [0.426, 0.570, 0.102 * s, 0.013, 0.004], [0.374, 0.572, 0.092 * s, 0.013, 0.004],
-      [0.335, 0.573, 0.071 * s, 0.013, 0.004],
+      [0.340, 0.575, 0.079 * s, 0.012, 0.004], [0.324, 0.578, 0.064 * s, 0.011, 0.004],
+      [0.313, 0.579, 0.039 * s, 0.011, 0.004], [0.310, 0.579, 0, 0.011, 0.004],
     ], 10), mat.boot));
     addShape(goggleStud(0.0038), mat.shaft, side(0.459, 0.566, 0.105));
     p([side(0.441, 0.557, 0.101), side(0.441, 0.568, 0.106), side(0.444, 0.581, 0.102)], 0.0022, mat.boot);
-    const drop = features.z * 0.006, fit = features.x * 0.006;
     // Wide webbing under tension lies flat along the jaw and turns under
     // the chin. Keep it clear of the earlobe on the way to the keeper.
     const strap = mesh(sweptForm([
-      [0.374, 0.577, 0.093 * s, 0.008, 0.003], [0.387, 0.510, 0.087 * s, 0.008, 0.003],
-      [0.420, 0.478, (0.084 + fit) * s, 0.008, 0.003], [0.441, 0.460, (0.073 + fit) * s, 0.008, 0.003],
-      [0.457, 0.441 - drop, (0.048 + fit) * s, 0.009, 0.003], [0.463, 0.431 - drop, 0, 0.009, 0.003],
+      [0.450, 0.576, 0.097 * s, 0.008, 0.003], [0.437, 0.544, 0.094 * s, 0.008, 0.003],
+      [0.429, 0.511, (0.090 + 0.4 * fit) * s, 0.008, 0.003], [0.427, 0.478, (0.084 + fit) * s, 0.009, 0.003],
+      [0.436, 0.454, (0.072 + fit) * s, 0.010, 0.004], [0.449, 0.435 - drop, (0.049 + fit) * s, 0.011, 0.005],
+      [0.454, 0.427 - drop, 0, 0.012, 0.005],
     ], 10), mat.boot);
     // A short second strap stabilises the helmet behind the ear.
     const rear = mesh(sweptForm([
-      [0.330, 0.562, 0.079 * s, 0.007, 0.003], [0.347, 0.513, 0.075 * s, 0.007, 0.003],
-      [0.389, 0.482, 0.075 * s, 0.007, 0.003], [0.420, 0.477, (0.083 + fit) * s, 0.007, 0.003],
+      [0.354, 0.587, 0.086 * s, 0.009, 0.004], [0.374, 0.522, 0.089 * s, 0.009, 0.004],
+      [0.400, 0.490, 0.084 * s, 0.009, 0.004], [0.427, 0.478, (0.083 + fit) * s, 0.009, 0.003],
     ], 10), mat.boot);
     head.add(strap, rear);
     if (s > 0) fitRiderContact(face, [gasket, strap, rear, ear]);
-    addShape(oval(0.013, 0.010, 0.005), mat.boot, side(0.420, 0.477, 0.085 + fit)).rotation.z = -0.75;
-    addShape(goggleStud(0.0046), mat.shaft, side(0.420, 0.477, 0.090 + fit));
+    addShape(oval(0.013, 0.010, 0.005), mat.boot, side(0.427, 0.478, 0.085 + fit)).rotation.z = -0.75;
+    addShape(goggleStud(0.0041), mat.shaft, side(0.427, 0.478, 0.090 + fit));
   }
   return face.morphTargetInfluences!;
 }
@@ -678,6 +688,16 @@ export function wovenFabric(
           diffuseColor.rgb *= 0.63 * (1.0 - roll - 0.29 * button);
           ridge += 1.45 * roll + 0.28 * cord;
         }
+        // Thin retaining bands cross over the back of some covers. Use
+        // the moulded surface, so the elastic follows the panel gathers.
+        float heightOnCap = cp.y + 0.146;
+        float anchor = cp.x + 0.056 + 0.011 * uGroom.z;
+        float strap = min(abs(anchor - 0.29 * heightOnCap), abs(anchor + 0.25 * heightOnCap));
+        float bandAA = max(0.0001, fwidth(strap));
+        float web = shell * step(0.35, uGroom.y) * (1.0 - smoothstep(0.0016, 0.0038 + 0.4 * bandAA, strap))
+          * min(1.0, 0.006 / bandAA);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.008, 0.006, 0.005) * (1.0 + 0.45 * twill.r), web);
+        ridge -= 0.32 * web;
         finish = 0.065;
       #elif defined(WEAVE_SILK)
         // A white warp shows through saturated dyes. Keep the original

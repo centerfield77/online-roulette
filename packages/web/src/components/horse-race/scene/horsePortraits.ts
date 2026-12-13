@@ -164,7 +164,7 @@ export function createRiderFace(map: THREE.Texture, portrait: number, { uGroom, 
         diffuseColor.rgb *= 0.69 + 0.31 * smoothstep(-0.098, -0.043, vSkull.x);
         // Lower lip under tension and the shadow of the nose. Limit the
         // aperture to the front of the mouth, never to the side of the jaw.
-        float width = 0.028 + uFeatures.x * 0.003 + uFeatures.z * 0.002 + 0.003 * uExpression.y;
+        float width = 0.028 + uFeatures.x * 0.004 + uFeatures.z * 0.003 + 0.004 * uExpression.y;
         // The centre of the upper lip hangs between the two peaks of
         // the bow. Keep the mouth corners tucked under the tense cheek.
         float edge = clamp(abs(vSkull.z) / width, 0.0, 1.0);
@@ -175,7 +175,7 @@ export function createRiderFace(map: THREE.Texture, portrait: number, { uGroom, 
         vec2 lip = vec2(vSkull.z, line);
         float corner = smoothstep(0.058, 0.080, vSkull.x);
         // The jaw morph already stretches this band on the exhale.
-        float opening = 0.00065 + (0.0046 - 0.0023 * edge) * uExpression.x;
+        float opening = 0.00068 + (0.0043 - 0.0019 * edge) * uExpression.x;
         float lips = length(lip / vec2(width, opening));
         float aperture = (1.0 - smoothstep(0.55, 1.21, lips)) * corner;
         float upper = (1.0 - smoothstep(0.001, 0.005, abs(lip.y - opening - 0.002 + 0.0008 * bow)))
@@ -186,11 +186,11 @@ export function createRiderFace(map: THREE.Texture, portrait: number, { uGroom, 
         // The upper teeth are tucked back into shade. Let only the
         // incisal edge catch light as the lips part on a hard intake.
         float enamel = 0.5 - 0.5 * cos(760.0 * lip.x) * detail;
-        float teeth = smoothstep(0.12, 0.59, uExpression.x)
+        float teeth = smoothstep(0.20, 0.71, uExpression.x)
           * smoothstep(-0.26, 0.19, line / opening + 0.055 * enamel - 0.17 * edge)
           * (1.0 - smoothstep(0.006, 0.020, abs(lip.x))) * (1.0 - smoothstep(0.40, 1.05, lips));
         diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.023, 0.005, 0.004),
-          vec3(0.58, 0.48, 0.40) * (0.84 + 0.16 * enamel), teeth), aperture);
+          vec3(0.43, 0.34, 0.27) * (0.84 + 0.16 * enamel), teeth), aperture);
         float tuck = corner * (1.0 - smoothstep(0.010, 0.025, abs(lip.x)))
           * (1.0 - smoothstep(0.001, 0.006, abs(lip.y + opening + 0.009)));
         vec2 dimple = vec2(abs(lip.x) - width, lip.y + 0.002) / vec2(0.006,0.005);
@@ -207,10 +207,12 @@ export function createRiderFace(map: THREE.Texture, portrait: number, { uGroom, 
         float philtrum = corner * (1.0 - smoothstep(0.005, 0.015, abs(vSkull.y + 0.036)));
         float midline = 1.0 - smoothstep(0.001, 0.006 + aaSkin, abs(vSkull.z));
         float ridge = 1.0 - smoothstep(0.0005, 0.004 + aaSkin, abs(abs(vSkull.z) - 0.007));
-        float jawline = smoothstep(0.046, 0.112, -vSkull.y) * (1.0 - smoothstep(0.024, 0.097, vSkull.x));
+        float jawline = smoothstep(0.033, 0.094, -vSkull.y) * (1.0 - smoothstep(0.024, 0.097, vSkull.x));
+        // Portions below the webbing receive only bounce from the neck.
+        float underEar = (1.0 - smoothstep(-0.023, 0.014, vSkull.x)) * smoothstep(0.013, 0.055, -vSkull.y);
         float temple = smoothstep(0.039, 0.081, abs(vSkull.z)) * smoothstep(-0.047, 0.018, vSkull.y);
         diffuseColor.rgb *= (1.0 + philtrum * (0.17 * ridge - 0.26 * midline))
-          * (1.0 - 0.48 * jawline - 0.24 * temple);
+          * (1.0 - 0.46 * jawline - 0.24 * temple) * (1.0 - 0.58 * underEar);
         float blush = smoothstep(0.024, 0.067, abs(vSkull.z)) * (1.0 - smoothstep(0.01, 0.054, abs(vSkull.y + 0.014)));
         float flush = blush * (0.55 + 0.72 * uExpression.y);
         diffuseColor.rgb *= mix(vec3(1.0), vec3(1.15, 0.93, 0.87), flush);
@@ -227,7 +229,7 @@ export function createRiderFace(map: THREE.Texture, portrait: number, { uGroom, 
         // highlight on the cheek side and a soft shadow on the lip side.
         float crease = abs(vSkull.z) + 0.32 * (vSkull.y + 0.019) - 0.025;
         float fold = corner * (1.0 - smoothstep(0.009, 0.026, abs(vSkull.y + 0.043)))
-          * (0.11 + 0.22 * uExpression.y + 0.06 * uExpression.x - 0.055 * uFeatures.x);
+          * (0.14 + 0.28 * uExpression.y + 0.09 * uExpression.x - 0.082 * uFeatures.x);
         diffuseColor.rgb *= 1.0 - fold * (1.0 - smoothstep(0.0, 0.005, abs(crease)));
         diffuseColor.rgb *= 1.0 + 0.45 * fold * (1.0 - smoothstep(0.0, 0.006, abs(crease - 0.006)));
         // Moisture catches on the nose and cheekbones, leaving the

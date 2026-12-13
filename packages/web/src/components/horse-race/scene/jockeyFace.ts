@@ -5,7 +5,8 @@ import { contour } from "./horseAnatomy";
  * sockets attached to the skull even when viewed from the other rail. */
 export function faceShape(features: THREE.Vector3) {
   const g = contour([
-    [-0.106, -0.018, -0.058, 0.019], [-0.101, 0.022, -0.078, 0.034], [-0.092, 0.051, -0.085, 0.051],
+    [-0.108, -0.044, -0.053, 0.005], [-0.106, -0.022, -0.061, 0.019],
+    [-0.101, 0.022, -0.077, 0.034], [-0.092, 0.051, -0.085, 0.051],
     [-0.080, 0.069, -0.086, 0.064], [-0.068, 0.083, -0.086, 0.073], [-0.060, 0.090, -0.089, 0.076],
     [-0.053, 0.095, -0.091, 0.078], [-0.046, 0.098, -0.092, 0.080], [-0.033, 0.101, -0.093, 0.083],
     [-0.025, 0.102, -0.093, 0.085], [-0.017, 0.103, -0.092, 0.087],
@@ -45,12 +46,18 @@ export function faceShape(features: THREE.Vector3) {
     const maxilla = feature(y, z, -0.043, 0, 0.020, 0.025);
     const midFace = 0.0055 * maxilla - 0.009 * socket + (0.011 + 0.004 * boneWidth) * cheek - 0.003 * smileLine
       - (0.006 + 0.003 * mouthSet) * hollow;
-    const chin = (0.009 + projection * 0.003) * jaw + (0.0045 - 0.0015 * mouthSet) * upperLip
-      + (0.004 + 0.0015 * mouthSet) * lowerLip - 0.003 * mouth - 0.0018 * underLip - 0.002 * corner;
+    const chin = (0.0068 + projection * 0.005) * jaw + (0.0045 - 0.0015 * mouthSet) * upperLip
+      + (0.0045 + 0.002 * mouthSet) * lowerLip - 0.003 * mouth - 0.0028 * underLip - 0.002 * corner;
     pos.setX(i, x + front * (nose + midFace + chin));
     const lower = THREE.MathUtils.smoothstep(-y, 0.012, 0.076);
-    pos.setZ(i, pos.getZ(i) * (1 + 0.083 * boneWidth * lower - (0.050 + 0.032 * mouthSet) * hollow));
-    pos.setY(i, y + front * (0.0025 * mouthSet * lower - 0.009 * projection * THREE.MathUtils.smoothstep(-y, 0.064, 0.10)));
+    const jawline = THREE.MathUtils.smoothstep(-y, 0.051, 0.100);
+    // The underside rises back towards the earlobe. Vary the angle of
+    // the mandible independently of the pointed or broad chin in front.
+    const rise = 1 - THREE.MathUtils.smoothstep(x, -0.058, 0.052);
+    pos.setZ(i, pos.getZ(i) * (1 + 0.092 * boneWidth * lower - (0.050 + 0.032 * mouthSet) * hollow
+      - (0.085 - 0.067 * boneWidth) * front * jawline));
+    pos.setY(i, y + front * (0.0025 * mouthSet * lower - 0.008 * projection * jawline)
+      + rise * jawline * (0.010 - 0.003 * mouthSet));
     // Separate the lower lip at the fitted mouth line, rolling the chin
     // slightly back. Let the movement die out at the hinge under the ear.
     const hinge = THREE.MathUtils.smoothstep(x, -0.024, 0.078);
@@ -68,8 +75,8 @@ export function faceShape(features: THREE.Vector3) {
     const lift = feature(y, z, -0.033, 0.046, 0.021, 0.024) * front * (1 + 0.23 * side * mouthSet);
     const pull = corner * front * (1 - 0.25 * side * mouthSet);
     const clench = feature(y, x, -0.047, 0.016, 0.021, 0.028);
-    effort.setXYZ(i, pos.getX(i) - 0.0042 * pull - 0.0015 * lift,
-      pos.getY(i) + 0.0048 * lift - 0.0031 * pull,
+    effort.setXYZ(i, pos.getX(i) - 0.0048 * pull - 0.0015 * lift + 0.0018 * lowerLip * front,
+      pos.getY(i) + 0.0057 * lift - (0.0042 + 0.0023 * side * mouthSet) * pull,
       pos.getZ(i) + side * (0.002 * lift + 0.0038 * pull + 0.0042 * clench - 0.0014 * hollow * front));
     color.copy(flesh).lerp(stubble, front * THREE.MathUtils.smoothstep(-y, 0.042, 0.105) * 0.48);
     color.lerp(lips, front * Math.min(1, upperLip * 0.75 + lowerLip * 0.68 + mouth));
