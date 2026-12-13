@@ -160,10 +160,13 @@ export function spectatorGeometry(style: Outfit | "cheer" | "clap", detailed = f
   const skirt: Ring[] = overcoat
     ? [[0,0.752,0.021,0.229,0.19,0.52], [0,0.782,0.018,0.227,0.188]]
     : [[0,waist,0,0.215,0.145,0.52], [0,waist+0.03,0,0.216,0.158]];
-  form("#ffffff", 1, detailed ? 14 : 8, ...skirt,
+  // Both rows face the same telephoto lens. Give the terrace jackets
+  // the same neckline so that their collars can turn behind the jaw.
+  const shapedProfile = detailed || setting === "race";
+  form("#ffffff", 1, detailed ? 14 : shapedProfile ? 10 : 8, ...skirt,
     [0,0.94,lean*0.14,0.211,0.147,0.95], [0,1.055,lean*0.35,fit,0.134,0.87],
     [0,1.246,lean*0.79,0.202,0.155], [0,1.364,lean,0.214,0.117],
-    [0,detailed ? 1.386 : 1.402,lean,0.159,0.095], [0,detailed ? 1.399 : 1.439,lean,0.081,0.087,0.53]);
+    [0,shapedProfile ? 1.386 : 1.402,lean,0.159,0.095], [0,shapedProfile ? 1.399 : 1.439,lean,0.081,0.087,0.53]);
   // Two poses per articulated sleeve. Each cuff is perpendicular to its
   // forearm, even when the newspaper is held almost horizontally.
   const paper = style === "paper";
@@ -176,7 +179,7 @@ export function spectatorGeometry(style: Outfit | "cheer" | "clap", detailed = f
     // Carry a continuous tube round the elbow so a bent sleeve cannot split
     // open. The local lateral axis stays on the same side in both poses.
     const shoulder = new THREE.Vector3(side * 0.19, 1.336, lean);
-    const collar = new THREE.Vector3(side * 0.159, detailed ? 1.372 : 1.392, lean * 0.91);
+    const collar = new THREE.Vector3(side * 0.159, shapedProfile ? 1.372 : 1.392, lean * 0.91);
     const path = (e: THREE.Vector3, w: THREE.Vector3) => {
       const cuff = shapedCuff || detailed ? w.clone().lerp(e, shapedCuff ? 0.043 : 0.018) : w;
       const centres = [collar, shoulder, shoulder.clone().lerp(e, 0.8), e, e.clone().lerp(w, 0.29),
@@ -404,16 +407,17 @@ export function spectatorGeometry(style: Outfit | "cheer" | "clap", detailed = f
     }
   }
   const scarf = style === "paper" || long;
-  if (detailed) {
+  if (shapedProfile) {
     // The neck emerges from the open V of the jacket. Its base stays
     // with the shoulders as the top rotates with the head.
-    form("#bf8d71", 12, 10, [0,1.364,lean-0.008,0.077,0.065,0.32],
+    form("#bf8d71", 12, detailed ? 10 : 8, [0,1.364,lean-0.008,0.077,0.065,0.32],
       [0,1.407,lean+0.009,0.054,0.047,0.52], [0,1.445,lean+0.022,0.041,0.052,0.84],
       [0,1.493,lean+0.031,0.045,0.049,0.42], [0,1.516,lean+0.036,0.053,0.051,0.35]);
     // A shallow rolled edge crosses the shirt opening, with the front
     // fold sitting below the chin and both ends tucked into the lapels.
     const edge = scarf ? 1.422 : 1.413;
-    sweep(scarf ? "#eadac5" : "#64626a", 5, 6,
+    const folds = detailed ? 6 : 4;
+    sweep(scarf ? "#eadac5" : "#64626a", 5, folds,
       [-0.075,1.404,lean+0.016,0.019,0.012,0.47],
       [-0.057,1.425,lean+0.067,0.024,0.018,0.87],
       [-0.027,edge+0.002,lean+0.089,0.023,0.017],
@@ -425,14 +429,14 @@ export function spectatorGeometry(style: Outfit | "cheer" | "clap", detailed = f
       // Independent lapels run behind the ears and fold down at the
       // clavicle. Offset the scarf ends where one crosses the other.
       const fall = scarf ? (side < 0 ? 1.277 : 1.325) : 1.331;
-      sweep(wool, scarf ? 5 : 14, 6,
+      sweep(wool, scarf ? 5 : 14, folds,
         [side*0.004,1.428,lean-0.063,0.037,0.021,0.46],
         [side*0.064,1.426,lean-0.043,0.035,0.023,0.74],
         [side*0.084,1.411,lean+0.016,0.029,0.031],
         [side*0.076,1.388,lean+0.081,0.032,0.028,0.85],
         [side*0.043,1.357,lean+0.126,0.031,0.02],
         [scarf ? -side*0.025 : side*0.016,fall,lean+0.138-0.014*side,0.021,0.012,0.57]);
-      if (!scarf) {
+      if (!scarf && detailed) {
         sweep("#ffffff", 1, 5,
           [side*0.062,1.417,lean-0.053,0.029,0.027],
           [side*0.098,1.394,lean+0.02,0.032,0.034],
@@ -441,7 +445,7 @@ export function spectatorGeometry(style: Outfit | "cheer" | "clap", detailed = f
       }
     }
     if (scarf) {
-      sweep("#c6ae92", 5, 6,
+      sweep("#c6ae92", 5, folds,
         [0.061,1.018,lean+0.061,0.039,0.011,0.63],
         [0.049,1.137,lean+0.107,0.048,0.016],
         [0.038,1.238,lean+0.136,0.044,0.017,0.84],
@@ -449,10 +453,7 @@ export function spectatorGeometry(style: Outfit | "cheer" | "clap", detailed = f
     }
   } else {
     // Keep the base inside the collar while the jaw turns towards the field.
-    if (setting === "race") {
-      form("#bf8d71", 12, 8, [0,1.403,lean,0.061,0.06,0.45],
-        [0,1.46,lean+0.025,0.044,0.049,0.75], [0,1.521,lean+0.037,0.052,0.052,0.38]);
-    } else form("#b28265", 0, 6, [0,1.403,lean,0.071,0.076,0.45], [0,1.55,lean+0.037,0.06,0.063,0.73]);
+    form("#b28265", 0, 6, [0,1.403,lean,0.071,0.076,0.45], [0,1.55,lean+0.037,0.06,0.063,0.73]);
     const collar = scarf ? 0.114 : 0.091;
     form(scarf ? "#b79577" : "#353944", 5, 8, [0,1.374,lean,collar,0.106,0.47],
       [-0.011,1.416,lean,collar+0.012,0.119], [0,scarf ? 1.462 : 1.447,lean,0.085,0.087]);
@@ -460,7 +461,7 @@ export function spectatorGeometry(style: Outfit | "cheer" | "clap", detailed = f
   const head = lean + 0.046;
   // A projecting chin and nose sit in front of the cheek plane. The UVs stop
   // at the temples so the portrait never appears on the back of the head.
-  const chin: Ring[] = detailed || setting === "race" ? [[0,1.488,head+0.048,0.028,0.03],
+  const chin: Ring[] = shapedProfile ? [[0,1.488,head+0.048,0.028,0.03],
     [0,1.499,head+0.032,0.053,0.064], [0,1.516,head+0.019,0.068,0.082]] :
     [[0,1.491,head+0.034,0.043,0.052]];
   // Only the rail close-up resolves the philtrum, cheekbone and brow
@@ -483,15 +484,19 @@ export function spectatorGeometry(style: Outfit | "cheer" | "clap", detailed = f
       [0.101*side,1.596,head-0.006,0.003,0.004],
       [0.099*side,1.589,head+0.006,0.003,0.003]);
   }
-  if (detailed) {
+  if (shapedProfile) {
     // The crown narrows into the nape. Separate tapered locks break up
     // the silhouette over the temples and rest against the shoulders.
-    form("#ffffff", 4, atRail ? 26 : 18, [0,1.484,head-0.108,0.044,0.019,0.34],
+    form("#ffffff", 4, atRail ? 26 : detailed ? 18 : 14, [0,1.484,head-0.108,0.044,0.019,0.34],
       [0,1.517,head-0.082,0.083,0.057,0.55],
       [0,1.551,head-0.054,0.096,0.073,0.84], [0,1.605,head-0.025,0.097,0.087],
       [0,1.631,head-0.01,0.099,0.116], [0,1.652,head-0.006,0.098,0.117],
       [0,1.683,head-0.007,0.086,0.099], [0,1.706,head-0.011,0.059,0.067],
       [0,1.718,head-0.018,0.017,0.034]);
+  } else form("#ffffff", 4, 10, [0,long ? 1.341 : 1.511,head-0.061,long ? 0.113 : 0.083,0.063,0.62],
+    [0,1.581,head-0.046,0.099,0.073], [0,1.629,head-0.013,0.102,0.116],
+    [0,1.677,head-0.006,0.094,0.106], [0,1.708,head-0.016,0.052,0.064,1.46]);
+  if (detailed) {
     for (const side of [-1, 1]) {
       for (let k = 0; k < 3; k++) {
         const z = head + 0.025 - k * 0.046;
@@ -511,9 +516,7 @@ export function spectatorGeometry(style: Outfit | "cheer" | "clap", detailed = f
         [side*0.044,1.657,head+0.105,0.009,0.009],
         [side*0.012,1.687,head+0.074,0.012,0.014]);
     }
-  } else form("#ffffff", 4, 10, [0,long ? 1.341 : 1.511,head-0.061,long ? 0.113 : 0.083,0.063,0.62],
-    [0,1.581,head-0.046,0.099,0.073], [0,1.629,head-0.013,0.102,0.116],
-    [0,1.677,head-0.006,0.094,0.106], [0,1.708,head-0.016,0.052,0.064,1.46]);
+  }
   if (style === "cap" && setting === "race") {
     // Six fabric panels rise from the sweatband towards the button.
     form("#ffffff", 6, atRail ? 30 : 18, [0,1.627,head,0.103,0.119,0.54],

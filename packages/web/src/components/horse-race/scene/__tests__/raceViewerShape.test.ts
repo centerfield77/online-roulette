@@ -284,6 +284,26 @@ it.each([true, false])("curves the underside of the jaw back into the throat (de
   geometry.dispose();
 });
 
+it.each(["coat", "paper"] as const)("wraps the terrace %s scarf below the jaw and over the chest", gesture => {
+  const geometry = raceViewerShape(gesture, false);
+  const { surface, position } = geometry.attributes;
+  const sides = new Set<number>();
+  let ends = 0, collar = -Infinity, jacket = -Infinity;
+  for (let i = 0; i < position.count; i++) {
+    const part = surface.getW(i), y = position.getY(i);
+    if (part === 1) jacket = Math.max(jacket, y);
+    if (part !== 5) continue;
+    if (y < 1.16) ends++;
+    if (y > 1.40 && Math.abs(position.getX(i)) > 0.06) sides.add(Math.sign(position.getX(i)));
+    collar = Math.max(collar, y);
+  }
+  expect(sides.size).toBe(2);
+  expect(collar).toBeGreaterThan(jacket);
+  expect(collar).toBeLessThan(1.47);
+  expect(ends).toBeGreaterThan(0);
+  geometry.dispose();
+});
+
 it.each(gestures)("anchors the %s haircut to the skull as the wearer leans forward", gesture => {
   for (const detailed of [true, false]) {
     const geometry = raceViewerShape(gesture,detailed);
