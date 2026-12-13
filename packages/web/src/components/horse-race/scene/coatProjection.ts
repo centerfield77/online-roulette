@@ -133,12 +133,15 @@ export function fitCoatUV(geometry: THREE.BufferGeometry) {
     const throat = 0.035 + 0.47 * smoothstep(u, 0.38, 0.9);
     const blend = smoothstep(along, -0.076, 0.25) * (1 - smoothstep(along, 0.76, 0.98))
       * smoothstep(Math.abs(p.getZ(i)), 0.013, 0.114);
-    // Short hairs fan out over the blade and triceps. Bake the amount
+    // Short hairs fan out over the shoulder and quarters. Bake the amount
     // of angular spread into the spare channel beside the neck UVs so
-    // this broad transition follows the moving shoulder on both sides.
-    const blade = (x - 0.62 + 0.33 * (y - 1.45)) / 0.35, height = (y - 1.45) / 0.46;
-    const nap = (1 - smoothstep(blade * blade + height * height, 0.21, 1.48))
-      * smoothstep(Math.abs(p.getZ(i)), 0.075, 0.212);
+    // both patches stretch with the moving muscle. The shorter spread
+    // over the thigh leaves a glint on the smooth top of the croup.
+    const front = x > 0;
+    const width = front ? (x - 0.62 + 0.33 * (y - 1.45)) / 0.35 : (x + 0.70 + 0.06 * (y - 1.41)) / 0.32;
+    const height = front ? (y - 1.45) / 0.46 : (y - 1.41) / 0.338;
+    const nap = (1 - smoothstep(width * width + height * height, 0.21, 1.48))
+      * smoothstep(Math.abs(p.getZ(i)), 0.075, 0.212) * (front ? 1 : 0.56);
     neck.setXYZW(i, u, lerp(throat, crest, level), blend, nap);
     projection.setXYZW(i, lerp(a[1], b[1], t) / 1536, 1 - v / 1024, weight * (1 - blend), exposure[i]);
   }

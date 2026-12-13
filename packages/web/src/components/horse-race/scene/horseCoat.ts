@@ -252,9 +252,9 @@ const COAT_RELIEF = /* glsl */ `
       vec2 blade = shoulder + vec2(0.84 * shoulder.y * shoulder.y, 0.0);
       float scapula = 0.0056 * ridge(blade, vec2(0.123, 0.245), -0.39)
         + 0.0048 * ridge(shoulder + vec2(0.04, 0.23), vec2(0.118, 0.16), 0.57);
-      float haunch = 0.012 * ridge(thigh - vec2(0.075, 0.095), vec2(0.124, 0.22), 0.34)
-        - 0.006 * ridge(thigh + vec2(0.07, 0.035), vec2(0.047, 0.26), -0.34)
-        + 0.007 * ridge(thigh + vec2(0.145, 0.076), vec2(0.085, 0.20), -0.37);
+      float haunch = 0.009 * ridge(thigh - vec2(0.075, 0.095), vec2(0.141, 0.22), 0.34)
+        - 0.0024 * ridge(thigh + vec2(0.07, 0.035), vec2(0.072, 0.22), -0.34)
+        + 0.0054 * ridge(thigh + vec2(0.145, 0.076), vec2(0.108, 0.18), -0.37);
       // Keep the skin folds aligned with the groove between the two
       // raised bands of muscle, including where it narrows at the jaw.
       float channelX = 1.223 + 0.031 * (uGroom.y - 0.5);
@@ -813,9 +813,9 @@ const COAT_COLOR = /* glsl */ `
 `;
 
 const COAT_ROUGHNESS = /* glsl */ `
-  float shoulderNap = 0.0;
+  float napSpread = 0.0;
   #ifdef COAT_SKIN
-    shoulderNap = vCoatUV.w * (1.0 - fabric);
+    napSpread = vCoatUV.w * (1.0 - fabric);
   #endif
   roughnessFactor += (0.052 * (uGroom.y - 0.5) - 0.032 * coatRelief) * shine;
   roughnessFactor += (coatCloud.r - 0.5) * 0.11 + (hair - 0.5) * 0.14;
@@ -831,7 +831,7 @@ const COAT_ROUGHNESS = /* glsl */ `
     float wetTips = smoothstep(0.41, 0.73, coatGrain.r + 0.52 * fibres.g) * sweatFilm;
     roughnessFactor += shortCoat * shine * (0.077 + 0.127 * sweatFilm - 0.117 * wetTips);
   #endif
-  roughnessFactor += shoulderNap * (0.102 - 0.042 * sweatFilm);
+  roughnessFactor += napSpread * (0.102 - 0.042 * sweatFilm);
   roughnessFactor = mix(roughnessFactor, 0.30, fitting);
   roughnessFactor = mix(roughnessFactor, 0.81, fabric);
 `;
@@ -842,11 +842,12 @@ const COAT_LIGHT = /* glsl */ `
   #if NUM_DIR_LIGHTS > 0
     vec3 peltNormal = normal;
     #ifdef COAT_SKIN
-      // Guard hairs cross the narrow edge of the blade. The reflection
+      // Guard hairs cross the edges of the muscles. The reflection
       // averages that transverse slope while diffuse shading still sees
       // the whole muscle and the smaller veins moving underneath.
-      vec3 acrossBlade = normalize(mat3(viewMatrix) * (vec4(1.0, 0.38, 0.0, 0.0) * uRootInverse).xyz);
-      peltNormal = normalize(normal - acrossBlade * (dot(normal, acrossBlade) * shoulderNap * 0.62));
+      float slopeAcross = vCoatPart.x > 0.0 ? 0.38 : 0.07;
+      vec3 transverse = normalize(mat3(viewMatrix) * (vec4(1.0, slopeAcross, 0.0, 0.0) * uRootInverse).xyz);
+      peltNormal = normalize(normal - transverse * (dot(normal, transverse) * napSpread * 0.62));
     #endif
     vec3 projected = vHairFlow - peltNormal * dot(vHairFlow, peltNormal);
     vec3 flow = projected / max(length(projected), 0.001);
@@ -869,7 +870,7 @@ const COAT_LIGHT = /* glsl */ `
     float gloss = 41.0 + 23.0 * uGroom.z + (19.0 + 45.0 * sweatFilm) * resolved;
     // Spread the solar lobe along both axes. Its peak falls in inverse
     // proportion to its area so broad highlights retain the coat colour.
-    float spread = 1.0 + 1.90 * shoulderNap;
+    float spread = 1.0 + 1.90 * napSpread;
     float strand = exp2(-gloss * (pitch * pitch + 0.35 * crossPitch * crossPitch) / spread) / spread;
     strand *= smoothstep(0.025, 0.32, dot(projected, projected));
     float grazing = pow(1.0 - clamp(dot(normal, viewDir), 0.0, 1.0), 2.5);
@@ -907,7 +908,7 @@ const COAT_LIGHT = /* glsl */ `
       vec3 fibreNormal = normalize(peltNormal + flow * (lay - 0.31 * tilt));
       vec3 light = vec3(0.31, 0.36, 0.42);
       #ifdef ENVMAP_TYPE_CUBE_UV
-        float blur = 0.32 + 0.18 * (1.0 - resolved) - 0.075 * sweatFilm + 0.16 * shoulderNap;
+        float blur = 0.32 + 0.18 * (1.0 - resolved) - 0.075 * sweatFilm + 0.16 * napSpread;
         light = min(getIBLRadiance(viewDir, fibreNormal, blur), vec3(2.5));
       #endif
       vec3 tint = sqrt(max(vec3(0.0), diffuseColor.rgb));
@@ -922,13 +923,13 @@ const COAT_LIGHT = /* glsl */ `
       float sparkle = upper * edge * (0.14 + 0.86 * local * local);
       float exposure = smoothstep(-0.38, 0.17, vCoatUp);
       float guardLight = (0.024 + 0.104 * local + 0.040 * grazing) * sparkle;
-      // On the shoulder a wider range of hair angles sees the sky at
+      // Over large muscles a wider range of hair angles sees the sky at
       // once. Carry the underlying colour through the scattered light.
       float fan = smoothstep(-0.62, 0.29, crest) * (1.0 - 0.68 * smoothstep(0.24, 0.99, crest));
-      guardLight = mix(guardLight, fan * (0.017 + 0.036 * local + 0.020 * grazing), shoulderNap);
-      light *= mix(vec3(1.0), vec3(0.69) + 0.88 * tint, shoulderNap);
+      guardLight = mix(guardLight, fan * (0.017 + 0.036 * local + 0.020 * grazing), napSpread);
+      light *= mix(vec3(1.0), vec3(0.69) + 0.88 * tint, napSpread);
       vec3 undercoat = (0.20 + tint) * (0.004 + 0.011 * broad) * (1.0 - lit * 0.55);
-      vec3 fibresLit = ((0.015 - 0.005 * shoulderNap) * upper + guardLight) * light + undercoat;
+      vec3 fibresLit = ((0.015 - 0.005 * napSpread) * upper + guardLight) * light + undercoat;
       ambient = mix(ambient, fibresLit, exposure * (0.50 + 0.43 * shortCoat));
       // At a grazing angle the tips pick up diffuse skylight even
       // when the underlying skin reflects the darker horizon.

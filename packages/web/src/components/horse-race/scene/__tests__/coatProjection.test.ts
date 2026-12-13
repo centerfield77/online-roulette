@@ -63,6 +63,20 @@ it("spreads highlights along both shoulder blades but not over the chest, limbs 
   mesh.dispose();
 });
 
+it("softens the gluteal groove on both sides while keeping the croup and hock glossy", () => {
+  const mesh = new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute([
+    -0.70, 1.41, 0.32, -0.70, 1.41, -0.32, -0.70, 1.82, 0.10,
+    -0.67, 0.75, 0.20, -0.63, 1.55, 0.28, 0.62, 1.45, 0.28,
+  ], 3));
+  const spread = fitCoatUV(mesh).getAttribute("neckProjection");
+  expect(spread.getW(0)).toBe(spread.getW(1));
+  expect(spread.getW(4)).toBeGreaterThan(0);
+  expect(spread.getW(0)).toBeLessThan(spread.getW(5));
+  expect(spread.getW(2)).toBeCloseTo(0, 5);
+  expect(spread.getW(3)).toBe(0);
+  mesh.dispose();
+});
+
 it("blends the shoulder into the throat without double exposing the two plates", () => {
   const mesh = new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute([
     0.12, 1.42, 0.32, 0.78, 1.58, 0.24, 1.07, 1.91, 0.18, 1.07, 1.91, -0.18,
