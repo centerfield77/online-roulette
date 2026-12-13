@@ -3,7 +3,7 @@ import { PATROL_TOWER_X } from "./courseProps";
 import { DIRT_HALF_WIDTH, NAKAYAMA_DIRT, NAKAYAMA_OUTER, nearestCoursePoint, tracksideOffset, type CoursePath } from "../../../utils/trackPath";
 import { patrolTowerShade } from "./sceneryShade";
 import { TRACK, COURSE_END, COURSE_START, FINISH_X, POND, STANDS, TRACK_HALF_WIDTH, sceneryGroundY, trackMatrix, VISION_BASE } from "./environment";
-import { createExtrasTextures } from "./extrasTextures";
+import { createExtrasTextures, mapAmbulanceGlass } from "./extrasTextures";
 import type { ClothFlags } from "./clothFlag";
 import { createFlagDepthMaterial, createFlagMaterial, createFlagUniforms, type FlagUniforms } from "./flag";
 import { createLeafTips } from "./paddockFlowers";
@@ -103,6 +103,7 @@ export const loadCourseExtraModels = async (): Promise<CourseExtraModels> => {
         flat.dispose();
       }
       if (name === "FlowerBed" && part.materialName === "Concrete") shadePlanter(part.geometry);
+      if (name === "Ambulance" && part.materialName === "Glass") mapAmbulanceGlass(part.geometry);
       // 側面の塗装の面は、glTF の UV（画像の上が v = 0）を Canvas のテクスチャ（下が v = 0）に合わせて縦に反転しておく
       const uv = part.geometry.getAttribute("uv") as THREE.BufferAttribute | undefined;
       const isLivery = part.materialName.startsWith("Livery");
@@ -320,13 +321,13 @@ export const createFoliageMaterial = (uniforms: CourseUniforms, foliage: THREE.D
   createDetailMaterial(uniforms, foliage, FOLIAGE, { map, roughness: 0.9 });
 
 /** Keep the painted panels, decals and glass in the same light as the sky. */
-function reflectVehicleSky(material: THREE.Material, uniforms: CourseUniforms, glass: boolean) {
+function reflectVehicleSky(material: THREE.Material, uniforms: CourseUniforms, glass: number) {
   const base = material.onBeforeCompile.bind(material);
   const key = material.customProgramCacheKey();
   material.customProgramCacheKey = () => key + "-vehicle";
   material.onBeforeCompile = (shader, renderer) => {
     base(shader, renderer);
-    Object.assign(shader.uniforms, uniforms, { uGlass: { value: glass ? 1 : 0 } });
+    Object.assign(shader.uniforms, uniforms, { uGlass: { value: glass } });
     shader.vertexShader = "varying float vPanelHeight;\n" + shader.vertexShader.replace("#include <begin_vertex>",
       "#include <begin_vertex>\n vPanelHeight = position.y;");
     shader.fragmentShader = "varying float vPanelHeight;\nuniform float uGlass;\n" + COURSE_UNIFORMS_GLSL + SKY_GLSL +
@@ -845,7 +846,8 @@ export class CourseExtras {
     // 側面の塗装は車両ごとに絵が違う
     const vehicle = this.models.nodes.get(node)?.parts.some(p => p.materialName === "Tire");
     const isHorseAmbulance = node === "HorseAmbulance";
-    const specific = name.startsWith("Livery") || isHorseAmbulance || node === "HedgeSegment"
+    const ambulanceGlass = node === "Ambulance" && name === "Glass";
+    const specific = name.startsWith("Livery") || isHorseAmbulance || ambulanceGlass || node === "HedgeSegment"
       || (node === "FlowerBed" && name === "Concrete");
     const key = specific ? `${node}:${name}` : vehicle ? `vehicle:${name}` : name;
     const cached = this.materials.get(key);
@@ -868,7 +870,10 @@ export class CourseExtras {
         material = createRustyMetalMaterial({ paint: "#9ea3a8", rust: 0.2, scale: 1.2, roughness: 0.5, metalness: 0.4 });
         break;
       case "Glass":
-        material = new THREE.MeshStandardMaterial({ color: vehicle ? "#293d48" : "#3e5266", roughness: 0.12, metalness: 0.1 });
+        material = new THREE.MeshStandardMaterial({
+          color: ambulanceGlass ? "#ffffff" : vehicle ? "#293d48" : "#3e5266",
+          map: ambulanceGlass ? this.textures.ambulanceLivery : null, roughness: 0.12, metalness: 0.1,
+        });
         break;
       case "Coachwork":
         material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.39, metalness: 0.09 });
@@ -945,7 +950,9 @@ export class CourseExtras {
     }
     if (vehicle && material instanceof THREE.MeshStandardMaterial) {
       if (isHorseAmbulance && name.startsWith("Livery")) material.color.set("#dde0db");
-      reflectVehicleSky(material, this.uniforms, name === "Glass" || name === "CabGlass");
+      // Leave the seat silhouette visible through the tinted windows.
+      const glass = ambulanceGlass ? 0.39 : name === "Glass" || name === "CabGlass" ? 1 : 0;
+      reflectVehicleSky(material, this.uniforms, glass);
     }
     this.materials.set(key, this.track(material));
     return material;
