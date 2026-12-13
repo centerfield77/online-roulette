@@ -83,7 +83,9 @@ export class TurfContact {
   }
 
   private press(cx: number, cz: number, ax: number, az: number, bx: number, bz: number, pressure: number) {
-    const dx = Math.abs(ax) + Math.abs(bx), dz = Math.abs(az) + Math.abs(bz);
+    // The exact axis-aligned bounds of the ellipse save almost half
+    // the texel visits for a diagonal body.
+    const dx = Math.sqrt(ax * ax + bx * bx), dz = Math.sqrt(az * az + bz * bz);
     const det = ax * bz - az * bx;
     if (Math.abs(det) < 1e-6) return;
     const x0 = Math.max(1, Math.ceil(cx - dx)), x1 = Math.min(SIZE - 2, Math.floor(cx + dx));
@@ -92,9 +94,10 @@ export class TurfContact {
     const weight = pressure * THREE.MathUtils.smoothstep(Math.min(cx, cz, SIZE - cx, SIZE - cz), 0, SCALE * 2);
     if (weight <= 0) return;
     for (let v = z0; v <= z1; v++) {
+      const xTerm = (v - cz) * bx, zTerm = (v - cz) * ax;
       for (let u = x0; u <= x1; u++) {
-        const a = ((u - cx) * bz - (v - cz) * bx) / det;
-        const b = ((v - cz) * ax - (u - cx) * az) / det;
+        const a = ((u - cx) * bz - xTerm) / det;
+        const b = (zTerm - (u - cx) * az) / det;
         const falloff = 1 - a * a - b * b;
         if (falloff <= 0) continue;
         const pixel = v * SIZE + u;

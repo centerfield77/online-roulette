@@ -278,6 +278,18 @@ const BLADE_VERTEX = /* glsl */ `
   float coverage = margin * (1.0 - smoothstep(0.35, 1.0, fromCenter)) * (1.0 - step(endOfGrass, root.x));
   vec2 forward;
   vec3 anchor = trackToWorld(vec3(root.x, 0.0, root.y), forward);
+  // The moving field has no static bounds. Cull a whole tuft before
+  // fetching its growth, wear and contact maps. All four vertices use
+  // the same anchor. Half the fan spans at most 0.5 * 19.6 * 1.12
+  // widths. The nap (<= 3.11 lengths) and height together fit within
+  // 3.5 lengths, plus wind and the buried base.
+  vec4 clip = projectionMatrix * (modelViewMatrix * vec4(anchor, 1.0));
+  float reach = 11.0 * uBladeWidth + 1.52 * uBladeHeight * (3.5 + 0.255 * uWindStrength) + 0.006;
+  vec2 lens = abs(vec2(projectionMatrix[0][0], projectionMatrix[1][1])) + abs(projectionMatrix[2].xy);
+  if (coverage == 0.0 || any(greaterThan(abs(clip.xy), clip.w + reach * (lens + 1.0)))) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    return;
+  }
   // Carry changes in grass growth from the surface up through the leaves.
   vec3 patchGrowth = turfPatch(anchor.xz);
   float clump = rootCover(patchGrowth);

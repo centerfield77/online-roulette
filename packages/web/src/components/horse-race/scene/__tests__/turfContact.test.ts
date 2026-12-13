@@ -30,6 +30,28 @@ it("projects the same yawed contact onto the grass and keeps it fixed as the pat
   patch.texture.dispose();
 });
 
+it("retains both tips of a long diagonal shadow in the grass map", () => {
+  const contacts = new GroundContact(), patch = new TurfContact();
+  const c = Math.SQRT1_2;
+  contacts.ellipse(0, 0, 0, c, c, 4, 0.75, 0.48);
+  patch.update(contacts, 0, 0, 0);
+  const { data, width } = patch.texture.image;
+  const scale = width * patch.transform.z;
+  let error = 0;
+  for (let v = -32; v < 32; v++) {
+    for (let u = -32; u < 32; u++) {
+      const along = (u - v) * c / (scale * 2);
+      const across = (u + v + 1) * c / (scale * 0.375);
+      const pressure = 255 * 0.48 * Math.max(0, 1 - along * along - across * across);
+      const index = (width / 2 + v) * width + width / 2 + u;
+      error = Math.max(error, Math.abs(data[index] - pressure));
+    }
+  }
+  expect(error).toBeLessThanOrEqual(1);
+  contacts.dispose();
+  patch.texture.dispose();
+});
+
 it("keeps outlying horses from casting an infinitely clamped streak at the patch edge", () => {
   const contacts = new GroundContact(), patch = new TurfContact();
   contacts.begin();
