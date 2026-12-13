@@ -466,7 +466,7 @@ function aperturePattern(samples: number) {
   for (let i = 0; i < samples; i++) {
     const radius = Math.sqrt((i + 0.5) / samples);
     pattern.set([radius * Math.cos(i * 2.39996), radius * Math.sin(i * 2.39996),
-      radius, ((i * 7) % samples + 0.06) / samples], i * 4);
+      radius, ((i * 7) % samples + 0.5) / samples], i * 4);
   }
   return pattern;
 }
@@ -640,18 +640,30 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
     // samples across neighbours. Keep the pattern fixed in sensor space
     // so paused backgrounds and locked off shots never shimmer.
     float noise = fract(52.982 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-    float rotation = 6.2831853 * noise;
+    // Near focus a full turn of the pupil between adjacent pixels leaves
+    // a mesh pattern on moving hooves and narrow posts. Keep the shutter
+    // strata nearly uniform here and open up the jitter for distant bokeh.
+    float defocus = smoothstep(0.5, 3.5, coc / pixel);
+    float rotation = 6.2831853 * mix(0.5, noise, 0.14 + 0.86 * defocus);
+    float jitter = (noise - 0.5) * (0.12 + 0.56 * defocus) / ${samples}.0;
     vec2 rot = vec2(cos(rotation), sin(rotation));
     mat2 pupil = mat2(rot, vec2(-rot.y, rot.x));
+    // For a long streak, sample the aperture mainly across its width.
+    // Jitter along the path would clump several shutter times together.
+    vec2 axis = velocity * vec2(uAspect, 1.0) / max(motion, 0.00001);
+    float streak = smoothstep(2.0, 8.0, motion / max(pixel, coc));
+    float rolling = distal * smoothstep(2.5, 6.5, footprint);
     float weightSum = mix(1.0, 0.14, smoothstep(0.65, 3.2, footprint));
     vec3 sum = center * weightSum;
     for (int i = 0; i < ${samples}; i++) {
       vec4 stratum = uAperture[i];
       // Decouple pupil radius from shutter time: a growing spiral along a
       // pan smears one side of the highlight and leaves the other sharp.
-      float along = stratum.w + noise * (0.88 / ${samples}.0) - 0.5;
+      float along = stratum.w - 0.5 + jitter;
       float radius = stratum.z * coc;
-      vec2 offset = velocity * along + pupil * stratum.xy * coc / vec2(uAspect, 1.0);
+      vec2 spread = pupil * stratum.xy;
+      spread -= axis * dot(spread, axis) * (streak * 0.94);
+      vec2 offset = velocity * along + spread * coc / vec2(uAspect, 1.0);
       vec2 sampleUv = clamp(vUv + offset, vec2(0.001), vec2(0.999));
       float sampleDepth = texture2D(tDepth, sampleUv).x;
       vec4 tap = texture2D(tColor, sampleUv);
@@ -672,6 +684,9 @@ const BLUR_FRAGMENT = (samples: number) => /* glsl */ `
         // passingRail. Do not expose it a second time along the leg.
         weight = mix(weight, 1.0 - runner, sweepingRails * coverage);
       }
+      // A rolling toe changes direction within the exposure. Taper its
+      // two endpoints and the grass visible beyond the moving shoe.
+      weight *= 1.0 - rolling * (0.39 * smoothstep(0.21, 0.5, abs(along)) + 0.32 * smoothstep(0.8, 2.4, -dz));
       sum += tap.rgb * weight;
       weightSum += weight;
     }

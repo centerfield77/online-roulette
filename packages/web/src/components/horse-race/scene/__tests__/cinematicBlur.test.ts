@@ -9,6 +9,17 @@ jest.mock("three/examples/jsm/postprocessing/Pass.js", () => ({
   },
 }));
 
+it.each([10, 16])("露光を等分した各区間の中央に1点ずつ置き、進行方向に偏らせない（%i点）", samples => {
+  const depth = new THREE.Texture();
+  const pass = new CinematicBlurPass(new THREE.PerspectiveCamera(), depth, samples);
+  const pattern: Float32Array = pass["material"].uniforms.uAperture.value;
+  const times = Array.from(pattern.filter((_, i) => i % 4 === 3)).sort((a, b) => a - b);
+  expect(times).toHaveLength(samples);
+  times.forEach((t, i) => expect(t).toBeCloseTo((i + 0.5) / samples, 6));
+  pass.dispose();
+  depth.dispose();
+});
+
 it.each([10, 16])("追走中の露光は描画間隔に追従し、カット時には軌跡も履歴も消す（%i点）", samples => {
   const camera = new THREE.PerspectiveCamera(6, 16 / 9, 0.1, 900);
   const depth = new THREE.Texture();
