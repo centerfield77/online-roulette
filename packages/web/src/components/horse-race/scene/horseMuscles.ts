@@ -404,13 +404,15 @@ const hockProfile: Fibre[] = [
 const fetlockProfile: Fibre[] = [
   // Continue the flat dorsal face down across the rounded joint.
   [0.056, 0.136, 0, 0.052, 0.082, 0.093, -0.24, -0.011, 0, 0],
-  // A pair of low pads behind the joint, with a hollow above them.
-  [-0.060, 0.134, 0, 0.046, 0.045, 0.078, 0.14, -0.006, 0.001, 0],
+  // The flexor lies over the paired sesamoids, following a continuous
+  // curve down the back rather than dipping between joint and tendon.
+  [-0.064, 0.132, 0, 0.054, 0.044, 0.077, 0.14, 0.002, 0.001, 0],
+  [-0.053, 0.181, 0, 0.047, 0.055, 0.065, 0.23, -0.006, 0, 0],
   [-0.043, 0.142, 0.041, 0.036, 0.047, 0.040, 0.23, -0.002, 0, 0.006],
   [-0.020, 0.183, 0.043, 0.026, 0.068, 0.031, 0.14, 0, 0, -0.005],
   // The flexor turns under the sesamoids. Pull the pastern in on
   // either side, ending above the point where the shoe takes over.
-  [-0.044, 0.087, 0, 0.044, 0.033, 0.081, -0.61, 0.010, 0, 0],
+  [-0.044, 0.087, 0, 0.044, 0.033, 0.081, -0.61, 0.008, 0, 0],
   [0.074, 0.087, 0, 0.046, 0.037, 0.085, -0.64, -0.005, 0, 0],
   [0.013, 0.088, 0.045, 0.075, 0.037, 0.044, -0.56, 0, 0, -0.0045],
 ];
@@ -691,12 +693,12 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
         const upper = pack((1 - cap) * share);
         indices.setXYZW(i, (face < 0 ? 26 : 18) + leg, 2 + 3 * leg, 3 + 3 * leg, 0);
         weights.setXYZW(i, cap, upper, Math.max(0, 1 - cap - upper), 0);
-      } else if (y > 0.09 && y < 0.246) {
-        // The fetlock flexes in both directions. Round the knuckle
-        // without moving the hoof wall, which follows only the shoe.
-        const distance = y - 0.145;
-        const cap = pack(0.64 * (1 - smoothstep(Math.abs(distance), 0, distance < 0 ? 0.055 : 0.101)));
-        const lower = pack((1 - cap) * smoothstep(y, 0.09, 0.245));
+      } else if (y > 0.079 && y < 0.246) {
+        // Centre the roll on the sesamoids. The tendon just above
+        // them stays with the cannon as the pastern folds back.
+        const distance = y - 0.137;
+        const cap = pack(0.69 * (1 - smoothstep(Math.abs(distance), 0, distance < 0 ? 0.058 : 0.072)));
+        const lower = pack((1 - cap) * smoothstep(y, 0.084, 0.211));
         indices.setXYZW(i, 22 + leg, 3 + 3 * leg, 4 + 3 * leg, 0);
         weights.setXYZW(i, cap, lower, Math.max(0, 1 - cap - lower), 0);
       }

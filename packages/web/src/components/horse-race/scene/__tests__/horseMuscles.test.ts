@@ -435,7 +435,10 @@ it.each([0, 1, 2, 3])("narrows the pastern below the sesamoids and braces both s
   shapeRacehorse(skin);
   const load = skin.morphAttributes.position![leg], turn = skin.morphAttributes.normal![leg];
   const loaded = (i: number) => new THREE.Vector3().fromBufferAttribute(p, i).add(new THREE.Vector3().fromBufferAttribute(load, i));
-  expect(p.getX(2)).toBeLessThan(x - 0.068);
+  // A low pad behind the joint, continuous with the flexor above it.
+  expect(p.getX(2)).toBeLessThan(x - 0.060);
+  expect(p.getX(2)).toBeGreaterThan(x - 0.069);
+  expect(p.getX(5) - p.getX(2)).toBeLessThan(0.025);
   expect(p.getX(3)).toBeLessThan(x + 0.050);
   expect(p.getX(4)).toBeGreaterThan(x - 0.034);
   expect(load.getX(5)).toBeLessThan(-0.004);
@@ -448,6 +451,45 @@ it.each([0, 1, 2, 3])("narrows the pastern below the sesamoids and braces both s
     const expected = loaded(i + 2).sub(loaded(i + 1)).cross(loaded(i + 4).sub(loaded(i + 3))).normalize().multiplyScalar(side);
     const actual = new THREE.Vector3().fromBufferAttribute(n, i).add(new THREE.Vector3().fromBufferAttribute(turn, i));
     expect(actual.distanceTo(expected)).toBeLessThan(0.001);
+  }
+  skin.dispose();
+});
+
+it.each([0, 3])("keeps a continuous tendon over the back of the folded fetlock on leg %i", leg => {
+  const x = leg === 0 ? -0.64 : 0.62, z = leg === 0 ? -0.23 : 0.225;
+  const profile = [
+    [0.070, -0.030], [0.130, -0.067], [0.145, -0.067], [0.157, -0.066],
+    [0.174, -0.057], [0.183, -0.052], [0.196, -0.049], [0.210, -0.047],
+  ];
+  const p = new THREE.Float32BufferAttribute(profile.flatMap(([y, dx]) => [x + dx, y, z]), 3);
+  const n = new THREE.Float32BufferAttribute(p.count * 3, 3);
+  const ids = new THREE.Uint8BufferAttribute(p.count * 4, 4);
+  const w = new THREE.Uint8BufferAttribute(p.count * 4, 4, true);
+  const cannon = 3 + 3 * leg;
+  for (let i = 0; i < p.count; i++) {
+    n.setX(i, -1);
+    ids.setXYZW(i, 0, cannon - 1, cannon, cannon + 1);
+    const foot = Number(p.getY(i) < 0.14);
+    w.setXYZW(i, 0, 0, 1 - foot, foot);
+  }
+  const skin = new THREE.BufferGeometry().setAttribute("position", p).setAttribute("normal", n)
+    .setAttribute("skinIndex", ids).setAttribute("skinWeight", w);
+  shapeRacehorse(skin);
+  expect(w.getW(0)).toBe(1);
+  expect(w.getY(p.count - 1)).toBeGreaterThan(0.99);
+  // Project the packed skin onto the bisector of the cannon and pastern.
+  // A dip in the profile here cuts a V into the silhouette during swing.
+  for (const bend of [-1, -1.3]) {
+    const back = profile.map((_, i) => {
+      let u = 0;
+      for (let j = 0; j < 4; j++) {
+        const bone = ids.getComponent(i, j);
+        const t = bone === 22 + leg ? 0 : bone === cannon ? -bend / 2 : bend / 2;
+        u += w.getComponent(i, j) * ((p.getX(i) - x) * Math.cos(t) - (p.getY(i) - 0.14) * Math.sin(t));
+      }
+      return u;
+    });
+    expect(Math.max(...back.slice(2, 7)) - back[1]).toBeLessThan(0.0065);
   }
   skin.dispose();
 });
