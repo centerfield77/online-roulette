@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { centroidColors } from "./centroidColors";
-import { chaseShrubs } from "./infieldLayout";
+import { bankBranches, chaseShrubs } from "./infieldLayout";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 import type { CourseUniforms } from "./surfaceCommon";
 
@@ -55,15 +55,19 @@ export function createPondBank(
   }
   // Pruned evergreen crowns have a short flat skirt, broad shoulders and
   // small protruding sprays.
-  const skirt = [[-0.28, 0.68, 0.21], [0.055, 0.93, 0.43], [0.24, 1.04, 0.76],
-    [0.48, 1, 0.92], [0.74, 0.88, 1.10], [0.90, 0.68, 1.21], [0.98, 0.36, 1.16]];
+  const crown = [[-0.28, 0.61, 0.21], [0.055, 0.81, 0.34], [0.24, 1.04, 0.69],
+    [0.48, 1, 0.94], [0.74, 0.88, 1.12], [0.90, 0.67, 1.21], [0.98, 0.34, 1.16]];
+  // Spend the two intermediate rings of each smaller dome on a separate
+  // low shoot. Its outline breaks up the continuous dark base of the row.
+  const bough = [crown[0], crown[1], crown[2], crown[4], crown[6]];
   function branch(x: number, z: number, radius: number, h: number, ground: number, sides: number) {
+    const skirt = sides === 12 ? crown : bough;
     const base = positions.length / 3;
     const maturity = Math.sin(x * 1.61 + z);
     const green = maturity > 0.45 ? 0x53612b : maturity < -0.53 ? 0x324d33 : 0x40572c;
     // A main stem and two or three spreading limbs. Keep the same lobes
     // through successive rings so the recesses read as gaps between limbs.
-    const lean = -0.18 * maturity;
+    const lean = -0.27 * maturity;
     for (let j = 0; j < skirt.length; j++) {
       const [up, width, light] = skirt[j];
       for (let i = 0; i < sides; i++) {
@@ -73,11 +77,11 @@ export function createPondBank(
         // Fan the oldest branches over the ground and keep a younger
         // upright tuft on the opposite shoulder of each crown.
         const fan = Math.cos(a) * maturity;
-        const r = radius * width * (1 + 0.17 * limb + 0.05 * shoot);
+        const r = radius * width * (1 + 0.22 * limb + 0.085 * shoot);
         // The lower branch reaches beyond the upright leader. Carry a
         // continuous hollow up to the fork instead of pinching the root.
         const fork = 0.5 + 0.5 * Math.cos(3 * a + z * 1.39);
-        const lift = up * (1 - 0.16 * fan + 0.14 * limb - 0.14 * fork) + 0.035 * shoot;
+        const lift = up * (1 - 0.21 * fan + 0.19 * limb - 0.19 * fork) + 0.049 * shoot;
         const dx = r * Math.cos(a) * (1 + 0.12 * fan) + radius * lean * up;
         vertex(x + dx, ground + h * lift, z + 0.92 * r * Math.sin(a),
           green, light * (1 + 0.42 * limb + 0.17 * shoot - 0.25 * fork - 0.10 * fan));
@@ -96,9 +100,9 @@ export function createPondBank(
         const k = 3 * (base + j * sides + i);
         const px = positions[k], py = positions[k + 1], pz = positions[k + 2];
         const a = 2 * Math.PI * i / sides + 0.43 * Math.sin(k * 2.31);
-        const breadth = 0.17 + 0.084 * Math.sin(k * 2.31);
-        const rise = 0.084 + 0.074 * Math.cos(k * 1.87);
-        const out = j < 3 ? 0.33 : 0.14;
+        const breadth = Math.min(radius, 1) * (0.16 + 0.091 * Math.sin(k * 2.31));
+        const rise = Math.min(h, 1) * (0.105 + 0.08 * Math.cos(k * 1.87));
+        const out = Math.min(radius, 1) * (j < 3 ? 0.32 : 0.19);
         const rx = Math.cos(a), rz = Math.sin(a);
         const first = positions.length / 3;
         const light = (0.86 + 0.38 * Math.cos(x + k)) * skirt[j][2];
@@ -111,15 +115,15 @@ export function createPondBank(
       }
     }
   }
-  function shrub(x: number, z: number, radius: number, h: number, ground: number, spread: number) {
-    // Split the original ring budget between the upright growth and a
-    // lower branch. The latter overlaps the root but has its own crest.
-    const side = Math.sign(Math.sin(x * 1.61 + z));
-    const offset = side * radius * (spread - 1);
-    branch(x - offset * 0.59, z, radius, h, ground, 12);
-    branch(x + offset, z - 0.28 * radius, radius * 0.79, h * (0.56 + 0.15 * Math.cos(z + x)), ground, 8);
+  function shrub(x: number, z: number, radius: number, h: number, spread: number, onLip = false) {
+    const limbs = bankBranches(x, z, radius, h, spread, !onLip || z < pond.z - 0.35 * pond.radiusZ);
+    limbs.forEach((limb, i) => {
+      const bed = onLip ? 0.01 : groundAt(limb.x, limb.z);
+      branch(limb.x, limb.z, limb.radius, limb.height, bed, i === 0 ? 12 : i === 1 ? 8 : 6);
+    });
+    return limbs;
   }
-  for (const { x, z, radius, height, spread } of chaseShrubs) shrub(x, z, radius, height, groundAt(x, z), spread);
+  for (const { x, z, radius, height, spread } of chaseShrubs) shrub(x, z, radius, height, spread);
   for (let i = 0; i < 60; i++) {
     const a = 2 * Math.PI * i / 60;
     const x = pond.x + pond.radiusX * Math.cos(a), z = pond.z + pond.radiusZ * Math.sin(a);
@@ -131,14 +135,17 @@ export function createPondBank(
     // Keep the narrower ends inside the earthwork by shortening the limbs.
     const spread = 1.04 + 0.76 * Math.sin(a) ** 2;
     const radius = 1.41 + 0.33 * Math.sin(i * 3.76);
-    shrub(x, z, radius, 0.81 + 0.43 * patch, 0.01, spread);
+    const limbs = shrub(x, z, radius, 0.81 + 0.43 * patch, spread, true);
     // The pond lip has its own geometry above the course shadow texture.
     // Bake the contact into the grass rings, excluding the cut by the water.
     for (let j = 0; j < count; j++) {
       for (let row = 4; row < rows; row++) {
         const k = 3 * (rows * j + row);
-        const dx = (positions[k] - x) / spread, dz = positions[k + 2] - z;
-        const distance = (dx * dx + dz * dz) / (radius * radius);
+        let distance = Infinity;
+        for (const limb of limbs) {
+          const dx = positions[k] - limb.x, dz = positions[k + 2] - limb.z;
+          distance = Math.min(distance, (dx * dx + dz * dz) / (limb.radius * limb.radius));
+        }
         if (distance > 2.9) continue;
         const shade = 0.28 + 0.72 * THREE.MathUtils.smoothstep(distance, 0.22, 2.9);
         colors[k] *= shade;
@@ -174,12 +181,17 @@ export function createPondBank(
         vec2 row = mat2(0.83, 0.56, -0.56, 0.83) * vBank.xz;
         vec3 growth = noise3(vec3(row * vec2(0.53, 0.71), vBank.y * 1.14)).rgb - 0.5;
         float detail = 1.0 - smoothstep(0.018, 0.11, length(fwidth(vBank)));
-        float exposed = smoothstep(-0.21, 0.34, growth.x - 0.51 * growth.z);
+        // Larger sprays overlap around shaded forks. Resolve those
+        // hollows after the individual tips merge in a tracking shot.
+        vec3 spray = noise3(vec3(row * vec2(0.13, 0.18), vBank.y * 0.27)).rgb - 0.5;
+        float hollow = smoothstep(-0.18, 0.25, spray.z - 0.57 * spray.x + 0.28 * growth.z);
+        float exposed = smoothstep(-0.21, 0.34, growth.x - 0.51 * growth.z + 0.43 * spray.x);
         diffuseColor.rgb *= mix(vec3(0.54, 0.64, 0.82), vec3(1.46, 1.32, 1.13), exposed)
+          * (1.21 - 0.55 * hollow)
           * (1.0 + 0.86 * growth.y * detail) * (1.0 - 0.24 * uWetness);
       `).replace("#include <roughnessmap_fragment>", `
         #include <roughnessmap_fragment>
-        roughnessFactor -= exposed * (0.12 + 0.27 * uWetness);
+        roughnessFactor -= exposed * (1.0 - hollow) * (0.12 + 0.21 * uWetness);
       `);
   };
   const mesh = new THREE.Mesh(geometry, material);

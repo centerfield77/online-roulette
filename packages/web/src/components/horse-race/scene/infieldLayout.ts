@@ -38,6 +38,28 @@ export const chaseShrubs = [[82, 9], [116, 13], [159, 5]].flatMap(([start, count
     };
   })
 );
+// Anchor the shadow of each limb below its leaves, including the shorter
+// growth facing the home cameras. Leave the opposite shoreline open.
+export function bankBranches(x: number, z: number, radius: number, height: number, spread: number, lowShoot = true) {
+  const side = Math.sign(Math.sin(x * 1.61 + z));
+  const offset = side * radius * (spread - 1);
+  const limbs = [
+    { x: x - offset * 0.59, z, radius, height },
+    { x: x + offset, z: z - 0.28 * radius, radius: radius * 0.79,
+      height: height * (0.56 + 0.15 * Math.cos(z + x)) },
+  ];
+  if (lowShoot) {
+    const reach = Math.sin(x * 0.74 + z * 1.31);
+    limbs.push({
+      x: x + radius * (0.53 * reach - 0.29 * side),
+      z: z - radius * (0.82 + 0.17 * reach),
+      radius: radius * (0.50 + 0.11 * Math.cos(x + 4 * z)),
+      height: height * (0.38 - 0.14 * reach),
+    });
+  }
+  return limbs;
+}
+
 // The folded covers and their shade share the same gaps at the crossings.
 export const vergeCoverRuns = [[-44, -28], [-8, 7], [24, 42], [54, 99], [111, 153], [167, 194], [236, 248]] as const;
 export const vergeCoverOffset = 1.04;
@@ -190,14 +212,14 @@ export function infieldMap(trees: readonly Planting[], sun: { x: number; y: numb
   // crown in the same direction as the real-time shadows near the runners.
   const dx = -sun.x / sun.y, dz = -sun.z / sun.y;
   for (const { x, z, radius, height, spread } of chaseShrubs) {
-    mark(x, z, radius * 1.5, 1, 0.96, 0.49);
-    // The older, spreading side of the crown casts a shorter shadow.
-    for (const side of [-1, 1]) {
-      const reach = side * Math.sin(x * 1.61 + z);
-      const h = height * (0.67 - 0.23 * reach);
-      const limb = side * radius * spread * 0.61;
-      mark(x + limb, z, radius * 1.12, 1, 0.79, 0.49);
-      mark(x + dx * h + limb, z + dz * h, radius * 1.03, 1, 0.66, 0.55);
+    // A soft falloff across the lawn surrounds a tighter contact under
+    // each bough. Do not cast a full-height shadow from a low shoot.
+    mark(x, z, radius * 2.3, 1, 0.29, 0.38);
+    mark(x, z, radius * 1.26, 1, 0.94, 0.55);
+    for (const limb of bankBranches(x, z, radius, height, spread)) {
+      const r = limb.radius, h = limb.height;
+      mark(limb.x, limb.z, r * 1.62 + 0.21, 1, 0.96, 0.46);
+      mark(limb.x + dx * h, limb.z + dz * h, r * 1.46, 1, 0.68, 0.48);
     }
   }
   for (let s = bankRail.from; s <= bankRail.to; s += chaseSegment) {

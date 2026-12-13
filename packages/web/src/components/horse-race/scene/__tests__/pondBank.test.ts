@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { chaseOffset, chaseRailAt, chaseShrubs, infieldMap, mapArea, serviceOffset, serviceSpurs } from "../infieldLayout";
+import { bankBranches, chaseOffset, chaseRailAt, chaseShrubs, infieldMap, mapArea, serviceOffset, serviceSpurs } from "../infieldLayout";
 import { createPondBank, shoreRadius } from "../pondBank";
 import { createCourseUniforms } from "../surfaceCommon";
 import { NAKAYAMA_DIRT } from "../../../../utils/trackPath";
@@ -37,12 +37,23 @@ it("keeps the wet bank inside the water disc and beds the outside into the slopi
 
 it("keeps the vehicle entrances clear and shades the clipped shrubs at their actual roots", () => {
   const pixels = infieldMap([], { x: 0.4, y: 1, z: 0.3 });
-  for (const {x, z, radius} of chaseShrubs) {
+  for (const {x, z, radius, height, spread} of chaseShrubs) {
     const col = Math.floor((x - mapArea.x) * mapArea.scale);
     const row = Math.floor((z - mapArea.z) * mapArea.scale);
     const offset = (row * mapArea.width + col) * 2;
     expect(pixels[offset]).toBe(0);
     expect(pixels[offset + 1]).toBeGreaterThan(170);
+    // The spreading bough and the low shoot each have their own
+    // contact, even when they reach beyond the main root's shadow.
+    const limbs = bankBranches(x, z, radius, height, spread);
+    expect(limbs).toHaveLength(3);
+    for (const limb of limbs) {
+      const u = Math.floor((limb.x - mapArea.x) * mapArea.scale);
+      const v = Math.floor((limb.z - mapArea.z) * mapArea.scale);
+      const base = (v * mapArea.width + u) * 2;
+      expect(pixels[base]).toBe(0);
+      expect(pixels[base + 1]).toBeGreaterThan(200);
+    }
     const p = NAKAYAMA_DIRT.pointAt(x, serviceOffset);
     expect(z - p.z - radius).toBeGreaterThan(4);
   }

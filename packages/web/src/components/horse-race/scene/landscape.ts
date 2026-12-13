@@ -57,6 +57,7 @@ export const createHillMaterial = (detail: THREE.Data3DTexture) => {
 const GROUND_COLOR = /* glsl */ `
   float grassHeight = 0.0;
   float grassMask = 0.0;
+  float lawnSky = 1.0;
   {
     vec3 p = vLandWorld;
     if (all(lessThan(abs(p.xz - uPaddockFloor.xy), uPaddockFloor.zw))) discard;
@@ -66,6 +67,12 @@ const GROUND_COLOR = /* glsl */ `
       vec2 patchiness = field.growth;
       grassHeight = field.height;
       vec2 plan = texture2D(uGroundPlan, (p.xz - uPlanArea.xy) / uPlanArea.zw).rg;
+      // Nearby boughs block the wet lawn's view of the sky. In a
+      // low tracking shot a uniform reflection washes out their contact
+      // even when the diffuse grass is in shade. Use the same footprint
+      // and let open, closely cut patches return more of the sky.
+      float openCut = 0.62 * (1.0 - field.rootDensity) + 0.38 * patchiness.g;
+      lawnSky = (0.54 + 0.78 * openCut) * (1.0 - 0.95 * plan.g);
       float d = (1.0 - plan.r) * 4.0;
       // A narrow rolled service track, its pale aggregate rubbed dark by
       // tyres, with a drainage channel and a concrete sill on either side.
@@ -135,7 +142,7 @@ export const createFarGroundMaterial = (
       NOISE3D_GLSL + SURFACE_GLSL + TURF_COVER_GLSL +
       surfaceShadow(shader.fragmentShader).replace("#include <map_fragment>", GROUND_COLOR)
         .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
-          roughnessFactor = mix(roughnessFactor, mix(0.84, 0.54, uWetness), grassMask);`)
+          roughnessFactor = mix(roughnessFactor, mix(0.84, 0.54 + 0.20 * (1.0 - lawnSky), uWetness), grassMask);`)
         .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
           vec3 grassNormal = vec3(0.0, 1.0, 0.0);
           if (uPaddockFloor.z == 0.0) {
@@ -147,7 +154,7 @@ export const createFarGroundMaterial = (
         .replace("#include <opaque_fragment>", `
           outgoingLight = mix(outgoingLight, canopyLight(outgoingLight, totalSpecular, vLandWorld, 0.0), grassMask);
           if (uWetness > 0.0 && grassMask > 0.0) {
-            outgoingLight = wetReflection(outgoingLight, vLandWorld, grassNormal, uWetness * 0.13 * grassMask);
+            outgoingLight = wetReflection(outgoingLight, vLandWorld, grassNormal, uWetness * 0.13 * grassMask * lawnSky);
           }
           #include <opaque_fragment>`);
   };
