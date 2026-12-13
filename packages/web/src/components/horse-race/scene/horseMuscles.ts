@@ -81,7 +81,7 @@ const hindquarter: Relief[] = [
 // Each smooth transition contributes both height and normal to the skin.
 const throatProfile = [
   [0.22, 0.27, 0.022], // chest
-  [0.54, 0.38, 0.105], // flare into the jaw
+  [0.510, 0.414, 0.106], // flare into the jaw
   [0.83, 0.23, -0.054], // taper inside the cheek
 ] as const;
 

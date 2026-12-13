@@ -44,6 +44,24 @@ it("頬と重なる首の実測幅、毛流れの座標、面の傾きを同じ�
   mesh.dispose();
 });
 
+it("顎を丸める位置を首のメッシュの下端から5mm以内に保つ", () => {
+  const mesh = skin();
+  const { data, width: size } = pollProfile(mesh).image;
+  const p = mesh.getAttribute("position");
+  const point = new THREE.Vector3(), root = new THREE.Vector3(...NECK_ROOT), z = new THREE.Vector3(0, 0, 1);
+  let checked = 0;
+  for (let i = 0; i < p.count; i++) {
+    point.fromBufferAttribute(p, i).sub(root).applyAxisAngle(z, -NECK_ANGLE);
+    if (point.y >= 0 || Math.abs(point.z) > 0.001 || point.x < 0.58 || point.x > 0.89) continue;
+    const col = Math.floor((1 + (point.x - NECK_LENGTH) / 0.50) * size);
+    const bottom = -data[(size * size + col) * 4 + 3] / 255 * 0.25;
+    expect(Math.abs(bottom - point.y)).toBeLessThan(0.005);
+    checked++;
+  }
+  expect(checked).toBeGreaterThan(3);
+  mesh.dispose();
+});
+
 it("同じ形状を使う馬の間で共有し、形状の破棄時に対応するテクスチャだけを解放する", () => {
   const indexed = skin(), flat = indexed.toNonIndexed();
   const first = pollProfile(indexed), other = pollProfile(flat);

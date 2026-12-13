@@ -182,10 +182,10 @@ export function fitBridle(head: THREE.Group, face: Face, mesh: MeshFactory, leat
       .map(([x, y]) => [x, y, face.flank(x, y) + 0.005]);
     // Wrap under this horse's jaw rather than cutting through a deeper
     // masseter. Give the loose return clearance below the chin.
-    for (const [x, angle] of [[0.071, 2.31], [0.112, 2.48], [0.154, 2.64],
-      [0.186, 2.80], [0.205, 2.97], [0.212, Math.PI]]) {
+    for (const [x, angle] of [[0.092, 2.31], [0.146, 2.48], [0.187, 2.64],
+      [0.213, 2.80], [0.223, 2.97], [0.226, Math.PI]]) {
       const { y, z } = face.rim(x, angle);
-      const lift = THREE.MathUtils.lerp(0.009, 0.017, THREE.MathUtils.smoothstep(angle, 2.31, Math.PI));
+      const lift = THREE.MathUtils.lerp(0.011, 0.020, THREE.MathUtils.smoothstep(angle, 2.31, Math.PI));
       throat.push([x, y + lift * Math.cos(angle), angle === Math.PI ? -0.002 : z + lift * Math.sin(angle)]);
     }
     head.add(mesh(stitchedStrap(throat, side, 0.008), leather));
