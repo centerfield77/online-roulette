@@ -8,11 +8,67 @@ import { pavilionSpectators } from "./pavilionSpectators";
 import { cullStaticBatch } from "./staticBatch";
 import { createRaceViewers } from "./raceSpectators";
 import { bakeCrowdLight } from "./crowdLight";
-import { receiveStandShadow, ROOF, STANDS } from "./standCanopy";
+import { receiveStandShadow, ROOF, STANDS, standShadeMargin } from "./standCanopy";
 import { gestures, type RaceViewer } from "./spectatorMotion";
 import { createConcreteMaterial } from "./props";
 import type { CourseUniforms } from "./surfaceCommon";
 import type { TicketThrow } from "./ticketShower";
+
+const galleryHeight = 26.9;
+
+// The lip's shadow on the track stops at the apron. Behind it, sunlight
+// reaches a stair tread only if it clears the glazed galleries. Project
+// onto their front wall, keeping the exposed end of the stand in sunlight.
+export function shelterTerraces(material: THREE.Material, sun: THREE.Vector3) {
+  if (sun.z >= -1e-5) return;
+  const prepare = material.onBeforeCompile;
+  const key = material.customProgramCacheKey();
+  const wall = new THREE.Vector4(STANDS.start, STANDS.end, ROOF.back, galleryHeight);
+  const slope = new THREE.Vector2(sun.x, sun.y).divideScalar(-sun.z);
+  material.customProgramCacheKey = () => key + "-terraces";
+  material.onBeforeCompile = function(shader, renderer) {
+    prepare.call(this, shader, renderer);
+    shader.uniforms.uGalleryWall = { value: wall };
+    shader.uniforms.uGallerySlope = { value: slope };
+    shader.fragmentShader = "uniform vec4 uGalleryWall;\nuniform vec2 uGallerySlope;\n" +
+      shader.fragmentShader.replace("#include <lights_fragment_end>", /* glsl */ `
+        #include <lights_fragment_end>
+        vec3 deck = cameraPosition - vViewPosition * mat3(viewMatrix);
+        float reach = deck.z - uGalleryWall.z;
+        vec2 hit = deck.xy + reach * uGallerySlope;
+        float side = min(hit.x - uGalleryWall.x, uGalleryWall.y - hit.x);
+        float cover = min(side, min(reach, uGalleryWall.w - hit.y));
+        float sunlit = 1.0 - smoothstep(-0.46, 0.46, cover);
+        reflectedLight.directDiffuse *= sunlit;
+        reflectedLight.directSpecular *= sunlit;
+      `);
+  };
+}
+
+// The crowd's direct-light channel stores the height of the shadow in
+// units of a person's height. Add the gallery and canopy to the existing
+// neighbour shadows once, without darkening the diffuse sky between coats.
+export function shelterSpectators(sun: THREE.Vector3, portraits: THREE.InstancedMesh, models: THREE.InstancedMesh[]) {
+  if (sun.z >= -1e-5) return;
+  const head = new THREE.Vector3(), matrix = new THREE.Matrix4();
+  for (const mesh of [portraits, ...models]) {
+    const light = mesh.geometry.getAttribute("crowdLight");
+    for (let i = 0; i < mesh.count; i++) {
+      mesh.getMatrixAt(i, matrix);
+      head.setFromMatrixPosition(matrix);
+      const height = matrix.elements[5] * (mesh === portraits ? 1.56 : 1.68);
+      head.y += height - (mesh === portraits ? matrix.elements[5] : 0);
+      const reach = (head.z - ROOF.back) / -sun.z;
+      const x = head.x + reach * sun.x;
+      let shadow = light.getW(i);
+      if (reach > 0 && x > STANDS.start && x < STANDS.end) {
+        shadow = Math.max(shadow, 1 + (galleryHeight - head.y - reach * sun.y) / height);
+      }
+      if (standShadeMargin(head) > 0) shadow = Math.max(shadow, 1.32);
+      light.setW(i, shadow);
+    }
+  }
+}
 
 // The public side of the course: open terraces below the glazed galleries and a
 // projecting canopy. The occupied apron is also the source of the ticket throws.
@@ -84,7 +140,7 @@ export function createGrandstand(finishX: number, uniforms: CourseUniforms,
   }
   // The deep, stepped corporate boxes turn the corners around stair cores.
   // Separate the inset floors with shadow gaps under the balcony slabs.
-  box(glass, center, 13.45, back - 9.4, width, 26.9, 18.8);
+  box(glass, center, galleryHeight / 2, back - 9.4, width, galleryHeight, 18.8);
   for (const y of [7.7, 13.6, 18.2, 22.6, 26.8]) {
     box(fascia, center, y, back + 0.6, width + 1.1, 0.52, 2.4);
     box(shade, center, y - 0.36, back + 0.75, width, 0.18, 1.7);
@@ -245,8 +301,9 @@ export function createGrandstand(finishX: number, uniforms: CourseUniforms,
     parts.forEach(g => g.dispose());
     const mesh = new THREE.Mesh(geometry, mat);
     mesh.receiveShadow = true;
-    // This batch is built after the course receives the canopy shade.
-    // Keep the apron, kerb and pickets under the same overhang as the track.
+    // Seats, aisle steps and handrails share the same occluder. The
+    // apron and pickets also fall under the canopy in front of the seats.
+    if (mat !== glass && mat !== roof) shelterTerraces(mat, uniforms.uSunDir.value);
     if (mat === concrete || mat === metal || mat === shade) receiveStandShadow(mesh);
     group.add(mesh);
   }
@@ -350,6 +407,7 @@ export function createGrandstand(finishX: number, uniforms: CourseUniforms,
   const { models, portraits } = pavilionSpectators(groundAt);
   const frontRow = own(createRaceViewers([...foreground, ...nearby], crowdMaterial.map!, crowdUniforms, apronY, models));
   bakeCrowdLight(uniforms.uSunDir.value, people, frontRow.batches);
+  shelterSpectators(uniforms.uSunDir.value, people, frontRow.batches);
   group.add(people, frontRow.group);
 
   // Keep the infield spectators in their own, independently culled batch.
