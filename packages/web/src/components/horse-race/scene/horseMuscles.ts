@@ -766,14 +766,24 @@ export function shapeRacehorse(geometry: THREE.BufferGeometry) {
         const upper = pack((1 - cap) * share);
         indices.setXYZW(i, (face < 0 ? 26 : 18) + leg, 2 + 3 * leg, 3 + 3 * leg, 0);
         weights.setXYZW(i, cap, upper, Math.max(0, 1 - cap - upper), 0);
-      } else if (y > 0.079 && y < 0.246) {
+      } else if (y < 0.246) {
+        // The dorsal skin ends on the rising rim of the rigid hoof. If
+        // it follows the pastern all the way down, the side of the toe
+        // breaks through the wall as the fetlock sinks. Let the heel
+        // bulbs compress independently behind the turn of the coronet.
+        const toe = smoothstep(localX, -0.031, 0.080);
+        const forward = Math.max(0, localX);
+        const height = y - 0.40 * forward;
+        const rim = pack(toe * (1 - smoothstep(height, 0.016, 0.058 + 0.20 * forward)));
         // Centre the roll on the sesamoids. The tendon just above
         // them stays with the cannon as the pastern folds back.
-        const distance = y - 0.137;
-        const cap = pack(0.69 * (1 - smoothstep(Math.abs(distance), 0, distance < 0 ? 0.058 : 0.072)));
-        const lower = pack((1 - cap) * smoothstep(y, 0.084, 0.211));
-        indices.setXYZW(i, 22 + leg, 3 + 3 * leg, 4 + 3 * leg, 0);
-        weights.setXYZW(i, cap, lower, Math.max(0, 1 - cap - lower), 0);
+        if (rim > 0 || y > 0.079) {
+          const distance = y - 0.137;
+          const cap = pack((1 - rim) * 0.69 * (1 - smoothstep(Math.abs(distance), 0, distance < 0 ? 0.058 : 0.072)));
+          const lower = pack((1 - rim - cap) * smoothstep(y, 0.084, 0.211));
+          indices.setXYZW(i, 22 + leg, 3 + 3 * leg, 4 + 3 * leg, 32 + leg);
+          weights.setXYZW(i, cap, lower, Math.max(0, 1 - rim - cap - lower), rim);
+        }
       }
       let length = width, breadth = width, crossSlope = 0;
       if (y < 0.068) length *= fitCoronet(y, localX);

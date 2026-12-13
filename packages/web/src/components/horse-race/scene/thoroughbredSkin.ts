@@ -157,7 +157,9 @@ function prepareSkin(geometry: THREE.BufferGeometry) {
   return addBuildTargets(fitCoatUV(shapeRacehorse(geometry)));
 }
 
-export function fitSkin(body: THREE.Group, neck: THREE.Group, legs: { shoulder: THREE.Group; upper: THREE.Group; lower: THREE.Group; foot: THREE.Group; load: number }[], material: THREE.Material) {
+export function fitSkin(body: THREE.Group, neck: THREE.Group, legs: {
+  shoulder: THREE.Group; upper: THREE.Group; lower: THREE.Group; foot: THREE.Group; shoe: THREE.Bone; load: number;
+}[], material: THREE.Material) {
   loadHorseSkin();
   const usesFallback = !detailed;
   if (usesFallback) {
@@ -167,7 +169,8 @@ export function fitSkin(body: THREE.Group, neck: THREE.Group, legs: { shoulder: 
   const skin = new THREE.SkinnedMesh(detailed ?? fallback!, material);
   // Keep the indices used by shapeRacehorse. Body and neck occupy 0–1,
   // four three-link chains 2–13, shoulders 14–17, caps 18–21, fetlocks
-  // 22–25, the inner crease of each knee and hock 26–29, hamstrings 30–31.
+  // 22–25, the inner crease of each knee and hock 26–29, hamstrings 30–31,
+  // and the same four shoe transforms used for the rigid hooves 32–35.
   const joints = [body, neck, ...legs.flatMap(leg => [leg.upper, leg.lower, leg.foot]), ...legs.map(leg => leg.shoulder)];
   const bones = joints.map(joint => {
     const bone = new THREE.Bone();
@@ -197,6 +200,7 @@ export function fitSkin(body: THREE.Group, neck: THREE.Group, legs: { shoulder: 
     bones[14 + i].add(bone);
     bones.push(bone);
   });
+  for (const leg of legs) bones.push(leg.shoe);
   body.add(skin);
   body.updateWorldMatrix(true, true);
   skin.bind(new THREE.Skeleton(bones));

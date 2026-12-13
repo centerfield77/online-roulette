@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { articulateHoof } from "../horseGallop";
 import {
   gatherHamstring, glideShoulder, glideThigh, muscleTension,
   refineLimbJoints, rollLimbJoint, rollUpperLeg, shapeRacehorse,
@@ -536,6 +537,57 @@ it.each([0, 1, 2, 3])("narrows the pastern below the sesamoids and braces both s
     expect(actual.distanceTo(expected)).toBeLessThan(0.001);
   }
   skin.dispose();
+});
+
+it.each([true, false])("seats the coronet on the horn through maximum fetlock extension (packed = %s)", packed => {
+  // Dorsal and side samples from the two bind meshes, in metres.
+  const section = [
+    [0.088, 0.048, 0.008], [0.056, 0.048, 0.041],
+    [0.087, 0.053, 0.003], [0.045, 0.053, 0.041],
+    [0.071, 0.075, 0.018], [0.056, 0.088, 0.029], [0.052, 0.102, 0.029],
+    [-0.005, 0.070, 0.039], [0.034, 0.053, 0.040],
+  ];
+  for (let leg = 0; leg < 4; ++leg) {
+    const x = leg < 2 ? -0.64 : 0.62, side = leg % 2 ? 1 : -1;
+    const z = side * (leg < 2 ? 0.23 : 0.225);
+    const p = new THREE.Float32BufferAttribute(section.flatMap(([u, y, v]) => [x + u, y, z + side * v]), 3);
+    const ids = new THREE.Uint8BufferAttribute(p.count * 4, 4);
+    const w = packed ? new THREE.Uint8BufferAttribute(p.count * 4, 4, true) : new THREE.Float32BufferAttribute(p.count * 4, 4);
+    const n = new THREE.Float32BufferAttribute(p.count * 3, 3);
+    for (let i = 0; i < p.count; ++i) {
+      ids.setW(i, 4 + 3 * leg);
+      w.setW(i, 1);
+      n.setZ(i, side);
+    }
+    const skin = new THREE.BufferGeometry().setAttribute("position", p).setAttribute("normal", n)
+      .setAttribute("skinIndex", ids).setAttribute("skinWeight", w);
+    shapeRacehorse(skin);
+    for (let i = 0; i < p.count; ++i) {
+      expect(w.getX(i) + w.getY(i) + w.getZ(i) + w.getW(i)).toBeCloseTo(1, 6);
+      if (i < 4) expect(ids.getW(i)).toBe(32 + leg);
+    }
+    // The pastern rotates forward while the standing shoe stays level.
+    // Even at full load the coronary edge must not slide up the toe.
+    for (const flexion of [0.42, 0.85]) {
+      const offset = articulateHoof(flexion, new THREE.Vector3());
+      const points = [0, 1, 2, 3, 7, 8].map(i => {
+        const rest = new THREE.Vector3(p.getX(i) - x, p.getY(i) - 0.14, p.getZ(i) - z);
+        const posed = rest.clone().sub(offset).applyAxisAngle(new THREE.Vector3(0, 0, 1), flexion);
+        if (ids.getW(i) === 32 + leg) posed.lerp(rest, w.getW(i));
+        if (i < 4) expect(posed.distanceTo(rest)).toBeLessThan(i % 2 === 0 ? 0.001 : 0.002);
+        return posed;
+      });
+      // The low LOD spans the entire quarter with one long triangle.
+      // Locking the side as tightly as the toe turns that face inside out.
+      const [, , , rim, heel, quarter] = points;
+      expect(quarter.sub(heel).cross(rim.sub(heel)).z).toBeGreaterThan(0);
+    }
+    // Release above the rim so the rest of the pastern can still turn.
+    expect(w.getW(4)).toBeGreaterThan(w.getW(5));
+    expect(w.getW(5)).toBeGreaterThan(w.getW(6));
+    expect(w.getW(6)).toBe(0);
+    skin.dispose();
+  }
 });
 
 it.each([0, 3])("keeps a continuous tendon over the back of the folded fetlock on leg %i", leg => {

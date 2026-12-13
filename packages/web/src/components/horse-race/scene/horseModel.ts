@@ -53,7 +53,7 @@ interface Leg {
   upper: THREE.Group;
   lower: THREE.Group;
   foot: THREE.Group;
-  shoe: THREE.Object3D;
+  shoe: THREE.Bone;
   front: boolean;
   load: number;
 }
@@ -257,7 +257,8 @@ export class HorseModel {
       shoulder.position.copy(upper.position);
       lower.position.y = -UPPER_LENGTH;
       foot.position.y = -CANNON_LENGTH;
-      const shoe = new THREE.Object3D();
+      const shoe = new THREE.Bone();
+      foot.add(shoe);
       lower.add(foot);
       upper.add(lower);
       this.body.add(upper, shoulder);
