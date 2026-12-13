@@ -42,6 +42,19 @@ it("keeps the fittings centred on the inner and outer pipes and shares the weath
       const finish = inspectMaterial(paint);
       expect(hardware.uWetness).toBe(uniforms.uWetness);
       expect(finish.uWetness).toBe(uniforms.uWetness);
+      // Each full pitch still spans three physical metres, without
+      // restarting the same dirt pattern at every upright on a straight.
+      const frame: THREE.Matrix3 = finish.uRailFrame.value;
+      const vertical = new THREE.Vector3(0, 3, 0).applyMatrix3(frame);
+      expect(vertical.equals(new THREE.Vector3(0, 1, 0))).toBe(true);
+      for (const pitch of [new THREE.Vector3(3, 0, 0), new THREE.Vector3(0, 0, 3)]) {
+        const step = pitch.applyMatrix3(frame);
+        expect(step.length()).toBeCloseTo(1, 6);
+        expect(step.y).toBe(0);
+        expect(step.distanceTo(step.clone().round())).toBeGreaterThan(0.25);
+      }
+      expect(finish.uRailDetail.value.generateMipmaps).toBe(true);
+      expect(finish.uRailDetail.value.minFilter).toBe(THREE.LinearMipmapLinearFilter);
       volumes.add(finish.uRailDetail.value);
       expect(fixing.instanceMatrix.array).toEqual(paint.instanceMatrix.array);
       for (let i = 0; i < tube.count - 1; i++) {

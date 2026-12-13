@@ -11,8 +11,15 @@ import { BUMP_GLSL, COURSE_UNIFORMS_GLSL, type CourseUniforms } from "./surfaceC
 // 泥はねはワールド座標で、塗装の細かな擦り傷や凹凸は部材のローカル座標で、共通の 3D テクスチャを引く。
 //   R: 汚れ・雨だれ  G: 泥はね  B: 擦り傷・小さな欠け  A: 表面の高さ
 
-/** 柵用の 3D テクスチャ 1 周期のワールド単位 */
-const DETAIL_SCALE = 3;
+// Three metres per tile is also the spacing of the posts. Turn the
+// volume about gravity so mud does not recur at the same spot on each
+// straight section. Rain still drains down, even on a sloping run.
+const bearing = Math.PI * (3 - Math.sqrt(5));
+const railTextureFrame = new THREE.Matrix3().set(
+  Math.cos(bearing), 0, -Math.sin(bearing),
+  0, 1, 0,
+  Math.sin(bearing), 0, Math.cos(bearing),
+).multiplyScalar(1 / 3);
 export const RAIL_POST_COLOR = new THREE.Color(0.039, 0.138, 0.078);
 // Local axes of the inner/outer rail modules in rails.glb. The outer
 // module carries a second, lower beam.
@@ -53,9 +60,9 @@ function railHardware(uniforms: CourseUniforms, top: number) {
         float visible = (1.0 - smoothstep(0.006,0.031,pixel)) * smoothstep(0.47,0.88,abs(vSaddle.w));
         float washer = visible * (1.0 - smoothstep(0.011,0.015 + 0.45 * pixel,radius));
         float head = visible * (1.0 - smoothstep(0.006,0.009 + 0.34 * pixel,radius));
-        float zinc = mix(0.06, edging, resolved);
+        float zinc = mix(0.20, edging, resolved);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.27, 0.30, 0.26), zinc);
-        diffuseColor.rgb *= (1.0 - 0.54 * recess * resolved) * (0.68 + 0.32 * vSaddle.z);
+        diffuseColor.rgb *= (1.0 - 0.54 * recess * resolved) * (0.83 + 0.48 * vSaddle.z);
         diffuseColor.rgb *= 1.0 - 0.76 * washer;
         diffuseColor.rgb += vec3(0.24,0.25,0.22) * head * (0.78 + 0.43 * clamp(vSaddle.y*111.0,-1.0,1.0));
         zinc += head;
@@ -170,10 +177,9 @@ const RAIL_VERTEX = /* glsl */ `
 `;
 
 const RAIL_COLOR = /* glsl */ `
-  vec3 railCoord = vRailWorld / ${DETAIL_SCALE.toFixed(1)};
+  vec3 railCoord = uRailFrame * vRailWorld;
   vec4 railDetail = texture(uRailDetail, railCoord);
-  // The 3 m dirt volume repeats exactly at the post pitch on a straight.
-  // Sample it again in each fitting's frame at paint scale, with a different
+  // Sample again in each fitting's frame at paint scale, with a different
   // origin for each module. A post now spans about ten texels instead of two.
   vec3 enamelCoord = vec3(vRailAlong, vRailHeight, vRailAcross) * vec3(1.67,1.29,2.13);
   enamelCoord.z += vRailAlong * 0.21;
@@ -190,13 +196,13 @@ const RAIL_COLOR = /* glsl */ `
   // Green uprights, white safety tubes. Let the undersides pick up some
   // green from below and shade the collars where each tube meets its post.
   float toClamp = min(abs(vRailAlong), abs(3.0 - vRailAlong));
-  float joint = (1.0 - smoothstep(0.047, 0.145 + 0.117 * underside, toClamp)) * vBeam;
+  float joint = (1.0 - smoothstep(0.047, 0.125 + 0.154 * underside, toClamp)) * vBeam;
   // The gasket and a flange on either side of the coupler need to
   // disappear before a distant pan can turn them into flashing dots.
-  float seamWidth = 0.002 + 0.5 * fwidth(vRailAlong);
-  float jointDetail = vBeam * (1.0 - smoothstep(0.009, 0.044, seamWidth));
-  float gasket = (1.0 - smoothstep(0.003, 0.009 + seamWidth, abs(toClamp - 0.055))) * jointDetail;
-  float flange = (1.0 - smoothstep(0.002, 0.008 + seamWidth, abs(toClamp - 0.073))) * jointDetail;
+  float seamWidth = max(0.003, 0.5 * fwidth(vRailAlong));
+  float jointDetail = vBeam * (1.0 - smoothstep(0.045, 0.114, seamWidth));
+  float gasket = railBand(toClamp - 0.055, 0.007, seamWidth) * jointDetail;
+  float flange = railBand(toClamp - 0.073, 0.006, seamWidth) * jointDetail;
   float foot = (1.0 - smoothstep(0.0, 0.25, vRailHeight)) * (1.0 - vBeam);
   float wear = 0.68 + railDetail.b * 0.22 + 0.56 * vRailAge - 0.42 * chalk;
   // Faded green above the buried sleeve, where damp moss collects.
@@ -216,10 +222,21 @@ const RAIL_COLOR = /* glsl */ `
   float runOff = (1.0 - vBeam) * (1.0 - smoothstep(0.01,0.31,abs(braceBelow)));
   float chalking = (0.084 + 0.145 * underside) * vBeam + 0.24 * runOff;
   paint *= 1.0 - chalk * chalking;
-  // The upper face bleaches in sunlight, while the skirt picks up dust
-  // over the length of each replaceable sleeve.
-  float weathering = vRailAge * (0.44 + 0.56 * underside);
-  paint *= mix(vec3(1.0), uBeamTint * mix(vec3(1.0), vec3(0.78, 0.75, 0.64), weathering), vBeam);
+  // The low frequencies of the streak texture survive even when each
+  // pipe covers only a few pixels. Mineral deposits build up on the
+  // sheltered side of a clamp, then streak down the side facing the track.
+  float deposit = smoothstep(0.038, 0.133, railDetail.r);
+  float film = texture(uRailDetail, railCoord * vec3(0.39, 0.88, 0.31)).r;
+  float patina = smoothstep(0.054, 0.118, film);
+  float trackFace = smoothstep(-0.045,0.045,vRailAcross);
+  float skirt = smoothstep(0.15,0.77,underside);
+  float stain = deposit * (0.52 + 0.28 * skirt + 0.20 * trackFace);
+  float weathering = vRailAge * (0.30 + 0.22 * underside) + 0.53 * stain + 0.38 * patina;
+  float bleed = (1.0 - smoothstep(0.056, 0.19 + 0.28 * deposit, toClamp))
+    * (0.23 + 0.77 * skirt) * (0.26 + 0.74 * vRailAge) * vBeam;
+  paint *= mix(vec3(1.0), uBeamTint * mix(vec3(1.0), vec3(0.61,0.56,0.43), weathering), vBeam);
+  paint *= vec3(1.0) - vec3(0.18,0.24,0.33) * bleed;
+  paint *= 1.0 - (1.0 - vBeam) * 0.34 * patina;
   float undersideRail = 1.0 - smoothstep(0.60, 0.74, vRailHeight);
   paint *= mix(vec3(1.0), vec3(0.63, 0.68, 0.61), undersideRail * vBeam);
   // The short return sleeve darkens at the seam. A rolled lip catches
@@ -231,7 +248,7 @@ const RAIL_COLOR = /* glsl */ `
   paint = mix(paint, vec3(0.076,0.098,0.049), sleeve * 0.81);
   paint += vec3(0.21) * lip * (1.0-smoothstep(0.01,0.05,aa));
   vec3 railColor = paint * (1.0 - (0.09 + underside * 0.14) * railGrime);
-  railColor *= 1.0 - (0.27 + 0.26 * underside) * joint - 0.42 * gasket + 0.23 * flange - 0.29 * foot;
+  railColor *= 1.0 - (0.26 + 0.23 * underside) * joint - 0.43 * gasket + 0.23 * flange - 0.29 * foot;
   railColor *= mix(vec3(1.0), vec3(0.34, 0.46, 0.35), underside * underside);
   railColor *= 1.0 - vBeam * (0.08 + 0.10 * underside);
   railColor = mix(railColor, vec3(0.22, 0.15, 0.09), clamp(railMud, 0.0, 0.9));
@@ -242,7 +259,7 @@ const RAIL_COLOR = /* glsl */ `
 
 const RAIL_ROUGHNESS = /* glsl */ `
   roughnessFactor = clamp(roughnessFactor + 0.13 * (1.0 - vBeam) + 0.11 * railGrime + 0.36 * railMud
-    + 0.09 * vRailAge + 0.18 * chalk + 0.14 * joint - 0.11 * uWetness, 0.23, 1.0);
+    + 0.09 * vRailAge + 0.18 * chalk + 0.14 * joint + 0.14 * stain - 0.11 * uWetness, 0.23, 1.0);
 `;
 
 const RAIL_REFLECTION = /* glsl */ `
@@ -257,14 +274,21 @@ const RAIL_REFLECTION = /* glsl */ `
   float gloss = (1.0 - roughnessFactor) * (1.0 - 0.65 * railGrime) * (1.0 - 0.65 * joint);
   // The bright horizon runs along the crown; the shadowed third reflects
   // the darker turf. Keep the reflection off the gasket and the sockets.
-  float horizon = smoothstep(-0.27, 0.22, skyRay.y);
+  float horizon = smoothstep(-skyWidth, skyWidth, skyRay.y);
   // On the upright the shadow of the sleeve extends past the immediate
   // contact patch. Let the lower post reflect the darker grass beneath it.
   outgoingLight *= 1.0 - 0.28 * postShade - 0.18 * foot - 0.13 * runOff;
-  outgoingLight *= 1.0 - vBeam * (0.034 + 0.17 * joint + 0.065 * weathering);
-  outgoingLight *= mix(vec3(1.0), vec3(0.82, 0.89, 0.84), vBeam * (1.0 - horizon));
-  outgoingLight += mix(uSkyHorizon, vec3(1.0), 0.58) * skyBand * gloss
-    * (0.064 + 0.079 * vBeam) * (0.18 / skyWidth) * vRailCoverage * (1.0 - postShade);
+  outgoingLight *= 1.0 - vBeam * (0.037 + 0.12 * joint + 0.13 * weathering + 0.31 * stain + 0.14 * patina);
+  outgoingLight *= mix(vec3(1.0), vec3(0.71, 0.79, 0.69), vBeam * (1.0 - horizon));
+  // A scuffed tube loses the sky highlight first, particularly where
+  // dirt runs out of a fitting. A broad strip of turf remains visible
+  // in the downward reflection on the shaded side of the rail.
+  float clearCoat = gloss * vRailCoverage * (1.0 - 0.72 * stain) * (1.0 - bleed);
+  float grazing = 1.0 - clamp(-dot(viewRay, tubeNormal), 0.0, 1.0);
+  vec3 reflected = mix(vec3(0.105,0.153,0.054),uSkyHorizon,horizon);
+  outgoingLight += reflected * (0.066 + 0.21 * grazing * grazing) * clearCoat * (1.0 - postShade);
+  outgoingLight += mix(uSkyHorizon, vec3(1.0), 0.52) * skyBand * clearCoat
+    * (0.089 + 0.132 * vBeam) * (0.18 / skyWidth) * (1.0 - postShade);
   outgoingLight += vec3(0.009, 0.017, 0.007) * (1.0 - vBeam) * (0.67 + railLow * 0.28) * wear;
 `;
 
@@ -276,6 +300,12 @@ const RAIL_NORMAL = /* glsl */ `
     vec3 n = normalize(vRailNormal) * faceDirection;
     float relief = railDetail.a * 0.004 + enamel.a * 0.0018;
     vec3 railNormal = normalize(mix(n, bumpNormal(vRailWorld, n, relief), railFine));
+    // Slight flattening of the vinyl cover beside the fastening and
+    // shallow ripples in the glossy skin. Leave the connected geometry
+    // itself untouched so this cannot open a gap at a junction.
+    vec3 upSlope = vec3(0.0, 1.0, 0.0) - n * n.y;
+    float ripple = 0.095 * (deposit - 0.5) + 0.038 * chalk - 0.16 * bleed;
+    railNormal = normalize(railNormal + vBeam * ripple * upSlope * vRailCoverage);
     tubeNormal = railNormal * faceDirection;
     normal = normalize((viewMatrix * vec4(railNormal, 0.0)).xyz);
   }
@@ -301,12 +331,25 @@ const createRailPaintMaterial = (uniforms: CourseUniforms, detail: THREE.Data3DT
       uBeamTint: { value: new THREE.Color(inner ? "#faf9f3" : "#b3c9b6") },
       uBrace: { value: new THREE.Vector2(railStayProfile(inner).top, inner ? 0 : 1) },
       uPostColor: { value: RAIL_POST_COLOR }, uRailDetail: { value: detail }, uRailViewport: height,
+      uRailFrame: { value: railTextureFrame },
     });
     shader.vertexShader =
       varyings + "attribute vec2 aTube;\nuniform float uRailViewport;\n" +
       shader.vertexShader.replace("#include <begin_vertex>", RAIL_VERTEX);
     shader.fragmentShader =
-      varyings + "uniform sampler3D uRailDetail;\nuniform vec3 uPostColor;\nuniform vec3 uBeamTint;\nuniform vec2 uBrace;\n" +
+      varyings + `
+        uniform sampler3D uRailDetail;
+        uniform mat3 uRailFrame;
+        uniform vec3 uPostColor;
+        uniform vec3 uBeamTint;
+        uniform vec2 uBrace;
+        // Average the gasket and rim separately over the projected
+        // pixel. Narrow bands lose contrast as their footprint grows.
+        float railBand(float delta, float radius, float footprint) {
+          float edge = radius + footprint - abs(delta);
+          return min(1.0, radius / footprint) * smoothstep(0.0, 2.0 * min(radius, footprint), edge);
+        }
+      ` +
       COURSE_UNIFORMS_GLSL +
       BUMP_GLSL +
       shader.fragmentShader
