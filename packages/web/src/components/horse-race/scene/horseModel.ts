@@ -273,8 +273,8 @@ export class HorseModel {
     this.rider = this.track(dressJockey(this.jockey, {
       silk: silkMat, trim: this.track(new THREE.MeshStandardMaterial({ color: accent, roughness: 0.68 })),
       cap: capMat, breeches: breechesMat, boot: bootMat, shaft: shaftMat, skin: skinMat,
-      face: this.track(createRiderFace(portraits.rider, (seed >>> 10) % 2)),
-      lens: this.track(polishedGlass(["#211a15", "#172629", "#311d0d", "#11141b"][(seed >>> 11) % 4], "goggle")),
+      face: this.track(createRiderFace(portraits.rider, (seed >>> 10) % 2, this.coatUniforms)),
+      lens: this.track(polishedGlass(["#211a15", "#172629", "#311d0d", "#11141b"][(seed >>> 11) % 4], { goggle: this.coatUniforms })),
     }, mesh, seed));
     this.coatUniforms.shade.bind(this.rider.sides);
     this.reins = new Reins(leatherMat);

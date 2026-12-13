@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { centroidColors } from "./centroidColors";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 import { EYE, EYE_FRAME, maneTexture, MOUTH_GLSL } from "./horseAnatomy";
+import type { CoatUniforms } from "./horseCoat";
 
 /** All runners share the mane and portrait maps. The coat renders while the photographs load. */
 let users = 0;
@@ -63,13 +64,33 @@ export function fitHeadPortrait(geometry: THREE.BufferGeometry, sides: number) {
   return geometry;
 }
 
-export function createRiderFace(map: THREE.Texture, portrait: number) {
+type RiderSpray = Pick<CoatUniforms, "uGroom" | "uSand" | "uSpray">;
+
+// The rider and silks share the accumulated dose behind other horses.
+// Keep flecks fixed to each surface through the stride and a replay seek.
+const RIDER_SPRAY = /* glsl */ `
+  uniform vec3 uGroom;
+  uniform vec2 uSand;
+  uniform float uSpray;
+  vec4 dirtFlecks(vec3 p) {
+    vec4 grit = noise3(p * vec3(10.7, 9.3, 11.7) + uGroom);
+    vec4 fines = noise3(p * 20.4 + uGroom.zxy);
+    float detail = 1.0 - smoothstep(0.002, 0.007, length(fwidth(p)));
+    float speck = 1.0 - smoothstep(0.025, 0.135, grit.b - 0.13 * grit.a + 0.19 * (fines.g - 0.5));
+    float dust = 1.0 - smoothstep(0.06, 0.23, fines.b - 0.12 * fines.a);
+    float cover = 0.025 + (0.57 + 0.35 * uSand.y) * detail * (speck + 0.53 * dust);
+    vec3 soil = mix(vec3(0.34, 0.232, 0.136), vec3(0.095, 0.058, 0.036), uSand.y);
+    return vec4(soil * (0.48 + grit.g), min(1.0, cover * uSpray));
+  }
+`;
+
+export function createRiderFace(map: THREE.Texture, portrait: number, { uGroom, uSand, uSpray }: RiderSpray) {
   const mat = Object.assign(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.71 }), {
     expression: { value: new THREE.Vector4(0, 0, 0, 0) }, features: { value: new THREE.Vector3() },
   });
   mat.onBeforeCompile = shader => {
     centroidColors(shader);
-    Object.assign(shader.uniforms, noise3DUniform());
+    Object.assign(shader.uniforms, noise3DUniform(), { uGroom, uSand, uSpray });
     shader.uniforms.uPortrait = { value: map };
     shader.uniforms.uHalf = { value: portrait };
     shader.uniforms.uExpression = mat.expression;
@@ -87,7 +108,7 @@ export function createRiderFace(map: THREE.Texture, portrait: number) {
       transformed.xy += lift * vec2(-0.003, 0.0035);
       transformed.z += sign(position.z) * lift * 0.002;
     `);
-    shader.fragmentShader = NOISE3D_GLSL + face + "uniform sampler2D uPortrait; uniform float uHalf;\n" + shader.fragmentShader.replace(
+    shader.fragmentShader = NOISE3D_GLSL + RIDER_SPRAY + face + "uniform sampler2D uPortrait; uniform float uHalf;\n" + shader.fragmentShader.replace(
       "#include <color_fragment>", `
         #include <color_fragment>
         // Match the eye and lip rows to the portrait. Fade the frontal
@@ -200,6 +221,12 @@ export function createRiderFace(map: THREE.Texture, portrait: number) {
         float taper = 1.0 - smoothstep(0.0, 0.010, abs(templeX) - 0.23 * cut + 0.007 * pores);
         float hair = taper * smoothstep(-0.009, 0.008, cut) * smoothstep(0.070, 0.082, abs(vSkull.z));
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.027, 0.016, 0.011) * (1.03 + grain + pores), hair);
+        if (uSpray > 0.0) {
+          vec4 dirt = dirtFlecks(vSkull);
+          float exposed = smoothstep(0.012, 0.075, vSkull.x) * (1.0 - socket) * (1.0 - mouthZone)
+            * (1.0 - smoothstep(-0.014, 0.013, vSkull.y)) * (1.0 - vContact);
+          diffuseColor.rgb = mix(diffuseColor.rgb, dirt.rgb, exposed * dirt.a);
+        }
       `).replace("#include <roughnessmap_fragment>", `
         #include <roughnessmap_fragment>
         roughnessFactor = clamp(roughnessFactor - 0.31 * sweat - 0.23 * lower - 0.12 * pores + 0.12 * stubble, 0.34, 0.9);
@@ -219,10 +246,11 @@ export function createRiderFace(map: THREE.Texture, portrait: number) {
 
 /** Curved, wet surfaces pick up the sky and a narrow glint even without an
  * environment cubemap. Use the reflected view ray so the lights move in a pan. */
-export function polishedGlass(color: string, surface: "eye" | "goggle", lid = { value: 0 }, flare = { value: 0 }) {
+export function polishedGlass(color: string, surface: "eye" | { goggle: RiderSpray }, lid = { value: 0 }, flare = { value: 0 }) {
   const material = new THREE.MeshPhysicalMaterial({
     color, roughness: 0.16, specularIntensity: 0.76, clearcoat: 1, clearcoatRoughness: 0.08,
   });
+  material.customProgramCacheKey = () => surface === "eye" ? "horse-eye" : "rider-goggle";
   material.onBeforeCompile = shader => {
     shader.uniforms.uEye = { value: surface === "eye" };
     shader.uniforms.uLid = lid;
@@ -320,6 +348,24 @@ export function polishedGlass(color: string, surface: "eye" | "goggle", lid = { 
       }
       #include <opaque_fragment>
     `);
+    if (surface !== "eye") {
+      const { uGroom, uSand, uSpray } = surface.goggle;
+      Object.assign(shader.uniforms, noise3DUniform(), { uGroom, uSand, uSpray });
+      const lens = "centroid varying vec3 vLens;\n";
+      shader.vertexShader = lens + shader.vertexShader.replace("#include <begin_vertex>",
+        "#include <begin_vertex>\n vLens = position;");
+      shader.fragmentShader = NOISE3D_GLSL + RIDER_SPRAY + lens + shader.fragmentShader.replace("#include <opaque_fragment>", `
+        // Opaque deposits sit over the smoked lens and interrupt glints.
+        // The upper edge is shielded by the peak of the helmet.
+        if (uSpray > 0.0) {
+          vec4 dirt = dirtFlecks(vLens);
+          float cover = min(1.0, dirt.a * 1.48) * (1.0 - 0.87 * smoothstep(0.553, 0.582, vLens.y));
+          outgoingLight = mix(outgoingLight, dirt.rgb * mix(0.54, 0.23, uSand.y), cover);
+          diffuseColor.a = mix(diffuseColor.a, 1.0, cover);
+        }
+        #include <opaque_fragment>
+      `);
+    }
   };
   return material;
 }
