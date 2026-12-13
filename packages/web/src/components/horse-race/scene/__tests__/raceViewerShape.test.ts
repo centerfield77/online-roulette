@@ -2,6 +2,30 @@ import { Vector3 } from "three";
 import { raceViewerShape, stance, viewerFoot } from "../raceViewerShape";
 import { gestures } from "../spectatorMotion";
 
+it.each([true, false])("keeps the shadow of the camera and newspaper on the coat (detailed=%s)", detailed => {
+  // Cameras lift to the face and papers lower towards the waist.
+  for (const gesture of ["camera", "paper"] as const) {
+    const geometry = raceViewerShape(gesture, detailed);
+    const { position, surface } = geometry.attributes;
+    const waist: number[] = [], chest: number[] = [];
+    for (let i = 0; i < surface.count; i++) {
+      if (surface.getW(i) !== 1) continue;
+      const rest = surface.getX(i), raised = surface.getY(i);
+      expect(Math.min(rest, raised)).toBeGreaterThan(0);
+      expect(Math.max(rest, raised)).toBeLessThanOrEqual(1);
+      if (position.getZ(i) < 0.09 || Math.abs(position.getX(i)) > 0.11) continue;
+      const y = position.getY(i);
+      if (y > 1 && y < 1.1) waist.push(raised - rest);
+      if (y > 1.2 && y < 1.26) chest.push(raised - rest);
+    }
+    expect(waist.length).toBeGreaterThan(0);
+    expect(chest.length).toBeGreaterThan(0);
+    expect(gesture === "camera" ? Math.min(...waist) : Math.min(...chest)).toBeGreaterThan(0.1);
+    if (gesture === "paper") expect(Math.max(...waist)).toBeLessThan(-0.1);
+    geometry.dispose();
+  }
+});
+
 it.each(["cap", "coat", "camera"] as const)("keeps the fingers against the raised %s device", gesture => {
   const geometry = raceViewerShape(gesture, true);
   const position = geometry.getAttribute("position");

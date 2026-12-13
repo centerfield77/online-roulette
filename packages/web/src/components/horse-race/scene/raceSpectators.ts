@@ -507,6 +507,11 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, supp
         float rim = (0.08 + 0.09 * clear) * smoothstep(1.35,1.68,position.y) * openSun(height);
         vLight = (vec3(0.89,0.94,1.03) * ambient + vec3(1.22,1.08,0.92) * (sun + rim))
           * (0.54 + 0.55 * smoothstep(0.09,1.24,position.y));
+        if (part == 1.0) {
+          // The two arms on a cheering spectator can rise separately.
+          float raised = fist ? mix(mood.w, pose.z, smoothstep(-0.05,0.05,position.x)) : pose.z;
+          vLight *= mix(surface.x, surface.y, clamp(raised,0.0,1.0));
+        }
         if (part == 2.0 || footwear) {
           // Light from the pale apron reaches the exposed calf and the
           // instep, but not the part beneath the heel or between the legs.
@@ -764,7 +769,7 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, supp
               leather * (1.0-smoothstep(0.014,0.022,strap)));
           }
           float underArm = smoothstep(0.11,0.21,abs(vCloth.x)) * (1.0 - smoothstep(0.44,0.75,abs(vCloth.y-1.09)));
-          diffuseColor.rgb *= 1.0 - (part == 1.0 ? 0.42 : 0.12) * underArm;
+          diffuseColor.rgb *= 1.0 - 0.16 * underArm;
         } else if (part == 12.0) {
           // Continue the cheek colour onto the neck. A soft diagonal
           // ridge runs from behind each ear to the top of the sternum.
