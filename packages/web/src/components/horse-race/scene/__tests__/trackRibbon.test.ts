@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { COURSE_SECTIONS, DIRT_CHUTE, FINISH_S, dirtEntryAt, raceSurfaceAt } from "../../../../utils/trackPath";
+import { COURSE_SECTIONS, DIRT_CHUTE, FINISH_S, NAKAYAMA_DIRT, dirtEntryAt, raceSurfaceAt } from "../../../../utils/trackPath";
 import { createTrackRibbon } from "../trackRibbon";
 
 it("keeps the visible surface at hoof height through the 1200 m dirt start and restores both turf loops", () => {
@@ -29,6 +29,22 @@ it("keeps the visible surface at hoof height through the 1200 m dirt start and r
       const hit = top(p.x, p.z);
       expect((hit.object as THREE.Mesh).material).toBe(raceSurfaceAt("dirt", DIRT_CHUTE, s, lateral) === "turf" ? turf : dirt);
       expect(Math.abs(hit.point.y - p.y)).toBeLessThan(0.002);
+    }
+  }
+  for (const r of ribbons) r.setDirtStart(false);
+  expect(crossings.map(p => top(p.x, p.z).point.y)).toEqual(original);
+  // The course drawing overlaps both sand turns, particularly the
+  // outside half of the track 600 m out. Check the actual top triangles.
+  for (const chute of [false, true]) {
+    for (const r of ribbons) r.setDirtStart(chute, true);
+    const samples = chute ? [694, 665, 640, 615, 600, 573, 539] : [1170, 1142, 1125, 665, 610, 590, 532];
+    for (const remaining of samples) {
+      for (const lateral of [-10.7, -7.8, -4.4, -2, 0, 5]) {
+        const p = NAKAYAMA_DIRT.pointAt(FINISH_S - remaining, lateral);
+        const hit = top(p.x, p.z);
+        expect((hit.object as THREE.Mesh).material).toBe(dirt);
+        expect(Math.abs(hit.point.y - p.y)).toBeLessThan(0.002);
+      }
     }
   }
   for (const r of ribbons) r.setDirtStart(false);

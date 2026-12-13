@@ -1,6 +1,6 @@
 import { createCourseRails } from "../courseRails";
 import {
-  COURSE_SECTIONS, DIRT_CHUTE, DIRT_HALF_WIDTH, FINISH_S, MILE_CHUTE, NAKAYAMA_INNER, runningPathFor, tracksideOffset,
+  COURSE_SECTIONS, DIRT_CHUTE, DIRT_HALF_WIDTH, FINISH_S, MILE_CHUTE, NAKAYAMA_DIRT, NAKAYAMA_INNER, runningPathFor, tracksideOffset,
   TURF_2200_CHUTE, TURF_HALF_WIDTH, type CourseSection,
 } from "../trackPath";
 
@@ -68,6 +68,33 @@ describe("中山の走路とラチ", () => {
         }
       }
       expect(clearance).toBeGreaterThan(0.5);
+    }
+  });
+
+  it("ダートでは外ラチを曲線に沿って補い、1200mの引込線は塞がない", () => {
+    const turf: typeof rails = [], dirt: typeof rails = [];
+    const fixed = createCourseRails(COURSE_SECTIONS, turf, dirt);
+    expect(fixed).toEqual(rails);
+    expect(dirt.every(({a, b, inner}) => !inner && a !== b)).toBe(true);
+    const distance = (p: {x: number; z: number}) => {
+      let nearest = Infinity;
+      for (const {a, b} of dirt) {
+        const x = b.x - a.x, z = b.z - a.z;
+        const t = Math.max(0, Math.min(1, ((p.x-a.x)*x + (p.z-a.z)*z) / (x*x + z*z)));
+        nearest = Math.min(nearest, Math.hypot(p.x-a.x-t*x, p.z-a.z-t*z));
+      }
+      return nearest;
+    };
+    for (const [from, to] of [[530, 700], [1110, 1180]]) {
+      for (let remaining = from; remaining <= to; remaining++) {
+        const edge = NAKAYAMA_DIRT.pointAt(FINISH_S - remaining, -DIRT_HALF_WIDTH - 0.15);
+        expect(distance(edge)).toBeLessThan(0.02);
+      }
+    }
+    for (const lane of [-10.7, 0, 10.7]) {
+      for (let s = FINISH_S - 1200; s < DIRT_CHUTE.mergeS; s++) {
+        expect(distance(DIRT_CHUTE.pointAt(s, lane))).toBeGreaterThan(0.8);
+      }
     }
   });
 

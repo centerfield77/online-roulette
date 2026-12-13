@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { nearestCoursePoint } from "../../../utils/trackPath";
+import type { TrackSurface } from "../../../utils/raceCourse";
 
 type GroundLevel = (x: number, z: number) => number;
 // The kickers run along the rail as well as away from it. A purely
@@ -13,7 +14,7 @@ export const railStayProfile = (inner: boolean) => inner
 
 /** Both glTF rail types face the runners along +Z. Keep the attachment
  * on the post as the ground drops away on its field side. */
-export function railStayTransforms(inner: boolean, matrices: THREE.Matrix4[], groundLevel: GroundLevel, skip?: "dirt") {
+export function railStayTransforms(inner: boolean, matrices: THREE.Matrix4[], groundLevel: GroundLevel, skip?: TrackSurface) {
   const { top, heel, toe } = railStayProfile(inner);
   const cos = Math.cos(sweep(inner)), sin = Math.sin(sweep(inner));
   const foot = new THREE.Vector3();

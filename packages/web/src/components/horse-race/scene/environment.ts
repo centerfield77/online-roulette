@@ -15,7 +15,7 @@ import { createFarGroundMaterial } from "./landscape";
 import { loadModel } from "./models";
 import { createNeighborhood } from "./neighborhood";
 import { createConcreteMaterial } from "./props";
-import { createModelRails, RAIL_POST_COLOR } from "./rails";
+import { createModelRails, RAIL_POST_COLOR, RAIL_POST_DEPTH } from "./rails";
 import { createCourseRails, type RailSegment } from "../../../utils/courseRails";
 import { createRustyMetalMaterial } from "./rust";
 import { createGrandstand } from "./grandstand";
@@ -58,7 +58,7 @@ export const COURSE_START = TRACK.straightStart;
 export const COURSE_END = TRACK.straightStart + TRACK.circumference;
 
 let courseRails: RailSegment[] | undefined;
-const turfInserts: RailSegment[] = [];
+const turfInserts: RailSegment[] = [], dirtInserts: RailSegment[] = [];
 const trackScratch = { x: 0, y: 0, z: 0, dirX: 1, dirZ: 0 };
 const trackUp = new THREE.Vector3(0, 1, 0);
 const trackQuat = new THREE.Quaternion();
@@ -141,7 +141,7 @@ function terrainHeightAt(x: number, z: number) {
 }
 
 /** Sample the actual terrain beneath the course-side structures. */
-export function sceneryGroundY(x: number, z: number, skip?: "dirt") {
+export function sceneryGroundY(x: number, z: number, skip?: TrackSurface) {
   const ground = terrainHeightAt(x, z);
   const near = nearestCoursePoint(x, z, skip);
   if (near.clearance > 3) return ground;
@@ -368,12 +368,11 @@ export const createEnvironment = (sunDirection: THREE.Vector3, options: Environm
   );
   // Blender で作った柵（rails.glb）を読み込めるまでの仮の柵
   const proceduralRails = new THREE.Group();
-  const postGeo = track(new THREE.CylinderGeometry(0.06, 0.06, 1.0, 6));
-  const railLayout: { inner: THREE.Matrix4[], outer: THREE.Matrix4[], turf: THREE.Matrix4[] } = {inner: [], outer: [], turf: []};
+  const postGeo = track(new THREE.CylinderGeometry(0.06, 0.06, 1 + RAIL_POST_DEPTH, 6));
   const forward = new THREE.Vector3();
   const across = new THREE.Vector3();
   const localUp = new THREE.Vector3();
-  courseRails ??= createCourseRails(COURSE_SECTIONS, turfInserts);
+  courseRails ??= createCourseRails(COURSE_SECTIONS, turfInserts, dirtInserts);
   const railMatrix = ({a, b, inner}: RailSegment) => {
     forward.set(b.x - a.x, b.y - a.y, b.z - a.z);
     across.crossVectors(forward, trackUp).normalize();
@@ -381,27 +380,36 @@ export const createEnvironment = (sunDirection: THREE.Vector3, options: Environm
     localUp.set(0, 1 + (a.y - a.ground) / tubeHeight, 0);
     return new THREE.Matrix4().makeBasis(forward.divideScalar(3), localUp, across).setPosition(a.x, a.ground, a.z);
   };
-  for (const section of courseRails) railLayout[section.inner ? "inner" : "outer"].push(railMatrix(section));
-  railLayout.turf = turfInserts.map(railMatrix);
-  const railCount = courseRails.length + railLayout.turf.length;
+  const railLayout = {
+    inner: courseRails.filter(rail => rail.inner).map(railMatrix),
+    outer: courseRails.filter(rail => !rail.inner).map(railMatrix),
+    turf: turfInserts.map(railMatrix),
+    dirt: dirtInserts.map(railMatrix),
+  };
+  const fixed = courseRails.length;
+  const railCount = fixed + Math.max(railLayout.turf.length, railLayout.dirt.length);
   const postMat = track(new THREE.MeshStandardMaterial({ color: RAIL_POST_COLOR, roughness: 0.55 }));
   const posts = new THREE.InstancedMesh(postGeo, postMat, railCount);
   const railBars = new THREE.InstancedMesh(track(new THREE.BoxGeometry(3, 0.12, 0.12)), railMat, railCount);
   posts.castShadow = true;
   railBars.castShadow = true;
   const m4 = new THREE.Matrix4();
-  const postOffset = new THREE.Matrix4().makeTranslation(0, 0.5, 0);
+  const postOffset = new THREE.Matrix4().makeTranslation(0, (1 - RAIL_POST_DEPTH) * 0.5, 0);
   const barOffset = new THREE.Matrix4().makeTranslation(1.5, 1, 0);
-  [...railLayout.inner, ...railLayout.outer, ...railLayout.turf].forEach((matrix, i) => {
+  const setModule = (matrix: THREE.Matrix4, i: number) => {
     posts.setMatrixAt(i, m4.multiplyMatrices(matrix, postOffset));
     railBars.setMatrixAt(i, m4.multiplyMatrices(matrix, barOffset));
-  });
-  // Keep the full bounding volumes when a dirt race starts before the
-  // glTF arrives. The final matrices are the removable turf sections.
-  posts.computeBoundingSphere();
-  railBars.computeBoundingSphere();
+  };
+  [...railLayout.inner, ...railLayout.outer].forEach(setModule);
+  // A surface can change before the glTF has arrived.
   setTurfRails = active => {
-    posts.count = railBars.count = active ? railCount : railCount - railLayout.turf.length;
+    const removable = active ? railLayout.turf : railLayout.dirt;
+    removable.forEach((matrix, i) => setModule(matrix, fixed + i));
+    for (const batch of [posts, railBars]) {
+      batch.count = fixed + removable.length;
+      batch.instanceMatrix.needsUpdate = true;
+      batch.boundingSphere = null;
+    }
   };
   setCourse("turf", 0);
   proceduralRails.add(posts, railBars);
@@ -479,6 +487,7 @@ export const createEnvironment = (sunDirection: THREE.Vector3, options: Environm
 
   const skyPoint = { x: 0, y: 0, z: 0, dirX: 1, dirZ: 0 };
   let usingDirtStart = false;
+  let usingSandOval = false;
   const update = (time: number, excitement: number, grassCenterX: number, path: CoursePath = TRACK) => {
     crowdUniforms.uTime.value = time;
     crowdUniforms.uAmp.value = 0.012 + excitement * 0.1;
@@ -488,9 +497,10 @@ export const createEnvironment = (sunDirection: THREE.Vector3, options: Environm
       return;
     }
     const dirtStart = raceSurface === "dirt" && path === DIRT_CHUTE;
-    if (usingDirtStart !== dirtStart) {
+    if (usingDirtStart !== dirtStart || usingSandOval !== (raceSurface === "dirt")) {
       usingDirtStart = dirtStart;
-      for (const ribbon of ribbons) ribbon.setDirtStart(dirtStart);
+      usingSandOval = raceSurface === "dirt";
+      for (const ribbon of ribbons) ribbon.setDirtStart(dirtStart, usingSandOval);
     }
     const turfEnd = dirtStart ? DIRT_1200_TURF_END : Infinity;
     grass.mesh.visible = raceSurface === "turf" || (dirtStart && grassCenterX - 56 < dirtEntryAt(-DIRT_HALF_WIDTH));

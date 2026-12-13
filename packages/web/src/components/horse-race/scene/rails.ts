@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import type { TrackSurface } from "../../../utils/raceCourse";
 import { centroidColors } from "./centroidColors";
 import type { GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { createRailStay, railStayProfile, railStayTransforms } from "./railStays";
@@ -25,6 +26,9 @@ export const RAIL_POST_COLOR = new THREE.Color(0.039, 0.138, 0.078);
 // Local axes of the inner/outer rail modules in rails.glb. The outer
 // module carries a second, lower beam.
 const LOWER_AXIS = 0.55;
+// The sand turns can sit 57 cm below the turf at a shared joint.
+// Bury both pieces past that grade and the sloping verge.
+export const RAIL_POST_DEPTH = 0.78;
 
 // The opaque scene renders into RGBA16F. Reserve one extra unit in A
 // for rail coverage, including fractional coverage at resolved MSAA edges.
@@ -423,6 +427,7 @@ export interface RailLayout {
   inner: THREE.Matrix4[];
   outer: THREE.Matrix4[];
   turf?: THREE.Matrix4[];
+  dirt?: THREE.Matrix4[];
 }
 
 /**
@@ -430,15 +435,16 @@ export interface RailLayout {
  * glb の区間は「走路が +Z 側」で作ってあるので、走路が -Z 側にある内ラチは Y 軸まわりに半回転させて置く
  */
 export const createModelRails = (gltf: GLTF, uniforms: CourseUniforms, layout: RailLayout,
-  groundLevel: (x: number, z: number, skip?: "dirt") => number, bladeAtlas: THREE.Texture) => {
+  groundLevel: (x: number, z: number, skip?: TrackSurface) => number, bladeAtlas: THREE.Texture) => {
   const group = new THREE.Group();
-  const temporary = new THREE.Group();
-  if (layout.turf?.length) group.add(temporary);
+  const turf = new THREE.Group(), dirt = new THREE.Group();
+  if (layout.turf?.length) group.add(turf);
+  if (layout.dirt?.length) group.add(dirt);
   const detail = createRailDetail();
   const disposables: Array<{ dispose: () => void }> = [detail];
   const stay = createStayMaterials(uniforms, bladeAtlas, detail.texture);
   const projection = new RailShadow(uniforms.uSunDir.value);
-  const turfShade = new RailShadow(uniforms.uSunDir.value);
+  const turfShade = new RailShadow(uniforms.uSunDir.value), dirtShade = new RailShadow(uniforms.uSunDir.value);
   disposables.push(stay.paint, stay.depth);
   const sides = [
     { node: "InnerRailSegment", matrices: layout.inner },
@@ -461,14 +467,15 @@ export const createModelRails = (gltf: GLTF, uniforms: CourseUniforms, layout: R
       }
     }
     addSectors(side.matrices, group);
-    if (inner && layout.turf) addSectors(layout.turf, temporary);
+    if (inner && layout.turf) addSectors(layout.turf, turf);
+    if (!inner && layout.dirt) addSectors(layout.dirt, dirt);
     const top = inner ? 1.037 : 1.045;
     const stayGeometry = createRailStay(inner);
     disposables.push(stayGeometry);
     for (const { matrices, parent } of sectors.values()) {
-      const skip = parent === temporary ? "dirt" : undefined;
+      const skip = parent === turf ? "dirt" : parent === dirt ? "turf" : undefined;
       const supports = railStayTransforms(inner, matrices, (x, z) => groundLevel(x, z, skip), skip);
-      (skip ? turfShade : projection).add(inner, matrices, supports);
+      (parent === turf ? turfShade : parent === dirt ? dirtShade : projection).add(inner, matrices, supports);
       if (!supports.length) continue;
       const mesh = new THREE.InstancedMesh(stayGeometry, stay.paint, supports.length);
       mesh.customDepthMaterial = stay.depth;
@@ -487,7 +494,7 @@ export const createModelRails = (gltf: GLTF, uniforms: CourseUniforms, layout: R
           tube.setXY(i, 0, -0.041);
           const x = positions.getX(i), y = positions.getY(i), z = positions.getZ(i);
           // The plate is embedded in the sloping verge below track zero.
-          if (y < 0.006) positions.setY(i, -0.36);
+          if (y < 0.006) positions.setY(i, -RAIL_POST_DEPTH);
           if (Math.min(Math.abs(x), Math.abs(x - 3)) > 0.001) continue;
           // The bent uprights also have x=0 vertices near the tube. Only
           // vertices on the actual elliptical section belong to the beam.
@@ -502,7 +509,7 @@ export const createModelRails = (gltf: GLTF, uniforms: CourseUniforms, layout: R
         const position = part.geometry.getAttribute("position");
         for (let i = 0; i < position.count; i++) {
           const y = position.getY(i);
-          if (y < 0.012) position.setY(i, y < 0 ? -0.37 : -0.068);
+          if (y < 0.012) position.setY(i, y < 0 ? -RAIL_POST_DEPTH - 0.01 : -0.068);
           else position.setX(i, Math.sign(position.getX(i)) * 0.050);
         }
       }
@@ -526,10 +533,11 @@ export const createModelRails = (gltf: GLTF, uniforms: CourseUniforms, layout: R
       }
     }
   }
-  const shade = projection.bind(uniforms, turfShade);
+  const shade = projection.bind(uniforms, turfShade, dirtShade);
   if (shade) disposables.push(shade);
   const setTurf = (active: boolean) => {
-    temporary.visible = active;
+    turf.visible = active;
+    dirt.visible = !active;
     shade?.setTurf(active);
   };
   setTurf(false);

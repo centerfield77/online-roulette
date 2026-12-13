@@ -395,14 +395,14 @@ const sampledSections = COURSE_SECTIONS.map((section) => {
   });
 });
 /** Used at construction time to keep rails open at junctions and place scenery outside the racing strips. */
-export function nearestCoursePoint(x: number, z: number, skip?: CourseSection | "dirt") {
+export function nearestCoursePoint(x: number, z: number, skip?: CourseSection | TrackSurface) {
   let best = Infinity;
   let clearance = Infinity;
   let index = 0;
   let closest = sampledSections[0][0];
   for (let i = 0; i < sampledSections.length; i++) {
     const section = COURSE_SECTIONS[i];
-    if (skip === section || (skip === "dirt" && isDirtSection(section))) continue;
+    if (skip === section || (typeof skip === "string" && isDirtSection(section) === (skip === "dirt"))) continue;
     let sectionBest = Infinity;
     for (const p of sampledSections[i]) {
       const d2 = (x - p.x) ** 2 + (z - p.z) ** 2;

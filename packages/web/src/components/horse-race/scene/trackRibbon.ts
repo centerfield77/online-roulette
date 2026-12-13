@@ -1,11 +1,36 @@
 import * as THREE from "three";
-import { DIRT_CHUTE, DIRT_HALF_WIDTH, DIRT_1200_TURF_END, dirtEntryAt, NAKAYAMA_INNER, type CourseSection } from "../../../utils/trackPath";
+import {
+  DIRT_CHUTE, DIRT_HALF_WIDTH, DIRT_1200_TURF_END, dirtEntryAt, isDirtSection,
+  NAKAYAMA_DIRT, NAKAYAMA_INNER, type CourseSection,
+} from "../../../utils/trackPath";
 
 /** One pair of light and dark mowing passes, in metres. */
 export const TURF_STRIPE_PERIOD = 16;
 
 /** The grass runs flush to the verge. Only the built-up sand has a raised edge. */
 export const vergeDrop = (section: CourseSection) => section.surface === "turf" ? 0 : 0.045;
+
+// Both surveyed bends of the turf course overlap the outer lanes of
+// the sand oval by up to ten metres. Project each nearby turf vertex
+// onto the sand grade once, before the first race.
+const sand = Array.from({ length: Math.ceil(NAKAYAMA_DIRT.circumference / 3) },
+  (_, i) => ({ ...NAKAYAMA_DIRT.pointAt(i * 3), s: i * 3 }));
+function underSand(x: number, y: number, z: number) {
+  let nearest, d2 = (DIRT_HALF_WIDTH + 8) ** 2;
+  for (const p of sand) {
+    const distance = (x - p.x) ** 2 + (z - p.z) ** 2;
+    if (distance >= d2) continue;
+    nearest = p;
+    d2 = distance;
+  }
+  if (!nearest) return y;
+  const along = (x - nearest.x) * nearest.dirX + (z - nearest.z) * nearest.dirZ;
+  const p = NAKAYAMA_DIRT.pointAt(nearest.s + along);
+  const outside = Math.hypot(x - p.x, z - p.z) - DIRT_HALF_WIDTH;
+  // One full triangle beyond the track edge keeps the interpolation
+  // from raising grass into the last lane between columns.
+  return THREE.MathUtils.lerp(Math.min(y, p.y - 0.065), y, THREE.MathUtils.smoothstep(outside, 4, 7));
+}
 
 // The turf loops are up to 45 cm higher than the tangent start. The sand
 // bend also overlaps it by up to 1 cm just before the merge. Lower those
@@ -51,7 +76,8 @@ export function createTrackRibbon(
   const positions = geometry.attributes.position;
   const racing = new THREE.Float32BufferAttribute(positions.count * 4, 4);
   const scratch = { x: 0, y: 0, z: 0, dirX: 1, dirZ: 0 };
-  const crossing: { index: number; original: number; lowered: number }[] = [];
+  const crossing: { index: number; original: number; oval: number; chute: number }[] = [];
+  const grass = !isDirtSection(section);
   for (let i = 0; i < positions.count; i++) {
     let s = positions.getX(i);
     const row = Math.floor(i / (segments + 1)) - (verge ? 1 : 0);
@@ -78,17 +104,18 @@ export function createTrackRibbon(
     }
     racing.setXYZW(i, s, lateral, p.dirX, p.dirZ);
     if (canCross) {
-      const lowered = crossingHeight(p.x, y, p.z);
-      if (lowered < y) crossing.push({ index: i, original: y, lowered });
+      const oval = grass && lateral >= 0 ? underSand(p.x, y, p.z) : y;
+      const chute = crossingHeight(p.x, oval, p.z);
+      if (chute < y) crossing.push({ index: i, original: y, oval, chute });
     }
   }
   geometry.setAttribute("raceCoord", racing);
   geometry.computeVertexNormals();
   geometry.computeBoundingSphere();
 
-  function setDirtStart(active: boolean) {
+  function setDirtStart(active: boolean, dirtRace = active) {
     if (!crossing.length) return;
-    for (const p of crossing) positions.setY(p.index, active ? p.lowered : p.original);
+    for (const p of crossing) positions.setY(p.index, active ? p.chute : dirtRace ? p.oval : p.original);
     positions.needsUpdate = true;
     geometry.computeVertexNormals();
     geometry.computeBoundingSphere();

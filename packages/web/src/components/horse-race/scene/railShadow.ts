@@ -85,54 +85,56 @@ export class RailShadow {
     }
   }
 
-  bind(uniforms: CourseUniforms, turf?: RailShadow) {
+  bind(uniforms: CourseUniforms, turf?: RailShadow, dirt?: RailShadow) {
     if (!this.tiles.size) return;
     const tiles = Array.from(this.tiles.values());
-    // Pack only the changed cells twice. The turf version of a shared
-    // cell includes its fixed rails too, down to the bilinear apron.
+    // Only extra sections need additional tiles. Their cells include
+    // any permanent rails too, down to the bilinear apron.
     const fixed = tiles.length;
-    for (const [key, tile] of turf?.tiles ?? []) {
-      const base = this.tiles.get(key);
-      tiles.push(!base ? tile : { ...tile, mask: tile.mask.map((v, i) => Math.max(v, base.mask[i])) });
-    }
+    const append = (shadow?: RailShadow) => {
+      for (const [key, tile] of shadow?.tiles ?? []) {
+        const base = this.tiles.get(key);
+        tiles.push(!base ? tile : { ...tile, mask: tile.mask.map((v, i) => Math.max(v, base.mask[i])) });
+      }
+    };
+    append(turf);
+    const firstDirt = tiles.length;
+    append(dirt);
     const cols = Math.ceil(Math.sqrt(tiles.length + 1));
     const width = STRIDE * cols;
     const pixels = new Uint8Array(width * width);
     const xs = tiles.map(t => t.x), zs = tiles.map(t => t.z);
     const left = Math.min(...xs), bottom = Math.min(...zs);
     const w = Math.max(...xs) - left + 1, h = Math.max(...zs) - bottom + 1;
-    const cells = new Uint8Array(2 * w * h);
-    const switches: { offset: number; x: number; z: number; col: number; row: number }[] = [];
+    const turfCells = new Uint8Array(2 * w * h), dirtCells = new Uint8Array(turfCells.length);
     tiles.forEach((t, i) => {
       // (0,0) is clear, including any gaps in the surveyed fence.
       const col = (i + 1) % cols, row = Math.floor((i + 1) / cols);
       const k = 2 * ((t.z - bottom) * w + t.x - left);
-      if (i < fixed) {
-        cells[k] = col;
-        cells[k + 1] = row;
-      } else {
-        switches.push({ offset: k, x: cells[k], z: cells[k + 1], col, row });
+      if (i < firstDirt) {
+        turfCells[k] = col;
+        turfCells[k + 1] = row;
+      }
+      if (i < fixed || i >= firstDirt) {
+        dirtCells[k] = col;
+        dirtCells[k + 1] = row;
       }
       for (let j = 0; j < STRIDE; j++) {
         pixels.set(t.mask.subarray(j * STRIDE, (j + 1) * STRIDE), (row * STRIDE + j) * width + col * STRIDE);
       }
     });
-    const index = new THREE.DataTexture(cells, w, h, THREE.RGFormat);
+    const index = new THREE.DataTexture(dirtCells, w, h, THREE.RGFormat);
     const atlas = new THREE.DataTexture(pixels, width, width, THREE.RedFormat);
     atlas.minFilter = atlas.magFilter = THREE.LinearFilter;
     index.needsUpdate = atlas.needsUpdate = true;
     uniforms.uRailCells.value = index;
     uniforms.uRailAtlas.value = atlas;
     uniforms.uRailArea.value.set(left, bottom, w, h);
-    let active = false;
     return {
       setTurf(next: boolean) {
-        if (next === active || !switches.length) return;
-        active = next;
-        for (const { offset, x, z, col, row } of switches) {
-          cells[offset] = next ? col : x;
-          cells[offset + 1] = next ? row : z;
-        }
+        const lookup = next ? turfCells : dirtCells;
+        if (index.image.data === lookup) return;
+        index.image.data = lookup;
         index.needsUpdate = true;
       },
       dispose() {

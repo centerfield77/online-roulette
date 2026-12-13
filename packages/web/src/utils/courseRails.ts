@@ -1,4 +1,4 @@
-import { COURSE_SECTIONS, isDirtSection, NAKAYAMA_INNER, type CourseSection } from "./trackPath";
+import { COURSE_SECTIONS, isDirtSection, NAKAYAMA_DIRT, NAKAYAMA_INNER, type CourseSection } from "./trackPath";
 
 interface Point { x: number; y: number; z: number }
 interface Joint extends Point { ground: number }
@@ -83,7 +83,7 @@ function openings(covered: Interval[], append: (from: number, to: number) => voi
 /** Follow the union of the actual ribbons up to each intersection. Start-chute
  * end caps are deliberately open. Both the temporary and the detailed rails
  * consume these same endpoints, including the grade through a junction. */
-export function createCourseRails(sections: readonly CourseSection[] = COURSE_SECTIONS, turfInserts?: RailSegment[]) {
+export function createCourseRails(sections: readonly CourseSection[] = COURSE_SECTIONS, turfInserts?: RailSegment[], dirtInserts?: RailSegment[]) {
   const strips = trackQuads(sections);
   const segments: RailSegment[] = [];
   // Three-metre modules intersect only their immediate neighbours. Index the
@@ -136,28 +136,29 @@ export function createCourseRails(sections: readonly CourseSection[] = COURSE_SE
         const covered: Interval[] = [];
         // On the surveyed plan parts of the dirt turn and the sprint chute
         // overlap the inner turf edge. Fit removable modules to those gaps
-        // only, never across another turf route at the branch or merge.
-        const reserved: Interval[] | undefined = turfInserts && inner && sections[section].path === NAKAYAMA_INNER
-          ? [] : undefined;
+        // only, never across a branch or merge on the active route.
+        const path = sections[section].path;
+        const movable = inner && path === NAKAYAMA_INNER ? turfInserts : !inner && path === NAKAYAMA_DIRT ? dirtInserts : undefined;
+        const reserved: Interval[] | undefined = movable ? [] : undefined;
         for (const cell of nearby) {
           if (cell.minX > maxX || cell.maxX < minX || cell.minZ > maxZ || cell.maxZ < minZ) continue;
           const interval = coveredInterval(a, b, awayX, awayZ, section, cell);
           if (!interval) continue;
           covered.push(interval);
-          if (reserved && !isDirtSection(sections[cell.section])) reserved.push(interval);
+          if (reserved && isDirtSection(sections[cell.section]) === (path === NAKAYAMA_DIRT)) reserved.push(interval);
         }
         const insert = reserved && reserved.length < covered.length ? reserved : undefined;
         openings(covered, (from, to) => {
           segments.push({ a: lerp(a, b, from), b: lerp(a, b, to), inner });
           insert?.push([from, to]);
         });
-        if (insert && turfInserts) {
-          openings(insert, (from, to) => turfInserts.push({ a: lerp(a, b, from), b: lerp(a, b, to), inner }));
+        if (insert && movable) {
+          openings(insert, (from, to) => movable.push({ a: lerp(a, b, from), b: lerp(a, b, to), inner }));
         }
       }
     }
   }
-  joinHandrails(turfInserts ? [...segments, ...turfInserts] : segments);
+  joinHandrails(segments.concat(turfInserts ?? [], dirtInserts ?? []));
   return segments.filter(segment => segment.a !== segment.b);
 }
 
