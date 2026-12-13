@@ -302,7 +302,9 @@ const COAT_RELIEF = /* glsl */ `
     float greyNeck(vec3 rest, vec4 roots, float fleck, float whitened) {
       vec2 plane = neckPlane(rest.xy);
       float run = plane.x, height = plane.y;
-      float neck = smoothstep(0.02, 0.38, run);
+      // Pigmented roots under the crest continue over the withers and
+      // across the upper shoulder instead of ending at the neck joint.
+      float neck = smoothstep(-0.46, 0.34, run);
       float dark = 1.0 - 0.83 * whitened;
       float crest = smoothstep(0.06, 0.25, height + 0.13 * run + 0.064 * (roots.r - 0.5))
         * (1.0 - smoothstep(0.025, 0.18, abs(rest.z)));
@@ -476,7 +478,7 @@ const COAT_COLOR = /* glsl */ `
   #ifdef COAT_MUZZLE
     // Crossfade two fixed sets of fibres. Interpolating coordinates
     // would stretch a single strand across the joint as the head turns.
-    float join = vPoll.w;
+    float join = clamp(vPoll.w, 0.0, 1.0);
     vec2 comb = neckRows(vPoll.xyz);
     vec4 rootsAtPoll = noise3(vPoll.xyz * vec3(0.84, 0.97, 1.07) + uGroom);
     vec4 grainAtPoll = noise3(vec3(comb * vec2(2.1, 6.8), vPoll.z * 4.2) + uGroom.zxy);
@@ -500,6 +502,7 @@ const COAT_COLOR = /* glsl */ `
   vec2 spraySpots = vec2(0.0);
   float wetMud = 0.0;
   #ifdef COAT_MUZZLE
+    float facialHair = 0.0;
     float cavity = 0.0;
     float innerFold = 0.0;
     float vestibule = 0.0;
@@ -546,15 +549,16 @@ const COAT_COLOR = /* glsl */ `
           * (1.0 + islands + fleck - pepper * (0.14 + 0.27 * soot)
             + greyNeck(pelt, coatCloud, fleck, whitened));
       #elif defined(COAT_MUZZLE)
-        // The forehead and nasal bridge lighten ahead of the neck.
-        // Keep the skin around the eye and the lips dark, and allow
-        // the original star and stripe to show through the silver.
+        // Keep pigmented roots under the lighter temples and nasal
+        // bridge. The white star and stripe are separate markings.
         float silverBrow = smoothstep(0.01, 0.124, pelt.y + 0.033 * fleck)
           * (1.0 - smoothstep(0.36, 0.54, pelt.x));
         float greyCheek = ridge(pelt.xy - vec2(0.132, -0.046), vec2(0.129, 0.103), 0.31);
-        float greyFace = (0.46 * silverBrow - 0.15 * greyCheek) * (1.0 - 0.86 * whitened);
-        float pattern = 0.98 + fleck - pepper * 0.14
-          + mix(greyFace, greyNeck(vPoll.xyz, rootsAtPoll, fleck, whitened), join);
+        float greyRoots = 0.41 * (coatCloud.r - 0.5) + 0.32 * (coatCloud.g - 0.5) - 0.17 * pepper;
+        float greyFace = (0.13 * silverBrow - 0.09 * greyCheek + greyRoots - 0.12) * (1.0 - 0.76 * whitened);
+        float pollShade = greyNeck(vPoll.xyz, rootsAtPoll, fleck, whitened);
+        float pattern = mix(0.94 + greyFace, 0.91 + 0.09 * whitened + pollShade, join)
+          + fleck - pepper * 0.14;
       #else
         float pattern = 0.98 + fleck - pepper * 0.14;
       #endif
@@ -797,10 +801,16 @@ const COAT_COLOR = /* glsl */ `
       vec4 plate = texture2D(uHorseFace, vFaceUv);
       float sideMask = smoothstep(0.12, 0.72, abs(vFaceNormal.z)) * plate.a;
       float behindEar = 1.0 - smoothstep(0.01, 0.15, vCoatPart.x + 0.10 * vCoatPart.y);
-      sideMask *= (1.0 - behindEar) * smoothstep(-0.24, -0.10, vCoatPart.y) * (1.0 - vPoll.w);
+      sideMask *= (1.0 - behindEar) * smoothstep(-0.24, -0.10, vCoatPart.y) * (1.0 - join);
       vec2 orbit = ${EYE_FRAME} * (vCoatPart.xy - vec2(${EYE.x}, ${EYE.y}));
       float lid = length(orbit / vec2(0.041, 0.023)) + 0.07 * abs(orbit.x * orbit.y) / 0.0008;
-      vec3 scale = clamp(plate.rgb / vec3(0.155, 0.062, 0.033), 0.065, 2.70);
+      // On the portrait the bridge is lit almost twice as brightly as
+      // the jaw. Remove that broad gradient before relighting the hair.
+      // Preserve the bare skin at the eye, lips and nostrils.
+      const vec3 portraitBase = vec3(0.155, 0.062, 0.033);
+      facialHair = smoothstep(1.02, 2.02, lid) * (1.0 - smoothstep(0.47, 0.63, vCoatPart.x));
+      float portraitLight = 1.0 + facialHair * (0.39 + 0.58 * smoothstep(0.035, 0.33, vCoatPart.x + 0.31 * vCoatPart.y));
+      vec3 scale = clamp(plate.rgb / (portraitBase * portraitLight), 0.065, 2.70);
       // The photograph's brow fold already sits in shadow. Compress
       // its contrast before it receives the light on the moving head.
       float brow = smoothstep(0.009, 0.025, orbit.y) * (1.0 - smoothstep(1.57, 2.11, lid));
@@ -819,7 +829,7 @@ const COAT_COLOR = /* glsl */ `
       // the poll the head and the crest see the same open sky.
       float hollow = 1.0 - smoothstep(-0.12, 0.38, vCoatUp);
       float crestShade = 0.22 * (1.0 - smoothstep(0.02, 0.20, abs(vPoll.z)));
-      diffuseColor.rgb *= 1.0 - mix((0.09 + 0.20 * hollow) * behindEar, crestShade, vPoll.w);
+      diffuseColor.rgb *= 1.0 - mix((0.09 + 0.20 * hollow) * behindEar, crestShade, join);
       // The brow bone catches light over the thin, dark orbital skin.
       float socket = (1.0 - smoothstep(0.91, 2.04, lid + 0.19 * (hair - 0.5)))
         * smoothstep(0.073, 0.12, abs(vCoatPart.z));
@@ -1090,7 +1100,11 @@ const COAT_ROUGHNESS = /* glsl */ `
     float fetlockHair = 1.0 - smoothstep(0.135, 0.27, vCoatPart.y);
     roughnessFactor += 0.103 * fetlockHair;
   #elif defined(COAT_MUZZLE)
-    float shortCoat = vPoll.w;
+    // Fine, divergent hairs over the brow and bridge spread the glint
+    // over a wider angle than the smooth skin of the muzzle.
+    facialHair *= 1.0 - fabric;
+    float shortCoat = mix(facialHair, 1.0, join);
+    napSpread = 0.62 * facialHair * (1.0 - join);
   #endif
   #if defined(COAT_SKIN) || defined(COAT_MUZZLE)
     float wetTips = smoothstep(0.41, 0.73, coatGrain.r + 0.52 * fibres.g + 0.94 * guard.a) * sweatFilm;
@@ -1166,7 +1180,7 @@ const COAT_LIGHT = /* glsl */ `
     #if defined(COAT_SKIN) || defined(COAT_MUZZLE)
       // The short, splayed tips reflect a wider patch of sky than
       // the slick back. Wet locks gather into a narrower highlight.
-      float neckScatter = vNeckUV.z * (1.0 - 0.62 * sweatFilm);
+      float neckScatter = clamp(vNeckUV.z, 0.0, 1.0) * (1.0 - 0.62 * sweatFilm);
       #ifdef COAT_MUZZLE
         neckScatter *= join;
       #endif
@@ -1239,8 +1253,11 @@ const COAT_LIGHT = /* glsl */ `
       // Over large muscles a wider range of hair angles sees the sky at
       // once. Carry the underlying colour through the scattered light.
       float fan = smoothstep(-0.62, 0.29, crest) * (1.0 - 0.68 * smoothstep(0.24, 0.99, crest));
-      guardLight = mix(guardLight, fan * (0.017 + 0.036 * local + 0.020 * grazing), napSpread);
-      light *= mix(vec3(1.0), vec3(0.69) + 0.88 * tint, napSpread);
+      // The same reflected strip of sky crosses the shoulder and
+      // splenius. Blend their lobes through the shared neck projection.
+      float mantleSpread = max(napSpread, 0.63 * neckScatter);
+      guardLight = mix(guardLight, fan * (0.017 + 0.036 * local + 0.020 * grazing), mantleSpread);
+      light *= mix(vec3(1.0), vec3(0.69) + 0.88 * tint, mantleSpread);
       vec3 undercoat = (0.20 + tint) * (0.004 + 0.011 * broad) * (1.0 - lit * 0.55);
       vec3 fibresLit = ((0.015 - 0.005 * napSpread) * upper + guardLight) * light + undercoat;
       float cover = exposure * (0.50 + 0.43 * shortCoat);
@@ -1271,7 +1288,7 @@ const COAT_LIGHT = /* glsl */ `
           // the hairs. Follow the moving surface, not the standing pose.
           float downSlope = dot(fibreNormal, viewMatrix[1].xyz);
           float groundView = 1.0 - smoothstep(-0.70, 0.35, downSlope);
-          ambient += paleFold * tint * ground * (0.010 + 0.045 * groundView);
+          ambient += paleFold * tint * ground * (0.016 + 0.069 * groundView);
         #endif
         if (bodyShade > 0.0) {
           // In the shadow of the stand the open infield is still bright.
@@ -1334,8 +1351,15 @@ const COAT_LIGHT = /* glsl */ `
       lustre *= 1.0 - shortCoat * (0.16 + 0.33 * sweatFilm - 0.52 * wetTips);
     #endif
     float wetStreak = smoothstep(0.32, 0.84, 0.50 * coatGrain.r + 0.50 * hair);
-    outgoingLight += lustre * shine * (1.0 + coatRelief * 0.67) * (0.33 + 0.34 * coatCloud.r + hair * 0.96 + 0.46 * fibres.r)
+    float tipLight = (1.0 + coatRelief * 0.67) * (0.33 + 0.34 * coatCloud.r + hair * 0.96 + 0.46 * fibres.r)
       * (0.83 + (0.34 + 0.80 * wetStreak) * sweatFilm);
+    #ifdef COAT_SKIN
+      // In open shade each lock sees a patch of sky spanning many
+      // fibres. Average their glints across the muscle. Keep the sun
+      // reflection narrow and let the darker roots show through.
+      tipLight = mix(tipLight, 0.79 + 0.49 * sweatFilm + 0.21 * coatRelief, 0.63 * mantleSpread * (1.0 - lit));
+    #endif
+    outgoingLight += lustre * shine * tipLight;
   #endif
   #ifdef COAT_MUZZLE
     float rimView = 1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0);

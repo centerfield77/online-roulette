@@ -123,8 +123,26 @@ it("芦毛の頬と首の境目で毛根と筋肉の陰影を同じ変形前の�
     expect(growth).not.toMatch(/texture|noise3|gl_FragCoord|vViewPosition/);
     expect(shader.fragmentShader).toContain(`neckDetail(${rest}, ${blend}, coatRelief, raisedEdge)`);
     expect(shader.fragmentShader).toContain("ridge(jugular(rest.xy)");
-    if (material === skin) expect(shader.fragmentShader).toContain("greyNeck(pelt, coatCloud,");
-    else expect(shader.fragmentShader).toContain("greyNeck(vPoll.xyz, rootsAtPoll,");
+    expect(source).toContain("neckScatter = clamp(vNeckUV.z, 0.0, 1.0)");
+    if (material === skin) {
+      expect(source).toContain("greyNeck(pelt, coatCloud,");
+      expect(source).toContain("mantleSpread * (1.0 - lit)");
+    } else {
+      expect(source).toContain("greyNeck(vPoll.xyz, rootsAtPoll,");
+      expect(source).toContain("join = clamp(vPoll.w, 0.0, 1.0)");
+      // Remove the portrait lighting only from the coat. The bare skin
+      // and the white markings are layered on top, before the moving glint.
+      const hair = source.indexOf("facialHair = smoothstep(");
+      const reflectance = source.indexOf("plate.rgb / (portraitBase * portraitLight)");
+      const bareSkin = source.indexOf("mix(pigment, plate.rgb");
+      const star = source.indexOf("mix(diffuseColor.rgb, paleHair, coverage)");
+      expect(hair).toBeGreaterThan(0);
+      expect(reflectance).toBeGreaterThan(hair);
+      expect(bareSkin).toBeGreaterThan(reflectance);
+      expect(star).toBeGreaterThan(bareSkin);
+      expect(source.indexOf("facialHair * (1.0 - join)")).toBeGreaterThan(star);
+      expect(source.slice(hair, reflectance)).not.toMatch(/texture|vViewPosition|gl_FragCoord/);
+    }
     material.dispose();
   }
   texture.dispose();
