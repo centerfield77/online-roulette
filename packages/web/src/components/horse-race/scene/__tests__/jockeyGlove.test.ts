@@ -56,6 +56,30 @@ describe("手綱を握る手袋", () => {
   });
 
   for (const side of [-1, 1] as const) {
+    it(`${side < 0 ? "左" : "右"}の小指と手のひらが接する面で陰影が反転しない`, () => {
+      const parts = racingGlove(side, true);
+      const material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
+      const palm = new THREE.Mesh(parts[0], material), finger = new THREE.Mesh(parts[4], material);
+      const ray = new THREE.Raycaster(new THREE.Vector3(), new THREE.Vector3(0, 0, -side));
+      // Sweep the outside of the glove from the wrist towards the knuckle.
+      for (const y of [-0.006, 0, 0.008, 0.014]) {
+        let previous: THREE.Intersection | undefined;
+        let joined = false;
+        for (let mm = -14; mm <= 21; mm++) {
+          ray.ray.origin.set(mm / 1000, y, side * 0.1);
+          const hit = ray.intersectObjects([palm, finger])[0];
+          if (previous?.object === palm && hit.object === finger) {
+            expect(previous.normal!.angleTo(hit.normal!)).toBeLessThan(Math.PI / 6);
+            joined = true;
+          }
+          previous = hit;
+        }
+        expect(joined).toBe(true);
+      }
+      parts.forEach(g => g.dispose());
+      material.dispose();
+    });
+
     it(`${side < 0 ? "左" : "右"}の留め具が手首から甲の両端まで浮かずに沿う`, () => {
       const parts = racingGlove(side, true);
       const material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });

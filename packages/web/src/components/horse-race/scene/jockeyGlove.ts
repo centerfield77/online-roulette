@@ -62,7 +62,10 @@ export function racingGlove(side: -1 | 1, white: boolean) {
     const pigment: number[] = [];
     const dorsal = new THREE.Vector3(), underside = new THREE.Vector3();
     for (let i = 0; i < p.count; i++) {
-      const cavity = THREE.MathUtils.smoothstep(0.014 - p.getY(i), 0, 0.032);
+      // The exposed outside of the fist is one continuous piece of
+      // leather. Roll the palm lining under it, away from the side seam.
+      const outsideHand = THREE.MathUtils.smoothstep(side * p.getZ(i), 0.016, 0.033);
+      const cavity = THREE.MathUtils.smoothstep(0.014 - p.getY(i) - outsideHand * 0.010, 0, 0.032);
       tint.copy(color).lerp(palm, cavity * 0.74);
       const inward = THREE.MathUtils.smoothstep(-side * p.getZ(i), 0.002, 0.042);
       tint.multiplyScalar(1 - 0.23 * inward - 0.27 * cavity);
@@ -89,16 +92,16 @@ export function racingGlove(side: -1 | 1, white: boolean) {
       const x = p.getX(i), y = p.getY(i), z = side * p.getZ(i);
       if (part === "palm") {
         uv.setXY(i, -2, 0);
-        const seam = Math.exp(-(((0.004 - 0.26 * x - y) / 0.0035) ** 2));
+        const seam = Math.exp(-(((-0.003 - 0.24 * x - y) / 0.0026) ** 2));
         const welt = Math.exp(-(((x + 0.055) / 0.003) ** 2));
         const fold = Math.max(0, Math.cos(311 * z)) ** 4;
         const wrinkle = Math.cos(654 * x - 214 * y + 0.8 * Math.sin(173 * y));
         const tension = THREE.MathUtils.smoothstep(z, 0.023, 0.035) * THREE.MathUtils.smoothstep(x, -0.058, -0.031);
         // Continue the outside edge of the hand into the little finger.
         // Without this pad the rolled knuckle reads as a separate hook.
-        const pad = Math.exp(-(((x - 0.003) / 0.016) ** 2 + ((y - 0.017) / 0.016) ** 2));
-        p.setZ(i, side * (z + tension * (0.0046 * pad + 0.00053 * wrinkle - 0.00085 * seam)));
-        tint.multiplyScalar((1 - 0.68 * seam - 0.31 * welt) * (1 - 0.42 * fold * THREE.MathUtils.smoothstep(x, -0.041, 0))
+        const pad = Math.exp(-(((x - 0.011) / 0.013) ** 2 + ((y - 0.009) / 0.018) ** 2));
+        p.setZ(i, side * (z + tension * (0.0062 * pad + 0.00037 * wrinkle - 0.00042 * seam)));
+        tint.multiplyScalar((1 - 0.39 * seam - 0.31 * welt) * (1 - 0.42 * fold * THREE.MathUtils.smoothstep(x, -0.041, 0))
           * (1 - 0.18 * tension * (1 - wrinkle)));
       } else if (part === "tab") {
         const margin = uv.getX(i);
@@ -122,6 +125,25 @@ export function racingGlove(side: -1 | 1, white: boolean) {
       pigment.push(tint.r, tint.g, tint.b);
     }
     g.computeVertexNormals();
+    if (part === "palm" || part === 3) {
+      // Blend the two shells into a common curved tangent along the
+      // outside panel. Keep the knuckle, fingertip and rein slot round.
+      const normals = g.getAttribute("normal");
+      const current = new THREE.Vector3(), panelNormal = new THREE.Vector3();
+      for (let i = 0; i < p.count; i++) {
+        const x = p.getX(i), y = p.getY(i);
+        const panel = THREE.MathUtils.smoothstep(side * p.getZ(i), 0.013, 0.029)
+          * THREE.MathUtils.smoothstep(x, -0.036, -0.005)
+          * (1 - THREE.MathUtils.smoothstep(x, 0.015, 0.027))
+          * (1 - THREE.MathUtils.smoothstep(Math.abs(y), 0.013, 0.026));
+        if (!panel) continue;
+        current.fromBufferAttribute(normals, i);
+        panelNormal.set(19 * x, 36 * y - 0.02, side).normalize();
+        const facing = THREE.MathUtils.smoothstep(current.z * side, -0.66, -0.1);
+        current.lerp(panelNormal, 0.89 * panel * facing).normalize();
+        normals.setXYZ(i, current.x, current.y, current.z);
+      }
+    }
     g.setAttribute("color", new THREE.Float32BufferAttribute(pigment, 3));
     pieces.push(g);
   }
@@ -152,7 +174,10 @@ export function racingGlove(side: -1 | 1, white: boolean) {
       [-0.030, y + 0.021, z * 0.71, r, r], [-0.013, y + 0.025, z * 0.76, r, r],
       [x - 0.028, y + 0.033, z * 0.83, r, r * 1.09], [x - 0.014, y + 0.029, z, r * 0.79, r],
       [x - 0.003, y + 0.021, z, r, r], [x, y + 0.006, z, r * 0.76, r * 0.92],
-      [x - 0.003, y - 0.008, z * 0.95, r, r * 0.94], [x - 0.016, y - 0.014, z * 0.75, r * 0.89, r * 0.96],
+      [x - 0.003, y - 0.008, z * 0.95, r, r * 0.94],
+      // Turn the last phalanx in under the ring finger. A tip that
+      // continues straight backwards sticks out past the heel of the palm.
+      [x - 0.016, y - 0.014, z * (i === 3 ? 0.55 : 0.75), r * 0.89, r * 0.96],
       [-0.011, y - 0.007, z * 0.58, r * 0.74, r * 0.77],
     ], DIGIT_SIDES), hide, i);
   }
