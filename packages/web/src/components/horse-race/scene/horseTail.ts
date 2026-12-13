@@ -14,6 +14,7 @@ const BACK = new THREE.Vector3(-1, 0, 0);
 
 function makeSwitch(seed: number) {
   const positions: number[] = [], uvs: number[] = [], colors: number[] = [];
+  const fibres: number[] = [];
   const flutterSin: number[] = [], flutterCos: number[] = [];
   const joints: number[] = [], weights: number[] = [], indices: number[] = [];
   const seedAngle = (seed % 617) * 0.01;
@@ -45,6 +46,7 @@ function makeSwitch(seed: number) {
       flutterSin.push(0.009 * fringe * Math.sin(lag), 0.057 * fringe * Math.cos(lag), 0.030 * fringe * Math.sin(lag + 0.45));
       flutterCos.push(-0.009 * fringe * Math.cos(lag), 0.057 * fringe * Math.sin(lag), -0.030 * fringe * Math.cos(lag + 0.45));
       uvs.push(u, 1 - (outer ? t * t : t * 0.70));
+      fibres.push(0, outer ? 0 : -127);
       const shade = (outer ? 0.99 : 0.72) + 0.10 * wave + 0.13 * t;
       colors.push(shade, shade * (1 - 0.025 * t), shade * (1 - 0.055 * t));
       bind(along);
@@ -58,36 +60,44 @@ function makeSwitch(seed: number) {
   // the same moving centreline but catches air at a slightly different
   // phase. Their uneven falling ends are visible against both sky and turf.
   const random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
-  const locks = 52, steps = 12;
+  const locks = 52, steps = 14;
   for (let k = 0; k < locks; k++) {
-    const first = positions.length / 3, angle = 2 * Math.PI * (k + random() * 0.5) / locks;
+    const angle = 2 * Math.PI * (k + random() * 0.5) / locks;
     const start = 0.06 + 0.21 * random(), end = 0.68 + 0.32 * random();
     const loose = random(), phase = random() * 2 * Math.PI;
-    const tex = random() * 0.93, shade = 0.84 + 0.95 * random();
-    const spread = 0.009 + 0.013 * random();
-    for (let j = 0; j <= steps; j++) {
-      const t = j / steps, tip = t * t;
-      const along = THREE.MathUtils.lerp(start, end, t);
-      const radius = 0.039 + 0.066 * Math.sin(Math.PI * t) + 0.052 * loose * tip;
-      const a = angle + 0.32 * Math.sin(3.6 * t + phase);
-      const lift = 0.028 * Math.sin(7.2 * t + phase) * t;
-      const sway = 0.093 * tip * (0.48 + 0.52 * loose);
-      const flutter = phase - t * 2.8;
-      for (const edge of [-1, 1]) {
-        const w = edge * spread * (1 - 0.983 * tip);
-        // Slight twist keeps the locks visible when the camera turns.
-        const b = a + 0.9 * Math.sin(phase + 3.2 * t);
-        positions.push(-along * LENGTH, radius * Math.cos(a) - w * Math.sin(b) + lift,
-          radius * Math.sin(a) + w * Math.cos(b));
-        uvs.push(tex + (edge + 1) * 0.023, 1 - t);
-        colors.push(shade, shade * 0.974, shade * 0.953);
-        flutterSin.push(0, sway * Math.cos(flutter) - 0.030 * tip, 0.58 * sway * Math.sin(flutter));
-        flutterCos.push(0, sway * Math.sin(flutter), -0.58 * sway * Math.cos(flutter));
-        bind(along);
-      }
-      if (j < steps) {
-        const i = first + 2 * j;
-        indices.push(i, i + 2, i + 1, i + 1, i + 2, i + 3);
+    const tex = random() * 0.93, shade = 0.89 + 0.66 * random();
+    const spread = 0.009 + 0.010 * random();
+    // A finer filament branches off each lock. They share a root,
+    // centreline and wave until the hair begins to separate downstream.
+    for (const fine of [false, true]) {
+      const first = positions.length / 3;
+      const branch = fine ? Math.sin(2.4 * k + phase) : 0;
+      const length = fine ? Math.min(1, end + 0.082 * branch) : end;
+      for (let j = 0; j <= steps; j++) {
+        const t = j / steps, tip = t * t;
+        const split = branch * THREE.MathUtils.smoothstep(t, 0.21, 0.93);
+        const along = THREE.MathUtils.lerp(start, end, t) + tip * (length - end);
+        const radius = 0.039 + 0.063 * Math.sin(Math.PI * t) + 0.045 * loose * tip + 0.016 * split;
+        const a = angle + 0.22 * Math.sin(3.6 * t + phase) + 0.16 * split;
+        const lift = 0.020 * Math.sin(7.2 * t + phase) * t + 0.019 * split;
+        const sway = 0.072 * tip * (0.48 + 0.52 * loose);
+        const flutter = phase - t * 2.8 + 0.22 * split;
+        for (const edge of [-1, 1]) {
+          const w = edge * spread * (fine ? 0.24 : 0.87) * (1 - 0.95 * tip);
+          const b = a + 0.78 * Math.sin(phase + 3.2 * t) + 0.9 * split;
+          positions.push(-along * LENGTH, radius * Math.cos(a) - w * Math.sin(b) + lift,
+            radius * Math.sin(a) + w * Math.cos(b));
+          uvs.push(tex + (edge + 1) * (fine ? 0.005 : 0.016), 1 - t);
+          fibres.push(127 * edge, fine ? 127 : 64);
+          colors.push(shade, shade * 0.974, shade * 0.953);
+          flutterSin.push(0, sway * Math.cos(flutter) - 0.030 * tip, 0.58 * sway * Math.sin(flutter));
+          flutterCos.push(0, sway * Math.sin(flutter), -0.58 * sway * Math.cos(flutter));
+          bind(along);
+        }
+        if (j < steps) {
+          const i = first + 2 * j;
+          indices.push(i, i + 2, i + 1, i + 1, i + 2, i + 3);
+        }
       }
     }
   }
@@ -95,6 +105,7 @@ function makeSwitch(seed: number) {
   geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
   geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
   geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setAttribute("fibre", new THREE.Int8BufferAttribute(fibres, 2, true));
   geometry.setAttribute("skinIndex", new THREE.Uint16BufferAttribute(joints, 4));
   geometry.setAttribute("skinWeight", new THREE.Float32BufferAttribute(weights, 4));
   geometry.morphTargetsRelative = true;
@@ -109,6 +120,46 @@ function makeSwitch(seed: number) {
     normals.setXYZ(a, n.x, n.y, n.z); normals.setXYZ(b, n.x, n.y, n.z);
   }
   return geometry;
+}
+
+function shadeSwitch(shader: THREE.WebGLProgramParametersWithUniforms) {
+  centroidColors(shader);
+  const varying = "centroid varying vec2 vFibre;\n";
+  shader.vertexShader = varying + "attribute vec2 fibre;\n" + shader.vertexShader
+    .replace("#include <begin_vertex>", "#include <begin_vertex>\nvFibre = fibre;");
+  shader.fragmentShader = varying + shader.fragmentShader.replace("#include <alphatest_fragment>", `
+    // Integrate the loose ends separately from the dense core. Small
+    // coverage changes survive a pan instead of crossing a binary cutoff.
+    float loose = step(0.25, vFibre.y);
+    float fine = step(0.75, vFibre.y);
+    float footprint = fwidth(vFibre.x);
+    float area = min(1.0, 1.60 / max(0.001, footprint));
+    float roll = 0.36 + 0.64 * (1.0 - smoothstep(0.11, 1.0, abs(vFibre.x)));
+    float density = sampledDiffuseColor.a * mix(1.0, roll, loose) * mix(1.0, 0.71, fine);
+    float tip = smoothstep(0.03, 0.69, vMapUv.y);
+    float cover = density * area * mix(1.0, 0.43 + 0.52 * tip, loose);
+    diffuseColor.a = vFibre.y < 0.0 ? smoothstep(0.29, 0.47, vMapUv.y) : clamp(cover, 0.0, 1.0);
+    float fibreLight = sampledDiffuseColor.g;
+    diffuseColor.rgb *= 0.73 + 0.80 * fibreLight;
+    // Reconstruct the fibre direction *after* skinning and flutter.
+    vec3 axis = dFdx(vViewPosition) * dFdy(vMapUv.x) - dFdy(vViewPosition) * dFdx(vMapUv.x);
+    axis *= inversesqrt(max(dot(axis, axis), 1e-19));
+    if (diffuseColor.a < 0.04) discard;
+  `).replace("#include <opaque_fragment>", `
+    vec3 eye = normalize(vViewPosition);
+    float along = dot(axis, eye);
+    float reflection = dot(eye - 2.0 * along * axis, viewMatrix[1].xyz);
+    float sky = smoothstep(-0.17, 0.66, reflection);
+    float strandLight = (0.25 + fibreLight) * (0.6 + 0.4 * area);
+    outgoingLight += vec3(0.011, 0.013, 0.017) * sky * strandLight;
+    #if NUM_DIR_LIGHTS > 0
+      vec3 h = normalize(directionalLights[0].direction + eye);
+      float slope = dot(axis, h);
+      float glint = pow(max(0.0, 1.0 - slope * slope), 19.0);
+      outgoingLight += reflectedLight.directDiffuse * (glint * strandLight * 0.92);
+    #endif
+    #include <opaque_fragment>
+  `);
 }
 
 export class HorseTail {
@@ -135,9 +186,9 @@ export class HorseTail {
       vertexColors: true, map, roughness: 0.63, specularIntensity: 0.28, side: THREE.DoubleSide,
       sheen: 0.22, sheenRoughness: 0.80,
       sheenColor: new THREE.Color(color).lerp(new THREE.Color("#8b7967"), 0.32),
-      alphaTest: 0.32, alphaToCoverage: true,
+      alphaTest: 0.32, transparent: true, forceSinglePass: true,
     });
-    material.onBeforeCompile = centroidColors;
+    material.onBeforeCompile = shadeSwitch;
     this.mesh = new THREE.SkinnedMesh(makeSwitch(seed), material);
     for (let i = 0; i < JOINTS; i++) {
       const joint = new THREE.Bone();

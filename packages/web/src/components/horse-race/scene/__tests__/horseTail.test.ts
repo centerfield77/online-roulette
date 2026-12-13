@@ -2,6 +2,39 @@ import * as THREE from "three";
 import { barrel } from "../horseAnatomy";
 import { HorseTail } from "../horseTail";
 
+it("pairs fine and broad locks at one root and lets their ends part under a gallop", () => {
+  const map = new THREE.Texture();
+  const tail = new HorseTail(93, "#271b14", map);
+  const { mesh } = tail;
+  const { fibre, uv, position } = mesh.geometry.attributes;
+  expect(fibre.count).toBe(position.count);
+  expect(mesh.material.forceSinglePass).toBe(true);
+  expect(mesh.material.depthWrite).toBe(true);
+  const roots: number[] = [];
+  for (let i = 0; i < fibre.count; i++) {
+    if (fibre.getY(i) > 0 && fibre.getX(i) < 0 && uv.getY(i) === 1) roots.push(i);
+  }
+  expect(roots.length).toBeGreaterThan(0);
+  expect(roots.length % 2).toBe(0);
+  const centre = (i: number) => mesh.getVertexPosition(i, new THREE.Vector3())
+    .lerp(mesh.getVertexPosition(i + 1, new THREE.Vector3()), 0.5);
+  for (const speed of [0, 17]) {
+    tail.update(0, speed, 0.7, 4, true);
+    mesh.updateMatrixWorld(true);
+    let split = 0;
+    for (let k = 0; k < roots.length; k += 2) {
+      const main = roots[k], fine = roots[k + 1], end = roots[k + 2] ?? position.count;
+      expect(fibre.getY(main)).toBeLessThan(fibre.getY(fine));
+      expect(centre(main).distanceTo(centre(fine))).toBeLessThan(1e-5);
+      if (centre(fine - 2).distanceTo(centre(end - 2)) > 0.02) split++;
+    }
+    expect(split).toBeGreaterThan(roots.length / 4);
+  }
+  tail.dispose();
+  mesh.geometry.dispose();
+  map.dispose();
+});
+
 it("keeps the dock inside the rump and lets the switch hang at a walk and stream behind at a gallop", () => {
   const tail = new HorseTail(47, "#28211b", new THREE.Texture());
   const rump = new THREE.Mesh(barrel(), new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
