@@ -1,4 +1,24 @@
 import * as THREE from "three";
+import { VISION_WIDTH } from "./visionDimensions";
+
+/** The service deck is only 1.4 m high. Keep the box hedge in front of
+ * the access grilles below the deck and let it rise at the ends. Trim
+ * both ends in world coordinates, including on half-turned sections. */
+export function trimVisionHedge(matrix: THREE.Matrix4, board: { x: number; z: number }) {
+  const e = matrix.elements;
+  if (Math.abs(e[14] - board.z + 2) > 0.5) return;
+  const cut = (end: number) => {
+    const x = e[12] + end * e[0] - board.x;
+    const outer = THREE.MathUtils.smoothstep(Math.abs(x) - VISION_WIDTH / 2, -3, 7);
+    return (1 - outer) * (0.96 + 0.063 * Math.cos(0.59 * x));
+  };
+  const left = cut(-3), right = cut(3);
+  // Tilt about the higher foot and bury the opposite end. The shared
+  // clipped crown is at 1.60 m in the source mesh on both sides.
+  e[1] -= (right - left) / 6;
+  e[13] -= Math.abs(right - left) / 2;
+  e[5] -= Math.min(left, right) / 1.6;
+}
 
 // FlowerBed in course_extras.py is 8 × 3 m, with soil at 33 cm and
 // a 16 cm rim. The stand looks onto the negative-Z edge of both beds.

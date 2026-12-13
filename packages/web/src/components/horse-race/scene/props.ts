@@ -154,6 +154,14 @@ export const LED_MODULE_GLSL = /* glsl */ `
     float glass = 0.65 + 0.18 * cos(0.79 * windows.x) + 0.17 * sin(0.158 * windows.x);
     vec3 sky = mix(uSkyHorizon, uSkyTop, 0.32);
     vec3 reflection = uSkyHorizon * (0.003 + seats * (0.005 + aisle * 0.009));
+    // The rough cover also sees the sky past the grandstand roof when
+    // the centre ray points down at the track. The distribution tightens
+    // on a wet panel. Keep it continuous across the two display sources.
+    float spread = mix(0.29, 0.17, wet);
+    float elevation = vLedView.w + tilt.y * 0.009;
+    float skyView = smoothstep(0.042 - spread, 0.042 + spread, elevation);
+    float grazing = min(1.0, 4.1 * dot(vLedView.zw, vLedView.zw));
+    reflection += sky * skyView * (0.056 + 0.048 * grazing);
     reflection += sky * (0.043 * panes * glass + 0.042 * smoothstep(26.0, 32.0, gallery.y));
     reflection += vec3(0.83, 0.94, 1.0) * (0.010 * fascia + 0.014 * lintel);
     return reflection * (1.0 + 0.64 * wet);

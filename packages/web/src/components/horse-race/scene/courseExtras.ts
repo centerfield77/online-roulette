@@ -9,7 +9,7 @@ import { createFlagDepthMaterial, createFlagMaterial, createFlagUniforms, type F
 import { createFlowerBed, createLeafTips } from "./paddockFlowers";
 import { centroidColors } from "./centroidColors";
 import { hedgeBatches, seatHedge, seatPlanting, shadePlanter, softenCanopy } from "./coursePlanting";
-import { planterFringe, planterJoints, planterShade, visionPlanting } from "./visionBeds";
+import { planterFringe, planterJoints, planterShade, trimVisionHedge, visionPlanting } from "./visionBeds";
 import { hedgeShade, jumpShade, staggerHedgeJoints } from "./hedgeProfile";
 import { createInfield } from "./infield";
 import { PATROL_TOWER_X, serviceSpurs } from "./infieldLayout";
@@ -844,7 +844,10 @@ export class CourseExtras {
       if (!node) continue;
       if (name === "HedgeSegment") {
         staggerHedgeJoints(matrices);
-        for (const matrix of matrices) seatHedge(matrix, sceneryGroundY);
+        for (const matrix of matrices) {
+          seatHedge(matrix, sceneryGroundY);
+          trimVisionHedge(matrix, VISION_BASE);
+        }
       }
       if (name === "ShrubCluster" || name === "HedgeSegment" || name === "SteepleHedge" || name === "SteepleFence" || name === "FlowerBed") {
         contact.plantings(matrices, name, this.uniforms.uSunDir.value);

@@ -9,10 +9,12 @@ jest.mock("../models", () => ({ takeNode: jest.fn() }));
 
 it("preserves the height of the inspection rail and drops its deck and brackets with the opening", () => {
   // Samples from the original glTF – the outer trim sits just behind the handrail returns.
+  const sockets = Array.from({ length: 17 }, (_, i) => [(i - 8) * 2.4, 3.85, 1.1]);
   const geometry = new THREE.BufferGeometry();
   const points = new THREE.Float32BufferAttribute([
     0, 3.85, 1.1, 0, 4.815, 1.1, 0, 4.815, 0.25,
     0, 3.64, -0.33, 0, 3.64, 1.19, 0, 3.86, 0.23,
+    ...sockets.flat(),
   ], 3);
   geometry.setAttribute("position", points);
   jest.mocked(takeNode).mockReturnValue({
@@ -28,6 +30,20 @@ it("preserves the height of the inspection rail and drops its deck and brackets 
     expect(points.getY(3)).toBeCloseTo(points.getY(4), 5);
     expect(points.getY(3)).toBeCloseTo(points.getY(0) - 0.21, 5);
     expect(points.getY(5)).toBeGreaterThan(sill - 0.55);
+    // The two short outer bays need the same compression as the trim.
+    // Test actual contact between every modelled upright and its socket.
+    const hardware = structure.group.children.find(o => o instanceof THREE.InstancedMesh)!;
+    const matrix = new THREE.Matrix4();
+    const unit = new THREE.Box3().setFromBufferAttribute(hardware.geometry.attributes.position);
+    const posts = sockets.map((_, i) => new THREE.Vector3().fromBufferAttribute(points, i + 6));
+    for (let i = 0; i < hardware.count; i++) {
+      hardware.getMatrixAt(i, matrix);
+      const bounds = unit.clone().applyMatrix4(matrix);
+      if (bounds.max.x - bounds.min.x > 0.2) continue;
+      const index = posts.findIndex(point => bounds.containsPoint(point));
+      if (index !== -1) posts.splice(index, 1);
+    }
+    expect(posts).toEqual([]);
   } finally {
     structure.dispose();
   }
@@ -56,16 +72,25 @@ it("keeps the entire display clear and batches the maintenance structure in one 
       new THREE.Vector3(VISION_WIDTH / 2, VISION_CENTER_Y + VISION_HEIGHT / 2, 2)
     ).expandByScalar(-0.0001);
     const covered = [];
+    const plinths: THREE.Box3[] = [], supports: THREE.Box3[] = [];
     let gutterTop = 0;
     for (let i = 0; i < hardware.count; i++) {
       hardware.getMatrixAt(i, matrix);
       const bounds = unit.clone().applyMatrix4(matrix);
       if (bounds.intersectsBox(screen)) covered.push(i);
+      const width = bounds.max.x - bounds.min.x;
+      if (width < 3 && width > 2 && bounds.min.y < 0 && bounds.max.y > 0.5) plinths.push(bounds);
+      if (width > 0.8 && width < 1.3 && bounds.min.y < 0.1 && bounds.max.y > screen.min.y - 0.7) supports.push(bounds);
       if (bounds.min.z >= 0 && bounds.max.x - bounds.min.x > VISION_WIDTH) {
         gutterTop = Math.max(gutterTop, bounds.max.y);
       }
     }
     expect(covered).toEqual([]);
+    expect(plinths).toHaveLength(4);
+    expect(supports).toHaveLength(4);
+    for (const pier of supports) {
+      expect(plinths.filter(base => base.intersectsBox(pier))).toHaveLength(1);
+    }
     expect(gutterTop).toBeGreaterThan(screen.max.y);
     expect(lamp.boundingBox!.max.y - gutterTop).toBeGreaterThan(0.15);
     hardware.computeBoundingBox();

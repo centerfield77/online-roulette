@@ -1,5 +1,27 @@
 import * as THREE from "three";
-import { planterFringe, planterShade, visionPlanting } from "../visionBeds";
+import { planterFringe, planterShade, trimVisionHedge, visionPlanting } from "../visionBeds";
+
+it("画面前だけを刈り込み、点検通路の真下の柱と植え込みの継ぎ目を保つ", () => {
+  const board = { x: 260, z: 81 };
+  const sample = (x: number, z: number, yaw: number) => {
+    const matrix = new THREE.Matrix4().makeRotationY(yaw).setPosition(board.x + x, 0, board.z + z);
+    trimVisionHedge(matrix, board);
+    return (end: number, y: number) => new THREE.Vector3(end, y, 0).applyMatrix4(matrix).y;
+  };
+  expect(sample(0, -16, 0)(0, 1.6)).toBeCloseTo(1.6);
+  expect(sample(34, -2, 0)(0, 1.6)).toBeCloseTo(1.6);
+  for (let x = -30; x <= 30; x += 6) {
+    const a = sample(x - 3, -2, 0), b = sample(x + 3, -2, Math.PI);
+    for (const end of [-3, 3]) {
+      expect(a(end, 0)).toBeLessThanOrEqual(0);
+      expect(b(end, 0)).toBeLessThanOrEqual(0);
+    }
+    const crown = a(3, 1.6);
+    expect(crown).toBeCloseTo(b(3, 1.6));
+    expect(crown).toBeGreaterThan(0.48);
+    if (Math.abs(x) <= 18) expect(crown).toBeLessThan(0.80);
+  }
+});
 
 it("左右の花壇は同じ描画量で異なる株を植え、土に根元を埋め、奥に高い花を配置する", () => {
   const left = [4, 1, 4, 0, 1, 6, 4], right = [2, 0, 6, 3, 0, 2, 3];
