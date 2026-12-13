@@ -200,8 +200,10 @@ export function infieldMap(trees: readonly Planting[], sun: { x: number; y: numb
   for (const [from, to] of vergeCoverRuns) {
     for (let s = from; s < to; s += 0.23) {
       const { x, z } = NAKAYAMA_DIRT.pointAt(s, -DIRT_HALF_WIDTH - vergeCoverOffset);
-      mark(x, z, 0.72, 1, 0.96, 0.36);
-      mark(x + dx * 0.15, z + dz * 0.15, 0.78, 1, 0.58, 0.33);
+      // Contact stays under the folded edge, with only a short shadow
+      // beyond it. The terrain lookup already filters over half a metre.
+      mark(x, z, 0.56, 1, 0.87, 0.36);
+      mark(x + dx * 0.11, z + dz * 0.11, 0.62, 1, 0.42, 0.29);
     }
   }
   for (const [x,z,width] of serviceBuildings) {

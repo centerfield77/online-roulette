@@ -1,8 +1,43 @@
+import * as THREE from "three";
 import { planBroadcast } from "../../../../utils/raceCamera";
 import { DIRT_HALF_WIDTH, FINISH_S, NAKAYAMA_DIRT, nearestCoursePoint, racePathFor } from "../../../../utils/trackPath";
+import { createInfield } from "../infield";
 import { infieldMap, mapArea, racePlantings, serviceBuildings, serviceOffset, vergeCoverOffset, vergeCoverRuns } from "../infieldLayout";
+import { createCourseUniforms } from "../surfaceCommon";
+
+jest.mock("../environment", () => ({ POND: { x: 117, z: 90.5, radiusX: 55, radiusZ: 16 } }));
 
 const trees = racePlantings();
+
+it("keeps the folded covers low on a slope and leaves the course crossings clear", () => {
+  const ground = (x: number, z: number) => 0.024 * x - 0.016 * z;
+  const infield = createInfield(ground, createCourseUniforms(new THREE.Vector3(0, 1, 0)));
+  try {
+    const covers = infield.group.getObjectByName("Dirt verge") as THREE.Mesh;
+    const { position, normal } = covers.geometry.attributes;
+    const index = covers.geometry.getIndex()!;
+    let bottom = Infinity, top = -Infinity, longest = 0;
+    for (let i = 0; i < position.count; i++) {
+      const height = position.getY(i) - ground(position.getX(i), position.getZ(i));
+      bottom = Math.min(bottom, height);
+      top = Math.max(top, height);
+    }
+    const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+    for (let i = 0; i < index.count; i += 3) {
+      a.fromBufferAttribute(position, index.getX(i));
+      b.fromBufferAttribute(position, index.getX(i + 1));
+      c.fromBufferAttribute(position, index.getX(i + 2));
+      longest = Math.max(longest, a.distanceTo(b), b.distanceTo(c), a.distanceTo(c));
+    }
+    expect(normal.array.every(Number.isFinite)).toBe(true);
+    expect(bottom).toBeLessThan(-0.05);
+    expect(top).toBeGreaterThan(0.10);
+    expect(top).toBeLessThan(0.17);
+    expect(longest).toBeLessThan(0.8);
+  } finally {
+    infield.dispose();
+  }
+});
 
 it("grounds the covers beside the dirt rail without shading gaps or racing lanes", () => {
   const pixels = infieldMap([], { x: 0.4, y: 1, z: 0.3 });

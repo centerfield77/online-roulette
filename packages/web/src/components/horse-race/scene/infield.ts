@@ -233,31 +233,42 @@ function createVergeCovers(groundAt: (x: number, z: number) => number, uniforms:
   ];
   const positions: number[] = [], colors: number[] = [], indices: number[] = [];
   const rows = profile.length;
-  const cloth = new THREE.Color("#444840"), webbing = new THREE.Color("#aaa48d");
+  const cloth = new THREE.Color("#4b5043"), faded = new THREE.Color("#7b7c6d");
+  const webbing = new THREE.Color("#8f8e76"), panel = new THREE.Color();
   for (const [from, to] of vergeCoverRuns) {
     const sections = Math.ceil((to - from) / 2.7);
-    // Paired rings at each strap let it compress the fabric. A few
-    // millimetres of irregularity break the specular line down the roll.
-    const section = [0, 0.025, 0.048, 0.090, 0.21, 0.39, 0.61, 0.8, 0.91, 0.954, 0.975];
+    // Keep the openings fixed but allow for slack between hand-tied
+    // straps. Closely spaced rings keep each belt a few centimetres wide.
+    const knots = Array.from({ length: sections + 1 }, (_, i) => {
+      const s = THREE.MathUtils.lerp(from, to, i / sections);
+      return i === 0 || i === sections ? s : s + 0.19 * Math.sin(s * 1.41) + 0.08 * Math.cos(s * 2.29);
+    });
+    const section = [0, 0.011, 0.017, 0.057, 0.17, 0.34, 0.51, 0.68, 0.84, 0.943, 0.983, 0.989];
     const count = sections * section.length;
     for (let i = 0; i <= count; i++) {
-      const t = section[i % section.length];
-      const at = (Math.floor(i / section.length) + t) / sections;
-      const s = THREE.MathUtils.lerp(from, to, at);
+      const segment = Math.min(sections - 1, Math.floor(i / section.length));
+      const t = i === count ? 1 : section[i % section.length];
+      const s = THREE.MathUtils.lerp(knots[segment], knots[segment + 1], t);
       const p = NAKAYAMA_DIRT.pointAt(s, -DIRT_HALF_WIDTH);
       const end = THREE.MathUtils.smoothstep(Math.min(to - s, s - from), 0, 0.19);
-      const tie = Math.min(t, 1 - t) < 0.029;
-      const roll = (tie ? 0.82 : 1) * (0.94 + 0.047 * Math.sin(s * 2.72) + 0.07 * Math.cos(s * 3.4));
+      const slack = Math.min(t, 1 - t);
+      const tie = slack < 0.013;
+      const roll = (0.74 + 0.26 * THREE.MathUtils.smoothstep(slack, 0, 0.12))
+        * (0.94 + 0.10 * Math.sin(s * 2.72) + 0.11 * Math.cos(s * 3.4));
+      // The upper folds bleach in the sun. The tied ends and lower
+      // pleats gather dust, leaving a darker edge against the grass.
+      const exposure = 0.52 + 0.29 * Math.sin(s * 0.87) + 0.19 * Math.cos(s * 2.19);
       const base = positions.length / 3;
       profile.forEach(([d, height, light], j) => {
         const fold = Math.sin(s * 7.86 + d * 3.1) * Math.cos(s * 1.3 + d * 4.5);
-        const offset = vergeCoverOffset + 0.79 * (d - 1.015) + 0.023 * Math.sin(s * 0.88) + 0.016 * fold;
+        const offset = vergeCoverOffset + 0.69 * (d - 1.015) + 0.038 * Math.sin(s * 0.88) + 0.016 * fold;
         const x = p.x + p.dirZ * offset, z = p.z - p.dirX * offset;
-        const rise = (height * roll * 0.78 + 0.016 * fold) * end - 0.078 * (1 - end) - 0.014;
+        const rise = (height * roll * 0.62 + 0.016 * fold) * end - 0.078 * (1 - end) - 0.014;
         positions.push(x, groundAt(x, z) + rise, z);
-        const shade = light * (0.88 + 0.29 * fold + 0.12 * Math.sin(s * 1.55)) *
-          THREE.MathUtils.lerp(0.29, 1, THREE.MathUtils.smoothstep(rise, 0.004, 0.087));
-        const color = tie && j < 8 ? webbing : cloth;
+        const raised = THREE.MathUtils.smoothstep(rise, 0.004, 0.084);
+        const shade = light * (0.91 + 0.33 * fold + 0.17 * Math.sin(s * 1.55))
+          * THREE.MathUtils.lerp(0.34, 1, raised);
+        const color = tie && j < 8 ? webbing : panel.copy(cloth).lerp(faded, exposure * raised);
         colors.push(color.r * shade, color.g * shade, color.b * shade);
         const k = base + j;
         if (i < count && j + 1 < rows) indices.push(k, k + rows, k + 1, k + 1, k + rows, k + rows + 1);
@@ -269,7 +280,7 @@ function createVergeCovers(groundAt: (x: number, z: number) => number, uniforms:
   geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
   geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
   geometry.computeVertexNormals();
-  const fabric = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.79 });
+  const fabric = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.86 });
   fabric.onBeforeCompile = shader => {
     centroidColors(shader);
     Object.assign(shader.uniforms, noise3DUniform(), { uWetness: uniforms.uWetness });
