@@ -1,5 +1,5 @@
 import { Vector3 } from "three";
-import { raceViewerShape } from "../raceViewerShape";
+import { raceViewerShape, stance, viewerFoot } from "../raceViewerShape";
 import { gestures } from "../spectatorMotion";
 
 it.each(["cap", "coat", "camera"] as const)("keeps the fingers against the raised %s device", gesture => {
@@ -50,6 +50,30 @@ it.each(gestures)("keeps rounded fingertips on nearby %s viewers and people hold
         .distanceTo(new Vector3().fromBufferAttribute(position,a+Math.floor(sides/2)));
       expect(diameter(tips[i])).toBeLessThan(0.008);
       expect(diameter(tips[i]-2*sides)).toBeGreaterThan(0.013);
+    }
+    geometry.dispose();
+  }
+});
+
+it.each(gestures)("keeps both %s shoes on their own contact patches with the toes turned out", gesture => {
+  for (const detailed of [true, false]) {
+    const geometry = raceViewerShape(gesture, detailed);
+    const { position, surface } = geometry.attributes;
+    for (const side of [-1, 1]) {
+      const sole = Array.from({ length: position.count }, (_, i) => i).filter(i =>
+        surface.getW(i) === 0 && side * position.getX(i) > 0 && position.getY(i) < 0.021);
+      const heights = sole.map(i => position.getY(i));
+      expect(Math.min(...heights)).toBeCloseTo(0.010, 6);
+      expect(Math.max(...heights)).toBeGreaterThan(0.015);
+      for (const build of [0, 1]) for (const stride of [0, 1]) {
+        const foot = viewerFoot(gesture, detailed, build, stride);
+        const toe = 0.009 + stance.splay * build;
+        const x = sole.map(i => position.getX(i) * side + build * stance.spread - 0.018 + toe * surface.getZ(i));
+        const z = sole.map(i => position.getZ(i) + side * (stride * stance.stagger - 0.245 - 0.44 * toe * surface.getX(i)));
+        const mean = (v: number[]) => v.reduce((a, b) => a + b) / v.length;
+        expect(mean(x)).toBeCloseTo(foot.x, 4);
+        expect(mean(z)).toBeCloseTo(side * foot.z + 0.049, 4);
+      }
     }
     geometry.dispose();
   }

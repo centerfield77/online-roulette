@@ -2,6 +2,17 @@ import * as THREE from "three";
 import { spectatorGeometry } from "./paddockSpectators";
 import type { Gesture } from "./spectatorMotion";
 
+// Same offsets for the vertex shader and for the two contact patches
+// placed at setup. The feet stay put even while the hips follow the race.
+export const stance = { spread: 0.128, stagger: 0.376, splay: 0.032 };
+
+export function viewerFoot(gesture: Gesture, detailed: boolean, build: number, stride: number) {
+  const width = (gesture === "coat" ? 0.079 : 0.118) + build * stance.spread - 0.018;
+  const step = (gesture === "camera" ? 0.107 : 0.053) + stride * stance.stagger - 0.245;
+  const toe = 0.009 + stance.splay * build;
+  return { x: width + (detailed ? 0.009 : 0), z: step, yaw: Math.atan2(toe, 0.132) };
+}
+
 /** The trackside camera sees the face in profile as it pans past the post.
  * Move both the nose and its portrait sample down from the cheekbones,
  * recess the eye sockets, and round the transition from the chin to the ears. */
@@ -20,6 +31,16 @@ export function raceViewerShape(gesture: Gesture, detailed: boolean) {
   const pivotZ = headZ - 0.023;
   for (let i = 0; i < position.count; i++) {
     const part = surface.getW(i);
+    if (part === 0 && position.getY(i) < 0.14) {
+      // Keep the outsole flat under the ball of the foot, with a
+      // raised toe and narrower heel. The collar sits beneath the cuff.
+      const y = position.getY(i), front = surface.getZ(i);
+      const sole = 1 - THREE.MathUtils.smoothstep(y, 0.03, 0.087);
+      const toe = THREE.MathUtils.smoothstep(front, 0.62, 1);
+      const heel = 1 - THREE.MathUtils.smoothstep(front, -1, 0.39);
+      position.setY(i, y + 0.009 * sole * toe);
+      position.setX(i, position.getX(i) + surface.getX(i) * (0.006 * toe - 0.008 * heel));
+    }
     if (part === 3 || part === 4 || part === 6 || part === 12 || part === 13 || isEar(i)) {
       // The head never uses the arm pose. Reuse that channel for the
       // turning axis through the nape, including the cap and loose locks.

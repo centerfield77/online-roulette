@@ -8,7 +8,7 @@ import { pavilionSpectators } from "./pavilionSpectators";
 import { cullStaticBatch } from "./staticBatch";
 import { createRaceViewers } from "./raceSpectators";
 import { bakeCrowdLight } from "./crowdLight";
-import { ROOF, STANDS } from "./standCanopy";
+import { receiveStandShadow, ROOF, STANDS } from "./standCanopy";
 import { gestures, type RaceViewer } from "./spectatorMotion";
 import { createConcreteMaterial } from "./props";
 import type { CourseUniforms } from "./surfaceCommon";
@@ -245,6 +245,9 @@ export function createGrandstand(finishX: number, uniforms: CourseUniforms,
     parts.forEach(g => g.dispose());
     const mesh = new THREE.Mesh(geometry, mat);
     mesh.receiveShadow = true;
+    // This batch is built after the course receives the canopy shade.
+    // Keep the apron, kerb and pickets under the same overhang as the track.
+    if (mat === concrete || mat === metal || mat === shade) receiveStandShadow(mesh);
     group.add(mesh);
   }
 
