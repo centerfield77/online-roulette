@@ -124,21 +124,26 @@ function makeSwitch(seed: number) {
 
 function shadeSwitch(shader: THREE.WebGLProgramParametersWithUniforms) {
   centroidColors(shader);
-  const varying = "centroid varying vec2 vFibre;\n";
+  const varying = "centroid varying vec2 vFibre, vSwitchUv; varying float vAcross;\n";
   shader.vertexShader = varying + "attribute vec2 fibre;\n" + shader.vertexShader
-    .replace("#include <begin_vertex>", "#include <begin_vertex>\nvFibre = fibre;");
-  shader.fragmentShader = varying + shader.fragmentShader.replace("#include <alphatest_fragment>", `
+    .replace("#include <begin_vertex>", "#include <begin_vertex>\nvFibre = fibre; vSwitchUv = vMapUv; vAcross = fibre.x;");
+  shader.fragmentShader = varying + shader.fragmentShader.replace("#include <map_fragment>", `
+    // Sample the covered part of the ribbon. Keep derivatives at the pixel
+    // centre so changing MSAA coverage doesn't change the mip or lock width.
+    vec4 sampledDiffuseColor = textureGrad(map, vSwitchUv, dFdx(vMapUv), dFdy(vMapUv));
+    diffuseColor *= sampledDiffuseColor;
+  `).replace("#include <alphatest_fragment>", `
     // Integrate the loose ends separately from the dense core. Small
     // coverage changes survive a pan instead of crossing a binary cutoff.
     float loose = step(0.25, vFibre.y);
     float fine = step(0.75, vFibre.y);
-    float footprint = fwidth(vFibre.x);
+    float footprint = fwidth(vAcross);
     float area = min(1.0, 1.60 / max(0.001, footprint));
     float roll = 0.36 + 0.64 * (1.0 - smoothstep(0.11, 1.0, abs(vFibre.x)));
     float density = sampledDiffuseColor.a * mix(1.0, roll, loose) * mix(1.0, 0.71, fine);
-    float tip = smoothstep(0.03, 0.69, vMapUv.y);
+    float tip = smoothstep(0.03, 0.69, vSwitchUv.y);
     float cover = density * area * mix(1.0, 0.43 + 0.52 * tip, loose);
-    diffuseColor.a = vFibre.y < 0.0 ? smoothstep(0.29, 0.47, vMapUv.y) : clamp(cover, 0.0, 1.0);
+    diffuseColor.a = vFibre.y < 0.0 ? smoothstep(0.29, 0.47, vSwitchUv.y) : clamp(cover, 0.0, 1.0);
     float fibreLight = sampledDiffuseColor.g;
     diffuseColor.rgb *= 0.73 + 0.80 * fibreLight;
     // Reconstruct the fibre direction *after* skinning and flutter.

@@ -941,6 +941,12 @@ const CINEMA_FRAGMENT = /* glsl */ `
     vec4 nearY = neighbours(px);
     float local = dot(nearY, vec4(0.25));
     float contrast = (luma - local) / (0.025 + luma + local);
+    // Only a light or dark sample outside *all four* neighbours is a
+    // candidate. A continuous strand, rail or shadow has support on at
+    // least one side, even with the direction of the pan reversed.
+    vec2 low = min(nearY.xy, nearY.zw), high = max(nearY.xy, nearY.zw);
+    float supported = clamp(luma, min(low.x, low.y), max(high.x, high.y));
+    float speck = smoothstep(0.10, 0.47, abs(luma - supported) / (0.048 + luma + supported));
     float textureGain = 1.0 - smoothstep(0.10, 0.34, abs(contrast));
     float diffuse = 0.0;
     if (uBroadcast && uFocus > 0.0) {
@@ -956,7 +962,9 @@ const CINEMA_FRAGMENT = /* glsl */ `
                   + texture2D(tDiffuse, vUv + vec2(halfPx.x, -halfPx.y)).rgb
                   + texture2D(tDiffuse, vUv - vec2(halfPx.x, -halfPx.y)).rgb;
         float edge = smoothstep(0.13, 0.45, abs(contrast));
-        color = mix(color, 0.25 * tent, diffuse * (0.87 - 0.73 * edge));
+        // A sliver of sky between moving hairs has sky depth. Its large
+        // contrast used to bypass the filter exactly where it was needed.
+        color = mix(color, 0.25 * tent, diffuse * mix(0.87 - 0.73 * edge, 1.0, speck));
       }
     }
     float gain = 2.25 * contrast * textureGain;
@@ -988,7 +996,8 @@ const CINEMA_FRAGMENT = /* glsl */ `
         float isolated = abs(dot(clamp(polarity * 6.0, -1.0, 1.0), vec4(0.25)));
         float tip = smoothstep(0.48, 0.91, isolated);
         float cover = clamp(ringY / centerY - 1.0, -0.67, 1.16);
-        float response = 1.0 + (0.21 * edge + 0.23 * fine + 0.26 * tip) * cover;
+        float blend = 0.21 * edge + 0.23 * fine + 0.26 * tip;
+        float response = 1.0 + mix(blend, 0.87, speck * tip) * cover;
         color *= response * response;
       }
       float radius = clamp(0.0041 / px.y, 2.4, 8.0);
