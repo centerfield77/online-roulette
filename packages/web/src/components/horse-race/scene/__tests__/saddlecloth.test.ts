@@ -1,16 +1,50 @@
 import * as THREE from "three";
-import { barrel, drapedCloth, looseHem } from "../horseAnatomy";
+import { barrel, contour, drapedCloth, looseHem, sweptForm } from "../horseAnatomy";
 import { saddleclothFor } from "../saddlecloth";
 import { boundPanel, saddleContact, shadeSaddle } from "../saddleFabric";
 import { CoatShade } from "../coatShade";
 import { JockeyArticulation } from "../jockeyPose";
-import { fitSaddle, workedLeather } from "../horseTack";
+import { bootLeather, fitSaddle, markBootLeather, workedLeather } from "../horseTack";
 
 // The ESM-only merge combines the two number panels after the leather
 // has been cut. A single panel suffices to exercise the seat geometry.
 jest.mock("three/examples/jsm/utils/BufferGeometryUtils.js", () => ({
   mergeGeometries: ([left]: THREE.BufferGeometry[]) => left.clone(),
 }));
+
+describe("boot leather", () => {
+  it.each([-1, 1])("keeps the toe and front of the shin more exposed than the heel on side %i", side => {
+    const calf = sweptForm([[0.14, 1.9, 0, 0.062, 0.064], [0, 1.52, 0, 0.046, 0.043]], 20);
+    const foot = contour([[-0.18, 0.07, 0.03, 0.02], [0.08, 0.04, 0.01, 0.02]], 24);
+    const exposure = (mesh: THREE.BufferGeometry, i: number) => -1 - mesh.attributes.uv.getX(i);
+    markBootLeather(calf, side, true);
+    markBootLeather(foot, side, false);
+    expect(exposure(calf, 0)).toBeGreaterThan(exposure(calf, 10));
+    expect(exposure(calf, 10 - 5 * side)).toBeGreaterThan(exposure(calf, 10 + 5 * side));
+    expect(exposure(foot, foot.attributes.position.count - 1)).toBeGreaterThan(exposure(foot, 0));
+    for (const mesh of [calf, foot]) {
+      const uv = mesh.attributes.uv;
+      expect(Array.from({ length: uv.count }, (_, i) => uv.getY(i) === side && uv.getX(i) <= -1).every(Boolean)).toBe(true);
+      mesh.dispose();
+    }
+  });
+
+  it("follows the rider's spray uniforms without compiling another program on a replay seek", () => {
+    const uGroom = { value: new THREE.Vector3() }, uSand = { value: new THREE.Vector2() }, uSpray = { value: 0 };
+    const boots = bootLeather({ uGroom, uSand, uSpray });
+    const shader = { ...THREE.ShaderLib.standard, uniforms: {} } as Parameters<typeof shadeSaddle>[0];
+    boots.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
+    const version = boots.version;
+    uSpray.value = 0.87;
+    uSand.value.set(1, 1);
+    expect(shader.uniforms.uSpray.value).toBe(0.87);
+    expect(shader.uniforms.uSand.value).toBe(uSand.value);
+    uSpray.value = 0;
+    expect(shader.uniforms.uSpray.value).toBe(0);
+    expect(boots.version).toBe(version);
+    boots.dispose();
+  });
+});
 
 describe("race saddlecloth", () => {
   it("samples both moving bindings from the free corner to the girth without a frame of lag", () => {

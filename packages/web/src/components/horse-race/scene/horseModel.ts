@@ -7,7 +7,7 @@ import { earShell, EYE, faceFringe, HEAD_SIDES, headShape, headSurface, horseEye
 import { hoof, hoofMaterial } from "./horseHoof";
 import { HorseMane, groomedMane, ManeContact } from "./horseMane";
 import { pollProfile } from "./pollProfile";
-import { batchRigidMeshes, BIT_RING, fitBridle, fitSaddle, numberCloth, Reins, workedLeather } from "./horseTack";
+import { batchRigidMeshes, BIT_RING, bootLeather, fitBridle, fitSaddle, numberCloth, Reins, workedLeather } from "./horseTack";
 import { acquirePortraits, createRiderFace, fitHeadPortrait, goggleMaterial } from "./horsePortraits";
 import { eyeMaterial } from "./horseEyeOptics";
 import { dressJockey, wovenFabric, type JockeyRig } from "./horseRider";
@@ -176,8 +176,7 @@ export class HorseModel {
       new THREE.MeshStandardMaterial({ color: "#e1ded7", roughness: 0.87 }), "breeches", this.coatUniforms
     ));
     const bootMat = this.track(workedLeather("#221d1b", 0.50));
-    const shaftMat = this.track(workedLeather("#ffffff", 0.50));
-    shaftMat.vertexColors = true;
+    const shaftMat = this.track(bootLeather(this.coatUniforms));
     const skinMat = this.track(new THREE.MeshStandardMaterial({ color: "#bc8371", roughness: 0.79 }));
     // ゼッケン（JRA と同じく馬番と馬名）。パドックでは騎手がいないので、鞍の下の布がよく見える
     this.cloth = this.track(createZekkenTexture(spec.number, spec.name, this.design));

@@ -3,6 +3,7 @@ import { centroidColors } from "./centroidColors";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { barrel, contour, type headSurface, looseHem, piping, sweptForm } from "./horseAnatomy";
 import type { CoatShade } from "./coatShade";
+import type { CoatUniforms } from "./horseCoat";
 import { boundPanel, saddleContact, shadeSaddle } from "./saddleFabric";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 import { BIT_RING } from "./horseReins";
@@ -11,6 +12,57 @@ import { racingStirrup } from "./racingStirrup";
 type MeshFactory = (geometry: THREE.BufferGeometry, material: THREE.Material) => THREE.Mesh;
 type Point = [x: number, y: number, z: number];
 export { BIT_RING, Reins } from "./horseReins";
+
+// The boot and the tiny metal fittings on the goggles share a
+// material. Reserve negative U for exposed leather, leaving the fittings
+// untouched. Store incidence at the vertices before the ankle bends so
+// moving the rider's leg never moves old stains around the boot.
+export function markBootLeather(geometry: THREE.BufferGeometry, side: number, shaft: boolean) {
+  const { uv, position } = geometry.attributes;
+  for (let i = 0; i < uv.count; i++) {
+    const angle = uv.getX(i) * Math.PI * 2;
+    const facing = shaft
+      ? Math.cos(angle) + 0.36 * side * Math.sin(angle)
+      : 9 * (position.getX(i) + 0.06);
+    const exposed = THREE.MathUtils.smoothstep(facing, -0.84, 1);
+    uv.setXY(i, -1 - exposed, side);
+  }
+}
+
+export function bootLeather({ uGroom, uSand, uSpray }: Pick<CoatUniforms, "uGroom" | "uSand" | "uSpray">) {
+  const material = workedLeather("#ffffff", 0.50);
+  material.vertexColors = true;
+  material.customProgramCacheKey = () => "boot-leather";
+  const finish = material.onBeforeCompile;
+  material.onBeforeCompile = (shader, renderer) => {
+    finish.call(material, shader, renderer);
+    Object.assign(shader.uniforms, { uGroom, uSand, uSpray });
+    shader.fragmentShader = "uniform vec3 uGroom; uniform vec2 uSand; uniform float uSpray;\n"
+      + shader.fragmentShader.replace("#include <roughnessmap_fragment>", `
+        #include <roughnessmap_fragment>
+        if (uSand.y > 0.35 && uSpray > 0.0) {
+          // Damp silt dulls the wax. Larger droplets leave a raised lip
+          // that catches the sky, with smaller grains trapped in the folds.
+          vec3 seed = uGroom + 0.32 * vStrap.y;
+          vec4 stain = noise3(vHide * vec3(2.46, 1.73, 2.28) + seed);
+          vec4 grit = noise3(vHide * vec3(8.8, 6.9, 9.7) - seed);
+          float forward = clamp(-vStrap.x - 1.0, 0.0, 1.0);
+          float load = step(vStrap.x, -0.5) * mix(0.14, 1.0, forward)
+            * uSpray * smoothstep(0.35, 0.96, uSand.y);
+          float dark = smoothstep(0.30, 0.66, stain.r + 0.12 * pores.g);
+          float bead = smoothstep(-0.10, 0.10, 0.13 + 0.19 * grit.a - grit.b + 0.58 * pores.g);
+          float stainEdge = 0.092 + 0.13 * stain.a - stain.b + 0.18 * pores.g + 0.40 * (grit.g - 0.5);
+          float spray = smoothstep(-0.11, 0.10, stainEdge);
+          float flecks = mix(0.25, bead + 0.57 * spray, detail);
+          float silt = min(0.94, load * (0.051 + 0.17 * dark + flecks * (0.88 + 0.53 * dark)));
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.15, 0.094, 0.056) * (0.48 + grit.g), silt);
+          polish -= 0.16 * silt;
+          relief += 0.00046 * load * (bead * (1.0 - 0.51 * bead) + 0.52 * spray);
+        }
+      `);
+  };
+  return material;
+}
 
 /** Creases in worked leather follow the material through a stride. */
 export function workedLeather(color: string, roughness: number, saddle?: CoatShade) {

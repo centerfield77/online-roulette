@@ -14,6 +14,7 @@ import type { createRiderFace } from "./horsePortraits";
 import { BREECHES_SIDES, easeKnee, makeBreeches } from "./jockeyBreeches";
 import { cutJacket, fillJacket, gatherSleeve, sewSleeve, SLEEVE_SIDES } from "./jockeySilks";
 import { centroidColors } from "./centroidColors";
+import { markBootLeather } from "./horseTack";
 import { JockeyArticulation, type JockeyPoseInput, type JockeySide } from "./jockeyPose";
 
 type Point = [x: number, y: number, z: number];
@@ -175,6 +176,7 @@ function fitClothes(rig: JockeyArticulation, limb: JockeySide, seed: number, tor
     pigment.push(dye.r, dye.g, dye.b);
   }
   shaft.setAttribute("color", new THREE.Float32BufferAttribute(pigment, 3));
+  markBootLeather(shaft, limb.side, true);
   // Measure the printed bands over the shoulder. The first four sections
   // are fitted to the actual armhole after setting the print coordinates.
   const yoke = (x: number, y: number, z: number, radius: number) => ({
@@ -250,6 +252,7 @@ function fitBootAndGlove(limb: JockeySide, mat: Materials, mesh: MeshFactory, se
       colors.push(dye.r, dye.g, dye.b);
     }
     g.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+    markBootLeather(g, side, false);
     tread.add(mesh(g, mat.shaft));
   }
   for (const part of racingGlove(side, !!(seed & 0x1000))) grip.add(mesh(part, glove));
