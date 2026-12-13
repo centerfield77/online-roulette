@@ -36,7 +36,18 @@ export const MOWING_GLSL = /* glsl */ `
   }
 `;
 
-export const TURF_COVER_GLSL = MOWING_GLSL + /* glsl */ `
+export const CUT_PIGMENT_GLSL = /* glsl */ `
+  // The pale undersides and cut ends return diffuse sky light. Treat
+  // both layers together, including the blades in front of the runners.
+  // Avoid adjusting other greens (silks, rails and the starting gate).
+  vec3 cutPigment(vec3 leaf) {
+    float y = dot(leaf, vec3(0.23, 0.68, 0.09));
+    vec3 tip = y * vec3(1.08, 1.24, 0.79);
+    return mix(leaf, tip, 0.41 - 0.14 * uWetness);
+  }
+`;
+
+export const TURF_COVER_GLSL = MOWING_GLSL + CUT_PIGMENT_GLSL + /* glsl */ `
   struct TurfCover {
     vec3 color;
     vec2 growth;
@@ -80,13 +91,13 @@ export const TURF_COVER_GLSL = MOWING_GLSL + /* glsl */ `
     // Once several blades share a pixel the mip chain has already
     // averaged their colour. Keep the larger cool/dry patches distinct.
     float broad = smoothstep(0.008, 0.12, length(fwidth(xz)));
-    vec3 roots = mix(vec3(0.055, 0.123, 0.026), vec3(0.161, 0.139, 0.038), dry);
+    vec3 roots = mix(vec3(0.063, 0.124, 0.028), vec3(0.114, 0.141, 0.039), dry);
     base = mix(base, roots, 0.09 + 0.18 * broad);
-    base *= 1.0 + 0.49 * (density - 0.5) + 0.29 * (cover - 0.5) + 0.26 * (crown - 0.5);
+    base *= 1.0 + 0.42 * (density - 0.5) + 0.21 * (cover - 0.5) + 0.21 * (crown - 0.5);
     // Dense growth reads cooler than the sparse, faded cut ends. Keep
     // the colour change on the scale of the roots, not individual leaves.
     float straw = smoothstep(0.08, 0.94, dry * 0.68 + 0.32 * (1.0 - growth.g));
-    base *= mix(vec3(0.63, 0.86, 1.02), vec3(1.18, 1.00, 0.78), straw);
+    base *= mix(vec3(0.74, 0.92, 0.99), vec3(1.06, 1.06, 0.84), straw);
     base *= (0.89 + 0.20 * growth.g) * mowingLight(xz);
     // Short cut fibres catch the sun when viewed against the nap. Scatter
     // light along the local lay of the grass on both sides of the rail.
@@ -96,7 +107,7 @@ export const TURF_COVER_GLSL = MOWING_GLSL + /* glsl */ `
     float rim = max(0.0, -dot(eye, uSunDir.xz));
     base *= 1.0 + 0.14 * (stubble.g - 0.5) + 0.09 * dot(lay, uSunDir.xz);
     base += vec3(0.036, 0.042, 0.018) * (0.37 + dry) * (sheen + 0.59 * rim) * (1.0 - uCloudCover);
-    return TurfCover(base, growth, patchiness, dry, height, cover, crown, lay);
+    return TurfCover(cutPigment(base), growth, patchiness, dry, height, cover, crown, lay);
   }
 
   vec3 wetTurf(vec3 color, float moisture) {
