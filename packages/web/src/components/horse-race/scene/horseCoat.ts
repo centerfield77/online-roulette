@@ -958,21 +958,21 @@ const COAT_COLOR = /* glsl */ `
       diffuseColor.rgb *= 1.0 - 0.31 * pull - 0.27 * nasalCrease + 0.13 * tension;
       float soft = min(0.21, 0.51 * fwidth(nostril));
       cavity = 1.0 - smoothstep(0.77 - soft, 1.03 + soft, nostril + 0.038 * alarCrest);
-      // A dark passage undercuts the upper fold. The downturned wall
-      // reflects more light towards the lip than back under the wing.
-      // The airway turns back towards the throat. Only the lip-side
-      // sill and the curved inner fold catch light, leaving the deep
-      // wall beneath the wing occluded even when seen head-on.
-      float floorLight = smoothstep(-0.16, 0.64, opening.x * 0.64 - opening.y);
-      float sill = 1.0 - smoothstep(0.025, 0.21 + soft, abs(nostril - 0.79));
-      vestibule = smoothstep(0.36, 0.97, nostril) * (0.16 + 0.68 * floorLight)
-        + 0.26 * sill * floorLight * (0.69 + 0.66 * skinGrain.g);
-      // The inner wall catches reflected light at the end of the alar
-      // fold. Its moist underside becomes visible as the wing opens.
-      float fold = opening.y - 0.31 - 0.21 * lift + 0.33 * opening.x + 0.56 * opening.x * opening.x;
-      float foldTip = smoothstep(-0.14, 0.43, opening.x) * (1.0 - smoothstep(0.57, 0.87, opening.x));
-      innerFold = (1.0 - smoothstep(0.045, 0.27 + soft, abs(fold))) * foldTip
-        * (0.08 + 0.71 * lift) * (0.59 + 0.83 * coatGrain.b) * cavity;
+      // The airway recedes towards the cheek. A broad crescent of the
+      // floor is visible on the lip side, thinning to a slit under the
+      // outer wing as it stretches. Keep the recess off the rim axis.
+      float floorLight = smoothstep(-0.26, 0.57, opening.x * 0.75 - opening.y);
+      vec2 airway = opening + vec2(0.24 - 0.085 * lift, -0.086);
+      float sill = 1.0 - smoothstep(0.018, 0.16 + soft, abs(nostril - 0.74 + 0.09 * opening.x));
+      vestibule = smoothstep(0.30 + 0.10 * lift, 0.96, length(airway)) * (0.12 + 0.72 * floorLight)
+        + 0.22 * sill * floorLight * (0.51 + 0.86 * skinGrain.g);
+      // Follow the folded cartilage in skin coordinates. The rounded
+      // end projects into the opening and casts a shadow below it.
+      float fold = ala.y - 0.12 - 0.16 * lift + 0.22 * ala.x + 0.38 * ala.x * ala.x;
+      float foldTip = smoothstep(-0.04, 0.39, ala.x) * (1.0 - smoothstep(0.68, 0.96, ala.x));
+      innerFold = (1.0 - smoothstep(0.018, 0.36 + soft, abs(fold))) * foldTip
+        * (0.33 + 0.25 * lift) * (0.72 + 0.53 * coatGrain.b) * cavity;
+      vestibule *= 1.0 - 0.69 * foldTip * (1.0 - smoothstep(0.06, 0.35, abs(fold + 0.26)));
       raisedEdge += 0.005 * innerFold - 0.0015 * pull + 0.0012 * (tension - nasalCrease);
       float lip = smoothstep(0.51, 0.54, vCoatPart.x);
       float split = lipDistance(vCoatPart);
@@ -1014,7 +1014,8 @@ const COAT_COLOR = /* glsl */ `
         * smoothstep(0.08, 0.98, wrinkle) * smoothstep(0.024, 0.073, abs(vCoatPart.z));
       float edge = (1.0 - smoothstep(0.02, 0.14 + soft, abs(nostril - 0.98))) * (0.21 + 0.79 * alarCrest);
       float dew = smoothstep(0.47, 0.73, skinGrain.b + 0.15 * fibres.r) * muzzleDetail;
-      wetSkin = (0.15 * nose + 0.13 * alarRim + edge * (0.49 + 1.37 * dew) + 0.48 * roll + 0.77 * saliva)
+      wetSkin = (0.15 * nose + 0.08 * alarRim + edge * (0.31 + 1.19 * dew)
+        + sill * (0.25 + 0.68 * dew) * floorLight + 0.48 * roll + 0.77 * saliva)
         * (0.62 + 0.74 * coatGrain.r + 0.54 * grain - 0.28 * pores) * (1.0 - mouth);
       // The projecting wing shields the softer sidewall of the upper
       // lip. It casts a wider, softer shadow as the nostril opens.
@@ -1424,12 +1425,12 @@ const COAT_LIGHT = /* glsl */ `
     skin += vec3(0.067, 0.071, 0.079) * (rimView * rimView + damp * (0.44 + 0.74 * rimView));
     outgoingLight += wetSkin * skin * vPackSky;
     vec3 lining = vec3(0.0026, 0.0018, 0.0021) + 0.019 * outgoingLight;
-    lining += (vec3(0.033, 0.025, 0.024) + 0.34 * outgoingLight + 0.42 * damp * skin) * vestibule;
+    lining += (vec3(0.032, 0.019, 0.017) * vPackSky + 0.27 * outgoingLight + 0.40 * damp * skin) * vestibule;
     // Only the wet fold facing the light reflects a warm translucent
     // colour. The recess remains dark on the shaded side of the head.
     vec3 blush = mix(vec3(0.058, 0.036, 0.032), vec3(0.132, 0.047, 0.038), uGroom.y)
       * (0.52 + 0.48 * smoothstep(-0.6, 0.3, skyHeight));
-    lining += (blush * vPackSky + 0.43 * outgoingLight + 0.72 * damp * skin) * innerFold;
+    lining += (blush * vPackSky + 0.25 * outgoingLight + 0.63 * damp * skin) * innerFold;
     outgoingLight = mix(outgoingLight, lining, cavity);
   #endif
 `;
