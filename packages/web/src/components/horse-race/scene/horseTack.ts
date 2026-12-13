@@ -195,11 +195,16 @@ export function fitBridle(head: THREE.Group, face: Face, mesh: MeshFactory, leat
     const cheek: Point[] = [[-0.037, 0.111], [-0.005, 0.088], [0.035, 0.067], [0.075, 0.04],
       [0.116, 0.016], [0.17, -0.005], [0.22, -0.018], [0.265, -0.024], [0.30, -0.028],
       [0.346, -0.035], [0.404, -0.041], [0.449, -0.047], [0.484, -0.054]]
-      .map(([x, y]) => [x, y, face.flank(x, y) + (x > 0.479 ? 0.017 : 0.006)]);
+      .map(([x, y]) => {
+        // Leave room for both edges of the leather as it rolls over
+        // the cheekbone. At the noseband it passes over a second strap.
+        const lift = x > 0.479 ? 0.017 : 0.006 + 0.0012 * THREE.MathUtils.smoothstep(x, 0.17, 0.22);
+        return [x, y, face.flank(x, y) + lift];
+      });
     // Wrap the cheekpiece around the upper edge of the ring. Leave the
     // bottom edge clear for either a lead rope or the two moving reins.
     cheek.push([0.503, -0.059, 0.126], [0.514, -0.062, 0.131]);
-    head.add(mesh(stitchedStrap(cheek, side, 0.010), leather));
+    head.add(mesh(stitchedStrap(cheek, side, 0.010, true), leather));
     // Sweep in the plane of the fold so its broad face doesn't twist
     // around the point where the tangent reverses direction.
     const fold = sweptForm([[-0.003, 0.007], [0, 0.007], [0.005, 0.005], [0.007, 0],

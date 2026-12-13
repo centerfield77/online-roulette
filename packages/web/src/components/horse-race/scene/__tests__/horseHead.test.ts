@@ -22,6 +22,17 @@ it.each([0, 47, 3303216448, 0xffffffff])("keeps the jaw full below the eye and t
   head.dispose();
 });
 
+it.each([0, 0xffffffff])("頬下の咬筋に丸みがあり、下顎は鼻革の手前で細くなる（%i）", seed => {
+  const head = headShape(seed), face = headSurface(head);
+  const width = (y: number) => face.flank(0.202, y);
+  expect(width(-0.104) - width(-0.047)).toBeGreaterThan(0.01);
+  expect(width(-0.104) - width(-0.16)).toBeGreaterThan(0.015);
+  const underside = (x: number) => face.rim(x, Math.PI).y;
+  expect(underside(0.475) - underside(0.357)).toBeGreaterThan(0.065);
+  expect(underside(0.357) - underside(EYE.x)).toBeGreaterThan(0.04);
+  head.dispose();
+});
+
 it("額と頬の個体差が大きくても正面から眼窩の縁が見え、鼻梁の断面が折り返さない", () => {
   for (let variant = 0; variant < 16; ++variant) {
     const seed = (variant & 1 ? 255 << 4 : 0) | (variant & 2 ? 255 << 13 : 0)
@@ -354,6 +365,35 @@ it.each([0, 0xffffffff])("keeps the leather return below both sides of the jaw, 
   expect(clearances).toHaveLength(2);
   expect(Math.min(...clearances)).toBeGreaterThan(0.003);
   expect(Math.max(...clearances)).toBeLessThan(0.02);
+  for (const material of materials) material.dispose();
+  shape.dispose();
+});
+
+it.each([0, 0xffffffff, 255 << 21, 255 << 13])("頬革の両縁が頬骨に埋まらず、離れすぎない（%i）", seed => {
+  const head = new THREE.Group(), shape = headShape(seed), face = headSurface(shape);
+  const materials = [new THREE.MeshBasicMaterial(), new THREE.MeshBasicMaterial(), new THREE.MeshBasicMaterial()] as const;
+  fitBridle(head, face, (g, m) => new THREE.Mesh(g, m), ...materials);
+  const sides = new Set<number>();
+  let inner = Infinity, outer = -Infinity;
+  for (const part of head.children) {
+    if (!(part instanceof THREE.Mesh)) continue;
+    const p = part.geometry.getAttribute("position"), uv = part.geometry.getAttribute("uv");
+    // The cheekpiece uses U = 6 + x, including the adjustment holes.
+    if (part.material === materials[0] && uv) {
+      for (let i = 0; i < p.count; i++) {
+        if (uv.getX(i) < 6.12 || uv.getX(i) > 6.45) continue;
+        const x = p.getX(i), z = p.getZ(i);
+        const gap = Math.abs(z) - face.flank(x, p.getY(i));
+        inner = Math.min(inner, gap);
+        outer = Math.max(outer, gap);
+        sides.add(Math.sign(z));
+      }
+    }
+    part.geometry.dispose();
+  }
+  expect(sides.size).toBe(2);
+  expect(inner).toBeGreaterThan(0);
+  expect(outer).toBeLessThan(0.015);
   for (const material of materials) material.dispose();
   shape.dispose();
 });
