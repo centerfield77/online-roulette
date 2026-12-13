@@ -1,7 +1,7 @@
 import { DataTexture, ShaderLib, type WebGLRenderer } from "three";
 import { EYE, headShape, headSurface } from "../horseAnatomy";
 import { createCoatMaterial, createCoatUniforms } from "../horseCoat";
-import { bandageCut, blinkerCups, raceGear, WRAP_NORMAL } from "../raceGear";
+import { bandageCut, blinkerCups, BREASTPLATE, raceGear, WRAP_NORMAL } from "../raceGear";
 
 it("keeps the same gear for signed and unsigned seeds and varies the hood separately from the wraps", () => {
   const combinations = new Set<string>();
@@ -46,6 +46,31 @@ it("applies padding to the chosen pair before leg animation, on the same materia
     expect(normal).toBeGreaterThan(-1);
     expect(offset).toBeGreaterThan(normal);
     expect(offset).toBeLessThan(shader.vertexShader.indexOf("#include <skinning_vertex>"));
+    material.dispose();
+  }
+  image.dispose();
+});
+
+it("keeps the breastplate padding and both bound edges on the same curve through shoulder animation", () => {
+  const image = new DataTexture();
+  const uniforms = createCoatUniforms(image, 334);
+  for (const webbing of [0, 1, 2, 3]) {
+    const material = createCoatMaterial(uniforms, {
+      color: 0x453628, dapple: false, roughness: 0.65, space: "horse", neck: image, gear: raceGear(334),
+      skin: { socks: 0, darkPoints: false, webbing, trim: "#ddbd51", coat: image },
+    });
+    const shader = { ...ShaderLib.physical, uniforms: {} } as Parameters<typeof material.onBeforeCompile>[0];
+    material.onBeforeCompile(shader, {} as WebGLRenderer);
+    expect(shader.uniforms.uWebbing.value).toBe(webbing);
+    expect(shader.uniforms.uGroom).toBe(uniforms.uGroom);
+    const { vertexShader, fragmentShader } = shader;
+    const fit = vertexShader.indexOf(BREASTPLATE);
+    expect(fit).toBeGreaterThan(vertexShader.indexOf("#include <skinning_vertex>"));
+    expect(fit).toBeLessThan(vertexShader.indexOf("#include <project_vertex>"));
+    expect(BREASTPLATE).toContain("if (uWebbing < 1.5)");
+    expect(BREASTPLATE).toContain("abs(vCollar)");
+    expect(fragmentShader).toContain("if (uWebbing < 1.5)");
+    expect(fragmentShader).toContain("float line = vCollar;");
     material.dispose();
   }
   image.dispose();

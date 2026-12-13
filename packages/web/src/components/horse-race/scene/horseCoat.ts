@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { EYE, EYE_FRAME, MOUTH_GLSL, NECK_ANGLE, NECK_ROOT, nostrilShape } from "./horseAnatomy";
 import { NOISE3D_GLSL, noise3DUniform } from "./noise3d";
 import { CoatShade, COAT_INDIRECT, COAT_SHADE_VERTEX } from "./coatShade";
-import { BANDAGE, HOOD, WRAP_GLSL, WRAP_NORMAL, type raceGear } from "./raceGear";
+import { BANDAGE, BREASTPLATE, HOOD, WRAP_GLSL, WRAP_NORMAL, type raceGear } from "./raceGear";
 import { PACK_LIGHT_VERTEX, PackLight } from "./packLight";
 import { POLL_NORMAL } from "./pollProfile";
 
@@ -750,10 +750,9 @@ const COAT_COLOR = /* glsl */ `
       }
 
       // A breast collar follows the skinned chest from the saddle to the sternum.
-      // The recessed seam and padded leather lip share the horse's bind pose.
+      // Both edges follow the same pad as the chest slides underneath.
       if (uWebbing < 1.5) {
-        float alongChest = clamp((vCoatPart.x - 0.20) * 1.28, 0.0, 1.0);
-        float line = vCoatPart.y - (1.767 - 0.359 * alongChest - 0.063 * sin(3.14159 * alongChest));
+        float line = vCollar;
         vec2 acrossBand = vec2(dFdx(line), dFdy(line));
         // The cream binding is bright against a dark coat. Integrate
         // the edge in screen space as well as across its physical bevel.
@@ -778,7 +777,10 @@ const COAT_COLOR = /* glsl */ `
         fitting = buckle;
         vec3 trim = mix(vec3(0.054, 0.018, 0.013), uTrim, 0.26 + 0.32 * step(0.5, uWebbing));
         vec3 keeper = mix(trim, vec3(0.39, 0.315, 0.213), edging);
-        float webU = alongChest + 0.43 * abs(vCoatPart.z);
+        // The shoulder rounds towards the midline. Continue the weave
+        // around that turn even where the forward coordinate stops.
+        float turn = smoothstep(0.64, 0.98, vCoatPart.x);
+        float webU = 1.12 * (vCoatPart.x - 0.20) + turn * (0.37 - abs(vCoatPart.z));
         // The fibres run parallel to the binding. Keep the weave
         // attached to the webbing rather than the hair underneath.
         float weave = sin(webU * 1040.0 + 0.24 * sin(line * 1210.0))
@@ -789,8 +791,14 @@ const COAT_COLOR = /* glsl */ `
           * (1.0 - smoothstep(0.001, 0.006, filterSize));
         keeper *= 0.845 + 0.056 * weave - 0.32 * welt * min(1.0, 0.003 / width)
           + seam * (0.6 * needle - 0.37) - 0.35 * contact + 0.12 * strapEnd;
-        float occlusion = visible * (1.0 - smoothstep(0.019, 0.049 + width, abs(line + 0.007)));
-        diffuseColor.rgb = mix(diffuseColor.rgb * (1.0 - 0.39 * occlusion), keeper, collar);
+        // A thin, dark leather return below the binding and a narrow
+        // contact line within the broader shadow on the coat.
+        float underside = 1.0 - smoothstep(-0.023 - width, -0.016 + width, line);
+        keeper *= 1.0 - 0.61 * underside;
+        float occlusion = 1.0 - smoothstep(0.019, 0.049 + width, abs(line + 0.007));
+        float undercut = 1.0 - smoothstep(0.020, 0.030 + width, abs(line + 0.003));
+        float shadow = visible * (0.35 * occlusion + 0.44 * undercut * min(1.0, 0.012 / width));
+        diffuseColor.rgb = mix(diffuseColor.rgb * (1.0 - shadow), keeper, collar);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.54, 0.45, 0.32), buckle);
         // Broad muscles still shape the collar. Smooth out the smaller
         // veins under it without taking derivatives of the coverage mask.
@@ -801,13 +809,14 @@ const COAT_COLOR = /* glsl */ `
         // horse moves. Widen the roll as it falls below the pixel footprint.
         float rollWidth = max(0.006, 1.5 * width);
         float t = clamp(0.5 + (offset - 0.021) / (2.0 * rollWidth), 0.0, 1.0);
-        leatherSlope = -0.012 * visible * sign(line) * acrossBand * (t * (1.0 - t) / rollWidth);
+        leatherSlope = -0.018 * visible * sign(line) * acrossBand * (t * (1.0 - t) / rollWidth);
         leatherSlope -= 0.77 * collar * skinSlope;
         // The slide is only a few pixels wide. Use the signed distance to
         // its centreline for the bevel, not a derivative of its coverage.
         vec2 acrossRim = vec2(dFdx(ring), dFdy(ring));
         leatherSlope -= acrossRim * (0.58 * buckle * ring / (0.0034 + filterSize));
-        shine *= 1.0 - max(collar, buckle);
+        fabric = max(fabric, collar * (1.0 - buckle));
+        shine *= (1.0 - max(collar, buckle)) * (1.0 - shadow);
       }
     #endif
     #ifdef COAT_MUZZLE
@@ -1477,11 +1486,12 @@ export const createCoatMaterial = (uniforms: CoatUniforms, options: CoatOptions)
     if (options.skin) {
       Object.assign(shader.uniforms, shade);
       shader.uniforms.uCoatImage = { value: options.skin.coat };
-      const coatVarying = WRAP_GLSL + "centroid varying vec4 vCoatUV; varying vec3 vNeckUV;\n";
+      const coatVarying = WRAP_GLSL + "uniform vec3 uGroom; uniform float uWebbing; centroid varying vec4 vCoatUV; varying vec3 vNeckUV;\n";
       shader.uniforms.uWrap = { value: new THREE.Vector2(+options.gear.fore, +options.gear.hind) };
       shader.vertexShader = "attribute vec4 coatProjection; attribute vec4 neckProjection;\n"
         + coatVarying + COAT_SHADE_VERTEX + shader.vertexShader
         .replace("#include <morphtarget_vertex>", "#include <morphtarget_vertex>\nvCoatPos = transformed;")
+        .replace("#include <skinning_vertex>", "#include <skinning_vertex>\n" + BREASTPLATE)
         .replace("#include <skinnormal_vertex>", WRAP_NORMAL + "\n#include <skinnormal_vertex>")
         .replace(
           "#include <project_vertex>", "vCoatSky = vec4(coatProjection.w * coatSky(transformed, normalize(objectNormal), position), hemGap(transformed));\nvReinGap = reinGap(transformed);\n#include <project_vertex>");

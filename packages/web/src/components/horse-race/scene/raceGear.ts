@@ -14,6 +14,7 @@ export const bandageCut = { heel: 0.123, front: 0.192, foreTop: 0.474, hindTop: 
 
 export const WRAP_GLSL = /* glsl */ `
   uniform vec2 uWrap;
+  varying float vCollar;
   vec2 bandageEdges(vec3 p) {
     float fore = step(0.0, p.x);
     float x = p.x - mix(-0.64, 0.62, fore);
@@ -40,6 +41,25 @@ export const WRAP_NORMAL = /* glsl */ `
     float cuff = 1.0 - smoothstep(0.044, 0.083, hem.y);
     float support = smoothstep(0.134, 0.195, position.y) * (1.0 - smoothstep(0.207, 0.31, position.y));
     wrapOffset = objectNormal.xz * (covered * (0.0034 + 0.0021 * cuff + 0.0027 * support));
+  }
+`;
+
+// The chest slides under the taut centre of the breastplate. Measure
+// its height in the body frame *after* skinning, keeping the two ends
+// anchored at the saddle. Limit slip so that the folded knees can't
+// pick up a second stripe. Both padding and shading use this distance.
+export const BREASTPLATE = /* glsl */ `
+  vCollar = position.y - 1.408;
+  if (uWebbing < 1.5) {
+    float t = clamp((position.x - 0.20) * 1.28, 0.0, 1.0);
+    float drop = 0.359 + 0.058 * (uGroom.x - 0.5);
+    float centre = 1.767 - drop * t - 0.063 * sin(3.14159 * t);
+    float slip = smoothstep(0.52, 0.90, position.x) * clamp(transformed.y - position.y, -0.116, 0.116);
+    vCollar = (position.y + slip - centre) / (0.86 + 0.28 * uGroom.y);
+    // The broad pad spans several rows even on the distant mesh.
+    // The fragment shader resolves the stitching and the rolled lip.
+    float pad = (1.0 - smoothstep(0.012, 0.074, abs(vCollar))) * smoothstep(0.167, 0.325, position.x);
+    transformed += objectNormal * (0.008 * pad);
   }
 `;
 
