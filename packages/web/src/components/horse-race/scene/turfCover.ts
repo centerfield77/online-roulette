@@ -67,6 +67,21 @@ export const CUT_PIGMENT_GLSL = /* glsl */ `
     // At a shallow angle only the outer leaves glint. The darker mass
     // behind them must not light up as a continuous reflective sheet.
     vec3 filtered = light - specular * through * 0.90;
+    // In the forward-scattering lobe a solid ground plane reflects much
+    // more sunlight than a stand of leaves. Only the tips catch that
+    // return. They scatter it through the blades underneath, retaining
+    // a brighter reflection on wet or pressed grass.
+    float sunward = smoothstep(0.18, 0.58, backlight) * (1.0 - 0.80 * uWetness) * (1.0 - 0.56 * flattened);
+    if (sunward > 0.0) {
+      vec3 diffuse = max(vec3(0.0), light - specular);
+      vec3 reflection = specular * (1.0 - through * 0.90);
+      float green = max(0.001, diffuse.g);
+      vec3 tips = reflection * (green / (green + 7.8 * reflection.g)) * vec3(0.73, 0.99, 0.43);
+      // Keep indirect light in the shadow of a moving horse. Only the
+      // sunlit part passes through the extra layer of leaf pigment.
+      vec3 sunlit = max(diffuse - skyDiffuse, vec3(0.0));
+      filtered -= sunward * (reflection - tips + sunlit * vec3(0.46, 0.40, 0.30));
+    }
     // Under the grandstand the sky is almost the only source left.
     // Light scattered back out of the grass has passed through green
     // leaves and pale thatch. Only colour that indirect component.
