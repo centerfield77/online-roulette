@@ -12,20 +12,24 @@ import type { CourseUniforms } from "./surfaceCommon";
 
 /** 1m ≒ 1.5 ワールド単位 */
 const UNITS_PER_METER = 1.5;
+export const DEFAULT_WIND_SPEED = 3 * UNITS_PER_METER;
+export const gustDelay = (speed: number) => 1 / (speed + 2);
 
 export class CourseWind {
   /** 風が吹いていく向き（x-z 平面。+X がゴールへ向かう向き、+Z が内馬場） */
-  private readonly direction = new THREE.Vector2(1, 0);
+  private readonly direction: THREE.Vector2;
   /** 平均の風速（ワールド単位/秒） */
-  private speed = 3 * UNITS_PER_METER;
+  private speed = DEFAULT_WIND_SPEED;
 
-  constructor(private readonly uniforms: CourseUniforms) {}
+  constructor(private readonly uniforms: CourseUniforms) {
+    this.direction = uniforms.uWindDir.value;
+  }
 
   set(wind: RaceWind) {
     const rad = THREE.MathUtils.degToRad(wind.directionDeg);
     this.direction.set(Math.cos(rad), Math.sin(rad));
     this.speed = wind.speedMps * UNITS_PER_METER;
-    this.uniforms.uWindDir.value.copy(this.direction);
+    this.uniforms.uGustDelay.value = gustDelay(this.speed);
     // 芝と木の揺れの大きさ。風速 3m/s を 1 とし、無風でも少しは揺れる
     this.uniforms.uWindStrength.value = THREE.MathUtils.clamp(wind.speedMps / 3, 0.35, 2.4);
   }
@@ -36,7 +40,7 @@ export class CourseWind {
   sample(position: THREE.Vector3, time: number, out: THREE.Vector3) {
     const along = position.x * this.direction.x + position.z * this.direction.y;
     // 突風は風速ほどの速さで風下へ流れていく
-    const t = time - along / (this.speed + 2);
+    const t = time - along * this.uniforms.uGustDelay.value;
     const gust =
       1 + 0.25 * Math.sin(t * 0.7) + 0.12 * Math.sin(t * 1.9 + 1.3) + 0.45 * Math.max(0, Math.sin(t * 0.23 + 2)) ** 3;
     // 向きのゆっくりした振れ

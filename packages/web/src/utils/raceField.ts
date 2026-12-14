@@ -124,6 +124,14 @@ export class RaceField {
     }
   }
 
+  /** Follow the reaction used to place this runner without freezing it in
+   * the stalls. By hind toe-off the full delay is visible. Let the first
+   * galloping strides take it up gradually, without jumping the phase. */
+  strideTimeAt(horse: number, seconds: number) {
+    if (seconds <= 0 || seconds >= 2.25) return seconds;
+    return seconds - this.runners[horse].reaction * blend(0, 0.37, seconds) * (1 - blend(0.86, 2.25, seconds));
+  }
+
   distanceAt(horse: number, seconds: number) {
     const r = this.runners[horse];
     if (!r || seconds <= 0) return 0;
@@ -180,9 +188,13 @@ export class RaceField {
       const prev = (frame - 1) * count;
       const row = frame * count;
       const seconds = frame * TICK;
+      // As the field fans out, start looking for a passing lane a few
+      // strides earlier. Compare every runner at the same future instant.
+      const runIn = blend(this.meters - 520, this.meters - 340, this.cruise * launchDistance(seconds));
+      const lookAhead = LOOK_AHEAD + 0.65 * runIn;
       for (const i of priority) {
         x[i] = this.runningDistance(i, this.distanceAt(i, seconds));
-        soon[i] = this.runningDistance(i, this.distanceAt(i, seconds + LOOK_AHEAD));
+        soon[i] = this.runningDistance(i, this.distanceAt(i, seconds + lookAhead));
       }
       // Inside runner holds their ground. When already on the same line, the horse in
       // front holds the rail and the advancing horse peels out before their noses draw level.
@@ -190,8 +202,13 @@ export class RaceField {
       for (let rank = 0; rank < count; rank++) {
         const i = priority[rank];
         const runner = this.runners[i];
-        let available = lerp(inside - runner.railOffset, runner.recoveryLane,
-          blend(this.meters + 12, this.meters + 78, x[i]));
+        const previous = lanes[prev + i];
+        // Unwind the move to the rail before leaving the final bend. Once
+        // straight, hold the chosen line even when the horse just passed drops
+        // away. A slower horse ahead can still force us to find room outside.
+        const home = blend(this.meters - 410, this.meters - 335, x[i]);
+        const line = lerp(inside - runner.railOffset, previous, home);
+        let available = lerp(line, runner.recoveryLane, blend(this.meters + 25, this.meters + 78, x[i]));
         for (let j = 0; j < rank; j++) {
           const inner = priority[j];
           const gap = x[inner] - x[i];
@@ -200,12 +217,12 @@ export class RaceField {
             available = Math.min(available, lanes[row + inner] - clearance);
           }
         }
-        const previous = lanes[prev + i];
         const target = lerp(gates[i], Math.max(outside, available), blend(11, 50, x[i]));
         const change = target - previous;
-        const steeringSpeed = change < 0 ? 1.95 : 1.32;
+        const inward = 1 - home + blend(this.meters + 25, this.meters + 55, x[i]);
+        const steeringSpeed = change < 0 ? 1.95 : 1.32 * inward;
         // Riders can change file while walking out, but planted hooves cannot slide sideways.
-        const speed = x[i] > this.meters ? Math.min(steeringSpeed, (soon[i] - x[i]) * 0.45 / LOOK_AHEAD) : steeringSpeed;
+        const speed = x[i] > this.meters ? Math.min(steeringSpeed, (soon[i] - x[i]) * 0.45 / lookAhead) : steeringSpeed;
         const maxStep = TICK * Math.max(0, speed);
         lanes[row + i] = previous + Math.sign(change) * Math.min(Math.abs(change), maxStep);
       }
