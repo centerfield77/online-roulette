@@ -18,7 +18,10 @@ function accessor(data: Uint8Array | Uint16Array | Float32Array, size: number, t
   return accessors.push({ bufferView, componentType, count: data.length / size, type, ...extras }) - 1;
 }
 const names = ["Thoroughbred", "ThoroughbredLOD"];
-const meshes = [58, 36].map((resolution, i) => {
+// Keep enough samples across the knee even when compressed by the gallop.
+// The former close mesh becomes the distance model. The unbaked fallback
+// stays light so the page can still draw the field while the GLB loads.
+const meshes = [104, 58].map((resolution, i) => {
   const g = bakeHorseSkin(resolution);
   g.computeBoundingBox();
   const position = g.getAttribute("position").array as Float32Array;
@@ -36,6 +39,7 @@ const meshes = [58, 36].map((resolution, i) => {
     JOINTS_0: accessor(joints, 4, "VEC4", 34962),
     WEIGHTS_0: accessor(weights, 4, "VEC4", 34962, { normalized: true }),
   };
+  if (position.length / 3 > 65535) throw new RangeError("Horse mesh exceeds the unsigned short index range");
   const indices = accessor(Uint16Array.from(g.index!.array), 1, "SCALAR", 34963);
   return { name: names[i], primitives: [{ attributes, indices }] };
 });
