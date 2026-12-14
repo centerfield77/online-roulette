@@ -26,86 +26,167 @@ export interface BroadcastFrame {
   status: string;
   speed: number;
   caption: string;
+  finished: boolean;
+  remaining: number | null;
   map: ReturnType<typeof courseGraphic>;
-  runners: Array<{ number: number; color: string; name: string; dot: Point }>;
+  runners: Array<{ number: number; color: string; name: string; silk?: HTMLCanvasElement; dot: Point; meters: number; lane: number }>;
 }
 
-function numberInk(hex: string) {
+export function numberInk(hex: string) {
   const rgb = Number.parseInt(hex.slice(1), 16);
   return (((rgb >> 16) & 255) * 0.299 + ((rgb >> 8) & 255) * 0.587 + (rgb & 255) * 0.114) > 147 ? "#112019" : "#fff";
 }
 
-/** One broadcast graphic for the DOM player and the exported recording. */
+/** Place numbers by distance behind the leader and distance off the rail.
+ * Pack intervals from the front so labels never overlap or reverse order.
+ * Where the field stretches out, compress only the space between labels. */
+export function packPositions(runners: readonly { meters: number; lane: number }[], width: number, height: number) {
+  const n = runners.length;
+  if (!n) return [];
+  const pitch = Math.min(22, width / n, height);
+  let inside = runners[0].lane, outside = inside;
+  for (const r of runners) {
+    inside = Math.max(inside, r.lane);
+    outside = Math.min(outside, r.lane);
+  }
+  const slots: Point[] = [];
+  const scale = (height - pitch) / Math.max(4, inside - outside);
+  const center = (inside + outside) / 2;
+  for (const runner of runners) {
+    const y = height / 2 - (runner.lane - center) * scale;
+    let x = slots.length ? slots[slots.length - 1].x : 0;
+    for (const other of slots) {
+      const dy = other.y - y;
+      if (Math.abs(dy) < pitch) x = Math.max(x, other.x + Math.sqrt(pitch * pitch - dy * dy));
+    }
+    slots.push({ x, y });
+  }
+  const end = slots[n - 1].x;
+  const span = Math.max(0, runners[0].meters - runners[n - 1].meters);
+  const perMeter = Math.min(9.5, Math.max(0, width - pitch - end) / Math.max(1, span));
+  const front = (width + end + perMeter * span) / 2;
+  return slots.map(({ x, y }, i) => ({
+    x: front - x - perMeter * (runners[0].meters - runners[i].meters),
+    y, radius: pitch * 0.465,
+  }));
+}
+
+/** The player and recorder use the same coordinates and type treatment. */
 export function drawBroadcast(ctx: CanvasRenderingContext2D, width: number, height: number, frame: BroadcastFrame) {
-  const scale = Math.max(0.70, Math.min(height / 515, width / 745));
+  if (width <= 0 || height <= 0) return;
+  // On a tall display give all 18 numbers a full-width row of their own.
+  const portrait = height > 1.2 * width;
+  const scale = portrait ? width / 482
+    : Math.min(width / 596, height / 290, Math.max(0.54, Math.min(height / 615, width / 1030)));
   const w = width / scale, h = height / scale;
-  const pad = 14;
-  const compact = w < 640;
+  const tight = w < 830 || h < 460;
+  const safe = Math.min(38, w * 0.037);
+  const baseline = h - (tight ? 14 : 21);
+  const shadow = "#10171b";
   ctx.save();
   ctx.scale(scale, scale);
   ctx.textBaseline = "middle";
-  ctx.textAlign = "left";
-  const label = (text: string, x: number, y: number, px: number, color = "#fff", weight = 650, max?: number) => {
-    ctx.fillStyle = color;
-    ctx.font = `${weight} ${px}px ${FONT}`;
-    ctx.fillText(text, x, y, max);
-  };
-  const headerW = Math.min(compact ? 237 : 300, w * 0.58);
-  const shade = ctx.createLinearGradient(pad, 0, pad + headerW, 0);
-  shade.addColorStop(0, "rgba(9,23,26,.9)");
-  shade.addColorStop(0.85, "rgba(9,23,26,.81)");
-  shade.addColorStop(1, "rgba(9,23,26,0)");
-  ctx.fillStyle = shade; ctx.fillRect(pad, pad, headerW, 44);
-  ctx.fillStyle = "#92e3b2"; ctx.fillRect(pad, pad, 2.4, 44);
-  label(frame.title, pad + 10, pad + 11, 11, "#c0edd0", 750, headerW * .54);
-  label(frame.course, pad + headerW * .58, pad + 11, 10, "#e7eee8", 580, headerW * .35);
-  label(frame.clock, pad + 9, pad + 31, 19, "#fff", 750);
-  label(frame.status, pad + 77, pad + 32, 12, "#fff", 670);
-  if (headerW > 226) label(`${frame.speed.toFixed(1)} km/h`, pad + 152, pad + 32, 11, "#b6ddcd");
-
-  const captionH = frame.caption ? 20 : 0;
-  const rankY = h - pad - captionH - 13;
-  const mapW = compact ? 61 : 86, mapH = mapW * 0.46;
-  const mapX = pad + 3, mapY = rankY - mapH + 8;
-  const bottom = ctx.createLinearGradient(0, mapY - 21, 0, h);
-  bottom.addColorStop(0, "rgba(4,13,13,0)");
-  bottom.addColorStop(.53, "rgba(4,13,13,.58)");
-  bottom.addColorStop(1, "rgba(4,13,13,.83)");
-  ctx.fillStyle = bottom; ctx.fillRect(0, mapY - 21, w, h - mapY + 21);
-  const at = (p: Point) => ({ x: mapX + p.x * mapW, y: mapY + p.y * mapH });
   ctx.lineJoin = "round";
+  ctx.textAlign = "left";
+  const label = (s: string, x: number, y: number, px: number, limit: number, color = "#fff", weight = 700) => {
+    ctx.font = `${weight} ${px}px "Helvetica Neue", Arial, ${FONT}`;
+    ctx.lineWidth = Math.max(2.6, px * 0.16);
+    ctx.strokeStyle = "rgba(4,10,15,.82)";
+    ctx.strokeText(s, x, y + 0.67, limit);
+    ctx.fillStyle = color;
+    ctx.fillText(s, x, y, limit);
+  };
+
+  // The elapsed time stays at a fixed left edge, even at a minute boundary.
+  const top = Math.min(45, h * 0.085);
+  label(frame.clock, safe, top, tight ? 24 : 29, 143);
+  label(frame.status, safe, top + (tight ? 23 : 28), 17, 170, "#fff2ac");
+  // Clear the lower third as the camera tightens on the winning post.
+  // The clock, distance and call stay at full contrast through the finish.
+  const visibility = frame.finished ? 0 : frame.remaining === null ? 1 : Math.min(1, Math.max(0, (frame.remaining - 45) / 20));
+  if (!visibility) {
+    ctx.textAlign = "center";
+    if (frame.caption) label(frame.caption, w / 2, baseline, tight ? 17 : 18, w - 2 * safe);
+    ctx.restore();
+    return;
+  }
+  ctx.save();
+  ctx.globalAlpha *= visibility;
+  const row = tight ? 22 : 24;
+  const numbersBottom = baseline - 25;
+  const base = numbersBottom - (portrait ? 74 : 0);
+  const band = ctx.createLinearGradient(0, base - 3.8 * row, 0, h);
+  band.addColorStop(0, "rgba(7,14,15,0)");
+  band.addColorStop(0.66, "rgba(7,14,15,0.27)");
+  band.addColorStop(1, "rgba(7,14,15,0.62)");
+  ctx.fillStyle = band;
+  ctx.fillRect(0, base - 3.8 * row, w, h - base + 3.8 * row);
+
+  // Track, running speed and programme number. Draw both circuits over
+  // their common shadow, so the shared straight has a continuous rail.
+  const mapWidth = tight ? 101 : 122;
+  const at = ({ x, y }: Point) => ({ x: safe + x * mapWidth, y: base - 64 + 37 * y - 5 * x });
+  ctx.beginPath();
   for (const line of frame.map.lanes) {
-    ctx.beginPath();
-    line.forEach((p, i) => { const q = at(p); if (i) ctx.lineTo(q.x, q.y); else ctx.moveTo(q.x, q.y); });
-    ctx.strokeStyle = "#19332b"; ctx.lineWidth = 5; ctx.stroke();
-    ctx.strokeStyle = "#cde0ca"; ctx.lineWidth = 2.5; ctx.stroke();
+    line.forEach((p, i) => {
+      const q = at(p);
+      if (i) ctx.lineTo(q.x, q.y);
+      else ctx.moveTo(q.x, q.y);
+    });
+  }
+  for (const [stroke, size] of [[shadow, 8], ["#e8ddad", 5.2], ["#77986a", 2.25]] as const) {
+    ctx.strokeStyle = stroke; ctx.lineWidth = size; ctx.stroke();
   }
   const post = at(frame.map.finish);
-  ctx.fillStyle = "#fff"; ctx.fillRect(post.x - 1, post.y - 3.5, 2, 7);
+  ctx.fillStyle = "#fff"; ctx.fillRect(post.x - 1.6, post.y - 6, 3.2, 12);
   for (let i = frame.runners.length - 1; i >= 0; i--) {
     const q = at(frame.runners[i].dot);
-    ctx.beginPath(); ctx.arc(q.x, q.y, i === 0 ? 3.8 : 1.9, 0, 2 * Math.PI);
-    ctx.fillStyle = i === 0 ? "#ffd776" : frame.runners[i].color; ctx.fill();
-    if (i === 0) { ctx.strokeStyle = "#24352c"; ctx.lineWidth = 1.2; ctx.stroke(); }
+    ctx.beginPath(); ctx.arc(q.x, q.y, i === 0 ? 4.6 : 2.2, 0, Math.PI * 2);
+    ctx.fillStyle = i === 0 ? "#fff67b" : frame.runners[i].color; ctx.fill();
+    if (i === 0) { ctx.strokeStyle = shadow; ctx.lineWidth = 1.6; ctx.stroke(); }
   }
-  const rankX = mapX + mapW + 15;
-  const available = w - rankX - pad;
-  const pitch = Math.min(compact ? 92 : 144, available / Math.max(1, Math.min(3, frame.runners.length)));
+  ctx.textAlign = "center";
+  label(`${frame.speed.toFixed(1)} km/h`, safe + mapWidth / 2, base - 6, 16, mapWidth);
+  const block = tight ? 158 : 202;
+  const rankX = w - safe - block;
+  // Keep all three names clear of the number graphic on very narrow stages.
+  label(frame.course, safe + mapWidth / 2, base - 87, 15, mapWidth + 26, "#ffefbf");
+  label(frame.title, rankX + block / 2, base - 87, 15, block, "#f5f6f5");
   frame.runners.slice(0, 3).forEach((runner, i) => {
-    const x = rankX + i * pitch;
-    ctx.fillStyle = runner.color; ctx.fillRect(x, rankY - 9, 20, 18);
-    ctx.textAlign = "center"; label(String(runner.number), x + 10, rankY, 13, numberInk(runner.color), 800);
-    ctx.textAlign = "left"; label(runner.name, x + 25, rankY, 13, "#fff", 720, pitch - 31);
-  });
-  if (frame.runners.length > 3) {
-    const smallPitch = Math.min(17, available / frame.runners.length);
-    frame.runners.forEach((runner, i) => {
-      const x = rankX + smallPitch * i;
-      ctx.fillStyle = runner.color; ctx.fillRect(x, rankY - 24, smallPitch - 2, 11);
-      ctx.textAlign = "center"; label(String(runner.number), x + (smallPitch - 2) / 2, rankY - 18.2, 9, numberInk(runner.color), 760);
-    });
+    const y = base - (2 - i) * row - 9;
+    ctx.fillStyle = "rgba(0,0,0,.62)";
+    ctx.fillRect(rankX - 1, y - 10, 26, 21);
+    ctx.fillStyle = runner.color;
+    ctx.fillRect(rankX, y - 9, 24, 18);
+    ctx.textAlign = "center";
+    ctx.fillStyle = numberInk(runner.color);
+    ctx.font = '800 16px "Helvetica Neue", Arial, sans-serif';
+    ctx.fillText(String(runner.number), rankX + 12, y + 1);
+    if (runner.silk) ctx.drawImage(runner.silk, rankX + 27, y - 11, 22, 22);
+    const offset = runner.silk ? 53 : 32;
     ctx.textAlign = "left";
+    label(runner.name, rankX + offset, y, 16.5, block - offset);
+  });
+
+  const left = safe + mapWidth + 17;
+  const span = portrait ? w - safe * 2 : Math.min(450, rankX - 17 - left);
+  const start = portrait ? safe : Math.min(rankX - 17 - span, (w - span) / 2);
+  const markers = packPositions(frame.runners, span, 68);
+  ctx.textAlign = "center";
+  for (let i = markers.length - 1; i >= 0; i--) {
+    const runner = frame.runners[i], { x, y, radius } = markers[i];
+    const cx = start + x, cy = numbersBottom - 70 + y;
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = shadow; ctx.stroke();
+    ctx.fillStyle = runner.color; ctx.fill();
+    ctx.fillStyle = numberInk(runner.color);
+    ctx.font = `800 ${radius * (runner.number >= 10 ? 1.24 : 1.48)}px "Helvetica Neue", Arial, sans-serif`;
+    ctx.fillText(String(runner.number), cx, cy + 0.75);
   }
-  if (frame.caption) label(frame.caption, pad, h - pad + 1, compact ? 12 : 13, "#f4f5f2", 580, w - 2 * pad);
+  ctx.restore();
+  ctx.textAlign = "center";
+  if (frame.caption) label(frame.caption, w / 2, baseline, tight ? 17 : 18, w - 2 * safe);
   ctx.restore();
 }
