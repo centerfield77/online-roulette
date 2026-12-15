@@ -35,7 +35,9 @@ const LEGACY_DISTANCES: Record<string, number> = { sprint: 1200, mile: 1600, lon
 
 /** 保存値などから距離（m）を読み取る。読めなければ null */
 export const parseDistance = (value: unknown): number | null => {
-  if (typeof value === "string" && value in LEGACY_DISTANCES) return LEGACY_DISTANCES[value];
+  if (typeof value === "string" && Object.prototype.hasOwnProperty.call(LEGACY_DISTANCES, value)) {
+    return LEGACY_DISTANCES[value];
+  }
   const num = typeof value === "number" ? value : typeof value === "string" ? Number(value) : NaN;
   if (!Number.isFinite(num) || num <= 0) return null;
   return clampDistance(num);
@@ -203,9 +205,9 @@ export const computeRating = (
 
 /**
  * 能力値 → 当たりやすさ。
- * 「少し効かせる」ために ±8% 程度の差にとどめる。
+ * 「少し効かせる」ために ±3% 程度の差にとどめる。
  */
-export const STRENGTH_SPREAD = 0.08;
+export const STRENGTH_SPREAD = 0.03;
 export const strengthFromRating = (rating: number): number =>
   1 + (STRENGTH_SPREAD * (rating - 70)) / 30;
 
@@ -416,6 +418,24 @@ export const runningPositionAt = (race: RaceSimulation, horse: number, t: number
   // 抽選による位置も、詰めたゴール時刻に合わせて時間を伸縮する
   const lottery = positionAt(race, horse, (t * finish) / shownFinish);
   return (1 - BASE_PACE_SHARE) * lottery + BASE_PACE_SHARE * pace;
+};
+
+/**
+ * 描画上の馬群の詰め具合。抽選のばらつきをそのまま実寸のコース（1m = 1 単位）に描くと、
+ * 1・2 着の差が十数馬身、馬群が数百 m に広がってしまうので、勝ち馬を基準に差を詰める
+ * （勝ち馬の位置と、各時刻の並び順は変わらない）
+ */
+export const FIELD_SPREAD = 0.15;
+
+/**
+ * 画面に描く位置。runningPositionAt の差を、勝ち馬を基準に FIELD_SPREAD 倍に詰める。
+ * 勝ち馬は winnerTime でちょうどゴールし、どの時刻でも並び順は runningPositionAt と同じ
+ */
+export const displayPositionAt = (race: RaceSimulation, horse: number, t: number): number => {
+  const own = runningPositionAt(race, horse, t);
+  if (race.winner < 0 || horse === race.winner) return own;
+  const winner = runningPositionAt(race, race.winner, t);
+  return winner + (own - winner) * FIELD_SPREAD;
 };
 
 /** モンテカルロで各馬の勝率を見積もる（オッズ・印に使う） */

@@ -8,9 +8,7 @@
     "title": "Your options",
     "placeholder": "Enter options separated by line breaks",
     "shuffleCount": "Shuffle x",
-    "shuffle": "Shuffle",
-    "helpText": "* You can also specify comma-separated options via the URL's options query parameter",
-    "helpExample": "Example: ?options=Option1,Option2,Option3"
+    "shuffle": "Shuffle"
   },
   "result": {
     "selecting": "Selecting...",
@@ -115,7 +113,7 @@
     "exitFullscreen": "Exit fullscreen",
     "remaining": "{{meters}}m to go",
     "goal": "Finish!",
-    "slowMotion": "SLOW",
+    "showHorseNames": "Show horse names",
     "styles": {
       "front": "Front",
       "stalker": "Stalker",
@@ -189,6 +187,7 @@
     "video": {
       "save": "Save video",
       "downloaded": "Race video downloaded!",
+      "indexingFailed": "The original recording is available to save. Some players may have limited seeking.",
       "recording": "Recording until the news ends…"
     },
     "vision": {
@@ -207,6 +206,7 @@
       "photoFinish": "PHOTO FINISH"
     },
     "commentary": {
+      "standPass": "{{name}} leads past the stands. Laps to go: {{laps}}.",
       "gate": "All horses are in the gate…",
       "start": "And they're off!",
       "early": "{{name}} takes the early lead!",
@@ -216,7 +216,8 @@
       "surge": "{{name}} is flying down the outside!",
       "close": "{{first}} and {{second}}, neck and neck!",
       "finish": "{{name}} wins it!",
-      "photo": "A blanket finish! Photo… and it's {{name}}!"
+      "photo": "A blanket finish! Photo… and it's {{name}}!",
+      "furlong": "{{meters}}m to go: {{first}} leads, {{second}} second"
     },
     "news": {
       "skip": "Skip news",
