@@ -78,6 +78,10 @@ export class JockeyArticulation {
   readonly bones: THREE.Bone[];
   private readonly balance: number;
   private readonly beat: number;
+  private elbowWidth = 0.18;
+  private lean = 0;
+  /** Hands taken off the reins after the race, re-solved if the torso then turns. */
+  private readonly reaches: Array<{ target: THREE.Vector3; amount: number; elbowLift: number } | null> = [null, null];
 
   constructor(owner: THREE.Group, seed: number) {
     this.hips = joint(owner, "hips");
@@ -93,6 +97,7 @@ export class JockeyArticulation {
   }
 
   pose({phase, speed, effort, bodyLift, bodyPitch, neckPitch, raceElapsed, runOut = 0, turnLean = 0}: JockeyPoseInput) {
+    this.reaches[0] = this.reaches[1] = null;
     const p = phase + this.beat * 0.32;
     const gallop = smootherstep(speed, 2.8, 10.8);
     const racing = raceElapsed === undefined ? gallop : 1;
@@ -139,6 +144,8 @@ export class JockeyArticulation {
     // gathers the reins. Both movements settle again in the upright seat.
     const rising = 4 * ride * (1 - ride);
     const elbowWidth = lerp(0.18, 0.216 + 0.068 * compression, ride) + 0.115 * rising;
+    this.elbowWidth = elbowWidth;
+    this.lean = lean;
     const neckCos = Math.cos(neckPitch), neckSin = Math.sin(neckPitch);
     // The rear grip rests at the withers, which move with the trunk. In front,
     // the extended grip follows a point on the crest that moves with the neck.
@@ -154,7 +161,6 @@ export class JockeyArticulation {
       limb.ankle.quaternion.copy(limb.tread.quaternion);
       hinge(limb.hip, limb.knee, limb.ankle.position, 0.421, 0.368, s * kneeWidth + lean * 0.055, 1);
 
-      limb.shoulder.position.set(0.006, 0.474, s * 0.146).applyQuaternion(this.chest.quaternion).add(hip);
       // Low hands follow the base of the rocking neck. The rider's forearm
       // opens on the drive, then takes the contact back through a bent elbow.
       const send = 0.49 + 0.26 * breakaway
@@ -164,8 +170,78 @@ export class JockeyArticulation {
         lerp(2.205, lerp(1.968, crestY, send), ride) + 0.08 * rising,
         s * lerp(0.180, 0.123, ride) + 0.060 * lean);
       limb.grip.rotation.set(0, s * 0.10, -0.11 + 0.11 * reach - 0.06 * drive);
-      limb.wrist.set(-0.064, 0.012, s * 0.004).applyQuaternion(limb.grip.quaternion).add(limb.grip.position);
-      hinge(limb.shoulder, limb.elbow, limb.wrist, 0.274, 0.253, s * elbowWidth + lean * 0.16, -1, limb.grip.position);
+      this.solveArm(limb);
     }
   }
+
+  private solveArm(limb: JockeySide) {
+    const s = limb.side;
+    limb.shoulder.position.set(0.006, 0.474, s * 0.146).applyQuaternion(this.chest.quaternion).add(this.hips.position);
+    const reach = this.reaches[s < 0 ? 0 : 1];
+    if (reach) {
+      this.solveReach(limb, reach.target, reach.amount, reach.elbowLift);
+      return;
+    }
+    limb.wrist.set(-0.064, 0.012, s * 0.004).applyQuaternion(limb.grip.quaternion).add(limb.grip.position);
+    hinge(limb.shoulder, limb.elbow, limb.wrist, 0.274, 0.253, s * this.elbowWidth + this.lean * 0.16, -1, limb.grip.position);
+  }
+
+  /** After the post: turn the trunk and head on top of the riding pose. Radians, in the chest's own Euler axes. */
+  bendTorso(roll: number, yaw: number, pitch: number) {
+    this.chest.rotation.x += roll;
+    this.chest.rotation.y += yaw;
+    this.chest.rotation.z += pitch;
+    this.nape.position.set(0.015, 0.567, 0).applyQuaternion(this.chest.quaternion).add(this.hips.position);
+    this.placeHead();
+    for (const limb of this.sides) this.solveArm(limb);
+  }
+
+  turnHead(yaw: number, nod: number) {
+    this.head.rotation.y += yaw;
+    this.head.rotation.z += nod;
+    this.placeHead();
+  }
+
+  private placeHead() {
+    this.head.position.copy(skullBase).applyQuaternion(this.nape.quaternion).add(this.nape.position)
+      .sub(direction.copy(skullBase).applyQuaternion(this.head.quaternion));
+  }
+
+  /** Move one hand towards a point in the rider's own frame (horse body), keeping both arm lengths. */
+  reach(side: Side, target: THREE.Vector3, amount: number, elbowLift = 0) {
+    const index = side < 0 ? 0 : 1;
+    const state = this.reaches[index] ??= { target: new THREE.Vector3(), amount: 0, elbowLift: 0 };
+    state.target.copy(target);
+    state.amount = clamp(amount, 0, 1);
+    state.elbowLift = elbowLift;
+    this.solveReach(this.sides[index], state.target, state.amount, elbowLift);
+  }
+
+  private solveReach(limb: JockeySide, target: THREE.Vector3, amount: number, elbowLift: number) {
+    const upper = 0.274, lower = 0.253, s = limb.side;
+    const a = limb.shoulder.position;
+    limb.grip.position.lerp(target, amount);
+    limb.wrist.set(-0.064, 0.012, s * 0.004).applyQuaternion(limb.grip.quaternion).add(limb.grip.position);
+    const axis = reachAxis.subVectors(limb.wrist, a);
+    const length = Math.max(1e-6, axis.length());
+    const d = clamp(length, upper - lower + 0.001, upper + lower - 0.001);
+    if (d < length) {
+      // Out of reach: bring the hand back along the line from the shoulder.
+      const shift = d / length - 1;
+      limb.grip.position.addScaledVector(axis, shift);
+      limb.wrist.addScaledVector(axis, shift);
+    }
+    axis.normalize();
+    // The elbow drops below and outside the line from shoulder to hand.
+    reachPole.set(-0.32, -0.65 + elbowLift, s * 0.74);
+    reachPole.addScaledVector(axis, -reachPole.dot(axis)).normalize();
+    const along = (upper * upper - lower * lower + d * d) / (2 * d);
+    const out = Math.sqrt(Math.max(0, upper * upper - along * along));
+    limb.elbow.position.copy(a).addScaledVector(axis, along).addScaledVector(reachPole, out);
+    limb.shoulder.quaternion.setFromUnitVectors(xAxis, direction.subVectors(limb.elbow.position, a).normalize());
+    limb.elbow.quaternion.setFromUnitVectors(xAxis, direction.subVectors(limb.wrist, limb.elbow.position).normalize());
+  }
 }
+
+const reachAxis = new THREE.Vector3();
+const reachPole = new THREE.Vector3();

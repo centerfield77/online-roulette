@@ -9,12 +9,14 @@ import { DistancePicker } from "./DistancePicker";
 import { RaceCard } from "./RaceCard";
 import { Commentator, type CommentaryLine } from "./commentary";
 import { formatRaceTime, winningTimeSeconds } from "../../utils/raceResult";
+import type { FieldDirection } from "./broadcastLayout";
 import { RaceBroadcastHud } from "./RaceBroadcastHud";
 import { courseGraphic, type BroadcastFrame } from "./broadcastGraphics";
 import { isRaceRecordingSupported, RaceRecorder, type RaceVideo } from "./raceRecorder";
 import { BLACKOUT_MS, type RecorderNews } from "./recorderNews";
 import { NewsOverlay } from "./NewsOverlay";
 import { PaddockTelop } from "./PaddockTelop";
+import { FRAME_COLORS, frameNumber } from "../../utils/raceFrame";
 import { horseWeight, weightChange } from "../../utils/paddock";
 import { isValidLogin } from "../../utils/githubLogin";
 import { buildRaceNews, cueCardAt, type NewsSegment } from "../../utils/raceNews";
@@ -74,10 +76,10 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
   const [phase, setPhase] = useState<Phase>("idle");
   const [countdown, setCountdown] = useState<number | null>(null);
   const [commentary, setCommentary] = useState<CommentaryLine | null>(null);
-  const [liveOrder, setLiveOrder] = useState<number[]>([]);
   const [remaining, setRemaining] = useState<number | null>(null);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
-  const [tracking, setTracking] = useState({ speed: 0, meters: [] as number[] });
+  const [fieldDirection, setFieldDirection] = useState<FieldDirection>(1);
+  const [tracking, setTracking] = useState<RaceTick | null>(null);
   const [outcome, setOutcome] = useState<RaceOutcome | null>(null);
   const [bet, setBet] = useState<number | null>(null);
   const [showHorseNames, setShowHorseNames] = useState(false);
@@ -180,7 +182,7 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
     setCountdown(null);
     setOutcome(null);
     setCommentary(null);
-    setLiveOrder([]);
+    setTracking(null);
     setRemaining(null);
     setNews(null);
     setBlackout("none");
@@ -360,6 +362,7 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
     if (!scene || !canStart) return;
     clearTimers();
 
+    // The draw alone decides the winner and finishing order; the scene only animates it.
     const race = simulateHorseRace({
       strengths: entries.map((e) => e.strength),
       styles: entries.map((e) => e.style),
@@ -384,10 +387,11 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
       scene.callToMount();
       later(() => setBlackout("in"), MOUNT_CALL_MS);
       later(() => {
+        // Lift the blackout before starting, so an error while preparing cannot leave the stage black.
         setMountCall(false);
-        runRace();
         setBlackout("out");
         later(() => setBlackout("none"), NEWS_FADE_MS);
+        runRace();
       }, MOUNT_CALL_MS + NEWS_FADE_MS);
       return;
     }
@@ -409,10 +413,9 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
       scene.prepareRace(race);
       scene.showGate();
       setOutcome(null);
-      setLiveOrder([]);
+      setTracking(null);
       setRemaining(distance);
       setElapsedSeconds(0);
-      setTracking({ speed: 0, meters: [] });
       setCommentary({ key: "race.commentary.gate" });
       setPhase("countdown");
       setCountdown(3);
@@ -425,13 +428,14 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
         }
         setCountdown(null);
         setPhase("racing");
+        setFieldDirection(1);
         setCommentary(commentator.start());
         scene.startRace(race, {
+          onDirectionChange: setFieldDirection,
           onTick: (tick: RaceTick) => {
-            setLiveOrder(tick.order);
+            setTracking(tick);
             setRemaining(tick.remainingMeters);
             setElapsedSeconds(tick.elapsedSeconds);
-            setTracking({ speed: tick.speedKph, meters: tick.runnerMeters });
             const line = commentator.feed(tick);
             if (line) setCommentary(line);
           },
@@ -484,7 +488,7 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
     setCountdown(null);
     setOutcome(null);
     setCommentary(null);
-    setLiveOrder([]);
+    setTracking(null);
     setRemaining(null);
   }, [clearTimers, discardRecording]);
 
@@ -566,19 +570,27 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
   const raceClock = formatRaceTime(elapsedSeconds);
   const map = useMemo(() => courseGraphic(surface, distance), [surface, distance]);
   const broadcast = useMemo<BroadcastFrame | null>(() => {
-    if (phase !== "racing" || news) return null;
+    const scene = sceneRef.current;
+    if (phase !== "racing" || news || !tracking || !scene) return null;
     return {
-      title: `NAKAYAMA · ${raceNumber}R`,
-      course: `${t(`race.course.surfaces.${surface}`)} ${distance.toLocaleString()}m`,
-      clock: raceClock, status: raceStatus, speed: tracking.speed,
+      raceNumber,
+      turn: scene.fieldTurn, distance,
+      leaderMeters: () => scene.broadcastLeaderMeters,
+      course: `${surface.toUpperCase()} ${distance.toLocaleString(i18n.language)}m`,
+      clock: raceClock, status: raceStatus, speed: tracking.speedKph,
       caption: commentary ? t(commentary.key, commentary.params) : "",
       map,
-      runners: liveOrder.filter(i => entries[i]).map(i => ({
-        number: entries[i].number, color: entries[i].color, name: entries[i].name,
-        dot: map.at(tracking.meters[i] ?? 0),
-      })),
+      runners: tracking.order.flatMap(i => {
+        const entry = entries[i];
+        const position = tracking.runners[i];
+        if (!entry || !position) return [];
+        return [{
+          ...position, number: entry.number, name: entry.name, odds: entry.odds,
+          colors: FRAME_COLORS[frameNumber(entry.number, entries.length) - 1],
+        }];
+      }),
     };
-  }, [phase, news, raceNumber, surface, distance, t, raceClock, raceStatus, tracking, commentary, map, liveOrder, entries]);
+  }, [phase, news, raceNumber, surface, distance, i18n.language, t, raceClock, raceStatus, tracking, commentary, map, entries]);
 
   // 録画に焼き込む HUD（毎フレームは recorder 側が ref から読む）
   useEffect(() => {
@@ -645,6 +657,8 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
           going={going}
           onSurfaceChange={card.setSurface}
           onGoingChange={card.setGoing}
+          windPreset={card.windPreset}
+          onWindChange={card.setWindPreset}
           disabled={locked}
         />
         <div className="race-actions">
@@ -676,7 +690,7 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
           <div className="race-stage-message">{t("race.needTwo")}</div>
         )}
 
-        {broadcast && <RaceBroadcastHud frame={broadcast} />}
+        {broadcast && <RaceBroadcastHud frame={broadcast} direction={fieldDirection} />}
 
         {phase !== "idle" && !news && (
           <button
@@ -822,6 +836,19 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
         raceCount={card.history.length}
         onClearHistory={card.clearHistory}
       />
+      <a className="race-map-credit" href="https://maps.gsi.go.jp/#17/35.7246/139.9614/&base=seamlessphoto&ls=seamlessphoto&disp=1" target="_blank" rel="noreferrer">
+        {t("race.mapCredit")}
+      </a>
+      <p className="race-map-credit race-license-links">
+        {t("race.licenses")}:{" "}
+        <a href={`${import.meta.env.BASE_URL}licenses/nakayama.md`} target="_blank" rel="noreferrer">
+          {t("race.licenseCourse")}
+        </a>
+        {" / "}
+        <a href={`${import.meta.env.BASE_URL}licenses/threejs-hair-shader.txt`} target="_blank" rel="noreferrer">
+          {t("race.licenseHairShader")}
+        </a>
+      </p>
     </div>
   );
 };

@@ -6,7 +6,7 @@ import { STIRRUP_TREAD } from "./jockeyPose";
 type MeshFactory = (geometry: THREE.BufferGeometry, material: THREE.Material) => THREE.Mesh;
 type Point = [x: number, y: number, z: number];
 
-export function fitBridle(head: THREE.Group, mesh: MeshFactory, leather: THREE.Material, iron: THREE.Material) {
+export function fitBridle(head: THREE.Object3D, mesh: MeshFactory, leather: THREE.Material, iron: THREE.Material) {
   for (const side of [-1, 1]) {
     const strap = (points: Point[], width: number) => head.add(mesh(piping(points.map(([x, y, z]) => [x, y, z * side]), width), leather));
     strap([[-0.088, 0.09, 0.075], [0.06, 0.06, 0.161], [0.23, -0.004, 0.135], [0.50, -0.066, 0.112]], 0.011);
@@ -121,7 +121,7 @@ function cutForSide(pattern: THREE.BufferGeometry, side: number) {
   return copy;
 }
 
-export function fitSaddle(body: THREE.Group, mesh: MeshFactory, leather: THREE.Material, iron: THREE.Material) {
+export function fitSaddle(body: THREE.Object3D, mesh: MeshFactory, leather: THREE.Material, iron: THREE.Material) {
   const pattern = saddlePattern ??= cutSaddle();
   body.add(mesh(pattern.seat.clone(), leather));
   for (const side of [-1, 1]) {
@@ -137,8 +137,8 @@ export function batchRigidMeshes(group: THREE.Object3D, preserve: Set<THREE.Obje
   const batches = new Map<THREE.Material, THREE.Mesh<THREE.BufferGeometry, THREE.Material>[]>();
   for (const child of group.children) {
     if (child instanceof THREE.Group || child instanceof THREE.Bone) batchRigidMeshes(child, preserve);
-    if (!(child instanceof THREE.Mesh) || child instanceof THREE.SkinnedMesh ||
-      preserve.has(child) || !child.visible || Array.isArray(child.material)) continue;
+    if (!(child instanceof THREE.Mesh) || child instanceof THREE.SkinnedMesh || preserve.has(child) ||
+      child.morphTargetInfluences || !child.visible || Array.isArray(child.material)) continue;
     const batch = batches.get(child.material) ?? [];
     batch.push(child);
     batches.set(child.material, batch);
@@ -189,7 +189,7 @@ export class Reins {
     this.mesh.frustumCulled = false;
   }
 
-  pose(neck: THREE.Group, head: THREE.Group, hands: readonly [THREE.Vector3, THREE.Vector3]) {
+  pose(neck: THREE.Object3D, head: THREE.Object3D, hands: readonly [THREE.Vector3, THREE.Vector3]) {
     neck.updateMatrix(); head.updateMatrix();
     for (let k = 0; k < 2; k++) {
       const side = k * 2 - 1;
