@@ -387,10 +387,11 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
       scene.callToMount();
       later(() => setBlackout("in"), MOUNT_CALL_MS);
       later(() => {
+        // Lift the blackout before starting, so an error while preparing cannot leave the stage black.
         setMountCall(false);
-        runRace();
         setBlackout("out");
         later(() => setBlackout("none"), NEWS_FADE_MS);
+        runRace();
       }, MOUNT_CALL_MS + NEWS_FADE_MS);
       return;
     }
