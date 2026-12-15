@@ -276,6 +276,14 @@
   text-underline-offset: 2px;
 }
 
+.race-license-links {
+  margin: 2px 0 0;
+}
+
+.race-license-links a {
+  color: inherit;
+}
+
 .race-notice {
   margin: -6px 0 12px;
   font-size: 13px;

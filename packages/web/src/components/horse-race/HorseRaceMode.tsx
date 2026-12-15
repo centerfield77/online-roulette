@@ -839,6 +839,16 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
       <a className="race-map-credit" href="https://maps.gsi.go.jp/#17/35.7246/139.9614/&base=seamlessphoto&ls=seamlessphoto&disp=1" target="_blank" rel="noreferrer">
         {t("race.mapCredit")}
       </a>
+      <p className="race-map-credit race-license-links">
+        {t("race.licenses")}:{" "}
+        <a href={`${import.meta.env.BASE_URL}licenses/nakayama.md`} target="_blank" rel="noreferrer">
+          {t("race.licenseCourse")}
+        </a>
+        {" / "}
+        <a href={`${import.meta.env.BASE_URL}licenses/threejs-hair-shader.txt`} target="_blank" rel="noreferrer">
+          {t("race.licenseHairShader")}
+        </a>
+      </p>
     </div>
   );
 };

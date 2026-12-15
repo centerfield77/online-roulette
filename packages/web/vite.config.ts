@@ -30,6 +30,8 @@ export default defineConfig(({ mode }) => ({
         ],
       },
       workbox: {
+        // License texts under /licenses are static files, not app routes.
+        navigateFallbackDenylist: [/\/licenses\//],
         globPatterns: ["**/*.{js,css,html,ico,png,svg,mp3,webp,hdr}", "assets/jolt-physics.wasm-*.wasm", "models/{thoroughbred,jockey-silks}.glb"],
       },
     }),
