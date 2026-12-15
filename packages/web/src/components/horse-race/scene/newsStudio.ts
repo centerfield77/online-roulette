@@ -202,6 +202,18 @@ export class NewsStudio {
     this.composer.addPass(new OutputPass());
   }
 
+  /** Compile in the same linear render target as the studio pass. The
+   * renderer is shared with the race, so restore it before yielding. */
+  async prepareMaterials() {
+    const previous = this.renderer.getRenderTarget();
+    try {
+      this.renderer.setRenderTarget(this.composer.readBuffer);
+      return this.renderer.compileAsync(this.scene, this.camera);
+    } finally {
+      this.renderer.setRenderTarget(previous);
+    }
+  }
+
   /** 大型ビジョンに出す写真・結果 */
   setInfo(info: NewsWallInfo) {
     this.info = info;

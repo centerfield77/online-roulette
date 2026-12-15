@@ -3,10 +3,10 @@ import react from "@vitejs/plugin-react-swc";
 import { VitePWA } from "vite-plugin-pwa";
 
 // https://vitejs.dev/config/
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   plugins: [
     react(),
-    VitePWA({
+    mode !== "benchmark" && VitePWA({
       registerType: "autoUpdate",
       manifest: {
         name: "ルーレットアプリ",
@@ -30,12 +30,18 @@ export default defineConfig({
         ],
       },
       workbox: {
-        globPatterns: ["**/*.{js,css,html,ico,png,svg,mp3,webp,hdr}", "models/thoroughbred.glb"],
+        // License texts under /licenses are static files, not app routes.
+        navigateFallbackDenylist: [/\/licenses\//],
+        globPatterns: ["**/*.{js,css,html,ico,png,svg,mp3,webp,hdr}", "assets/jolt-physics.wasm-*.wasm", "models/thoroughbred.glb"],
       },
     }),
   ],
   build: {
-    outDir: "dist",
+    outDir: mode === "benchmark" ? "dist/benchmark" : "dist",
+    // Keep each executable chunk below the service worker's 2 MiB precache limit.
+    rollupOptions: mode === "benchmark" ? { input: "renderer-benchmark.html" } : {
+      output: { manualChunks: { three: ["three"] } },
+    },
     sourcemap: true,
   },
-});
+}));

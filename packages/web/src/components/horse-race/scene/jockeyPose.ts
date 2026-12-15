@@ -268,8 +268,7 @@ export class JockeyArticulation {
       -0.045 - 0.095 * ride - 0.82 * bodyPitch + this.chin * (0.16 * ride - 0.055 * press + 0.29 * ease)
       + cycle * (0.018 + 0.014 * drive) * Math.sin(p - 1.8) - press * (0.044 - 0.014 * nod)
       + sight + 0.22 * liftNape - lower);
-    this.head.position.copy(skullBase).applyQuaternion(this.nape.quaternion).add(this.nape.position)
-      .sub(direction.copy(skullBase).applyQuaternion(this.head.quaternion));
+    this.placeHead();
 
     // At the top of the horse's stride the rider folds against the wider
     // section of the shoulder. Only the ball of each foot is fixed in its iron.
@@ -346,4 +345,70 @@ export class JockeyArticulation {
         s * lerp(spread, 0.208, stand * clearance), -1, limb, guard, reserve, 0.13 * stand + 0.072 * driving);
     }
   }
+
+  /** After the post: turn the trunk and head on top of the riding pose. Radians, in the chest's own Euler axes. */
+  bendTorso(roll: number, yaw: number, pitch: number) {
+    chestDelta.copy(this.chest.quaternion).invert();
+    this.chest.rotation.x += roll;
+    this.chest.rotation.y += yaw;
+    this.chest.rotation.z += pitch;
+    this.nape.position.set(0.015, 0.567, 0).applyQuaternion(this.chest.quaternion).add(this.hips.position);
+    this.placeHead();
+    chestDelta.premultiply(this.chest.quaternion);
+    for (const limb of this.sides) {
+      // Retain the shoulder glide and the hand already holding the reins.
+      limb.shoulder.position.sub(this.hips.position).applyQuaternion(chestDelta).add(this.hips.position);
+      this.reach(limb.side, limb.grip.position, 0);
+    }
+  }
+
+  turnHead(yaw: number, nod: number) {
+    this.head.rotation.y += yaw;
+    this.head.rotation.z += nod;
+    this.placeHead();
+  }
+
+  private placeHead() {
+    this.head.position.copy(skullBase).applyQuaternion(this.nape.quaternion).add(this.nape.position)
+      .sub(direction.copy(skullBase).applyQuaternion(this.head.quaternion));
+  }
+
+  /** Move one hand towards a point in the rider's own frame (horse body), keeping both arm lengths. */
+  reach(side: Side, target: THREE.Vector3, amount: number, elbowLift = 0) {
+    const limb = this.sides[side < 0 ? 0 : 1];
+    const upper = 0.274, lower = 0.253, s = limb.side;
+    const a = limb.shoulder.position;
+    limb.grip.position.lerp(target, amount);
+    limb.wrist.set(-0.064, 0.012, s * 0.004).applyQuaternion(limb.grip.quaternion).add(limb.grip.position);
+    const axis = reachAxis.subVectors(limb.wrist, a);
+    const length = axis.length();
+    const d = clamp(length, upper - lower + 0.001, upper + lower - 0.001);
+    if (length > 1e-6) axis.divideScalar(length);
+    else axis.set(0, -1, 0);
+    if (length !== d) {
+      // Keep the wrist inside the reach of two fixed-length segments.
+      limb.grip.position.addScaledVector(axis, d - length);
+      limb.wrist.copy(a).addScaledVector(axis, d);
+    }
+    // The elbow drops below and outside the line from shoulder to hand.
+    // Start with the elbow from the riding pose, so a small gesture
+    // does not snap the elbow to the other side of the shoulder.
+    reachPole.subVectors(limb.elbow.position, a).normalize();
+    reachPole.lerp(direction.set(-0.32, -0.65 + elbowLift, s * 0.74), amount);
+    reachPole.addScaledVector(axis, -reachPole.dot(axis));
+    if (reachPole.lengthSq() < 1e-10) {
+      reachPole.set(0, Math.abs(axis.y) < 0.9 ? -1 : 0, Math.abs(axis.y) < 0.9 ? 0 : s);
+      reachPole.addScaledVector(axis, -reachPole.dot(axis));
+    }
+    reachPole.normalize();
+    const along = (upper * upper - lower * lower + d * d) / (2 * d);
+    const out = Math.sqrt(Math.max(0, upper * upper - along * along));
+    limb.elbow.position.copy(a).addScaledVector(axis, along).addScaledVector(reachPole, out);
+    limb.shoulder.quaternion.setFromUnitVectors(xAxis, direction.subVectors(limb.elbow.position, a).normalize());
+    limb.elbow.quaternion.setFromUnitVectors(xAxis, direction.subVectors(limb.wrist, limb.elbow.position).normalize());
+  }
 }
+
+const reachAxis = new THREE.Vector3();
+const reachPole = new THREE.Vector3();
+const chestDelta = new THREE.Quaternion();

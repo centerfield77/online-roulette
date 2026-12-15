@@ -1,3 +1,4 @@
+import { textureImage } from "./textureImage";
 import { Group, Vector3 } from "three";
 import { DIRT_CHUTE, DIRT_1200_TURF_END, type CoursePath } from "../../../../utils/trackPath";
 import type { LegPose, UpperBodyPose } from "../limbMotion";
@@ -28,7 +29,7 @@ function runner(lift = 0) {
 }
 
 function mask(mirror: WetMirror, x: number, z: number, channel = 0) {
-  const { width, data } = mirror.texture.image;
+  const { width, data } = textureImage(mirror.texture);
   const uv = mirror.transform;
   const pixel = Math.floor((z * uv.z + uv.y) * width) * width + Math.floor((x * uv.z + uv.x) * width);
   return data[2 * pixel + channel];

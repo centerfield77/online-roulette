@@ -1,3 +1,4 @@
+import { textureImage } from "./textureImage";
 import * as THREE from "three";
 import { acquireHorseFur } from "../horseFur";
 import { coatDampness, createCoatMaterial, createCoatUniforms, racingCoat } from "../horseCoat";
@@ -244,7 +245,7 @@ it("keeps individual grain and dapple placement across replays without duplicati
 
 it("keeps the locks long along the hair and averages their reflected slopes to neutral in wide shots", () => {
   const fur = acquireHorseFur();
-  const { data, width, height } = fur.texture.image;
+  const { data, width, height } = textureImage(fur.texture);
   expect(fur.texture.format).toBe(THREE.RGBAFormat);
   const count = width * height;
   let along = 0, across = 0, slope = 0, volume = 0, aligned = 0;
@@ -280,7 +281,7 @@ it("shares the same coat tile across a field and disposes it after the last hors
 
   const replay = acquireHorseFur();
   expect(replay.texture).not.toBe(first.texture);
-  const previous = first.texture.image.data, current = replay.texture.image.data;
+  const previous = textureImage(first.texture).data, current = textureImage(replay.texture).data;
   expect(current.length).toBe(previous.length);
   expect(current.every((value, i) => value === previous[i])).toBe(true);
   expect(replay.texture.generateMipmaps).toBe(true);

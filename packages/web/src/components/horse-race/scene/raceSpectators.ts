@@ -18,7 +18,7 @@ const outerwear = [...coats, "#a27a42", "#52685f", "#3c536d", "#694b3e", "#73576
 // the cheek, fabric or lighting at the pixel centre then extrapolates far
 // outside the triangle, turning a tiny face into a negative HDR highlight.
 const varying = /* glsl */ `
-  centroid varying vec3 vColor;
+  centroid varying vec4 vColor;
   centroid varying vec4 vFace;
   varying vec4 vPortrait;
   varying vec4 vOutfit;
@@ -146,7 +146,7 @@ function makeViewerMaterial(atlas: THREE.Texture, portraits: THREE.Texture, supp
           vec3 wool = mix(vec3(0.049,0.101,0.157), vec3(0.39,0.059,0.062), traits.y);
           tint = mix(wool,vec3(0.97,0.89,0.78),smoothstep(0.31,0.97,traits.z));
         }
-        vColor.xyz = (part == 7.0 ? color.rrr : color) * tint;
+        vColor = vec4((part == 7.0 ? color.rrr : color) * tint, 1.0);
         if (part == 5.0) vColor.rgb *= 1.0 + 4.9 * (1.0-smoothstep(0.04,0.53,color.r));
         if (footwear) {
           float sneaker = step(0.62, fract(style.y * 5.4));

@@ -9,6 +9,7 @@ import { DistancePicker } from "./DistancePicker";
 import { RaceCard } from "./RaceCard";
 import { Commentator, type CommentaryLine } from "./commentary";
 import { formatRaceTime, winningTimeSeconds } from "../../utils/raceResult";
+import type { FieldDirection } from "./broadcastLayout";
 import { RaceBroadcastHud } from "./RaceBroadcastHud";
 import { courseGraphic, numberInk, type BroadcastFrame } from "./broadcastGraphics";
 import { isRaceRecordingSupported, RaceRecorder, type RaceVideo } from "./raceRecorder";
@@ -80,6 +81,7 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
   const [silks, setSilks] = useState<HTMLCanvasElement[]>([]);
   const [remaining, setRemaining] = useState<number | null>(null);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [fieldDirection, setFieldDirection] = useState<FieldDirection>(1);
   const [tracking, setTracking] = useState({ speed: 0, meters: [] as number[], lanes: [] as number[] });
   const [outcome, setOutcome] = useState<RaceOutcome | null>(null);
   const [bet, setBet] = useState<number | null>(null);
@@ -400,9 +402,10 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
       later(() => setBlackout("in"), MOUNT_CALL_MS);
       later(() => {
         setMountCall(false);
-        runRace();
+        // 発走準備が失敗しても暗転が残らないよう、先に解除を予約する。
         setBlackout("out");
         later(() => setBlackout("none"), NEWS_FADE_MS);
+        runRace();
       }, MOUNT_CALL_MS + NEWS_FADE_MS);
       return;
     }
@@ -452,6 +455,7 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
             setCommentary(commentator.current(tick));
           },
           onBoardChange: setShowingBoard,
+          onDirectionChange: setFieldDirection,
           onWinnerCross: (seconds) => {
             setElapsedSeconds(seconds);
             setCommentary(commentator.finish(race.winner));
@@ -593,16 +597,18 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
   const raceClock = formatRaceTime(elapsedSeconds);
   const map = useMemo(() => courseGraphic(surface, distance), [surface, distance]);
   const broadcast = useMemo<BroadcastFrame | null>(() => {
-    if (phase !== "racing" || news || showingBoard) return null;
+    const scene = sceneRef.current;
+    if (phase !== "racing" || news || showingBoard || !scene) return null;
     return {
       title: `NAKAYAMA · ${raceNumber}R`,
+      turn: scene.fieldTurn, distance, leaderMeters: () => scene.broadcastLeaderMeters,
       course: `${t(`race.course.surfaces.${surface}`)} ${distance.toLocaleString()}m`,
       clock: raceClock, status: raceStatus, speed: tracking.speed, remaining, finished: remaining === 0,
       caption: commentary ? t(commentary.key, commentary.params) : "",
       map,
       runners: liveOrder.filter(i => entries[i]).map(i => ({
         number: entries[i].number, color: entries[i].color, name: entries[i].name,
-        silk: silks[i],
+        silk: silks[i], odds: entries[i].odds,
         dot: map.at(tracking.meters[i] ?? 0),
         meters: tracking.meters[i] ?? 0,
         lane: tracking.lanes[i] ?? 0,
@@ -676,6 +682,8 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
           going={going}
           onSurfaceChange={card.setSurface}
           onGoingChange={card.setGoing}
+          windPreset={card.windPreset}
+          onWindChange={card.setWindPreset}
           disabled={locked}
         />
         <div className="race-actions">
@@ -712,7 +720,7 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
           <div className="race-stage-message">{t("race.needTwo")}</div>
         )}
 
-        {broadcast && <RaceBroadcastHud frame={broadcast} />}
+        {broadcast && <RaceBroadcastHud frame={broadcast} direction={fieldDirection} />}
 
         {phase !== "idle" && !news && (
           <button
@@ -858,6 +866,19 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
         raceCount={card.history.length}
         onClearHistory={card.clearHistory}
       />
+      <a className="race-map-credit" href="https://maps.gsi.go.jp/#17/35.7246/139.9614/&base=seamlessphoto&ls=seamlessphoto&disp=1" target="_blank" rel="noreferrer">
+        {t("race.mapCredit")}
+      </a>
+      <p className="race-map-credit race-license-links">
+        {t("race.licenses")}:{" "}
+        <a href="licenses/nakayama.md" target="_blank" rel="noreferrer">
+          {t("race.licenseCourse")}
+        </a>
+        {" / "}
+        <a href="licenses/racing-textures.md" target="_blank" rel="noreferrer">
+          {t("race.licenseTextures")}
+        </a>
+      </p>
     </div>
   );
 };

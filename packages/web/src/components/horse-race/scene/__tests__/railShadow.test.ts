@@ -10,12 +10,28 @@ function coverage(u: CourseUniforms, x: number, z: number) {
   const cells = u.uRailCells.value!.image;
   const offset = 2 * (Math.floor(b) * cells.width + Math.floor(a));
   const atlas = u.uRailAtlas.value!.image;
+  if (!cells.data || !atlas.data) throw new Error("Rail shadow data was not allocated");
+  const pixels = atlas.data;
   const tx = cells.data[offset] * 34 + (a % 1) * 32 + 0.5;
   const ty = cells.data[offset + 1] * 34 + (b % 1) * 32 + 0.5;
   const i = Math.floor(tx) + Math.floor(ty) * atlas.width;
-  const row = (p: number) => THREE.MathUtils.lerp(atlas.data[p], atlas.data[p + 1], tx % 1);
+  const row = (p: number) => THREE.MathUtils.lerp(pixels[p], pixels[p + 1], tx % 1);
   return THREE.MathUtils.lerp(row(i), row(i + atlas.width), ty % 1) / 255;
 }
+
+it("keeps the new rail shadow bound when retiring the previous distance", () => {
+  const u = createCourseUniforms(new THREE.Vector3(-1, 1, -1));
+  const shade = new RailShadow(u.uSunDir.value);
+  shade.add(false, [new THREE.Matrix4().makeTranslation(4, 1, -1)], []);
+  const first = shade.bind(u)!;
+  const second = shade.bind(u)!;
+  const cells = u.uRailCells.value;
+  first.dispose();
+  expect(u.uRailCells.value).toBe(cells);
+  expect(coverage(u, 7, 1.045)).toBeGreaterThan(0.65);
+  second.dispose();
+  expect(u.uRailCells.value).toBeNull();
+});
 
 it("projects both rails down the hill, clips a shortened module and leaves the gap open", () => {
   const u = createCourseUniforms(new THREE.Vector3(-1, 1, -1));

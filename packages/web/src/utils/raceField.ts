@@ -45,6 +45,8 @@ interface Runner {
  */
 export class RaceField {
   private readonly runners: Runner[];
+  /** Finish instants on the presentation clock, including un-timed trailers. */
+  readonly finishSeconds: readonly number[];
   private readonly cruise: number;
   private readonly lanes: Float32Array;
   private readonly samples: number;
@@ -95,6 +97,9 @@ export class RaceField {
       lastGap = Number.isFinite(crossing) ? (crossing - first) * duration / first * 0.053 : lastGap + 0.55;
       finishGaps[horse] = 12 * -Math.expm1(-lastGap / 12) + place * 0.001;
     });
+    // By the post the launch and drive phases have settled. Use the exact
+    // same compressed gaps as distanceAt, independent of display frame rate.
+    this.finishSeconds = finishGaps.map(gap => duration + gap);
     this.cruise = meters / launchDistance(duration);
     this.runners = gates.map((_, i) => {
       const style = stylesAt(i);
@@ -215,6 +220,16 @@ export class RaceField {
           const future = soon[inner] - soon[i];
           if (Math.abs(gap) < BODY_LENGTH || Math.abs(future) < BODY_LENGTH || gap * future < 0) {
             available = Math.min(available, lanes[row + inner] - clearance);
+          }
+        }
+        if (x[i] > this.meters && available < previous) {
+          // On the run-out an outer horse may already be walking. Give
+          // it time to clear the inner runner before changing files.
+          for (let j = rank + 1; j < count; j++) {
+            const outer = priority[j];
+            if (Math.abs(x[outer] - x[i]) < BODY_LENGTH) {
+              available = Math.max(available, Math.min(previous, lanes[prev + outer] + clearance));
+            }
           }
         }
         const target = lerp(gates[i], Math.max(outside, available), blend(11, 50, x[i]));

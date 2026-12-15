@@ -691,7 +691,7 @@ export class GrassField {
               diffuseColor.rgb = tips * max(0.12 * uFullTurf, shade);`
           )
           // 裏面でも法線を反転させない（両面とも地面と同じ明るさにする）
-          .replace("#include <normal_fragment_begin>", "#include <normal_fragment_begin>\n  normal = normalize(vNormal);")
+          .replace("#include <normal_fragment_begin>", "#include <normal_fragment_begin>\n  normal = viewMatrix[1].xyz; nonPerturbedNormal = normal;")
           .replace("#include <opaque_fragment>", `
             outgoingLight = canopyLight(outgoingLight, totalSpecular, reflectedLight.indirectDiffuse, vBladeWorld, 0.0);
             if (uWetness > 0.0) {

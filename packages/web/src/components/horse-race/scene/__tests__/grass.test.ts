@@ -123,12 +123,10 @@ it("carries a gust over both layers at the same speed as the horse feels it, eve
       wind.set({ speedMps, directionDeg });
       for (const { uGustDelay, uWindDir } of shaders) {
         const delay = uGustDelay.value;
-        expect(delay).toBeCloseTo(1 / (1.5 * speedMps + 2), 8);
+        expect(delay).toBeCloseTo(1 / (speedMps + 2), 8);
         const downwind = uWindDir.value;
-        // Separate the samples by one full wavelength of the lateral
-        // eddy (or stay at x=0 in a crosswind). Veer changes direction
-        // along the way but preserves the horizontal speed.
-        const span = 10 * Math.PI;
+        // The same gust reaches a point 16 m downwind after span * delay.
+        const span = 16;
         const point = new THREE.Vector3(downwind.x * span, 0, downwind.y * span);
         const arrival = 1.017 + span * delay;
         const sample = wind.sample(point, arrival, new THREE.Vector3());

@@ -1,25 +1,12 @@
-import { FINISH_S, NAKAYAMA_DIRT, NAKAYAMA_INNER, NAKAYAMA_OUTER, racePathFor } from "../../utils/trackPath";
-import type { TrackSurface } from "../../utils/raceCourse";
+import { courseGraphic, distancePosts, turnMarker, type FieldTurn, type Point } from "./broadcastLayout";
 
-type Point = { x: number; y: number };
+export { courseGraphic };
 const FONT = 'system-ui, -apple-system, "Hiragino Sans", sans-serif';
 
-export function courseGraphic(surface: TrackSurface, distance: number) {
-  const course = racePathFor(surface, distance);
-  const loops = surface === "dirt" ? [NAKAYAMA_DIRT] : [NAKAYAMA_INNER, NAKAYAMA_OUTER];
-  const samples = loops.map(loop => Array.from({ length: 129 }, (_, i) =>
-    loop.pointAt(FINISH_S + i / 128 * loop.circumference)));
-  const all = samples.flat();
-  const minX = Math.min(...all.map(p => p.x)), maxX = Math.max(...all.map(p => p.x));
-  const minZ = Math.min(...all.map(p => p.z)), maxZ = Math.max(...all.map(p => p.z));
-  const project = (p: { x: number; z: number }) => ({
-    x: (maxX - p.x) / (maxX - minX), y: (maxZ - p.z) / (maxZ - minZ),
-  });
-  return { lanes: samples.map(line => line.map(project)), finish: project(course.pointAt(FINISH_S)),
-    at: (meters: number) => project(course.pointAt(FINISH_S - distance + meters)) };
-}
-
 export interface BroadcastFrame {
+  turn: FieldTurn;
+  distance: number;
+  leaderMeters: () => number;
   title: string;
   course: string;
   clock: string;
@@ -29,7 +16,7 @@ export interface BroadcastFrame {
   finished: boolean;
   remaining: number | null;
   map: ReturnType<typeof courseGraphic>;
-  runners: Array<{ number: number; color: string; name: string; silk?: HTMLCanvasElement; dot: Point; meters: number; lane: number }>;
+  runners: Array<{ number: number; color: string; name: string; odds: number; silk?: HTMLCanvasElement; dot: Point; meters: number; lane: number }>;
 }
 
 export function numberInk(hex: string) {
@@ -72,7 +59,7 @@ export function packPositions(runners: readonly { meters: number; lane: number }
 }
 
 /** The player and recorder use the same coordinates and type treatment. */
-export function drawBroadcast(ctx: CanvasRenderingContext2D, width: number, height: number, frame: BroadcastFrame) {
+export function drawBroadcast(ctx: CanvasRenderingContext2D, width: number, height: number, frame: BroadcastFrame, now = performance.now()) {
   if (width <= 0 || height <= 0) return;
   // On a tall display give all 18 numbers a full-width row of their own.
   const portrait = height > 1.2 * width;
@@ -127,7 +114,7 @@ export function drawBroadcast(ctx: CanvasRenderingContext2D, width: number, heig
   const mapWidth = tight ? 101 : 122;
   const at = ({ x, y }: Point) => ({ x: safe + x * mapWidth, y: base - 64 + 37 * y - 5 * x });
   ctx.beginPath();
-  for (const line of frame.map.lanes) {
+  for (const line of frame.map.loops) {
     line.forEach((p, i) => {
       const q = at(p);
       if (i) ctx.lineTo(q.x, q.y);
@@ -172,9 +159,19 @@ export function drawBroadcast(ctx: CanvasRenderingContext2D, width: number, heig
   const span = portrait ? w - safe * 2 : Math.min(450, rankX - 17 - left);
   const start = portrait ? safe : Math.min(rankX - 17 - span, (w - span) / 2);
   const markers = packPositions(frame.runners, span, 68);
+  const turn = frame.turn.sample(now);
+  const posts = distancePosts(frame.runners, markers, span, frame.distance, frame.leaderMeters());
   ctx.textAlign = "center";
+  for (const post of posts) {
+    if (post.x < 0 || post.x > span) continue;
+    const cx = start + post.x + turn * (span - 2 * post.x);
+    ctx.fillStyle = "rgba(255,255,255,.52)";
+    ctx.fillRect(cx, numbersBottom - 67, 1.3, 64);
+    label(String(post.remaining), cx, numbersBottom - 76, 13, 42);
+  }
   for (let i = markers.length - 1; i >= 0; i--) {
-    const runner = frame.runners[i], { x, y, radius } = markers[i];
+    const runner = frame.runners[i];
+    const { x, y, radius } = turnMarker(markers[i], span, 68, markers[i].radius, turn);
     const cx = start + x, cy = numbersBottom - 70 + y;
     ctx.beginPath();
     ctx.arc(cx, cy, radius, 0, Math.PI * 2);
@@ -189,4 +186,5 @@ export function drawBroadcast(ctx: CanvasRenderingContext2D, width: number, heig
   ctx.textAlign = "center";
   if (frame.caption) label(frame.caption, w / 2, baseline, tight ? 17 : 18, w - 2 * safe);
   ctx.restore();
+  return frame.turn.active(now) || posts.length > 0;
 }

@@ -1,9 +1,10 @@
+import { textureImage } from "./textureImage";
 import * as THREE from "three";
 import { createBladeAtlas, createSandRelief, createSandWear, createTurfWear } from "../courseRelief";
 
 it("keeps the broken roots inside broader hoof impressions with no line at the tile boundary", () => {
   const map = createTurfWear();
-  const { data, width, height } = map.image;
+  const { data, width, height } = textureImage(map);
   expect(map.format).toBe(THREE.RGFormat);
   expect(map.wrapS).toBe(THREE.RepeatWrapping);
   expect(map.wrapT).toBe(THREE.RepeatWrapping);
@@ -32,7 +33,7 @@ it("keeps the broken roots inside broader hoof impressions with no line at the t
 
 it("leaves more intact flattened grass and faint tears than deep cuts in the sod", () => {
   const map = createTurfWear();
-  const { data } = map.image;
+  const { data } = textureImage(map);
   let clear = 0, faded = 0, deep = 0;
   // A hoof can pass over a tuft and leave a large pressure mark
   // without ever cutting into the soil. The reverse cannot happen.
@@ -51,7 +52,7 @@ it("leaves more intact flattened grass and faint tears than deep cuts in the sod
 
 it("banks displaced sand beside the old prints, leaving only the hollow available for pooling", () => {
   const map = createSandWear();
-  const { data, width, height } = map.image;
+  const { data, width, height } = textureImage(map);
   expect(map.format).toBe(THREE.RGFormat);
   expect(map.wrapS).toBe(THREE.RepeatWrapping);
   expect(map.wrapT).toBe(THREE.RepeatWrapping);
@@ -75,7 +76,7 @@ it("banks displaced sand beside the old prints, leaving only the hollow availabl
 
 it("keeps transparent gutters around each tuft and tapers the tips", () => {
   const map = createBladeAtlas();
-  const { data, width, height } = map.image;
+  const { data, width, height } = textureImage(map);
   const w = width / 2, h = height / 4;
   for (let tile = 0; tile < 8; tile++) {
     const start = (tile % 2) * w + Math.floor(tile / 2) * h * width;
@@ -98,7 +99,7 @@ it("keeps transparent gutters around each tuft and tapers the tips", () => {
 
 it("望遠で草の房が8画素に縮んでも両端の葉が中央より短く見える", () => {
   const atlas = createBladeAtlas();
-  const { data, width, height } = atlas.image;
+  const { data, width, height } = textureImage(atlas);
   const w = width / 2, h = height / 4;
   try {
     for (let tile = 0; tile < 8; tile++) {
@@ -126,7 +127,7 @@ it("望遠で草の房が8画素に縮んでも両端の葉が中央より短く
 
 it("tiles grains with opposite slopes on either side of raised sand, including across the seam", () => {
   const map = createSandRelief();
-  const { data, width, height } = map.image;
+  const { data, width, height } = textureImage(map);
   expect(map.wrapS).toBe(THREE.RepeatWrapping);
   expect(map.wrapT).toBe(THREE.RepeatWrapping);
   expect(map.generateMipmaps).toBe(true);

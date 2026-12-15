@@ -32,7 +32,14 @@ it("raises the LED output in daylight without redrawing the photo or standings",
       THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>,
       THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>,
     ];
+    const [secondary, repeatVideo] = board.createRepeater().children as THREE.Mesh[];
+    expect(secondary.material).toBe(panel.material);
+    expect(secondary.geometry).toBe(panel.geometry);
+    expect(repeatVideo.material).toBe(video.material);
+    board.setState({ mode: "result" });
+    expect(repeatVideo.visible).toBe(false);
     board.setFinishFrame(still);
+    expect(repeatVideo.visible).toBe(true);
     board.setState({ mode: "result" });
     board.update();
     const map = panel.material.map!;
@@ -94,8 +101,8 @@ it("keeps the panel out of the picture during live, photo and result, including 
     const dirt = NAKAYAMA_DIRT.pointAt(FINISH_S).z;
     expect(rails.toArray()).toEqual([-TURF_HALF_WIDTH, TURF_HALF_WIDTH, dirt - DIRT_HALF_WIDTH, dirt + DIRT_HALF_WIDTH]);
     const panelMap = (panel.material as THREE.MeshBasicMaterial).map!;
-    expect(panelMap.image.width).toBe(2373);
-    expect(panelMap.image.height).toBe(960);
+    expect(panelMap.width).toBe(2373);
+    expect(panelMap.height).toBe(960);
     panelMap.updateMatrix();
     const u = (x: number) => new THREE.Vector2(x, 0).applyMatrix3(panelMap.matrix).x;
     expect(u(0)).toBeLessThan(0);

@@ -1,4 +1,4 @@
-import { createCourseRails } from "../courseRails";
+import { createCourseRails, createRaceRails, railChuteFor } from "../courseRails";
 import {
   COURSE_SECTIONS, DIRT_CHUTE, DIRT_HALF_WIDTH, FINISH_S, MILE_CHUTE, NAKAYAMA_DIRT, NAKAYAMA_INNER, runningPathFor, tracksideOffset,
   TURF_2200_CHUTE, TURF_HALF_WIDTH, type CourseSection,
@@ -14,6 +14,28 @@ const straight = (from: number, to: number, z: number, halfWidth: number): Cours
 });
 
 describe("中山の走路とラチ", () => {
+  it.each([
+    ["turf", 1200, undefined], ["turf", 1600, MILE_CHUTE], ["turf", 3200, MILE_CHUTE],
+    ["turf", 2000, TURF_2200_CHUTE], ["turf", 2200, TURF_2200_CHUTE],
+    ["dirt", 1200, DIRT_CHUTE], ["dirt", 1800, undefined],
+  ] as const)("%s %im の発走に必要な引込線だけを開ける", (surface, meters, chute) => {
+    expect(railChuteFor(surface, meters)).toBe(chute);
+  });
+
+  it.each([
+    [MILE_CHUTE, TURF_HALF_WIDTH, -1136],
+    [DIRT_CHUTE, DIRT_HALF_WIDTH, -886],
+  ] as const)("発走路と他の走路が交差しても外ラチが途切れない %#", (chute, width, s) => {
+    const edges = createRaceRails(chute);
+    const p = chute.pointAt(s, -width - 0.15);
+    const nearest = Math.min(...edges.map(({a, b}) => {
+      const dx = b.x - a.x, dz = b.z - a.z;
+      const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.z - a.z) * dz) / (dx * dx + dz * dz)));
+      return Math.hypot(p.x - a.x - t * dx, p.z - a.z - t * dz);
+    }));
+    expect(nearest).toBeLessThan(0.2);
+  });
+
   it("芝の日だけダートと重なる内ラチを補い、両側の固定ラチと同じ高さでつなぐ", () => {
     const turf: typeof rails = [];
     const fixed = createCourseRails(COURSE_SECTIONS, turf);
@@ -47,7 +69,7 @@ describe("中山の走路とラチ", () => {
 
   it("合流時は内ラチ沿いも外枠も馬体の幅を残して柵を通過する", () => {
     const inserts: typeof rails = [];
-    const turf = createCourseRails(COURSE_SECTIONS, inserts).concat(inserts);
+    const turf = createRaceRails(railChuteFor("turf", 1200), inserts).concat(inserts);
     const junction = NAKAYAMA_INNER.pointAt(FINISH_S - 740);
     const nearby = turf.filter(({ a }) => Math.hypot(a.x - junction.x, a.z - junction.z) < 110);
     expect(nearby.length).toBeGreaterThan(0);

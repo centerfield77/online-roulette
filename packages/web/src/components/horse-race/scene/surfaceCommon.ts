@@ -94,10 +94,9 @@ export const WIND_GLSL = /* glsl */ `
     // Travel with the gust sampled by CourseWind, even on a tailwind
     // strong enough to saturate the foliage displacement limit.
     float t = uTime - dot(p, uWindDir) * uGustDelay;
-    float front = max(0.0, sin(t * 0.23 + 2.0));
-    float gust = 0.25 * sin(t * 0.7) + 0.12 * sin(t * 1.9 + 1.3)
-      + 0.45 * front * front * front;
-    return clamp(0.38 + 0.81 * gust, 0.0, 1.0);
+    float wave = sin(0.42 * t) + 0.58 * sin(0.79 * t + 0.9) + 0.24 * sin(0.17 * t - 1.2);
+    float pulse = sign(wave) * smoothstep(0.55, 1.45, abs(wave));
+    return clamp(0.44 + 0.64 * pulse + 0.045 * sin(0.74 * t + 0.9), 0.0, 1.0);
   }
 `;
 

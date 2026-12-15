@@ -6,6 +6,9 @@ import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { runningStyleFor, winnerTime, type RaceSimulation } from "@tainakanchu/roulette-core";
 import { liveResolution } from "../../../utils/raceResolution";
+import { FieldTurn, fieldDirectionInView, type FieldDirection } from "../broadcastLayout";
+import { resolveRaceLanes, type RunningLine } from "../../../utils/racePhysics";
+import { easeBetween, planCelebration, rideTogether, type Celebration } from "../../../utils/raceCelebration";
 import { RaceField } from "../../../utils/raceField";
 import { DirtSpray } from "./dirtSpray";
 import { receiveStandShadow, standShadeMargin, SUN_DIRECTION } from "./standCanopy";
@@ -84,6 +87,7 @@ export interface RaceTick {
 }
 
 export interface RaceCallbacks {
+  onDirectionChange?: (direction: FieldDirection) => void;
   onTick?: (tick: RaceTick) => void;
   onBoardChange?: (visible: boolean) => void;
   onWinnerCross?: (winningSeconds: number) => void;
@@ -184,8 +188,7 @@ const PHOTO_MARGIN_LENGTHS = 0.25;
  */
 const HORSE_LENGTH_UNITS = 2.4;
 const FINISH_HOLD_SECONDS = 1.3;
-// 同着判定の映像は従来どおり直ちに出す。通常は、勝ち馬を追うカメラが
-// 数コマで切れないようにしてから掲示板に移る。着順・確定時刻には影響させない。
+// 騎手が並べない場合も、通常の入線では勝ち馬をしばらく追ってから掲示板に移る。
 const WINNER_HOLD_SECONDS = 2.35;
 /** 確定してから、電光掲示板を映し続ける時間 */
 const BOARD_HOLD_AFTER_CONFIRM_SECONDS = 3;
@@ -236,7 +239,7 @@ export class RaceScene {
   private readonly environment: Environment;
   private readonly contact = new GroundContact();
   private readonly dust = new HoofKickback(SUN_DIRECTION);
-  private readonly clock = new THREE.Clock();
+  private lastFrameAt: number | null = null;
   private readonly resizeObserver: ResizeObserver;
   private resultPanel: HTMLElement | null = null;
   private readonly lookAt = new THREE.Vector3(0, 1.5, 0);
@@ -281,7 +284,9 @@ export class RaceScene {
   /** 決勝写真（写真判定のカメラ） */
   private readonly photoFinish = new PhotoFinish();
   private lastProgramFeedTime = -Infinity;
-  private readonly finishWarmTarget = new THREE.WebGLRenderTarget(32, 18, { type: THREE.HalfFloatType });
+  private readonly finishWarmTarget = new THREE.WebGLRenderTarget(32, 18, {
+    type: THREE.HalfFloatType, samples: 4, depthTexture: new THREE.DepthTexture(32, 18),
+  });
   private readonly finishStillTarget = new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false, stencilBuffer: false });
   /** 写真判定の画面に切り替えた時刻と、確定してよくなる時刻（接戦でなければ Infinity と 0） */
   private photoShownAt = Infinity;
@@ -293,6 +298,10 @@ export class RaceScene {
   /** 旗の布を動かす物理エンジン。WebAssembly を読み込むまでは頂点シェーダーで旗を揺らす */
   private softWorld: SoftBodyWorld | null = null;
   private readonly horseWind = new THREE.Vector3();
+  private raceWindStart = 0;
+  private get windTime() {
+    return this.running || this.replay ? this.raceWindStart + this.raceT * this.secondsPerUnit : this.time;
+  }
   private readonly contactHoof = new THREE.Vector3();
   private clothFlags: ClothFlags | null = null;
   private courseMarks = new THREE.Group();
@@ -311,7 +320,11 @@ export class RaceScene {
   private race: RaceSimulation | null = null;
   /** レース内部の時刻（単位時間） */
   private raceT = 0;
-  private racingLine: RaceField | null = null;
+  private racingLine: RunningLine | null = null;
+  private raceField: RaceField | null = null;
+  private celebration: Celebration | null = null;
+  private readonly clasp = new THREE.Vector3();
+  private readonly otherShoulder = new THREE.Vector3();
   private spray: DirtSpray | null = null;
   /** 実時間 1 秒あたりに進めるレース内部時刻 */
   private raceRate = 1;
@@ -356,8 +369,10 @@ export class RaceScene {
   private finishOrder: number[] = [];
   /** 馬ごとのゴールの時刻（レース内部時刻。ゴール前は NaN） */
   private crossTimes: number[] = [];
-  private prevProgress: number[] = [];
-  private prevRaceT = 0;
+  fieldTurn = new FieldTurn();
+  broadcastLeaderMeters = 0;
+  private readonly screenAnchor = new THREE.Vector3();
+  private readonly screenHeading = new THREE.Vector3();
   private lastCrossAt = 0;
   private resultBoardAt = Infinity;
   /** 電光掲示板のカメラから勝ち馬のカメラに戻す時刻 */
@@ -407,7 +422,7 @@ export class RaceScene {
   constructor(private readonly container: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: "high-performance" });
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.02;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -760,7 +775,15 @@ export class RaceScene {
     this.raceRate = 1 / this.secondsPerUnit;
     const field = new RaceField(race, this.horses.map(h => runningStyleFor(h.spec.name)),
       this.distanceMeters, this.winnerSeconds, this.lanes, this.halfWidth);
-    this.racingLine = field;
+    this.raceField = field;
+    let line: RunningLine = field;
+    try {
+      line = resolveRaceLanes(field, this.distanceMeters, this.winnerSeconds, this.lanes, this.halfWidth);
+    } catch (error) {
+      console.warn("Failed to resolve race lanes; using planned lines", error);
+    }
+    this.racingLine = line;
+    this.celebration = planCelebration(race, line, field.finishSeconds, this.halfWidth);
     // Locate the last turn for each runner, even if a replay opens past
     // the turn or a long race crosses the straight more than once.
     const exit = (this.surface === "dirt" ? NAKAYAMA_DIRT : NAKAYAMA_INNER).straightStart;
@@ -779,9 +802,9 @@ export class RaceScene {
         // Compare all runners in a common frame, even when an outside
         // runner has covered fewer metres of sand than its neighbour.
         const x = this.rootXAt(this.startX + field.distanceAt(i, t), i);
-        return raceSurfaceAt(this.surface, this.path, x, field.lateralAt(i, t)) === "dirt" ? x - this.startX : 0;
+        return raceSurfaceAt(this.surface, this.path, x, line.lateralAt(i, t)) === "dirt" ? x - this.startX : 0;
       },
-      (i, t) => field.lateralAt(i, t)) : null;
+      (i, t) => line.lateralAt(i, t)) : null;
     // 決勝写真: 勝ち馬はレース内部時刻 winnerTime でゴールするので、その少し前から撮る
     const unitsPerTime = (FINISH_X - this.startX) / Math.max(0.1, winnerTime(race));
     const timePerPixel = HORSE_LENGTH_UNITS / unitsPerTime / PHOTO_PIXELS_PER_LENGTH;
@@ -861,6 +884,12 @@ export class RaceScene {
         else draw();
       }
       this.environment.vision.copyBroadcast(this.renderer, this.finishWarmTarget);
+      // compileAsync prepares the shader programs, but Three uploads
+      // uniforms and textures on first draw. Keep that out of the recording.
+      if (this.studio) {
+        this.renderer.setRenderTarget(this.finishWarmTarget);
+        this.renderer.render(this.studio.scene, this.studio.camera);
+      }
     } finally {
       slips.visible = visible;
       slips.count = count;
@@ -882,6 +911,9 @@ export class RaceScene {
     this.completed = false;
     this.resetFinishStill();
     this.callbacks = callbacks;
+    this.raceWindStart = this.time;
+    this.fieldTurn = new FieldTurn();
+    this.broadcastLeaderMeters = 0;
     this.resetFinishState();
     this.lastLiveFrameAt = performance.now();
     this.gate?.open();
@@ -1075,6 +1107,7 @@ export class RaceScene {
           const studio = new NewsStudio(this.renderer, models);
           studio.setSize(Math.max(1, this.container.clientWidth), Math.max(1, this.container.clientHeight));
           this.studio = studio;
+          void studio.prepareMaterials().catch(error => console.warn("Failed to precompile studio materials", error));
           return studio;
         })
         .catch((error) => {
@@ -1241,8 +1274,6 @@ export class RaceScene {
   private resetFinishState() {
     this.finishOrder = [];
     this.crossTimes = this.horses.map(() => Number.NaN);
-    this.prevProgress = this.horses.map(() => 0);
-    this.prevRaceT = 0;
     this.lastCrossAt = 0;
     this.resultBoardAt = Infinity;
     this.boardShotUntil = Infinity;
@@ -1259,6 +1290,8 @@ export class RaceScene {
     this.upset = false;
     this.race = null;
     this.racingLine = null;
+    this.raceField = null;
+    this.celebration = null;
     this.spray = null;
     this.winnerCrossed = false;
     this.completed = false;
@@ -1268,6 +1301,7 @@ export class RaceScene {
   }
 
   private buildCourse() {
+    this.environment.setRailCourse(this.surface, this.distanceMeters);
     this.rebuildGate();
     this.buildCourseMarks();
   }
@@ -1375,6 +1409,11 @@ export class RaceScene {
     this.renderer.setDrawingBufferSize(width, height, ratio);
     const canvas = this.renderer.domElement;
     this.raceImage.samples = samples;
+    // Warm the same MSAA/depth layout used by the first televised finish frame.
+    if (this.finishWarmTarget.samples !== samples) {
+      this.finishWarmTarget.dispose();
+      this.finishWarmTarget.samples = samples;
+    }
     // All passes, including depth and lens blur, use physical pixels.
     this.composer.setSize(canvas.width, canvas.height);
     // 光のにじみだけは一定の画角で処理する。元の画や影、レンズの解像度は維持する。
@@ -1453,7 +1492,9 @@ export class RaceScene {
 
   private loop = () => {
     this.rafId = requestAnimationFrame(this.loop);
-    const elapsed = this.clock.getDelta();
+    const now = performance.now();
+    const elapsed = (now - (this.lastFrameAt ?? now)) / 1000;
+    this.lastFrameAt = now;
     const dt = Math.min(0.1, elapsed);
     this.time += elapsed;
     this.updateNews();
@@ -1496,6 +1537,15 @@ export class RaceScene {
     return progresses.map((_, i) => i).sort((a, b) => progresses[b] - progresses[a]);
   }
 
+  private placeRunners(progresses: number[], elapsed: number, x: number[], z: number[]) {
+    const scale = (FINISH_X - this.startX) / (this.race?.target ?? 1);
+    for (let i = 0; i < progresses.length; i++) {
+      x[i] = this.rootXAt(this.startX + progresses[i] * scale, i);
+      z[i] = this.racingLine?.lateralAt(i, elapsed) ?? this.lanes[i];
+    }
+    if (this.celebration) rideTogether(this.celebration, elapsed - this.winnerSeconds, x, z);
+  }
+
   /**
    * 馬を動かす。progresses はレース内部の位置（単位）。走路の上の位置・向き・脚の運び・土煙を決める
    * @param dt 馬の動きに使う経過秒数
@@ -1507,20 +1557,18 @@ export class RaceScene {
     const elapsed = this.raceT * this.secondsPerUnit;
     const drive = THREE.MathUtils.smootherstep(leaderFraction, 0.7, 0.82);
     this.fieldInterval = seek ? 0 : dt;
+    for (let i = 0; i < this.horses.length; i++) this.previousDistances[i] = this.trackX[i];
+    this.placeRunners(progresses, elapsed, this.trackX, this.trackZ);
     this.horses.forEach((horse, i) => {
       this.previousField[i].root.position.copy(horse.root.position);
-      this.previousDistances[i] = this.trackX[i];
       const fraction = progresses[i] / target;
       const raw = this.startX + fraction * courseLength;
-      const x = this.rootXAt(raw, i);
+      const x = this.trackX[i], z = this.trackZ[i];
       const speed = dt > 0 ? (x - this.prevWorldX[i]) / dt : 0;
       // フレーム時間の揺らぎだけ吸収する軽い平滑化
       this.speeds[i] += (speed - this.speeds[i]) * (1 - Math.exp(-realDt * 12));
       this.prevWorldX[i] = x;
 
-      const z = this.racingLine?.lateralAt(i, elapsed) ?? this.lanes[i];
-      this.trackX[i] = x;
-      this.trackZ[i] = z;
       // コース上の位置を周回コースの形へ写し、走る向きへ向ける
       const p = this.runningPath.pointAt(x, z, this.trackPoint);
       horse.root.position.set(p.x, p.y, p.z);
@@ -1550,7 +1598,7 @@ export class RaceScene {
       horse.finishAlignment = 1 - THREE.MathUtils.smootherstep(Math.abs(raw - FINISH_X), 0.48, 7.5);
       // Share the runner's break with the rider, leg contacts and kickback.
       // Race timing, camera and position continue on the official clock.
-      const strideTime = this.racingLine?.strideTimeAt(i, elapsed) ?? elapsed;
+      const strideTime = this.raceField?.strideTimeAt(i, elapsed) ?? elapsed;
       horse.update(Math.min(dt, 0.12), this.speeds[i], effort, raw > FINISH_X ? undefined : strideTime,
         turnLean, runOut, x - this.startX, elapsed);
       const landings = this.surface === "dirt" && GOING_WETNESS[this.going] > 0.35 ? horse.hoofLandings : 0;
@@ -1573,6 +1621,11 @@ export class RaceScene {
         }
       }
     });
+    const after = elapsed - this.winnerSeconds;
+    if (this.race && after > 0) {
+      this.horses[this.race.winner].finishRider.salute(after);
+      if (this.celebration && after < this.celebration.end) this.poseCelebration(this.celebration, after);
+    }
     if (this.courseProps && order.length) {
       // 先頭が入れ替わるたびに中継台のカメラが振れないよう、先団の中央を追う。
       const count = Math.min(order.length, 3);
@@ -1584,23 +1637,41 @@ export class RaceScene {
     }
   }
 
+  private poseCelebration(plan: Celebration, t: number) {
+    const winner = this.horses[plan.winner].finishRider;
+    const weight = easeBetween(t, plan.meet - 0.68, plan.meet + 0.09)
+      * (1 - easeBetween(t, plan.meet + 1.32, plan.meet + 2.02));
+    if (weight <= 0) return;
+    const partner = this.horses[plan.partner].finishRider;
+    const side = plan.side, opposite = side === 1 ? -1 : 1;
+    winner.turnToPartner(side, weight);
+    partner.turnToPartner(opposite, weight);
+    winner.shoulderPosition(side, this.clasp);
+    partner.shoulderPosition(opposite, this.otherShoulder);
+    this.clasp.lerp(this.otherShoulder, 0.5);
+    const p = this.runningPath.pointAt(this.trackX[plan.winner], 0, this.trackPoint);
+    this.clasp.x += p.dirX * 0.18;
+    this.clasp.z += p.dirZ * 0.18;
+    this.clasp.y += 0.035 + 0.046 * Math.sin((t - plan.meet) * 7.4);
+    winner.shake(side, this.clasp, weight);
+    partner.shake(opposite, this.clasp, weight);
+  }
+
   /** レース内部時刻 t の位置へ馬を飛ばす（リプレイの始まりと終わり）。速さも t の時点の速さにそろえる */
   private jumpHorsesTo(race: RaceSimulation, t: number) {
     this.dust.reset();
     const target = race.target;
-    const courseLength = FINISH_X - this.startX;
     const step = 1 / 60;
-    const worldX = (time: number, i: number) =>
-      this.rootXAt(this.startX + (this.horseProgress(i, time) / target) * courseLength, i);
     this.raceT = t;
+    const before = t - step * this.raceRate;
+    const progresses = this.horses.map((_, i) => this.horseProgress(i));
+    const preceding = this.horses.map((_, i) => this.horseProgress(i, before));
+    this.placeRunners(preceding, before * this.secondsPerUnit, this.prevWorldX, this.trackZ);
+    this.placeRunners(progresses, t * this.secondsPerUnit, this.trackX, this.trackZ);
     this.horses.forEach((horse, i) => {
-      const before = worldX(t - step * this.raceRate, i);
-      this.prevWorldX[i] = before;
-      this.speeds[i] = (worldX(t, i) - before) / step;
-      // A replay starts mid-stride even if the live horse was already standing.
+      this.speeds[i] = (this.trackX[i] - this.prevWorldX[i]) / step;
       horse.setTailAtCut(this.speeds[i]);
     });
-    const progresses = this.horses.map((_, i) => this.horseProgress(i));
     const order = this.currentOrder(progresses);
     this.moveHorses(progresses, order, Math.min(1, (progresses[order[0]] ?? 0) / target), step, step, true);
   }
@@ -1713,6 +1784,7 @@ export class RaceScene {
     let dt = realDt;
     // 描画・物理は最大0.1秒刻みでも、追走カメラは馬と同じ時間だけ進める。
     let trackingDt = realDt;
+    let leaderHorse: HorseModel | undefined;
 
     if (race && this.replay) {
       dt = this.updateReplay(race, realDt);
@@ -1745,7 +1817,9 @@ export class RaceScene {
       if (this.gate?.group.visible && this.leaderX() - this.startX > GATE_CLEAR_DISTANCE) {
         this.gate.group.visible = false;
       }
-      this.recordCrossings(progresses, target);
+      leaderHorse = this.horses[order[0]];
+      this.broadcastLeaderMeters = leaderFraction * this.distanceMeters;
+      this.recordCrossings(race);
 
       const crossingNow = !this.winnerCrossed && this.raceT >= winnerTime(race);
       if (crossingNow || (!this.winnerCrossed && this.time - this.lastTickAt >= 0.1 - 1e-6)) {
@@ -1774,9 +1848,12 @@ export class RaceScene {
         this.setShot("finish");
         this.finishPhotoPending = true;
       }
+      // Register a pending photo before testing for confirmation on this same frame.
+      this.updateVisionState(order, race);
       if (this.winnerCrossed) {
         // 着順掲示板に切り替わったら掲示板を映し、確定してしばらくしたら勝ち馬に戻す
-        if (this.time >= this.resultBoardAt && this.postFinishTime >= FINISH_HOLD_SECONDS + WINNER_HOLD_SECONDS && this.boardShotUntil === Infinity) {
+        const saluteDone = this.postFinishTime >= (this.celebration?.end ?? FINISH_HOLD_SECONDS + WINNER_HOLD_SECONDS);
+        if (saluteDone && this.time >= this.resultBoardAt && this.boardShotUntil === Infinity) {
           this.boardShotUntil = Number.MAX_VALUE;
           this.setShot("board");
         }
@@ -1787,10 +1864,10 @@ export class RaceScene {
         const allFinished = this.finishOrder.length >= this.horses.length;
         // 写真判定の間（決勝写真を映している間）は確定しない
         const settled =
-          allFinished && this.time - this.lastCrossAt > CONFIRM_AFTER_LAST_SECONDS && this.time >= this.photoUntil;
+          allFinished && this.time - this.lastCrossAt > CONFIRM_AFTER_LAST_SECONDS;
         if (
           !this.completed &&
-          this.postFinishTime > POST_FINISH_SECONDS &&
+          saluteDone && this.time >= this.photoUntil && this.postFinishTime > POST_FINISH_SECONDS &&
           (settled || this.postFinishTime > MAX_POST_FINISH_SECONDS)
         ) {
           this.completed = true;
@@ -1802,7 +1879,6 @@ export class RaceScene {
         this.setShot(cutAt(this.getBroadcastPlan().cuts, this.leaderX()).shot);
       }
 
-      this.updateVisionState(order, race);
       if (this.winnerCrossed && this.postFinishTime >= FINISH_HOLD_SECONDS && this.shot === "finish") {
         this.setShot("winner");
       }
@@ -1824,7 +1900,7 @@ export class RaceScene {
     this.updatePaddockCuts();
 
     this.stepPhysics(dt);
-    this.environment.update(this.time, this.excitement, this.running ? this.leaderX() : this.startX, this.path);
+    this.environment.update(this.windTime, this.excitement, this.running ? this.leaderX() : this.startX, this.path);
     if (this.courseEquipment.visible) {
       this.gate?.update(dt);
       this.courseProps?.update(this.time);
@@ -1837,6 +1913,7 @@ export class RaceScene {
       this.environment.vision.update();
     }
     this.updateCamera(this.isBroadcastShot(this.shot) ? trackingDt : realDt);
+    if (leaderHorse && !this.completed && this.shot !== "board") this.updateFieldDirection(leaderHorse);
     this.updateVideoCamera(realDt);
     this.updateBlur(realDt);
     const cinemaTarget = this.replay ? 0.42 : 0.32;
@@ -1852,13 +1929,24 @@ export class RaceScene {
     this.cinema.setAmount(this.cinemaAmount, broadcast, focus, backlight, shade, sunshine);
   }
 
+  private updateFieldDirection(leader: HorseModel) {
+    this.camera.updateMatrixWorld();
+    this.screenAnchor.copy(leader.root.position);
+    this.screenAnchor.y += 1.5;
+    this.screenAnchor.applyMatrix4(this.camera.matrixWorldInverse);
+    this.screenHeading.set(1, 0, 0).applyQuaternion(leader.root.quaternion).transformDirection(this.camera.matrixWorldInverse);
+    const direction = fieldDirectionInView(this.screenAnchor, this.screenHeading, this.fieldTurn.direction);
+    const changed = this.fieldTurn.face(direction, performance.now());
+    if (changed) this.callbacks.onDirectionChange?.(direction);
+  }
+
   /** 同じ地点の風をたてがみ、尾、勝負服に渡す。旗は布の物理でなびく。 */
   private stepPhysics(dt: number) {
     for (const horse of this.horses) {
-      horse.setWind(this.wind.sample(horse.root.position, this.time, this.horseWind));
+      horse.setWind(this.wind.sample(horse.root.position, this.windTime, this.horseWind));
     }
     if (!this.softWorld || dt <= 0) return;
-    if (this.courseEquipment.visible) this.clothFlags?.beforeStep(dt, this.time);
+    if (this.courseEquipment.visible) this.clothFlags?.beforeStep(dt, this.windTime);
     this.softWorld.step(dt);
     if (this.courseEquipment.visible) this.clothFlags?.afterStep();
   }
@@ -1970,31 +2058,24 @@ export class RaceScene {
     this.paddockOperator.update(dt, this.operatorFrame(horse, this.cameraBase));
   }
 
-  /**
-   * ゴール線を越えた馬を順に記録する。越えた時刻は前のフレームとの間で補間して、
-   * フレームの粗さで着差がぶれないようにする
-   */
-  private recordCrossings(progresses: number[], target: number) {
+  /** 抽選順で記録し、時刻は馬の鼻先が決勝線を通る表示上の時計に合わせる。 */
+  private recordCrossings(race: RaceSimulation) {
+    if (!this.raceField) return;
     const previousCount = this.finishOrder.length;
-    progresses.forEach((progress, i) => {
-      if (!Number.isNaN(this.crossTimes[i]) || progress < target) return;
-      const before = this.prevProgress[i];
-      const ratio = progress > before ? (target - before) / (progress - before) : 1;
-      this.crossTimes[i] = this.prevRaceT + (this.raceT - this.prevRaceT) * THREE.MathUtils.clamp(ratio, 0, 1);
-      this.finishOrder.push(i);
-    });
+    for (let rank = previousCount; rank < race.order.length; rank++) {
+      const horse = race.order[rank];
+      const crossedAt = horse === race.winner ? winnerTime(race) : this.raceField.finishSeconds[horse] * this.raceRate;
+      if (crossedAt > this.raceT) break;
+      this.crossTimes[horse] = crossedAt;
+      this.finishOrder.push(horse);
+    }
     if (this.finishOrder.length > previousCount) {
-      // Several noses can cross in one frame; horse number is not a tie-break for that frame.
-      this.finishOrder.sort((a, b) => this.crossTimes[a] - this.crossTimes[b] ||
-        (this.race?.order.indexOf(a) ?? a) - (this.race?.order.indexOf(b) ?? b));
       this.lastCrossAt = this.time;
       const showAfter = Math.min(5, this.horses.length);
       if (previousCount < showAfter && this.finishOrder.length >= showAfter) {
         this.resultBoardAt = Math.max(this.time + RESULT_BOARD_DELAY_SECONDS, this.photoUntil);
       }
     }
-    this.prevProgress = progresses;
-    this.prevRaceT = this.raceT;
   }
 
   /**
@@ -2007,7 +2088,7 @@ export class RaceScene {
     const vision = this.environment.vision;
     const shown = this.time >= this.photoShownAt;
     if (!shown) {
-      if (!photo || second === undefined || this.postFinishTime < FINISH_HOLD_SECONDS) return;
+      if (!photo || second === undefined || this.postFinishTime < (this.celebration?.end ?? FINISH_HOLD_SECONDS)) return;
       // 2 着の馬の体（1 馬身）が写真に写りきるまで待つ
       const secondDone = this.photoFinish.xAt(this.crossTimes[second]) * PHOTO_WIDTH + PHOTO_PIXELS_PER_LENGTH;
       const captured = this.photoFinish.done || this.photoFinish.xAt(this.raceT) * PHOTO_WIDTH >= secondDone;
@@ -2041,8 +2122,12 @@ export class RaceScene {
     // ゴールした馬は着順のまま、まだ走っている馬は位置順で後ろに並べる
     const finished = new Set(this.finishOrder);
     const liveOrder = [...this.finishOrder, ...order.filter((i) => !finished.has(i))];
+    // The post-race shot may outlast the result delay. Keep the live feed
+    // until the photo appears instead of flashing provisional results first.
+    const waitingForPhoto = photo && this.photoShownAt === Infinity;
+    const results = this.completed || (!waitingForPhoto && this.time >= this.resultBoardAt);
     this.environment.vision.setState({
-      mode: this.completed || this.time >= this.resultBoardAt ? "result" : this.time >= this.photoShownAt ? "photo" : "live",
+      mode: results ? "result" : this.time >= this.photoShownAt ? "photo" : "live",
       placings: [...this.finishOrder],
       times: this.finishOrder.map(i => formatRaceTime(this.crossTimes[i] * this.secondsPerUnit)),
       margins,
@@ -2147,6 +2232,20 @@ export class RaceScene {
         const station = this.camera.aspect < 0.82 && this.horses.length > 8 ? plan.pullUpWide : plan.pullUp;
         this.desiredPos.copy(station.position);
         this.framePullUp(station);
+        return;
+      }
+      const victory = this.celebration;
+      if (this.shot === "winner" && victory && !this.completed && !this.replay) {
+        const pair = easeBetween(this.postFinishTime, victory.meet - 2.0, victory.meet - 0.35);
+        const w = victory.winner, other = victory.partner;
+        const along = THREE.MathUtils.lerp(this.trackX[w], (this.trackX[w] + this.trackX[other]) / 2, pair);
+        const lane = THREE.MathUtils.lerp(this.trackZ[w], (this.trackZ[w] + this.trackZ[other]) / 2, pair);
+        const aim = this.runningPath.pointAt(along + 0.50, lane, this.trackPoint);
+        this.desiredLook.set(aim.x, aim.y + 2.20 - 0.10 * pair, aim.z);
+        const lens = this.runningPath.pointAt(along + 11.6, lane - 7.2 + 6.0 * pair, this.trackPoint);
+        this.desiredPos.set(lens.x, lens.y + 4.8 - 0.62 * pair, lens.z);
+        const halfHeight = Math.max(1.08 + 0.31 * pair, (1.02 + 0.65 * pair) / this.camera.aspect);
+        this.broadcastFov = THREE.MathUtils.radToDeg(2 * Math.atan(halfHeight / this.desiredLook.distanceTo(this.desiredPos)));
         return;
       }
       const cut = this.shot === "winner" ? plan.winner

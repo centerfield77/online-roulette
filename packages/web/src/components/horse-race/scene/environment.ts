@@ -14,9 +14,12 @@ import { loadGroundDetail } from "./groundTextures";
 import { createFarGroundMaterial } from "./landscape";
 import { loadModel } from "./models";
 import { createNeighborhood } from "./neighborhood";
+import { createNakayamaTextures } from "./nakayamaTextures";
+import { createNakayamaFacilities } from "./nakayamaFacilities";
+import { PADDOCK_AREA, VISION_BASES } from "./nakayamaLayout";
 import { createConcreteMaterial } from "./props";
 import { createModelRails, RAIL_POST_COLOR, RAIL_POST_DEPTH } from "./rails";
-import { createCourseRails, type RailSegment } from "../../../utils/courseRails";
+import { createRaceRails, railChuteFor, type RailSegment } from "../../../utils/courseRails";
 import { createRustyMetalMaterial } from "./rust";
 import { createGrandstand } from "./grandstand";
 import { receiveStandShadow } from "./standCanopy";
@@ -58,8 +61,7 @@ export const TRACK = NAKAYAMA_INNER;
 export const COURSE_START = TRACK.straightStart;
 export const COURSE_END = TRACK.straightStart + TRACK.circumference;
 
-let courseRails: RailSegment[] | undefined;
-const turfInserts: RailSegment[] = [], dirtInserts: RailSegment[] = [];
+const railLayouts = new Map<CoursePath | undefined, Required<import("./rails").RailLayout>>();
 const trackScratch = { x: 0, y: 0, z: 0, dirX: 1, dirZ: 0 };
 const trackUp = new THREE.Vector3(0, 1, 0);
 const trackQuat = new THREE.Quaternion();
@@ -163,9 +165,8 @@ export { STANDS } from "./standCanopy";
 /** 内馬場の池（楕円。中心と x・z の半径） */
 export const POND = { x: FINISH_X * 0.45, z: TRACK_HALF_WIDTH + 77, radiusX: 55, radiusZ: 16 };
 /** ターフビジョンの構造物の原点（画面の中心の真下の地面） */
-export const VISION_BASE = { x: FINISH_X - 50, z: TRACK_HALF_WIDTH + 66 };
-/** 正門側のパドック。スタンドを挟んで走路の反対側にある。 */
-export const PADDOCK_AREA = { x: FINISH_X - 74, z: -148, halfX: 80, halfZ: 52 };
+export const VISION_BASE = VISION_BASES[0];
+export { PADDOCK_AREA };
 
 export interface Environment {
   wetMirror: WetMirror;
@@ -184,6 +185,7 @@ export interface Environment {
    * @param wetness 馬場の水分 0（良）..1（不良）
    */
   setCourse: (surface: TrackSurface, wetness: number) => void;
+  setRailCourse: (surface: TrackSurface, meters: number) => void;
   vision: TurfVision;
   /** 空・地面・植栽で共有する時刻・風・馬場の水分（コースの備品のマテリアルも使う） */
   uniforms: CourseUniforms;
@@ -347,10 +349,9 @@ export const createEnvironment = (sunDirection: THREE.Vector3, options: Environm
   courseOnly.add(grass.mesh);
 
   let raceSurface: TrackSurface = "turf";
-  let setTurfRails: (active: boolean) => void;
   const setCourse = (surface: TrackSurface, wetness: number) => {
     raceSurface = surface;
-    setTurfRails(surface === "turf");
+    activeRails?.setTurf(surface === "turf");
     grass.mesh.visible = surface === "turf";
     grass.setZone(0, surface === "turf" ? TRACK_HALF_WIDTH : DIRT_HALF_WIDTH);
     // The only grass rendered for dirt is the short start strip. Keep its
@@ -370,12 +371,10 @@ export const createEnvironment = (sunDirection: THREE.Vector3, options: Environm
     createRustyMetalMaterial({ paint: "#ffffff", rust: 0.22, scale: 1, roughness: 0.35, metalness: 0.08 })
   );
   // Blender で作った柵（rails.glb）を読み込めるまでの仮の柵
-  const proceduralRails = new THREE.Group();
   const postGeo = track(new THREE.CylinderGeometry(0.06, 0.06, 1 + RAIL_POST_DEPTH, 6));
   const forward = new THREE.Vector3();
   const across = new THREE.Vector3();
   const localUp = new THREE.Vector3();
-  courseRails ??= createCourseRails(COURSE_SECTIONS, turfInserts, dirtInserts);
   const railMatrix = ({a, b, inner}: RailSegment) => {
     forward.set(b.x - a.x, b.y - a.y, b.z - a.z);
     across.crossVectors(forward, trackUp).normalize();
@@ -383,41 +382,78 @@ export const createEnvironment = (sunDirection: THREE.Vector3, options: Environm
     localUp.set(0, 1 + (a.y - a.ground) / tubeHeight, 0);
     return new THREE.Matrix4().makeBasis(forward.divideScalar(3), localUp, across).setPosition(a.x, a.ground, a.z);
   };
-  const railLayout = {
-    inner: courseRails.filter(rail => rail.inner).map(railMatrix),
-    outer: courseRails.filter(rail => !rail.inner).map(railMatrix),
-    turf: turfInserts.map(railMatrix),
-    dirt: dirtInserts.map(railMatrix),
+  const layoutFor = (chute?: CoursePath) => {
+    const cached = railLayouts.get(chute);
+    if (cached) return cached;
+    const turf: RailSegment[] = [], dirt: RailSegment[] = [];
+    const rails = createRaceRails(chute, turf, dirt);
+    const layout = {
+      inner: rails.filter(rail => rail.inner).map(railMatrix),
+      outer: rails.filter(rail => !rail.inner).map(railMatrix),
+      turf: turf.map(railMatrix),
+      dirt: dirt.map(railMatrix),
+    };
+    railLayouts.set(chute, layout);
+    return layout;
   };
-  const fixed = courseRails.length;
-  const railCount = fixed + Math.max(railLayout.turf.length, railLayout.dirt.length);
+
   const postMat = track(new THREE.MeshStandardMaterial({ color: RAIL_POST_COLOR, roughness: 0.55 }));
-  const posts = new THREE.InstancedMesh(postGeo, postMat, railCount);
-  const railBars = new THREE.InstancedMesh(track(new THREE.BoxGeometry(3, 0.12, 0.12)), railMat, railCount);
-  posts.castShadow = true;
-  railBars.castShadow = true;
-  const m4 = new THREE.Matrix4();
-  const postOffset = new THREE.Matrix4().makeTranslation(0, (1 - RAIL_POST_DEPTH) * 0.5, 0);
-  const barOffset = new THREE.Matrix4().makeTranslation(1.5, 1, 0);
-  const setModule = (matrix: THREE.Matrix4, i: number) => {
-    posts.setMatrixAt(i, m4.multiplyMatrices(matrix, postOffset));
-    railBars.setMatrixAt(i, m4.multiplyMatrices(matrix, barOffset));
+  const barGeo = track(new THREE.BoxGeometry(3, 0.12, 0.12));
+  const temporaryRails = (railLayout: ReturnType<typeof layoutFor>) => {
+    const group = new THREE.Group();
+    const fixed = railLayout.inner.length + railLayout.outer.length;
+    const railCount = fixed + Math.max(railLayout.turf.length, railLayout.dirt.length);
+    const posts = new THREE.InstancedMesh(postGeo, postMat, railCount);
+    const railBars = new THREE.InstancedMesh(barGeo, railMat, railCount);
+    posts.castShadow = true;
+    railBars.castShadow = true;
+    const m4 = new THREE.Matrix4();
+    const postOffset = new THREE.Matrix4().makeTranslation(0, (1 - RAIL_POST_DEPTH) * 0.5, 0);
+    const barOffset = new THREE.Matrix4().makeTranslation(1.5, 1, 0);
+    const setModule = (matrix: THREE.Matrix4, i: number) => {
+      posts.setMatrixAt(i, m4.multiplyMatrices(matrix, postOffset));
+      railBars.setMatrixAt(i, m4.multiplyMatrices(matrix, barOffset));
+    };
+    [...railLayout.inner, ...railLayout.outer].forEach(setModule);
+    // A surface can change before the glTF has arrived.
+    const setTurf = (active: boolean) => {
+      const removable = active ? railLayout.turf : railLayout.dirt;
+      removable.forEach((matrix, i) => setModule(matrix, fixed + i));
+      for (const batch of [posts, railBars]) {
+        batch.count = fixed + removable.length;
+        batch.instanceMatrix.needsUpdate = true;
+        batch.boundingSphere = null;
+      }
+    };
+    group.add(posts, railBars);
+    return { group, setTurf, dispose() { posts.dispose(); railBars.dispose(); } };
   };
-  [...railLayout.inner, ...railLayout.outer].forEach(setModule);
-  // A surface can change before the glTF has arrived.
-  setTurfRails = active => {
-    const removable = active ? railLayout.turf : railLayout.dirt;
-    removable.forEach((matrix, i) => setModule(matrix, fixed + i));
-    for (const batch of [posts, railBars]) {
-      batch.count = fixed + removable.length;
-      batch.instanceMatrix.needsUpdate = true;
-      batch.boundingSphere = null;
+
+  let activeRails: ReturnType<typeof createModelRails> | undefined;
+  let currentChute: CoursePath | undefined;
+  let railModel: Awaited<ReturnType<typeof loadModel>> | undefined;
+  function replaceRails(chute?: CoursePath) {
+    const layout = layoutFor(chute);
+    const next = railModel
+      ? createModelRails(railModel, courseUniforms, layout, sceneryGroundY, grass.atlas)
+      : temporaryRails(layout);
+    next.setTurf(raceSurface === "turf");
+    receiveStandShadow(next.group, courseUniforms);
+    if (activeRails) {
+      courseOnly.remove(activeRails.group);
+      activeRails.dispose();
     }
+    currentChute = chute;
+    activeRails = next;
+    courseOnly.add(next.group);
+  }
+  const setRailCourse = (surface: TrackSurface, meters: number) => {
+    const chute = railChuteFor(surface, meters);
+    if (!activeRails || chute !== currentChute) replaceRails(chute);
   };
+  setRailCourse("turf", 1600);
   setCourse("turf", 0);
-  proceduralRails.add(posts, railBars);
-  courseOnly.add(proceduralRails);
-  disposables.push({ dispose: () => posts.dispose() }, { dispose: () => railBars.dispose() });
+  disposables.push({ dispose: () => activeRails?.dispose() });
 
   // ----- スタンド -----
   receiveStandShadow(group, courseUniforms);
@@ -433,29 +469,37 @@ export const createEnvironment = (sunDirection: THREE.Vector3, options: Environm
   loadModel("rails.glb")
     .then((gltf) => {
       if (disposed) return;
-      const modelRails = createModelRails(gltf, courseUniforms, railLayout, sceneryGroundY, grass.atlas);
-      setTurfRails = modelRails.setTurf;
-      setTurfRails(raceSurface === "turf");
-      receiveStandShadow(modelRails.group, courseUniforms);
-      courseOnly.remove(proceduralRails);
-      courseOnly.add(modelRails.group);
-      disposables.push(modelRails);
+      railModel = gltf;
+      replaceRails(currentChute);
     })
-    .catch((error) => console.warn("Failed to load rail models", error));
+    .catch((error) => {
+      railModel = undefined;
+      console.warn("Failed to load rail models", error);
+    });
   loadModel("turf-vision.glb")
     .then((gltf) => {
       if (disposed) return;
       const structure = createVisionStructure(gltf, courseUniforms);
       receiveStandShadow(structure.group, courseUniforms);
-      structure.group.position.copy(visionBase);
-      structure.group.rotation.y = Math.PI;
       courseOnly.remove(simpleVisionStructure);
-      courseOnly.add(structure.group);
+      VISION_BASES.forEach(({ x, z }, index) => {
+        const frame = index === 0 ? structure.group : structure.group.clone();
+        // Geometry and materials are shared. A cloned instanced mesh
+        // allocates its own instance buffers for the service deck.
+        if (index !== 0) frame.traverse(node => {
+          if (node instanceof THREE.InstancedMesh) disposables.push(node);
+        });
+        frame.position.set(x, 0, z);
+        frame.rotation.y = Math.PI;
+        courseOnly.add(frame);
+      });
       disposables.push(structure);
     })
     .catch((error) => console.warn("Failed to load turf vision model", error));
-  const neighborhood = track(createNeighborhood());
-  group.add(neighborhood.group);
+  const textures = track(createNakayamaTextures());
+  const neighborhood = track(createNeighborhood(textures));
+  const facilities = track(createNakayamaFacilities(textures));
+  group.add(neighborhood.group, facilities.group);
 
   // 内馬場の池。空と同じ光源を使い、水面にさざ波と岸の影を映す。
   const water = track(createWaterMaterial(courseUniforms, { deep: "#0f3b52", shallow: "#2e6b5c", shore: "#4a3b2a" }));
@@ -465,24 +509,29 @@ export const createEnvironment = (sunDirection: THREE.Vector3, options: Environm
   pond.position.set(POND.x, 0.02, POND.z);
 
   // ----- ターフビジョン（表示の中身は turfVision.ts。走路側の -Z を向ける） -----
-  // 構造物の原点は画面の中心の真下の地面。画面の中心は高さ 12
-  const visionBase = new THREE.Vector3(VISION_BASE.x, 0, VISION_BASE.z);
   const vision = track(new TurfVision(courseUniforms));
-  vision.group.position.set(visionBase.x, VISION_CENTER_Y, visionBase.z);
-  vision.group.rotation.y = Math.PI;
-  courseOnly.add(vision.group);
+  VISION_BASES.forEach(({ x, z }, index) => {
+    const panel = index === 0 ? vision.group : vision.createRepeater();
+    panel.position.set(x, VISION_CENTER_Y, z);
+    panel.rotation.y = Math.PI;
+    courseOnly.add(panel);
+  });
   // Blender で作った構造物（turf-vision.glb）を読み込めるまでの簡易な枠と脚
   const simpleVisionStructure = new THREE.Group();
   const frameMat = track(
     createRustyMetalMaterial({ paint: "#1b1b1f", rust: 0.12, scale: 1.2, roughness: 0.4, metalness: 0.5 })
   );
-  const frame = new THREE.Mesh(track(new THREE.BoxGeometry(VISION_WIDTH + 1.1, VISION_HEIGHT + 1.1, 1)), frameMat);
-  frame.position.set(visionBase.x, VISION_CENTER_Y, visionBase.z + 0.6);
-  simpleVisionStructure.add(frame);
-  for (const dx of [-12, 12]) {
-    const leg = new THREE.Mesh(track(new THREE.BoxGeometry(1.2, 2.5, 1.2)), concrete);
-    leg.position.set(visionBase.x + dx, 1.25, visionBase.z + 0.6);
-    simpleVisionStructure.add(leg);
+  const frameGeometry = track(new THREE.BoxGeometry(VISION_WIDTH + 1.1, VISION_HEIGHT + 1.1, 1));
+  const legGeometry = track(new THREE.BoxGeometry(1.2, 2.5, 1.2));
+  for (const { x, z } of VISION_BASES) {
+    const frame = new THREE.Mesh(frameGeometry, frameMat);
+    frame.position.set(x, VISION_CENTER_Y, z + 0.6);
+    simpleVisionStructure.add(frame);
+    for (const dx of [-12, 12]) {
+      const leg = new THREE.Mesh(legGeometry, concrete);
+      leg.position.set(x + dx, 1.25, z + 0.6);
+      simpleVisionStructure.add(leg);
+    }
   }
   simpleVisionStructure.traverse((object) => {
     object.castShadow = true;
@@ -490,6 +539,7 @@ export const createEnvironment = (sunDirection: THREE.Vector3, options: Environm
   courseOnly.add(simpleVisionStructure);
   receiveStandShadow(simpleVisionStructure, courseUniforms);
   receiveStandShadow(neighborhood.group, courseUniforms);
+  receiveStandShadow(facilities.group, courseUniforms);
   for (const treesGroup of [trees.perimeter, trees.grove, trees.race]) receiveStandShadow(treesGroup, courseUniforms);
 
   const skyPoint = { x: 0, y: 0, z: 0, dirX: 1, dirZ: 0 };
@@ -537,6 +587,7 @@ export const createEnvironment = (sunDirection: THREE.Vector3, options: Environm
     crowdFinishSeconds: crowdUniforms.uFinishSeconds,
     update,
     setCourse,
+    setRailCourse,
     vision,
     uniforms: courseUniforms,
     dispose: () => {

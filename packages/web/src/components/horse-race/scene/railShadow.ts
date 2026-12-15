@@ -148,8 +148,11 @@ export class RailShadow {
         index.needsUpdate = true;
       },
       dispose() {
-        uniforms.uRailArea.value.setScalar(0);
-        uniforms.uRailCells.value = uniforms.uRailAtlas.value = null;
+        // A course change binds the replacement atlas before retiring this one.
+        if (uniforms.uRailCells.value === index) {
+          uniforms.uRailArea.value.setScalar(0);
+          uniforms.uRailCells.value = uniforms.uRailAtlas.value = null;
+        }
         index.dispose();
         atlas.dispose();
       }

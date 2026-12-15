@@ -1,3 +1,4 @@
+import { FieldTurn } from "../broadcastLayout";
 import { courseGraphic, drawBroadcast, packPositions, type BroadcastFrame } from "../broadcastGraphics";
 
 it.each([2, 8, 18])("keeps %i numbers ordered and readable on tight and wide pictures", count => {
@@ -30,10 +31,11 @@ it("puts the inside runner above the rest, including a level break", () => {
 it.each([[1280, 720], [390, 844]])("shows the leading riders' silks and clears the finish at %ix%i", (width, height) => {
   const map = courseGraphic("turf", 1200);
   const riders = [4, 1, 3, 2].map((number, rank) => ({
-    number, name: "馬" + number, color: "#173154", meters: 1100 - 2 * rank, lane: 1,
+    number, odds: 2 + rank, name: "馬" + number, color: "#173154", meters: 1100 - 2 * rank, lane: 1,
     dot: map.at(1100 - 2 * rank), silk: document.createElement("canvas"),
   }));
   const frame: BroadcastFrame = {
+    turn: new FieldTurn(), distance: 1200, leaderMeters: () => 1100,
     map, runners: riders, clock: "1:01.3", remaining: 100, finished: false, caption: "",
     title: "NAKAYAMA · 1R", status: "残り100m", speed: 62.8, course: "芝 1,200m",
   };

@@ -797,7 +797,7 @@ export function addTerraceSpectators(
         if (fabric == 5.0) tint = mix(vec3(0.13,0.18,0.23), vec3(1.0,0.84,0.72), motion.z);
         if (fabric == 6.0) tint = mix(trousers.xyz, instanceColor * 0.65 + vec3(0.045), motion.w);
         if (fabric == 14.0) tint = mix(vec3(0.09), instanceColor, 0.71);
-        vColor.xyz = color * tint * motion.y;
+        vColor = vec4(color * tint * motion.y, 1.0);
         if (fabric == 0.0 && position.y < 0.14 && motion.z > 0.74) vColor.rgb = vec3(0.28,0.28,0.26) * motion.y;
         vCloth = vec4(position + vec3(motion.x, 0.0, motion.x * 0.72), motion.z);
         vGarment = vec3(position.x, position.z, fabric);

@@ -12,6 +12,7 @@ import { batchRigidMeshes, BIT_RING, bootLeather, fitBridle, fitSaddle, numberCl
 import { acquirePortraits, createRiderFace, fitHeadPortrait, goggleMaterial } from "./horsePortraits";
 import { eyeMaterial } from "./horseEyeOptics";
 import { dressJockey, wovenFabric, type JockeyRig } from "./horseRider";
+import { FinishRider } from "./finishRider";
 import type { JockeyPoseInput } from "./jockeyPose";
 import { fitSkin, LIMBS, NECK_ANGLE, HIP_HEIGHT, UPPER_LENGTH, CANNON_LENGTH } from "./thoroughbredSkin";
 import { coatDampness, createCoatMaterial, createCoatUniforms, horseBlink, racingCoat, setCoatAccent, type CoatMarking } from "./horseCoat";
@@ -87,6 +88,7 @@ function launchPose(keys: LaunchPose[], time: number, out: THREE.Vector3) {
 }
 
 export class HorseModel {
+  readonly finishRider: FinishRider;
   readonly silkBadge: HTMLCanvasElement;
   readonly root = new THREE.Group();
   readonly label: THREE.Sprite;
@@ -298,6 +300,7 @@ export class HorseModel {
     this.coatUniforms.shade.bind(this.rider.sides);
     this.reins = new Reins(leatherMat, skin, this.coatUniforms.shade.uReins.value);
     this.body.add(this.reins.mesh);
+    this.finishRider = new FinishRider(this.rider, this.jockey, this.neck, this.head, this.reins, this.maneContact);
     this.poseMountedRider();
     batchRigidMeshes(this.root, new Set([this.rider.torso, this.reins.mesh]));
     this.root.traverse(object => { if (object instanceof THREE.Mesh && object !== skin) this.track(object.geometry); });

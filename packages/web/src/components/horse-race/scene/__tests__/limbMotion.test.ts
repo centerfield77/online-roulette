@@ -1,10 +1,11 @@
+import { textureImage } from "./textureImage";
 import { Group } from "three";
 import { MAX_HORSES } from "@tainakanchu/roulette-core";
 import { LimbMotion, type LegPose, type UpperBodyPose } from "../limbMotion";
 
 it("蹄の切り返しでは露光中の速度と前の画面に戻す変位を区別する", () => {
   const motion = new LimbMotion();
-  const data = motion.texture.image.data;
+  const data = textureImage(motion.texture).data;
   const correction = MAX_HORSES * 4 * 16 * 3;
   let position = 0;
   const horse = {
@@ -57,7 +58,7 @@ it("脚を折りたたむときは前膝と蹄の逆向きの動きを描画の�
       root.set(0.57 + step * 0.2, 1.25, index);
     },
   };
-  const data = motion.texture.image.data;
+  const data = textureImage(motion.texture).data;
   const offset = (17 * 4 + 3) * 16;
   motion.pose(17, horse);
   motion.expose(18, false, 1 / 60);

@@ -1,3 +1,4 @@
+import { textureImage } from "./textureImage";
 import * as THREE from "three";
 import { fitCoatUV } from "../coatProjection";
 import { NECK_ANGLE, NECK_LENGTH, NECK_ROOT, neckShape } from "../horseAnatomy";
@@ -15,7 +16,7 @@ function skin() {
 it("頬と重なる首の実測幅、毛流れの座標、面の傾きを同じ位置で復元できる", () => {
   const mesh = skin();
   const map = pollProfile(mesh);
-  const { data, width: size } = map.image;
+  const { data, width: size } = textureImage(map);
   const point = new THREE.Vector3(), normal = new THREE.Vector3(), recovered = new THREE.Vector3();
   const origin = new THREE.Vector3(...NECK_ROOT), z = new THREE.Vector3(0, 0, 1);
   const { position, normal: normals, neckProjection } = mesh.attributes;
@@ -46,7 +47,7 @@ it("頬と重なる首の実測幅、毛流れの座標、面の傾きを同じ�
 
 it("顎を丸める位置を首のメッシュの下端から5mm以内に保つ", () => {
   const mesh = skin();
-  const { data, width: size } = pollProfile(mesh).image;
+  const { data, width: size } = textureImage(pollProfile(mesh));
   const p = mesh.getAttribute("position");
   const point = new THREE.Vector3(), root = new THREE.Vector3(...NECK_ROOT), z = new THREE.Vector3(0, 0, 1);
   let checked = 0;
@@ -67,7 +68,8 @@ it("同じ形状を使う馬の間で共有し、形状の破棄時に対応す�
   const first = pollProfile(indexed), other = pollProfile(flat);
   expect(pollProfile(indexed)).toBe(first);
   expect(first).not.toBe(other);
-  expect(first.image.data.every((v, i) => v === other.image.data[i])).toBe(true);
+  const expected = textureImage(other).data;
+  expect(textureImage(first).data.every((v, i) => v === expected[i])).toBe(true);
   const dispose = jest.fn();
   first.addEventListener("dispose", dispose);
   flat.dispose();

@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { boundaryHouses } from "../courseBoundary";
 import { racePlantings } from "../infieldLayout";
-import { distantBlocks, residentialBlocks } from "../neighborhood";
+import { distantBlocks, residentialBlocks } from "../residentialBlocks";
 
 it("stacks low residential streets beyond the third turn without covering trees, homes or the road", () => {
   const street = distantBlocks().filter(p => p.street);

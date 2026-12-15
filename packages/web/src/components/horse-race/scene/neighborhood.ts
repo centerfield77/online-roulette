@@ -1,91 +1,91 @@
 import * as THREE from "three";
+import { addDetail } from "./newsMaterials";
+import { getNoise3D } from "./noise3d";
 import { boundaryHouses } from "./courseBoundary";
 import { createCourseHousing } from "./courseHousing";
-import { racePlantings } from "./infieldLayout";
+import { PADDOCK_AREA } from "./nakayamaLayout";
+import { distantBlocks, residentialBlocks } from "./residentialBlocks";
 import { residentialFacade } from "./residentialFacade";
+import district from "./nakayama.json";
+import type { NakayamaTextures } from "./nakayamaTextures";
 
-interface Block {
-  x: number; z: number; radius: number; yaw: number;
-  width: number; depth: number; height: number; floors: number;
-  style: number; side: number; finish: number; roof: number; pitch: number;
-  street?: boolean;
+// 建物ごとに縦横比が違うため、面の寸法から窓の間隔と階数を求める。
+const wallUV = `
+  float bays = max(1., round((abs(normal.z) > .5 ? dims.x : dims.z) / 3.25));
+  float shift = step(.5, fract(instanceMatrix[3].x * .31));
+  vMapUv = uv * vec2(bays, max(1., round(dims.y / 3.))) * .5 + vec2(.5 * shift, 0.);
+  if (abs(normal.y) > .5) vMapUv = vec2(.01);
+`;
+const roofUV = `
+  vMapUv = vec2(position.x * dims.x, -abs(position.z) * length(vec2(dims.z, 2. * dims.y))) / 4.;
+  if (abs(normal.x) > .9) vMapUv = vec2(.17, .4);
+`;
+const groundUV = "vMapUv = (instanceMatrix * vec4(position, 1.)).xz / 6.;";
+
+function instanceMaterial(map: THREE.Texture, uv: string, gain = 1, roughness = 0.84) {
+  const material = new THREE.MeshStandardMaterial({ map, roughness });
+  material.color.setScalar(gain);
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader.replace("#include <uv_vertex>", `
+      #include <uv_vertex>
+      vec3 dims = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
+      ${uv}
+    `);
+  };
+  material.customProgramCacheKey = () => uv;
+  return material;
 }
 
-// The bank beyond the third turn is visible between the street trees from
-// the top of the stand. Lay out short groups of houses along straight lanes
-// rather than continuing the curve of the course through the neighbourhood.
-function thirdTurnStreets(plots: Block[]) {
-  let seed = 4289;
-  const random = () => ((seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 4294967296);
-  const trees = racePlantings().filter(p => 0.8 * p.z - 0.6 * p.x > 332 && p.x < 50);
-  const houses = boundaryHouses();
-  const yaw = -Math.atan2(0.6, 0.8);
-  for (const row of [362, 380, 398, 421, 442, 462]) {
-    for (let u = -76 + 12 * random(); u < 282;) {
-      const flat = row >= 398 && random() < (row === 398 ? 0.18 : 0.3);
-      const width = flat ? 15 + random() * 10 : 7 + random() * 2.6;
-      const depth = flat ? 9 + random() * 3 : 7 + random() * 2.4;
-      const radius = Math.hypot(width + 1.4, depth + 2.8) / 2;
-      const centre = u + radius;
-      u += 2 * radius + 1.5 + random() * 1.6;
-      const v = row + 3 * (random() - 0.5);
-      const x = 0.8 * centre - 0.6 * v, z = 0.6 * centre + 0.8 * v;
-      const close = (p: { x: number; z: number; radius: number }) =>
-        (p.x - x) ** 2 + (p.z - z) ** 2 < (p.radius + radius + 1.4) ** 2;
-      if (plots.some(close) || houses.some(close)) continue;
-      if (trees.some(p => (p.x - x) ** 2 + (p.z - z) ** 2 < (radius + 0.8) ** 2)) continue;
-      const floors = flat ? 3 + Math.floor(random() * 2) : 2;
-      const finish = random();
-      const pitch = flat ? 0 : 1.32 + 1.05 * random();
-      const angle = yaw + (random() - 0.5) * 0.19 + (!flat && random() < 0.36 ? Math.PI / 2 : 0);
-      plots.push({ x, z, radius, width, depth, yaw: angle, floors, height: floors * (2.83 + 0.36 * finish),
-        style: Math.floor(random() * 3), side: random() < 0.5 ? -1 : 1, pitch, finish,
-        roof: Math.floor(random() * 5), street: true });
-    }
+// 写真上の大きな駐車場から、道路と建物にかからない区画を抽出した。中心 X/Z、幅、奥行き、回転角。
+const parking = [
+  [235, -324, 59, 49, 0.14],
+  [245, -431, 42, 74, 0.15],
+  [412, -295, 49, 79, 0.08],
+  [-404, -139, 118, 40, -0.03],
+  [-312, -140, 30, 28, -0.03],
+  [-397, -1, 51, 54, -0.09],
+];
+
+export function createNeighborhood(textures: NakayamaTextures) {
+  const group = new THREE.Group();
+  // Keep the high-detail homes at the course and third turn. In the
+  // distance use the surveyed streets instead of a second, random grid.
+  // The main board frames a narrow strip of skyline across the backstretch.
+  const plots = distantBlocks().filter(p => p.street || (p.z > 570 && p.x > 190 && p.x < 400));
+  const reserved = [...boundaryHouses(), ...plots];
+  const { material, map } = residentialFacade();
+  const blocks = residentialBlocks(material, plots);
+  const housing = createCourseHousing();
+  group.add(blocks.walls, blocks.roofs, blocks.penthouses, housing.mesh);
+
+  // The paddock slab and paths are full size. Check the oriented bounds
+  // of mapped buildings and road segments before placing their geometry.
+  function occupied(x: number, z: number, width: number, depth: number, yaw: number) {
+    const c = Math.cos(yaw), s = Math.sin(yaw);
+    const w = width / 2, d = depth / 2;
+    const pad = PADDOCK_AREA;
+    if (Math.abs(x - pad.x) < pad.halfX + Math.abs(c * w) + Math.abs(s * d) &&
+        Math.abs(z - pad.z) < pad.halfZ + Math.abs(s * w) + Math.abs(c * d)) return true;
+    return reserved.some(p => {
+      const dx = p.x - x, dz = p.z - z;
+      const a = Math.max(0, Math.abs(c * dx - s * dz) - w);
+      const b = Math.max(0, Math.abs(s * dx + c * dz) - d);
+      return a * a + b * b < p.radius * p.radius;
+    });
   }
-}
-
-// Keep the four streets beyond the tree line, but stagger the two rows.
-// Leave clearance for the projecting balcony and the stairwell, including
-// on the corners where the streets meet at right angles.
-export function distantBlocks() {
-  let seed = 1972;
-  const random = () => ((seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 4294967296);
-  const plots: Block[] = [];
-  for (let i = 0; i < 216; i++) {
-    const face = i % 4;
-    const row = Math.floor(i / 108);
-    const along = ((Math.floor(i / 4) % 27) + random() * 0.85 + row * 0.36 - 0.22) / 27;
-    const setback = row * 64 + random() * 38;
-    const x = face < 2 ? -360 + along * 1010 : face === 2 ? -320 - setback : 618 + setback;
-    const z = face < 2 ? (face === 0 ? 576 + setback : -248 - setback) : -185 + along * 754;
-    const apartment = random() < 0.34;
-    const levels = apartment ? 3 + Math.floor(random() * 5) : 2;
-    const width = apartment ? 16 + random() * 19 : 7 + random() * 6;
-    const depth = apartment ? 9 + random() * 6 : 7 + random() * 4;
-    const yaw = (face >= 2 ? Math.PI * 0.5 : 0) + (random() - 0.5) * 0.44;
-    const style = Math.floor(random() * 4);
-    const side = random() < 0.5 ? -1 : 1;
-    const finish = random();
-    const pitch = apartment ? 0 : 1.9 + random();
-    const roof = apartment ? 0 : Math.floor(random() * 5);
-    const floors = style === 2 ? Math.min(levels, 5) : levels;
-    const height = floors * (2.84 + finish * 0.32);
-    const radius = Math.hypot(width + 1.4, depth + 2.8) / 2;
-    for (const delta of [0, 9, -9, 18, -18]) {
-      const u = face < 2 ? x + delta : x, v = face < 2 ? z : z + delta;
-      if (plots.some(p => Math.hypot(p.x - u, p.z - v) < p.radius + radius + 1.4)) continue;
-      plots.push({ x: u, z: v, radius, yaw, width, depth, height, floors, style, side, finish, pitch, roof });
-      break;
-    }
-  }
-  thirdTurnStreets(plots);
-  return plots;
-}
-
-export function residentialBlocks(facade: THREE.Material) {
+  const house = instanceMaterial(textures.house, wallUV, 1.25);
+  const apartment = instanceMaterial(textures.balcony, wallUV, 1.35);
+  const tile = instanceMaterial(textures.tile, roofUV, 7.5, 0.56);
+  const metal = instanceMaterial(textures.metal, roofUV, 1.65, 0.46);
+  const asphalt = instanceMaterial(textures.asphalt, groundUV);
+  const paving = instanceMaterial(textures.paving, groundUV);
+  const concrete = instanceMaterial(textures.concrete, groundUV, 1.4);
   const box = new THREE.BoxGeometry(1, 1, 1);
-  const roofMaterial = new THREE.MeshStandardMaterial({ roughness: 0.87 });
+  const roofMaterial = addDetail(new THREE.MeshStandardMaterial({ roughness: 0.87 }), {
+    texture: getNoise3D(), period: 8, space: "world",
+    color: "diffuseColor.rgb *= 0.68 + 0.58 * detail.r + 0.10 * detail.g;",
+    roughness: "roughnessFactor -= 0.14 * detail.r;",
+  });
   const gable = new THREE.Shape();
   gable.moveTo(-0.5, 0);
   gable.lineTo(0.5, 0);
@@ -93,182 +93,103 @@ export function residentialBlocks(facade: THREE.Material) {
   gable.closePath();
   const roofShape = new THREE.ExtrudeGeometry(gable, { depth: 1, bevelEnabled: false });
   roofShape.translate(0, 0, -0.5);
-  const plots = distantBlocks();
-  const flats = plots.filter(p => p.floors > 2).length;
-  // A block can have a setback and a glazed stairwell. All elevations
-  // share one atlas and one draw, even at oblique camera angles.
-  const capacity = plots.length + 2 * flats;
-  const frontage = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 4), 4);
-  box.setAttribute("frontage", frontage);
-  const walls = new THREE.InstancedMesh(box, facade, capacity);
-  const roofs = new THREE.InstancedMesh(roofShape, roofMaterial, plots.length - flats);
-  // Slabs, uprights, roof caps, a stairwell, plant and a TV aerial.
-  // Give the undersides and the lower edge of the concrete a little
-  // occlusion even beyond the distance covered by the shadow camera.
-  const concrete = new THREE.BoxGeometry(1, 1, 1);
-  const vertex = concrete.getAttribute("position");
-  const tones: number[] = [];
-  for (let i = 0; i < vertex.count; ++i) {
-    const shade = vertex.getY(i) < 0 ? 0.53 : 0.92;
-    tones.push(shade, shade, shade);
+  // 地図の長辺がローカル X。切妻の棟も同じ向きに通す。
+  roofShape.rotateY(Math.PI / 2);
+  const resources: { dispose(): void }[] = [blocks, housing, material, map, box, roofShape, house, apartment, tile, metal, asphalt, paving, concrete, roofMaterial];
+  const pose = new THREE.Object3D(), color = new THREE.Color();
+  function batch(geometry: THREE.BufferGeometry, material: THREE.Material, capacity: number, cast = true) {
+    const mesh = new THREE.InstancedMesh(geometry, material, capacity);
+    mesh.count = 0;
+    mesh.receiveShadow = true;
+    mesh.castShadow = cast;
+    group.add(mesh);
+    resources.push(mesh);
+    return (x: number, y: number, z: number, width: number, height: number, depth: number, yaw: number, paint: string) => {
+      pose.position.set(x, y, z);
+      pose.scale.set(width, height, depth);
+      pose.rotation.y = yaw;
+      pose.updateMatrix();
+      mesh.setMatrixAt(mesh.count, pose.matrix);
+      mesh.setColorAt(mesh.count++, color.set(paint));
+    };
   }
-  concrete.setAttribute("color", new THREE.Float32BufferAttribute(tones, 3));
-  const trimMaterial = new THREE.MeshStandardMaterial({ roughness: 0.91, vertexColors: true });
-  const homes = plots.filter(p => p.street && p.floors === 2).length;
-  const penthouses = new THREE.InstancedMesh(concrete, trimMaterial, 32 * flats + 7 * homes);
-  const transform = new THREE.Object3D();
-  const roofColors = ["#585e60", "#666f72", "#7c716b", "#626865", "#6c7782"];
-  const cladding = ["#e7daca", "#deded9", "#c6beb1", "#bd8e79"];
-  const parapets = ["#c9b196", "#c7c6bb", "#ded4bd", "#9c7059"];
-  const shadow = new THREE.Color("#474546"), tin = new THREE.Color("#9a9b97");
-  const steel = new THREE.Color("#494f51");
-  let roofCount = 0;
-  let wallCount = 0;
-  let penthouseCount = 0;
-  for (const { x, z, yaw, height, floors, width, depth, style, side, finish, pitch, roof, street } of plots) {
-    const cos = Math.cos(yaw), sin = Math.sin(yaw);
-    transform.rotation.y = yaw;
-    const part = (u: number, y: number, w: number, h: number, d: number, v = 0) => {
-      transform.position.set(x + cos * u + sin * v, y, z - sin * u + cos * v);
-      transform.scale.set(w, h, d);
-      transform.updateMatrix();
-      return transform.matrix;
-    };
-    const paint = new THREE.Color(cladding[style]).multiplyScalar(0.74 + 0.47 * finish);
-    const storey = height / floors;
-    const bays = (w: number) => Math.max(1, Math.round(w / (2.66 + 0.86 * finish)));
-    const body = (u: number, floor: number, w: number, levels: number, d: number, row = 0) => {
-      const h = levels * storey;
-      walls.setMatrixAt(wallCount, part(u, floor * storey + h / 2, w, h, d));
-      frontage.setXYZW(wallCount, bays(w), levels, row, Math.floor(8 * finish) + floor);
-      walls.setColorAt(wallCount++, row === 7 ? tin : paint);
-    };
-    const detail = (u: number, y: number, w: number, h: number, d: number, color: THREE.Color, v = 0) => {
-      penthouses.setMatrixAt(penthouseCount, part(u, y, w, h, d, v));
-      penthouses.setColorAt(penthouseCount++, color);
-    };
-    if (floors === 2) {
-      body(0, 0, width, floors, depth, 5);
-      roofs.setMatrixAt(roofCount, part(0, height, width + 0.8, pitch, depth + 1.0));
-      roofs.setColorAt(roofCount++, new THREE.Color(roofColors[roof]));
-      if (street) {
-        // In the gaps under the eaves the stand camera sees low boundary
-        // walls, dark foundations and the return of an upper balcony.
-        detail(0, height - 0.11, width + 0.81, 0.23, depth + 1.01, shadow);
-        detail(0, 0.08, width + 1.1, 0.36, depth + 2.23, steel);
-        const wallHeight = 0.96 + finish * 0.36;
-        const gate = -depth / 2 - 1.04;
-        detail(width * 0.08, wallHeight / 2, width * 0.88, wallHeight, 0.16, tin, gate);
-        detail(width * 0.08, wallHeight, width * 0.9, 0.12, 0.25, shadow, gate);
-        detail(-width * 0.36, wallHeight / 2, 0.27, wallHeight + 0.24, 0.32, paint, gate);
-        const span = width * (0.48 + finish * 0.27);
-        const u = side * (width - span) * 0.39;
-        detail(u, storey, span, 0.23, 1.03, shadow, -depth / 2 - 0.45);
-        detail(u, storey + 0.47, span, 0.86, 0.15, finish < 0.44 ? steel : paint, -depth / 2 - 0.89);
-      }
+
+  const count = district.buildings.length;
+  const home = batch(box, house, count), flats = batch(box, apartment, count);
+  const tileRoof = batch(roofShape, tile, count);
+  const metalRoof = batch(roofShape, metal, count);
+  const trim = batch(box, roofMaterial, count * 2);
+  const lot = batch(box, concrete, count, false);
+  const tiles = ["#465260", "#535454", "#757573", "#694c41", "#727e88", "#444747", "#455c65"];
+  const walls = ["#f5ebd8", "#e7e8e6", "#c8b8a6", "#fbfbf5", "#b4b7b9", "#b49984"];
+  for (const [x, z, width, depth, degrees, code] of district.buildings) {
+    const yaw = THREE.MathUtils.degToRad(degrees);
+    if (occupied(x, z, width + 1, depth + 1, yaw)) continue;
+    const key = Math.abs(Math.round(x * 197 + z * 349));
+    const canopy = code === 3111 || code === 3112;
+    const multi = code === 3102;
+    const stable = z < -260 && z > -430 && x > -190 && x < 92 && width > 23 && depth < 12;
+    const floors = multi ? 3 + key % 4 : stable || width * depth < 45 || canopy ? 1 : 2;
+    const height = canopy ? 4 : floors * 3;
+    // 路地との境に土間を少し残す。道路面より低く、隣の敷地と重なっても同色にする。
+    lot(x, -0.05, z, width + 3.6, 0.1, depth + 2.8, yaw, "#a29f92");
+    const wall = multi ? flats : home;
+    wall(x, height / 2 - 0.1, z, width, height + 0.2, depth, yaw, stable ? "#e4dfd0" : walls[key % walls.length]);
+    const pitched = !multi && !canopy && depth < 17;
+    if (pitched) {
+      const gableRoof = stable || width > 23 ? metalRoof : tileRoof;
+      gableRoof(x, height, z, width + 0.7, Math.min(depth * 0.25, 3), depth + 0.8, yaw, stable ? "#898982" : tiles[key % tiles.length]);
+      trim(x, height, z, width + 0.75, 0.22, depth + 0.84, yaw, "#474a47");
       continue;
     }
-
-    // The top one or two levels can step back to leave an open terrace.
-    // End the slab at the corresponding wall, including the exposed deck.
-    const step = style === 3 ? 2 : style === 0 ? 1 : 0;
-    const base = floors - step;
-    const cut = step ? width * (0.18 + 0.26 * finish) : 0;
-    const shift = side * cut / 2;
-    const upperWidth = width - cut, upperDepth = depth - step * 0.68;
-    body(0, 0, width, base, depth);
-    if (step) body(shift, base, upperWidth, step, upperDepth);
-    const trim = new THREE.Color(parapets[style]).multiplyScalar(0.74 + 0.36 * finish);
-    const slab = trim.clone().lerp(paint, 0.32);
-    // Project the balconies over the recessed sliding doors and run
-    // party walls between neighbouring flats, every two window bays.
-    const apron = style === 3 ? 0.97 : 0.49 + 0.32 * finish;
-    for (let i = 1; i < floors; i++) {
-      const top = i > base;
-      const h = step && i === base ? 1.02 : apron;
-      detail(top ? shift : 0, i * storey - 0.16 + h / 2, (top ? upperWidth : width) - 0.46,
-        h, (top ? upperDepth : depth) + 1.68, slab);
-    }
-    const piers = (u: number, lower: number, w: number, h: number, d: number) => {
-      const count = bays(w);
-      for (let j = 0; j <= count; ++j) {
-        const corner = j === 0 || j === count;
-        if (!corner && j % 2 !== 0) continue;
-        // Leave the service windows visible on the gable ends.
-        const pos = u + (j / count - 0.5) * (corner ? w - 0.92 : w);
-        detail(pos, lower + h / 2, corner ? 0.46 : 0.19, h, d + 2.04, corner ? paint : trim);
-      }
-    };
-    piers(0, 0, width, base * storey, depth);
-    if (step) piers(shift, base * storey, upperWidth, step * storey, upperDepth);
-    detail(shift, height - 0.31, upperWidth + 0.38, 0.26, upperDepth + 2.24, shadow);
-    const coping = trim.clone().lerp(steel, 0.62);
-    detail(shift, height - 0.04, upperWidth + 0.54, 0.37, upperDepth + 2.46, coping);
-
-    // Recessed lift rooms alternate with projecting stairwells and plain
-    // rooflines. The landing windows run down both long elevations.
-    if (style === 1 || style === 3) {
-      const tower = side * width * (step ? 0.18 : floors > 5 ? 0.32 : -0.25);
-      const top = height + (style === 1 && floors > 5 ? 2.7 : 0.83);
-      const span = 3.4 + 1.4 * finish;
-      // Build an actual opening. At 600 m a pane overlaid just a few
-      // centimetres in front of the wall flickers on a long-lens pan.
-      const landing = tower + side * 0.33;
-      const reveal = 1.65;
-      for (const sign of [-1, 1]) {
-        const edge = tower + sign * span / 2;
-        const jamb = landing + sign * reveal / 2;
-        detail((edge + jamb) / 2, top / 2, Math.abs(edge - jamb), top, depth + 3.45, slab);
-      }
-      detail(landing, (top + height) / 2, reveal, top - height, depth + 3.45, slab);
-      body(landing, 0, reveal, floors, depth + 3.06, 7);
-      detail(tower, top - 0.2, span + 0.18, 0.26, depth + 3.62, shadow);
-      detail(tower, top, span + 0.36, 0.19, depth + 3.78, coping);
-      detail(tower - side * (span / 2 - 0.28), top / 2, 0.17, top, depth + 3.89, tin);
-      if (top - height > 1.2) detail(tower, top - 1.38, 1.36, 0.60, depth + 3.94, steel);
-    } else if (style === 0) {
-      detail(shift, height + 1.12, 4.2, 2.1, depth * 0.52, paint);
-    }
-
-    // Small utility housings, exhaust stacks and shared TV aerials cut
-    // the silhouette of the existing blocks without adding more storeys.
-    const vent = shift - side * upperWidth * 0.23;
-    const top = height + 0.1;
-    const ventWidth = 1.52 + 1.63 * finish;
-    detail(vent, top + 0.42, ventWidth, 0.88, 2.25, tin, 1.35);
-    detail(vent, top + 0.92, ventWidth + 0.18, 0.14, 2.56, steel, 1.35);
-    detail(vent + 0.23 * ventWidth, top + 0.48, 0.53, 0.48, 2.73, steel, 1.35);
-    detail(vent - 0.28 * ventWidth, top + 1.24, 0.33, 0.54, 0.38, steel, 1.35);
-    if (finish > 0.34 && (style !== 1 || floors > 5)) {
-      const pole = shift - side * upperWidth * 0.34;
-      const mast = 1.68 + 1.87 * finish;
-      detail(pole, top + 0.20, 0.57, 0.47, 0.57, tin, -2.1);
-      detail(pole, top + mast / 2, 0.09, mast, 0.09, steel, -2.1);
-      detail(pole, top + mast - 0.18, 1.47, 0.075, 0.13, steel, -2.1);
-      detail(pole, top + mast - 0.54, 0.91, 0.084, 0.09, tin, -2.1);
+    trim(x, height, z, width + 0.45, 0.42, depth + 0.55, yaw, "#a6aaa7");
+    if (multi) {
+      const shift = width * 0.24;
+      trim(x + Math.cos(yaw) * shift, height + 1.1, z - Math.sin(yaw) * shift,
+        width * 0.24, 2.2, depth * 0.38, yaw, "#bfbcb5");
     }
   }
-  walls.count = wallCount;
-  roofs.count = roofCount;
-  penthouses.count = penthouseCount;
-  return { walls, roofs, penthouses, dispose() {
-    for (const resource of [walls, roofs, penthouses, box, roofShape, roofMaterial, concrete, trimMaterial]) resource.dispose();
-  } };
-}
 
-export function createNeighborhood() {
-  const group = new THREE.Group();
-  const { material, map } = residentialFacade();
-  const district = residentialBlocks(material);
-  const housing = createCourseHousing();
-  group.add(district.walls, district.roofs, district.penthouses, housing.mesh);
-  return {
-    group,
-    dispose() {
-      housing.dispose();
-      district.dispose();
-      material.dispose();
-      map.dispose();
-    },
-  };
+  const segments = district.roads.reduce((sum, road) => sum + (road.length - 3) / 2, 0);
+  const road = batch(box, asphalt, segments + parking.length, false);
+  const sidewalk = batch(box, paving, segments * 2, false);
+  const spaces = parking.reduce((sum, [, , w, d]) => sum + Math.ceil(w / 3) * Math.ceil(d / 14), 0);
+  const park = batch(box, roofMaterial, spaces * 4, false);
+  for (const [x, z, w, d, angle] of parking) {
+    const c = Math.cos(angle), s = Math.sin(angle);
+    road(x, -0.04, z, w, 0.15, d, angle, "#ffffff");
+    for (let u = -w / 2 + 1; u < w / 2 - 2; u += 3) {
+      for (let v = -d / 2 + 5; v < d / 2 - 2; v += 14) {
+        const px = x + c * u + s * v, pz = z - s * u + c * v;
+        park(px, 0.05, pz, 0.13, 0.025, 5, angle, "#e1e2da");
+        const occupied = Math.sin(u * 53 + v) > 0.33;
+        if (!occupied) continue;
+        const paint = tiles[Math.abs(Math.round(px)) % tiles.length];
+        const body = Math.cos(pz) > 0 ? paint : "#e1e2da";
+        const cx = px + c * 1.5, cz = pz - s * 1.5;
+        park(cx, 0.51, cz, 1.78, 0.86, 4.3, angle, body);
+        park(cx, 1.14, cz, 1.68, 0.64, 2.8, angle, "#304242");
+        park(cx, 1.5, cz, 1.65, 0.1, 2.45, angle, body);
+      }
+    }
+  }
+
+  const street = batch(box, roofMaterial, segments, false);
+  for (const [width, ...points] of district.roads) {
+    for (let i = 2; i < points.length; i += 2) {
+      const dx = points[i] - points[i - 2], dz = points[i + 1] - points[i - 1];
+      const x = points[i] - dx / 2, z = points[i + 1] - dz / 2;
+      const len = Math.hypot(dx, dz), angle = Math.atan2(-dz, dx);
+      if (occupied(x, z, len + 1, width, angle)) continue;
+      road(x, -0.08, z, len + 1, 0.2, width, angle, "#ffffff");
+      const mainRoad = width >= 10;
+      if (!mainRoad) continue;
+      street(x, 0.03, z, len, 0.015, 0.15, angle, "#d9994a");
+      for (const side of [-1, 1]) {
+        const offset = side * (width / 2 - 0.85);
+        sidewalk(x + Math.sin(angle) * offset, 0.072, z + Math.cos(angle) * offset, len + 0.5, 0.14, 1.7, angle, "#ffffff");
+      }
+    }
+  }
+  return { group, dispose: () => resources.forEach(resource => resource.dispose()) };
 }

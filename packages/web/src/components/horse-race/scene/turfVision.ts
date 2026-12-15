@@ -201,7 +201,8 @@ export class TurfVision {
   private readonly programQuad = new FullScreenQuad(this.programMaterial);
   private readonly videoTarget = new THREE.WebGLRenderTarget(640, 360, { type: THREE.HalfFloatType, samples: 2 });
   private readonly screenGeometry: THREE.PlaneGeometry;
-  private readonly videoMesh: THREE.Mesh;
+  private readonly panelMesh: THREE.Mesh;
+  private readonly videoMeshes: THREE.Mesh[];
   private readonly disposables: Array<{ dispose: () => void }> = [];
   private info: VisionInfo | null = null;
   private state: VisionState = emptyState();
@@ -240,6 +241,7 @@ export class TurfVision {
     }
     const screen = new THREE.Mesh(this.screenGeometry, this.track(createLedScreenMaterial(this.panelTexture, modules)));
     screen.material.color = this.drive;
+    this.panelMesh = screen;
     this.group.add(screen);
 
     // 中継、写真判定、入線写真は左の 16:9 画面に切り替えて映す。
@@ -258,11 +260,21 @@ export class TurfVision {
         ...ledModuleUniforms(modules),
       },
     }));
-    this.videoMesh = new THREE.Mesh(this.track(new THREE.PlaneGeometry(videoWidth, VISION_HEIGHT)), this.videoMaterial);
-    this.videoMesh.position.x = (videoWidth - VISION_WIDTH) / 2;
+    const video = new THREE.Mesh(this.track(new THREE.PlaneGeometry(videoWidth, VISION_HEIGHT)), this.videoMaterial);
+    video.position.x = (videoWidth - VISION_WIDTH) / 2;
+    this.videoMeshes = [video];
     this.selectFrame();
-    this.group.add(this.videoMesh);
+    this.group.add(video);
     this.disposables.push(this.videoTarget);
+  }
+
+  // 4コーナー側も同じ LED 表示・中継用レンダーターゲットを共有する。
+  createRepeater() {
+    const panel = new THREE.Group();
+    const video = this.videoMeshes[0].clone();
+    panel.add(this.panelMesh.clone(), video);
+    this.videoMeshes.push(video);
+    return panel;
   }
 
   private track<T extends { dispose: () => void }>(item: T): T {
@@ -308,14 +320,14 @@ export class TurfVision {
     const { mode } = this.state;
     const still = mode === "result" ? this.finishFrame : null;
     const source = mode === "photo" ? this.photoTexture : mode === "live" ? this.videoTarget.texture : still;
-    this.videoMesh.visible = source !== null;
+    for (const video of this.videoMeshes) video.visible = source !== null;
     // 左6インデックスは映像がない時のみ使う。右6インデックスは常に着順板。
     this.screenGeometry.setDrawRange(source ? 6 : 0, source ? 6 : 12);
     const uniforms = this.videoMaterial.uniforms;
     uniforms.uVideo.value = source;
     uniforms.uOverlay.value = still ? null : this.overlayTexture;
     uniforms.uStill.value = still !== null;
-    const scale = still ? finishFrameScale(still.image.width, still.image.height) : { x: 1, y: 1 };
+    const scale = still ? finishFrameScale(still.width, still.height) : { x: 1, y: 1 };
     uniforms.uFrameScale.value.set(scale.x, scale.y);
   }
 
@@ -343,12 +355,12 @@ export class TurfVision {
 
   /** 中継映像を出しているか（映像を描く必要があるか）。写真判定の間は決勝写真を映すので描かない */
   get showsVideo() {
-    return this.videoMesh.visible && this.state.mode === "live";
+    return this.videoMeshes[0].visible && this.state.mode === "live";
   }
 
   /** シーンのカメラから中継映像の枠が見えているか */
   isVideoVisible(frustum: THREE.Frustum) {
-    return this.showsVideo && frustum.intersectsObject(this.videoMesh);
+    return this.showsVideo && this.videoMeshes.some(video => frustum.intersectsObject(video));
   }
 
   /** During the finish, the infield screen takes the same live feed as the broadcast truck. */
@@ -370,11 +382,11 @@ export class TurfVision {
     const shadowAuto = renderer.shadowMap.autoUpdate;
     const target = renderer.getRenderTarget();
     renderer.shadowMap.autoUpdate = false;
-    this.videoMesh.visible = false;
+    for (const video of this.videoMeshes) video.visible = false;
     renderer.setRenderTarget(this.videoTarget);
     renderer.render(scene, this.camera);
     renderer.setRenderTarget(target);
-    this.videoMesh.visible = true;
+    for (const video of this.videoMeshes) video.visible = true;
     renderer.shadowMap.autoUpdate = shadowAuto;
   }
 

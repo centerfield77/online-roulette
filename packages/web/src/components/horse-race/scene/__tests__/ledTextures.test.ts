@@ -1,9 +1,10 @@
+import { textureImage } from "./textureImage";
 import { createLedModuleDetail, LEDS_PER_MODULE } from "../ledTextures";
 
 it("centres each sub-pitch joint on its module boundary, including the repeat seam", () => {
   const { texture, modulesPerTile, dispose } = createLedModuleDetail();
   try {
-    const { width, height, data } = texture.image;
+    const { width, height, data } = textureImage(texture);
     const mask = (x: number, y: number) =>
       data[4 * (((y + height) % height) * width + (x + width) % width) + 1] / 255;
     const widths = new Set<number>();

@@ -121,6 +121,12 @@ describe("発馬と内ラチ沿いの隊列", () => {
       race.finishTimes[horse] = place < 4 ? first * (1 + place * 0.45) : Infinity;
     });
     const field = new RaceField(race, [], 3200, duration, gates, 13.5);
+    expect(field.finishSeconds[race.winner]).toBe(duration);
+    for (const i of race.order) {
+      expect(Number.isFinite(field.finishSeconds[i])).toBe(true);
+      expect(field.distanceAt(i, field.finishSeconds[i])).toBeCloseTo(3200, 6);
+    }
+    expect([...race.order].sort((a, b) => field.finishSeconds[a] - field.finishSeconds[b])).toEqual(race.order);
     const order = gates.map((_, i) => i).sort((a, b) => field.distanceAt(b, duration) - field.distanceAt(a, duration));
     expect(order).toEqual(race.order);
   });

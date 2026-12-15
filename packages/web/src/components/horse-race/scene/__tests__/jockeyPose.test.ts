@@ -442,6 +442,30 @@ describe("騎手の支持とバランス", () => {
     expect(nearest).toBeGreaterThan(0.10);
   });
 
+  it("入線後に馬の首や隣の騎手へ手を伸ばしても、腕の長さと鐙の位置を保つ", () => {
+    const rider = new JockeyArticulation(new THREE.Group(), 47);
+    const frame = { phase: 1, speed: 8, effort: 0, bodyLift: 0, bodyPitch: 0, neckPitch: 0.86, runOut: 0.55 };
+    rider.pose(frame);
+    const head = rider.head.position.clone();
+    const hand = rider.hands[0].clone();
+    for (const side of [-1, 1] as const) {
+      for (const amount of [0.05, 0.5, 1]) {
+        rider.pose(frame);
+        rider.bendTorso(side * 0.20 * amount, -side * 0.34 * amount, 0.23 * amount);
+        rider.turnHead(-side * 0.49 * amount, 0);
+        rider.reach(side, v.set(0.5, 2.1, side * 0.63), amount);
+        for (const limb of rider.sides) {
+          expect(limb.shoulder.position.distanceTo(limb.elbow.position)).toBeCloseTo(0.274, 5);
+          expect(limb.elbow.position.distanceTo(limb.wrist)).toBeCloseTo(0.253, 5);
+          expect(limb.tread.position.y).toBe(STIRRUP_TREAD.y);
+        }
+      }
+    }
+    rider.pose(frame);
+    expect(rider.head.position.distanceTo(head)).toBeLessThan(1e-6);
+    expect(rider.hands[0].distanceTo(hand)).toBeLessThan(1e-6);
+  });
+
   it("発馬で拳を前に送り、入線後は徐々に上体を起こす。リプレイでも同じ姿勢に戻る", () => {
     const rider = new JockeyArticulation(new THREE.Group(), 723);
     const frame: JockeyPoseInput = {

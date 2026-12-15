@@ -27,6 +27,7 @@ type Materials = Record<"trim" | "cap" | "breeches" | "boot" | "shaft" | "skin" 
 type MeshFactory = (g: THREE.BufferGeometry, m: THREE.Material) => THREE.Mesh;
 
 export interface JockeyRig {
+  readonly articulation: JockeyArticulation;
   torso: THREE.Mesh;
   readonly hips: THREE.Vector3;
   readonly head: THREE.Bone;
@@ -610,7 +611,7 @@ export function dressJockey(jockey: THREE.Group, mat: Materials, mesh: MeshFacto
     fillJacket(torso.morphTargetInfluences!, input.speed, input.raceElapsed ?? input.expressionTime ?? 0, seed, wind, yaw);
   }
   return {
-    torso, hips: rig.hips.position, head: rig.head, hands: rig.hands, sides: rig.sides, pose, applyWind,
+    articulation: rig, torso, hips: rig.hips.position, head: rig.head, hands: rig.hands, sides: rig.sides, pose, applyWind,
     dispose() { skeleton.dispose(); glove.dispose(); },
   };
 }

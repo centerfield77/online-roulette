@@ -1,9 +1,10 @@
+import { textureImage } from "./textureImage";
 import { GroundContact } from "../groundContact";
 import { TurfContact } from "../turfContact";
 
 it("projects the same yawed contact onto the grass and keeps it fixed as the patch follows the race", () => {
   const contacts = new GroundContact(), patch = new TurfContact();
-  const { data, width } = patch.texture.image;
+  const { data, width } = textureImage(patch.texture);
   const at = (x: number, z: number) => {
     const uv = patch.transform;
     return data[Math.floor((uv.y + z * uv.z) * width) * width + Math.floor((uv.x + x * uv.z) * width)];
@@ -35,7 +36,7 @@ it("retains both tips of a long diagonal shadow in the grass map", () => {
   const c = Math.SQRT1_2;
   contacts.ellipse(0, 0, 0, c, c, 4, 0.75, 0.48);
   patch.update(contacts, 0, 0, 0);
-  const { data, width } = patch.texture.image;
+  const { data, width } = textureImage(patch.texture);
   const scale = width * patch.transform.z;
   let error = 0;
   for (let v = -32; v < 32; v++) {
@@ -58,7 +59,7 @@ it("keeps outlying horses from casting an infinitely clamped streak at the patch
   contacts.ellipse(21.5, 0, 0, 1, 0, 3.62, 1.85, 0.48);
   contacts.end();
   patch.update(contacts, 0, 0, 0);
-  const { data, width } = patch.texture.image;
+  const { data, width } = textureImage(patch.texture);
   expect(data.some(Boolean)).toBe(true);
   expect(data.some((value, i) => i % width === width - 1 && value !== 0)).toBe(false);
   contacts.dispose();
@@ -67,7 +68,7 @@ it("keeps outlying horses from casting an infinitely clamped streak at the patch
 
 it("holds the pressed stems in world space after toe-off and lets them recover independently of the runner", () => {
   const contacts = new GroundContact(), patch = new TurfContact();
-  const { data, width } = patch.texture.image;
+  const { data, width } = textureImage(patch.texture);
   const at = (x: number) => {
     const uv = patch.transform;
     return data[Math.floor(uv.y * width) * width + Math.floor((uv.x + x * uv.z) * width)];
@@ -99,7 +100,7 @@ it("holds the pressed stems in world space after toe-off and lets them recover i
 
 it("remembers short, staggered toe loads between frames and clears them on a small rewind", () => {
   const contacts = new GroundContact(), patch = new TurfContact();
-  const { data, width } = patch.texture.image;
+  const { data, width } = textureImage(patch.texture);
   const step = (frame: number, loaded?: number) => {
     contacts.begin();
     contacts.ellipse(0, 0, 0, 1, 0, 3, 1.5, 0.3);
@@ -131,14 +132,14 @@ it("resets previously pressed turf when the race clock rewinds", () => {
   contacts.ellipse(4, 0, 0, 1, 0, 3.96, 1.85, 0.48);
   contacts.end();
   patch.update(contacts, 0, 0, 1);
-  expect(patch.texture.image.data.some(value => value > 125)).toBe(false);
+  expect(textureImage(patch.texture).data.some(value => value > 125)).toBe(false);
   contacts.dispose();
   patch.texture.dispose();
 });
 
 it("keeps the loaded sole clear while allowing the edges of a released imprint to recover first", () => {
   const contacts = new GroundContact(), patch = new TurfContact();
-  const { data, width } = patch.texture.image;
+  const { data, width } = textureImage(patch.texture);
   const step = (time: number, planted: boolean) => {
     contacts.begin();
     contacts.ellipse(planted ? 0 : 3.1, 0, 0, 1, 0, 3.11, 1.27, 0.32);

@@ -1,12 +1,12 @@
 import * as THREE from "three";
-import { FINISH_S, TURF_HALF_WIDTH } from "../../../utils/trackPath";
+import { STANDS } from "./nakayamaLayout";
 import { getNoise3D, NOISE3D_GLSL } from "./noise3d";
 import { CLOUD_GLSL, type CourseUniforms } from "./surfaceCommon";
 
 /** Low afternoon sun. The shadow of the roof clears the inner turf
  * rail at the line, leaving the far dirt track in sunlight. */
 export const SUN_DIRECTION = new THREE.Vector3(-0.53, 0.34, -0.47).normalize();
-export const STANDS = { start: FINISH_S - 198, end: FINISH_S + 50, front: -(TURF_HALF_WIDTH + 9) };
+export { STANDS };
 export const ROOF = {
   back: STANDS.front - 25, span: (STANDS.end - STANDS.start) / 2 + 1.5,
   height: 4.1, rise: 1.7, sweep: 4.6, depth: 23,

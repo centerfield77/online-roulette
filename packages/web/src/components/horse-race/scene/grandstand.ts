@@ -11,6 +11,7 @@ import { addCrowdShadows, bakeCrowdLight } from "./crowdLight";
 import { receiveStandShadow, ROOF, STANDS, standShadeMargin } from "./standCanopy";
 import { apronSpot, gestures, type RaceViewer } from "./spectatorMotion";
 import { createConcreteMaterial } from "./props";
+import { createRustyMetalMaterial } from "./rust";
 import type { CourseUniforms } from "./surfaceCommon";
 import type { TicketThrow } from "./ticketShower";
 
@@ -79,9 +80,9 @@ export function createGrandstand(finishX: number, uniforms: CourseUniforms,
   const resources: { dispose(): void }[] = [];
   const own = <T extends { dispose(): void }>(item: T) => { resources.push(item); return item; };
   const concrete = own(createConcreteMaterial(uniforms, { color: "#c5c2b5", joints: true, jointSpacing: 3 }));
-  const metal = own(new THREE.MeshStandardMaterial({ color: "#afb5b0", metalness: 0.42, roughness: 0.55 }));
-  const fascia = own(new THREE.MeshStandardMaterial({ color: "#d9e1d8", roughness: 0.55 }));
-  const shade = own(new THREE.MeshStandardMaterial({ color: "#485859", roughness: 0.8 }));
+  const metal = own(createRustyMetalMaterial({ paint: "#afb5b0", rust: 0.12, scale: 1.4, metalness: 0.42, roughness: 0.55 }));
+  const fascia = own(createRustyMetalMaterial({ paint: "#d9e1d8", rust: 0.07, scale: 2.3, metalness: 0.1, roughness: 0.55 }));
+  const shade = own(createRustyMetalMaterial({ paint: "#485859", rust: 0.1, scale: 1.7, metalness: 0.15, roughness: 0.8 }));
   const glass = own(createFacadeMaterial(uniforms));
   const width = end - start;
   const center = (end + start) / 2;
@@ -315,6 +316,7 @@ export function createGrandstand(finishX: number, uniforms: CourseUniforms,
     const geometry = own(mergeGeometries(parts));
     parts.forEach(g => g.dispose());
     const mesh = new THREE.Mesh(geometry, mat);
+    mesh.castShadow = true;
     mesh.receiveShadow = true;
     // Seats, aisle steps and handrails share the same occluder. The
     // apron and pickets also fall under the canopy in front of the seats.

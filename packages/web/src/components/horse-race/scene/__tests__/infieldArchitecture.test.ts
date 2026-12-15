@@ -1,3 +1,4 @@
+import { textureImage } from "./textureImage";
 import * as THREE from "three";
 import { createInfield } from "../infield";
 import { infieldMap, mapArea, pavilion, pavilionEntrances } from "../infieldLayout";
@@ -97,7 +98,7 @@ it("窓に映す観客も二つの奥行きに分かれ、入り口への通路�
   const shader = { ...THREE.ShaderLib.standard, uniforms: {} } as Parameters<typeof material.onBeforeCompile>[0];
   material.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
   const map = shader.uniforms.uLawn.value as THREE.DataTexture;
-  const { width, height, data } = map.image;
+  const { width, height, data } = textureImage(map);
   expect(map.format).toBe(THREE.RGFormat);
   expect(map.generateMipmaps).toBe(true);
   for (const band of [0, 1]) {

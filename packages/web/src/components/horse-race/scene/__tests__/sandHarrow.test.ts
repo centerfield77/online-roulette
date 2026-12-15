@@ -1,3 +1,4 @@
+import { textureImage } from "./textureImage";
 import * as THREE from "three";
 import { DIRT_HALF_WIDTH, NAKAYAMA_DIRT } from "../../../../utils/trackPath";
 import { createSandHarrow, HARROW_LENGTH, HARROW_SPAN } from "../sandHarrow";
@@ -12,7 +13,7 @@ it("ダート一周で整備跡がつながり、隣の整備車の走路には�
   expect(repeats).toBeCloseTo(Math.round(repeats));
   expect(HARROW_SPAN).toBeGreaterThan(DIRT_HALF_WIDTH * 2);
 
-  const { data, width, height } = map.image;
+  const { data, width, height } = textureImage(map);
   const at = (x: number, y: number) => data[2 * (y * width + x)] - 128;
   let along = 0, seam = 0, across = 0, power = 0, repeated = 0;
   const pass = Math.round(3.36 * height / HARROW_SPAN);
@@ -34,7 +35,7 @@ it("ダート一周で整備跡がつながり、隣の整備車の走路には�
 
 it("轍と盛り上がった砂の斜面で、法線が低い方を向く", () => {
   const map = createSandHarrow();
-  const { data, width, height } = map.image;
+  const { data, width, height } = textureImage(map);
   const step = HARROW_SPAN / height;
   let min = 0, max = 0, error = 0;
   const level = (i: number) => (data[2 * i] - 128) / 8192;
