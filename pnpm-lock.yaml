@@ -56,10 +56,10 @@ importers:
         version: 29.5.14
       jest:
         specifier: ^29.7.0
-        version: 29.7.0(@types/node@22.10.9)
+        version: 29.7.0(@types/node@20.19.37)
       ts-jest:
         specifier: ^29.2.5
-        version: 29.2.5(@babel/core@7.26.0)(@jest/transform@29.7.0)(@jest/types@29.6.3)(babel-jest@29.7.0(@babel/core@7.26.0))(jest@29.7.0(@types/node@22.10.9))(typescript@5.6.3)
+        version: 29.2.5(@babel/core@7.26.0)(@jest/transform@29.7.0)(@jest/types@29.6.3)(babel-jest@29.7.0(@babel/core@7.26.0))(jest@29.7.0(@types/node@20.19.37))(typescript@5.6.3)
       typescript:
         specifier: ~5.6.2
         version: 5.6.3
@@ -114,7 +114,7 @@ importers:
         version: 0.180.0
       '@vitejs/plugin-react-swc':
         specifier: ^3.5.0
-        version: 3.7.2(vite@6.4.6(@types/node@20.19.37)(terser@5.51.4)(tsx@4.21.0)(yaml@2.8.2))
+        version: 3.7.2(vite@6.4.6(@types/node@22.10.9)(terser@5.51.4)(tsx@4.21.0)(yaml@2.8.2))
       eslint:
         specifier: ^9.17.0
         version: 9.18.0
@@ -129,7 +129,7 @@ importers:
         version: 15.14.0
       jest:
         specifier: ^29.7.0
-        version: 29.7.0(@types/node@20.19.37)
+        version: 29.7.0(@types/node@22.10.9)
       jest-environment-jsdom:
         specifier: ^29.7.0
         version: 29.7.0
@@ -138,7 +138,7 @@ importers:
         version: 26.0.0
       ts-jest:
         specifier: ^29.2.5
-        version: 29.2.5(@babel/core@7.26.0)(@jest/transform@29.7.0)(@jest/types@29.6.3)(babel-jest@29.7.0(@babel/core@7.26.0))(jest@29.7.0(@types/node@20.19.37))(typescript@5.6.3)
+        version: 29.2.5(@babel/core@7.26.0)(@jest/transform@29.7.0)(@jest/types@29.6.3)(babel-jest@29.7.0(@babel/core@7.26.0))(jest@29.7.0(@types/node@22.10.9))(typescript@5.6.3)
       typescript:
         specifier: ~5.6.2
         version: 5.6.3
@@ -147,10 +147,10 @@ importers:
         version: 8.21.0(eslint@9.18.0)(typescript@5.6.3)
       vite:
         specifier: ^6.4.6
-        version: 6.4.6(@types/node@20.19.37)(terser@5.51.4)(tsx@4.21.0)(yaml@2.8.2)
+        version: 6.4.6(@types/node@22.10.9)(terser@5.51.4)(tsx@4.21.0)(yaml@2.8.2)
       vite-plugin-pwa:
         specifier: ^0.21.1
-        version: 0.21.1(vite@6.4.6(@types/node@20.19.37)(terser@5.51.4)(tsx@4.21.0)(yaml@2.8.2))(workbox-build@7.3.0(@types/babel__core@7.20.5))(workbox-window@7.3.0)
+        version: 0.21.1(vite@6.4.6(@types/node@22.10.9)(terser@5.51.4)(tsx@4.21.0)(yaml@2.8.2))(workbox-build@7.3.0(@types/babel__core@7.20.5))(workbox-window@7.3.0)
 
 packages:
 
@@ -7631,10 +7631,10 @@ snapshots:
       '@typescript-eslint/types': 8.21.0
       eslint-visitor-keys: 4.2.0
 
-  '@vitejs/plugin-react-swc@3.7.2(vite@6.4.6(@types/node@20.19.37)(terser@5.51.4)(tsx@4.21.0)(yaml@2.8.2))':
+  '@vitejs/plugin-react-swc@3.7.2(vite@6.4.6(@types/node@22.10.9)(terser@5.51.4)(tsx@4.21.0)(yaml@2.8.2))':
     dependencies:
       '@swc/core': 1.10.9
-      vite: 6.4.6(@types/node@20.19.37)(terser@5.51.4)(tsx@4.21.0)(yaml@2.8.2)
+      vite: 6.4.6(@types/node@22.10.9)(terser@5.51.4)(tsx@4.21.0)(yaml@2.8.2)
     transitivePeerDependencies:
       - '@swc/helpers'
 
@@ -11063,18 +11063,18 @@ snapshots:
 
   validate-npm-package-name@7.0.2: {}
 
-  vite-plugin-pwa@0.21.1(vite@6.4.6(@types/node@20.19.37)(terser@5.51.4)(tsx@4.21.0)(yaml@2.8.2))(workbox-build@7.3.0(@types/babel__core@7.20.5))(workbox-window@7.3.0):
+  vite-plugin-pwa@0.21.1(vite@6.4.6(@types/node@22.10.9)(terser@5.51.4)(tsx@4.21.0)(yaml@2.8.2))(workbox-build@7.3.0(@types/babel__core@7.20.5))(workbox-window@7.3.0):
     dependencies:
       debug: 4.4.0
       pretty-bytes: 6.1.1
       tinyglobby: 0.2.10
-      vite: 6.4.6(@types/node@20.19.37)(terser@5.51.4)(tsx@4.21.0)(yaml@2.8.2)
+      vite: 6.4.6(@types/node@22.10.9)(terser@5.51.4)(tsx@4.21.0)(yaml@2.8.2)
       workbox-build: 7.3.0(@types/babel__core@7.20.5)
       workbox-window: 7.3.0
     transitivePeerDependencies:
       - supports-color
 
-  vite@6.4.6(@types/node@20.19.37)(terser@5.51.4)(tsx@4.21.0)(yaml@2.8.2):
+  vite@6.4.6(@types/node@22.10.9)(terser@5.51.4)(tsx@4.21.0)(yaml@2.8.2):
     dependencies:
       esbuild: 0.25.12
       fdir: 6.5.0(picomatch@4.0.7)
@@ -11083,7 +11083,7 @@ snapshots:
       rollup: 4.71.0
       tinyglobby: 0.2.17
     optionalDependencies:
-      '@types/node': 20.19.37
+      '@types/node': 22.10.9
       fsevents: 2.3.3
       terser: 5.51.4
       tsx: 4.21.0
