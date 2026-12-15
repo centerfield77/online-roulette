@@ -1,6 +1,5 @@
 import * as THREE from "three";
 import { HorseModel } from "./components/horse-race/scene/horseModel";
-import { initRacePhysics } from "./utils/racePhysics";
 import { loadModel } from "./components/horse-race/scene/models";
 import { CourseWind } from "./components/horse-race/scene/wind";
 import { createCourseUniforms } from "./components/horse-race/scene/surfaceCommon";
@@ -33,7 +32,7 @@ async function createRenderer(backend: "webgl" | "webgpu") {
 async function measure(backend: "webgl" | "webgpu") {
   const label = backend === "webgl" ? "WebGL" : "WebGPU";
   status.textContent = `${label} とモデルを読み込んでいます…`;
-  await Promise.all([loadModel("thoroughbred.glb"), initRacePhysics()]);
+  await loadModel("thoroughbred.glb");
   const { renderer, three } = await createRenderer(backend);
   renderer.setPixelRatio(1);
   renderer.setSize(WIDTH, HEIGHT, false);

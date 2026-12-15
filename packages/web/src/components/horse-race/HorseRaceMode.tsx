@@ -133,8 +133,7 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
     let disposed = false;
     let scene: RaceScene | null = null;
     import("./scene/RaceScene")
-      .then(({ RaceScene }) => RaceScene.load())
-      .then((RaceScene) => {
+      .then(({ RaceScene }) => {
         if (disposed || !stageRef.current) return;
         try {
           scene = new RaceScene(stageRef.current);
@@ -363,7 +362,8 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
     if (!scene || !canStart) return;
     clearTimers();
 
-    const draw = simulateHorseRace({
+    // The draw alone decides the winner and finishing order; the scene only animates it.
+    const race = simulateHorseRace({
       strengths: entries.map((e) => e.strength),
       styles: entries.map((e) => e.style),
       target: raceTarget(distance),
@@ -409,7 +409,7 @@ export const HorseRaceMode: FC<HorseRaceModeProps> = ({ options, onFinish, onNot
       }
 
       scene.resetToGate();
-      const race = scene.prepareRace(draw);
+      scene.prepareRace(race);
       scene.showGate();
       setOutcome(null);
       setTracking(null);

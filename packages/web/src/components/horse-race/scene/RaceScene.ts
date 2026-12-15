@@ -8,7 +8,7 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { runningStyleFor, winnerTime, type RaceSimulation } from "@tainakanchu/roulette-core";
-import { resolveRaceContacts, initRacePhysics, type RunningLine } from "../../../utils/racePhysics";
+import { resolveRaceLanes, type RunningLine } from "../../../utils/racePhysics";
 import { RaceField } from "../../../utils/raceField";
 import { racePathFor, raceSurfaceAt, NAKAYAMA_DIRT, type CoursePath, TURF_HALF_WIDTH, DIRT_HALF_WIDTH } from "../../../utils/trackPath";
 import type { TrackGoing, TrackSurface } from "../../../utils/raceCourse";
@@ -388,11 +388,6 @@ export class RaceScene {
   private readonly frustumMatrix = new THREE.Matrix4();
   private frameCount = 0;
 
-  static async load() {
-    await initRacePhysics();
-    return RaceScene;
-  }
-
   constructor(private readonly container: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: "high-performance" });
     const smallScreen = Math.min(window.innerWidth, window.innerHeight) < 600;
@@ -703,17 +698,23 @@ export class RaceScene {
   }
 
   /** Build the running lines and allocate the finish camera while the horses are in the stalls. */
-  prepareRace(draw: RaceSimulation) {
+  prepareRace(race: RaceSimulation) {
     this.sizeFinishStillTarget();
     this.winnerSeconds = winningTimeSeconds(this.distanceMeters, this.surface, this.going, Math.random() * 2 - 1);
-    this.secondsPerUnit = this.winnerSeconds / Math.max(0.1, winnerTime(draw));
+    this.secondsPerUnit = this.winnerSeconds / Math.max(0.1, winnerTime(race));
     this.raceRate = 1 / this.secondsPerUnit;
-    const plan = new RaceField(draw, this.horses.map(h => runningStyleFor(h.spec.name)),
+    const plan = new RaceField(race, this.horses.map(h => runningStyleFor(h.spec.name)),
       this.distanceMeters, this.winnerSeconds, this.lanes, this.halfWidth);
-    const { race, field } = resolveRaceContacts(plan, draw, this.distanceMeters, this.secondsPerUnit, this.lanes, this.halfWidth);
+    // The draw is authoritative: lane resolution only moves runners sideways.
+    // If it fails for any reason, run the planned lines instead of stalling the race.
+    let field: RunningLine = plan;
+    try {
+      field = resolveRaceLanes(plan, this.distanceMeters, this.winnerSeconds, this.lanes, this.halfWidth);
+    } catch (error) {
+      console.warn("Failed to resolve race lanes; using planned lines", error);
+    }
     this.racingLine = field;
     this.celebration = planCelebration(race, field, this.secondsPerUnit, this.halfWidth);
-    this.winnerSeconds = winnerTime(race) * this.secondsPerUnit;
     // 決勝写真: 勝ち馬はレース内部時刻 winnerTime でゴールするので、その少し前から撮る
     const unitsPerTime = (FINISH_X - this.startX) / Math.max(0.1, winnerTime(race));
     const timePerPixel = HORSE_LENGTH_UNITS / unitsPerTime / PHOTO_PIXELS_PER_LENGTH;
@@ -744,7 +745,6 @@ export class RaceScene {
       speed: unitsPerTime,
       exposure: this.raceRate / 30,
     } : null, hidden);
-    return race;
   }
 
   /** Compile and upload the final straight's scenery and its depth materials during the gate setup. */
@@ -766,7 +766,7 @@ export class RaceScene {
   }
 
   startRace(race: RaceSimulation, callbacks: RaceCallbacks, upset: boolean) {
-    if (!this.racingLine) race = this.prepareRace(race);
+    if (!this.racingLine) this.prepareRace(race);
     this.upset = upset;
     this.race = race;
     this.raceT = 0;
