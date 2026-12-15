@@ -8,9 +8,7 @@
     "title": "Pilihan Anda",
     "placeholder": "Masukkan pilihan yang dipisahkan dengan baris baru",
     "shuffleCount": "Jumlah acak:",
-    "shuffle": "Acak",
-    "helpText": "* Anda juga dapat menentukan pilihan yang dipisahkan koma melalui parameter options di URL",
-    "helpExample": "Contoh: ?options=Pilihan1,Pilihan2,Pilihan3"
+    "shuffle": "Acak"
   },
   "result": {
     "selecting": "Memilih...",
@@ -115,7 +113,7 @@
     "exitFullscreen": "Keluar layar penuh",
     "remaining": "Sisa {{meters}}m",
     "goal": "Finis!",
-    "slowMotion": "SLOW",
+    "showHorseNames": "Tampilkan nama kuda",
     "styles": {
       "front": "Pelari depan",
       "stalker": "Pengintai",
@@ -189,6 +187,7 @@
     "video": {
       "save": "Simpan video",
       "downloaded": "Video balapan berhasil diunduh!",
+      "indexingFailed": "Rekaman asli dapat disimpan. Beberapa pemutar mungkin tidak mendukung pencarian waktu.",
       "recording": "Merekam sampai berita selesai…"
     },
     "vision": {
@@ -207,6 +206,7 @@
       "photoFinish": "FOTO FINIS"
     },
     "commentary": {
+      "standPass": "{{name}} memimpin di depan tribune. Sisa {{laps}} putaran.",
       "gate": "Semua kuda sudah masuk gerbang…",
       "start": "Balapan dimulai!",
       "early": "{{name}} memimpin di awal!",
@@ -216,7 +216,8 @@
       "surge": "{{name}} melesat dari luar!",
       "close": "{{first}} dan {{second}} berdampingan!",
       "finish": "{{name}} menang!",
-      "photo": "Finis sangat tipis! Foto finis… pemenangnya {{name}}!"
+      "photo": "Finis sangat tipis! Foto finis… pemenangnya {{name}}!",
+      "furlong": "Sisa {{meters}}m: {{first}} memimpin, {{second}} kedua"
     },
     "news": {
       "skip": "Lewati berita",
