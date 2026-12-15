@@ -30,8 +30,6 @@ export default defineConfig(({ mode }) => ({
         ],
       },
       workbox: {
-        // Rapier embeds its WASM in the lazy race chunk, including for offline races.
-        maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
         globPatterns: ["**/*.{js,css,html,ico,png,svg,mp3,webp,hdr}", "assets/jolt-physics.wasm-*.wasm", "models/{thoroughbred,jockey-silks}.glb"],
       },
     }),

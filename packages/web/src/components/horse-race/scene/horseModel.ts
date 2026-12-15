@@ -1,5 +1,4 @@
 import * as THREE from "three";
-import RAPIER, { type Vector } from "@dimforge/rapier3d-compat";
 import { drapedCloth, earShell, headShape, hoof, oval, piping } from "./horseAnatomy";
 import { batchRigidMeshes, fitBridle, fitSaddle, Reins } from "./horseTack";
 import { HorseStirrups } from "./horseStirrups";
@@ -57,6 +56,9 @@ export const HORSE_NOSE_REACH = 0.78 + 0.98 * Math.cos(0.78) + 0.72 * Math.cos(0
 
 /** これより遅いと並足で歩く（ワールド単位/秒） */
 const WALK_MAX_SPEED = 4;
+/** Radius of a hoof sole and how close above the track it counts as touching, in metres. */
+const SOLE_RADIUS = 0.05;
+const CONTACT_MARGIN = 0.018;
 // From the closed stall stance through compression, push-off, flight and the
 // first forefoot contact. Distances are relative to each shoulder/hip (metres).
 type LaunchPose = readonly [time: number, reach: number, height: number, pitch: number];
@@ -105,10 +107,8 @@ export class HorseModel {
   private readonly skinDetail: ReturnType<typeof fitSkin>;
   private readonly disposables: Array<{ dispose: () => void }> = [];
   private grounded = 0;
-  private readonly sole = new RAPIER.Ball(0.05);
-  private readonly ground = new RAPIER.HalfSpace({ x: 0, y: 1, z: 0 });
   private readonly hoofCenter = new THREE.Vector3();
-  private readonly groundOrigin = new THREE.Vector3();
+  private readonly contactPoint = new THREE.Vector3();
   private phase: number;
   private lastRaceTime = -1;
   private readonly footTarget = this.rig.footTarget;
@@ -438,18 +438,17 @@ export class HorseModel {
   }
 
   /** Stamp the first contact of each sole on the local track surface. */
-  sampleHoofContacts(groundY: number, onContact: (point: Vector) => void) {
-    const identity = { x: 0, y: 0, z: 0, w: 1 };
-    this.groundOrigin.set(this.root.position.x, groundY, this.root.position.z);
+  sampleHoofContacts(groundY: number, onContact: (point: THREE.Vector3) => void) {
     let grounded = 0;
     this.legs.forEach(({ foot }, index) => {
       foot.localToWorld(this.hoofCenter.set(0.06, -0.123, 0));
-      const hit = this.ground.contactShape(this.groundOrigin, identity, this.sole, this.hoofCenter, identity, 0.018);
-      if (!hit) return;
+      // The sole is a small sphere over a level track: it touches once its
+      // lowest point is within the contact margin of the ground plane.
+      if (this.hoofCenter.y - SOLE_RADIUS - groundY > CONTACT_MARGIN) return;
       const bit = 1 << index;
       grounded |= bit;
       const touchedDown = (this.grounded & bit) === 0;
-      if (touchedDown) onContact(hit.point1);
+      if (touchedDown) onContact(this.contactPoint.set(this.hoofCenter.x, groundY, this.hoofCenter.z));
     });
     this.grounded = grounded;
   }
