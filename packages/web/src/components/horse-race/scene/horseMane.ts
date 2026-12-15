@@ -62,7 +62,7 @@ interface Strand {
   particles: Particle[];
 }
 
-interface RiderContact {
+export interface RiderContact {
   parent: THREE.Object3D;
   center: THREE.Vector3;
   radius: number;
@@ -302,12 +302,17 @@ export class HorseMane {
   }
 
   bindRider(rider: THREE.Object3D, upperBody: THREE.Object3D, cropHand: THREE.Object3D) {
-    this.rider = rider;
-    this.contacts.length = 0;
-    this.contacts.push(
+    this.bindRiderContacts(rider, [
       { parent: upperBody, center: new THREE.Vector3(0.20, 0.34, 0), radius: 0.19 },
       { parent: upperBody, center: new THREE.Vector3(0.58, 0.16, -0.19), radius: 0.052 },
-      { parent: cropHand, center: new THREE.Vector3(0.58, 0.16, 0.19), radius: 0.052 });
+      { parent: cropHand, center: new THREE.Vector3(0.58, 0.16, 0.19), radius: 0.052 }]);
+  }
+
+  /** Spheres on the rider (torso, hands) that the mane and forelock cannot pass through. */
+  bindRiderContacts(rider: THREE.Object3D, contacts: readonly RiderContact[]) {
+    this.rider = rider;
+    this.contacts.length = 0;
+    this.contacts.push(...contacts);
   }
 
   update(dt: number, speed: number, wind: THREE.Vector3, horse: THREE.Object3D, cut = false) {
